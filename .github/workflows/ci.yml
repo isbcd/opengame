@@ -769,7 +769,7 @@ jobs:
   # Keep the existing required check while every independent lane runs in parallel.
   standalone:
     if: ${{ always() }}
-    needs: [policy, checks, cloud, cloud-unit, platform-reliability, studio, distribution]
+    needs: [policy, checks, game, cloud, cloud-unit, platform-reliability, studio, distribution]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -786,7 +786,7 @@ jobs:
           const cloudTarget =
             (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/cloud/main') ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'cloud/main');
-          for (const job of ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
+          for (const job of ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const prPlatform = job === 'platform-reliability' && process.env.GITHUB_EVENT_NAME === 'pull_request';
             const required =

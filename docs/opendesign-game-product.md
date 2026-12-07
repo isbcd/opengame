@@ -56,14 +56,24 @@ Set `od.storage.schemaVersion` to `1` when enabling `storage@1`. The shell write
 | `openmotion.game.community.migrated` | `community.migrated` | `local` |
 | `openmotion.game.community.openTab` | `community.open-tab` | `session` |
 | `openmotion.game.community.openTarget` | `community.open-target` | `session` |
-| `og.remix-flow.session.v3` | `remix.session.v3` | `local` |
+| `og.remix-flow.session.v3` | `remix.session.v3` | `session` |
+| `og.remix-flow.session.v3:*` | `remix.session.v3:*` | `session` |
 | `og.remix-flow.copies.v2` | `remix.copies.v2` | `local` |
+| `og.remix-flow.copies.v2:*` | `remix.copies.v2:*` | `local` |
 | `og.remix-flow.ai-themes.v1` | `remix.ai-themes.v1` | `local` |
+| `og.remix-flow.ai-themes.v1:*` | `remix.ai-themes.v1:*` | `local` |
 | `og.remix-flow.strip.v1` | `remix.strip.v1` | `local` |
 | `opengame.share-guide.seen.v1` | `share-guide.seen.v1` | `local` |
 | `opengame.build-wait.v1` | `build-wait.v1` | `local` |
+| `opengame.build-wait.v1:*` | `build-wait.v1:*` | `local` |
 | `om.superAgent.favoriteModels.v1` | `agent.favorite-models.v1` | `local` |
 | `om.superAgent.agentMemory.v1` | `agent.memory.v1` | `local` |
-| `openmotion.launchHostAgent` | `agent.launch-host` | `local` |
+| `openmotion.launchHostAgent` | `agent.launch-host` | `session` |
 | `motion.super-agent.read-result.*` | `agent.read-result:*` | `local` |
-| `__opengame_publish_bg__:*` | `publish.bg:*` | `session` |
+| `motion.super-agent.viewed-presentation.*` | `agent.viewed-presentation:*` | `session` |
+
+Remix stores sessions in `sessionStorage` and copies and AI themes in `localStorage`. Cloud diskless mode adds `:<scope>` to all three keys. Build wait uses `localStorage` and adds `:<owner>` in cloud diskless mode when an owner is available. [Remix keys and storage](../studio/src/motion/game/gameSkins.ts#L245) · [Remix scope](../studio/src/motion/game/remixSaveQueue.ts#L7) · [Build wait key](../studio/src/super-agent/buildWaitStore.ts#L23) · [Build wait storage](../studio/src/super-agent/buildWaitStore.ts#L88)
+
+Super Agent stores the launch host cache and viewed presentation receipts in `sessionStorage`. [Launch host cache](../studio/src/super-agent/launchHost.ts#L7) · [Viewed presentation receipts](../studio/src/super-agent/SuperAgentWorkspace.tsx#L897)
+
+Super Agent uses `__opengame_publish_bg__:` as the title prefix for background publish chats. [Publish chat title](../studio/src/super-agent/gamePublish/gamePublishStore.ts#L688) · [Title detection](../studio/src/super-agent/superAgentClient.ts#L298)
