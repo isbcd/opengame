@@ -8,6 +8,9 @@
   },
   "scripts": {
     "dev": "node --experimental-strip-types scripts/dev.mjs",
+    "dev:game:ui": "npm --prefix packages/game run dev --",
+    "build:game": "npm --prefix packages/game run build",
+    "test:game": "npm --prefix packages/game test",
     "studio:dev": "vite --config studio/vite.dev.config.ts",
     "mcp": "node --experimental-strip-types mcp.ts",
     "start": "node --experimental-strip-types preview.ts",
