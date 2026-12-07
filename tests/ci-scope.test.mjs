@@ -114,6 +114,19 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('CI builds and contract-tests the Game package with public dependencies', async () => {
+  const ci = await readFile(ciPath, 'utf8');
+  assert.ok(ci.includes('\n  game:\n'), 'Missing Game package CI job');
+  const game = jobBody(ci, 'game');
+  assert.equal(classifyChanges(['packages/game/src/App.tsx']).full, true);
+  assert.match(game, /^    needs: policy$/m);
+  assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true'\n"));
+  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
+  assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
+  assert.doesNotMatch(game, /environment:|secrets\.|warp-tarballs|ci-install/);
+  assert.match(jobCommands(game), /^npm ci --prefix packages\/game\nnpm run test:game$/m);
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');

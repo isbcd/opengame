@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { productBasePath, validateManifest } from "@opendesignai/contracts";
-import { checkProduct, formatReport } from "@opendesignai/contracts/testing";
+import { checkProduct, createFakeHost, formatReport } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { build } from "vite";
@@ -21,6 +21,26 @@ function temporaryDirectory(t) {
   return directory;
 }
 
+function browser(t, path = "/game") {
+  const window = new Window({ url: "http://localhost" + path });
+  Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  t.after(async () => {
+    await window.close();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  });
+  return window;
+}
+
+function buildFixture(probe, options = {}) {
+  return build({
+    configFile: join(import.meta.dirname, "vite.config.ts"),
+    logLevel: "silent",
+    build: { lib: { entry: probe }, write: false, ...options },
+  });
+}
+
 test("the manifest defines /game and maps to a built ESM mount with declarations", async () => {
   assert.deepEqual(validateManifest(manifest), []);
   assert.equal(productBasePath(manifest.name), "/game");
@@ -32,14 +52,7 @@ test("the manifest defines /game and maps to a built ESM mount with declarations
 });
 
 test("the mount displays the shell account, reacts to changes, and cleans up on unmount", async (t) => {
-  const window = new Window({ url: "http://localhost/game" });
-  Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
-  t.after(async () => {
-    await window.close();
-    delete globalThis.window;
-    delete globalThis.document;
-    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
-  });
+  browser(t);
 
   const report = await checkProduct({
     manifest,
@@ -69,7 +82,41 @@ test("the mount displays the shell account, reacts to changes, and cleans up on 
   assert.ok(report.ok, formatReport(report));
 });
 
-test("the artifact scan rejects shared runtimes and browser side effects in lazy chunks", (t) => {
+test("a failed mount disposes the browser router", async (t) => {
+  const window = browser(t);
+  const added = t.mock.method(window, "addEventListener");
+  const removed = t.mock.method(window, "removeEventListener");
+  const context = createFakeHost({ product: manifest.name }).context();
+  const { mount } = await import(entry);
+
+  await assert.rejects(mount(window.document.createTextNode("invalid container"), context), /not a DOM element/);
+  const registered = added.mock.calls.find(({ arguments: args }) => args[0] === "popstate");
+  assert.ok(registered, "The router registered a popstate listener");
+  assert.ok(removed.mock.calls.some(({ arguments: args }) =>
+    args[0] === "popstate" && args[1] === registered.arguments[1]), "The router released its popstate listener");
+});
+
+test("an unknown Game route offers a return to the Game home under the basename", async (t) => {
+  const window = browser(t, "/game/unknown/child");
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const context = createFakeHost({ product: manifest.name }).context();
+  const { mount } = await import(entry);
+
+  let handle;
+  await act(async () => { handle = await mount(element, context); });
+  try {
+    assert.equal(element.querySelector("h1")?.textContent, "Game page not found");
+    const link = element.querySelector('a[href="/game"]');
+    assert.ok(link);
+    await act(async () => link.click());
+    assert.equal(window.location.pathname, "/game");
+    assert.equal(element.querySelector("h1")?.textContent, "OpenGame");
+  } finally {
+    await act(async () => handle.unmount());
+  }
+});
+
+test("the artifact scan rejects shared runtimes and browser side effects in lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);
   writeFileSync(join(directory, "App.js"), "export {};");
   const lazy = join(directory, "lazy.js");
@@ -84,7 +131,7 @@ test("the artifact scan rejects shared runtimes and browser side effects in lazy
   ];
   for (const [source, reason] of cases) {
     writeFileSync(lazy, source);
-    assert.throws(() => checkDist(directory), reason);
+    await assert.rejects(checkDist(directory), reason);
   }
 });
 
@@ -105,15 +152,88 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
     writeFileSync(input, "export const value = 1;");
     writeFileSync(probe, "export { value } from './" + file + "';");
     await assert.rejects(
-      build({
-        configFile: join(import.meta.dirname, "vite.config.ts"),
-        logLevel: "silent",
-        build: { lib: { entry: probe }, write: false },
-      }),
+      buildFixture(probe),
       (error) => error.message.includes("Legacy Studio, editor, auth, or campaign input") &&
         error.message.includes(file),
     );
   }
+});
+
+test("the Game build imports the styles emitted for its entry and lazy chunks", async (t) => {
+  const directory = temporaryDirectory(t);
+  const probe = join(directory, "probe.js");
+  const outDir = join(directory, "dist");
+  writeFileSync(probe, 'import "./home.css"; export const load = () => import("./lazy.js");');
+  writeFileSync(join(directory, "lazy.js"), 'import "./lazy.css"; export const lazy = 1;');
+  writeFileSync(join(directory, "home.css"), '[data-od-product="game"] .home { display: block; }');
+  writeFileSync(join(directory, "lazy.css"), '[data-od-product="game"] .lazy { display: none; }');
+
+  await buildFixture(probe, { outDir, write: true });
+  const output = readdirSync(outDir);
+  const source = (file) => readFileSync(join(outDir, file), "utf8");
+  assert.match(source("App.js"), /^import "\.\/([^"\n]+\.css)";/);
+  assert.match(source("App.js"), /import\("\.\/lazy[^"\n]+\.js"\)/);
+  const lazy = output.find((file) => /^lazy.*\.js$/.test(file));
+  assert.ok(lazy, "Expected a lazy JS chunk");
+  assert.match(source(lazy), /^import "\.\/([^"\n]+\.css)";/);
+  assert.equal(output.filter((file) => file.endsWith(".css")).length, 2);
+});
+
+test("the artifact scan checks stylesheet references and the product CSS scope", async (t) => {
+  const directory = temporaryDirectory(t);
+  const app = join(directory, "App.js");
+  const stylesheet = join(directory, "App.css");
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"]
+    .map((peer) => `import "${peer}";`).join("\n");
+  const scoped = '[data-od-product="game"] .home { display: block; }';
+  writeFileSync(stylesheet, scoped);
+  writeFileSync(app, peers);
+  await assert.rejects(async () => checkDist(directory), /Unreferenced stylesheet.*App\.css/);
+
+  writeFileSync(app, 'import "./App.css";\n' + peers);
+  for (const css of ["body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
+    '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }']) {
+    writeFileSync(stylesheet, css);
+    await assert.rejects(async () => checkDist(directory), /globals\.styles.*App\.css/s);
+  }
+  writeFileSync(stylesheet, scoped);
+  assert.equal(await checkDist(directory), 2);
+  rmSync(stylesheet);
+  await assert.rejects(async () => checkDist(directory), /Missing stylesheet.*App\.css/);
+});
+
+test("the Game graph rejects CSS imports that bypass the module loader", async (t) => {
+  const directory = temporaryDirectory(t);
+  const probe = join(directory, "probe.js");
+  const css = "studio/src/legacy-shell/forbidden.css";
+  mkdirSync(join(directory, dirname(css)), { recursive: true });
+  writeFileSync(join(directory, css), '.shell { display: block; }');
+  writeFileSync(probe, 'import "./probe.css";');
+  writeFileSync(join(directory, "probe.css"), `@import "./${css}";`);
+  await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*legacy-shell\/forbidden\.css/s);
+});
+
+test("the Game graph allows Studio Game sources and rejects other Motion modules", async (t) => {
+  const directory = temporaryDirectory(t);
+  const probe = join(directory, "probe.js");
+  const motion = join(directory, "studio/src/motion");
+  mkdirSync(join(motion, "game"), { recursive: true });
+  writeFileSync(join(motion, "game", "model.ts"), "export const value = 1;");
+  writeFileSync(join(motion, "reporting.ts"), "export const value = 2;");
+  writeFileSync(probe, 'export { value } from "./studio/src/motion/game/model.ts";');
+  await buildFixture(probe);
+  writeFileSync(probe, 'export { value } from "./studio/src/motion/reporting.ts";');
+  await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*motion\/reporting\.ts/s);
+});
+
+test("the Game graph rejects legacy assets inlined from import.meta.url", async (t) => {
+  const directory = temporaryDirectory(t);
+  const probe = join(directory, "probe.js");
+  const asset = "studio/src/legacy-shell/forbidden.svg";
+  mkdirSync(join(directory, dirname(asset)), { recursive: true });
+  writeFileSync(join(directory, asset), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  writeFileSync(probe, `export const url = new URL("./${asset}", import.meta.url);`);
+  await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*legacy-shell\/forbidden\.svg/s);
 });
 
 test("npm packs only the product manifest and built files", () => {

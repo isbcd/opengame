@@ -283,6 +283,25 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  game:
+    name: Game product contracts
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - name: Install locked Game dependencies and verify the package
+        run: |
+          npm ci --prefix packages/game
+          npm run test:game
+
   windows-agent-launch:
     name: Windows Agent launch
     needs: policy

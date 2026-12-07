@@ -5,9 +5,9 @@ The package name `@opendesignai/game` follows the host's product package convent
 | File | Responsibility |
 | --- | --- |
 | [`open-design.json`](../packages/game/open-design.json) | Declares the `./App` mount and the `session@1` capability. |
-| [`src/App.tsx`](../packages/game/src/App.tsx) | Connects the shell bridge, mounts the React root, and disposes the router and root on unmount. |
+| [`src/App.tsx`](../packages/game/src/App.tsx) | Connects the shell bridge, mounts the router and React root, and releases them on unmount or failed setup. |
 | [`src/GameHome.tsx`](../packages/game/src/GameHome.tsx) | Displays the product name and follows the shell account state. |
-| [`vite.config.ts`](../packages/game/vite.config.ts) | Builds the ESM library, keeps host peers external, and rejects legacy modules in the build graph. |
+| [`vite.config.ts`](../packages/game/vite.config.ts) | Builds the ESM library with stylesheet imports, keeps host peers external, and rejects legacy build inputs. |
 | [`vite.dev.config.ts`](../packages/game/vite.dev.config.ts) | Serves the prebuilt shell and the Game source through the same Vite server. |
 | [`check-dist.mjs`](../packages/game/check-dist.mjs) and [`package.test.mjs`](../packages/game/package.test.mjs) | Scan the built artifacts and exercise manifest validation, the mount lifecycle, and package boundaries. |
 
@@ -22,12 +22,48 @@ npm run dev:game:ui
 
 Open http://127.0.0.1:5173/game. The OpenDesign shell, Game source, and HMR all use port 5173. Use `npm run dev:game:ui -- --port 5191` to select a different port. The UI-only server needs no backend or container. Its shell provides a degraded session capability, which can display **Session unavailable**.
 
-Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Run `npm run test:game` to rebuild and verify the package. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with the package's locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
 
 ## Move Game Studio into the product
 
-1. **Connect the entry.** Copy the isolated Motion `studio/src/game/` module to `packages/game/src/game/`. Render its entry in place of `GameHome` and keep the exported `mount(el, ctx)` and its cleanup contract. Keep the editor kernel and legacy authentication and campaign modules outside the Game graph. Scope Game styles and portals to the product mount element and use the host theme. Check that any new CSS ships with the corresponding product entry or chunk. [Mount entry](../packages/game/src/App.tsx)
-2. **Implement `GameHost`.** Supply the moved module with an adapter over `connectShell(ctx.bridge)`. Use the shell for account changes and sign-in, navigation outside Game, locale, storage, and tracking. Add required or optional capabilities to the manifest as callers are connected. Route product API calls through a Game client with the same-origin `/api/game` base when the gateway route is available. Release adapter subscriptions when the product unmounts. [Manifest](../packages/game/open-design.json)
-3. **Migrate storage keys.** Use `storage@1` for persistent and session data so the shell writes under `od.game.v1.*`. Inventory the moved module's keys and declare each Game-owned migration in `od.storage.legacyKeys` with its storage area. Check for duplicate claims with Motion before enabling both products. Existing keys to check include `om-game-sidebar`, `om-game-instructions`, and `openmotion.assets.has-my-games`. Keep caches in memory and keep IndexedDB, service workers, BroadcastChannel, and cookie access outside the product. [Artifact check](../packages/game/check-dist.mjs)
-4. **Preserve analytics dimensions.** Send events through `tracking@1`. Preserve `product_surface` on the events that use it, along with `studio_id: "game"` and the `game_*` area values. Declare `od.tracking.product` as `opengame` when tracking is wired, and let the shell add the product identity. Coordinate Game's event schema and delivery configuration with the host before turning on production events. [Manifest](../packages/game/open-design.json)
-5. **Hand off the routes.** Add child routes to the router with `ctx.basePath` as its basename. Register `game`, its built mount, and the Game service in the OpenDesign product registry when composition is ready. Coordinate redirects for `/studios/game`, `/motion/game`, and `/?page=game` so saved links lead to `/game` and one product owns the route at a time. Verify direct loads, refresh, back navigation, and product switching in the combined shell. [Mount entry](../packages/game/src/App.tsx)
+1. **Isolate the existing Game Studio.** Start in this repository's `studio/src/motion/game/` and identify the Game-specific code in `studio/src/super-agent/`. Replace direct dependencies on the old shell, auth, billing, reporting, and editor modules before moving the isolated Game entry to `packages/game/src/game/`. Replace `GameHome` with that entry and preserve the `mount(el, ctx)` lifecycle. [Game Studio source](../studio/src/motion/game/) · [Super Agent source](../studio/src/super-agent/) · [Mount entry](../packages/game/src/App.tsx)
+2. **Connect host capabilities.** Define adapters where the isolated code needs them. Use `connectShell(ctx.bridge)` for session and host services, and wrap the moved UI with `ShellProvider` from `@opendesignai/shell-sdk/react`. Use `createI18n` with a Game-only catalog and load messages by locale. Use `chrome@1` for cross-product navigation, `setTitle`, and `setLeaveGuard`. Release subscriptions and clear leave guards at unmount. Declare each used capability and localize shell navigation with `od.app.nav[].label_i18n`. Route product API requests through a Game client with the same-origin `/api/game` base once the gateway mounts it. [Manifest](../packages/game/open-design.json)
+3. **Migrate browser storage.** Replace direct browser storage access with `storage@1` and apply the mappings below. Keep `swrCache` in memory. Keep IndexedDB, service workers, BroadcastChannel, and direct cookie access outside the product. [Storage mappings](#browser-storage-migration) · [Artifact check](../packages/game/check-dist.mjs)
+4. **Connect analytics.** Bind `createTracker` from `@opendesignai/shell-sdk/react` to the mount context and send events through `tracking@1`. Preserve `studio_id: "game"` and the `game_*` area values. Coordinate `product_surface` with Motion and the shell before adding it to Game's event schema. Declare `od.tracking.product` as `opengame` and let the shell supply the product identity. Verify that the shell validates and delivers events by product before enabling production tracking. [Tracking events](../tracking/events.ts) · [Manifest](../packages/game/open-design.json)
+5. **Isolate styles and portals.** Scope styles to `[data-od-product="game"]`, use the shell's `--od-*` tokens and theme, and mount portals inside the product root. Keep global preflight out of the build. Use `game-*` keyframes and `--game-*` custom property registrations with `inherits: false`. Verify that entry and lazy chunks import their stylesheets, that the `globals.styles` check passes, and that switching products in either theme preserves shell styles. [Artifact check](../packages/game/check-dist.mjs) · [Package tests](../packages/game/package.test.mjs)
+6. **Hand off routes and composition.** Add child routes under the `ctx.basePath` basename. Register the Game ESM mount and service in the OpenDesign product registry for build-time composition. Use the platform's `/studios/game` redirect to `/game` and coordinate `/?page=game` and any shipped `/motion/studios/game` links with Motion at cutover. Verify direct loads, refresh, back navigation, and product switching in the combined shell. For a future runtime composition, add a Module Federation remote exposing `./App` and verify the remote's CSS and shared React, React DOM, React Router, and SDK peers in the host. [Mount entry](../packages/game/src/App.tsx) · [Build configuration](../packages/game/vite.config.ts)
+
+### Browser storage migration
+
+Set `od.storage.schemaVersion` to `1` when enabling `storage@1`. The shell writes Game keys under `od.game.v1.*`, Motion keys under `od.motion.v1.*`, and shell keys under `od.shell.v1.*`. Declare the following Game migrations in `od.storage.legacyKeys` with the indicated `area`. For prefix rules, put a trailing `*` on both the legacy and target keys so the same suffix is used on each side. On a missing read, the shell copies a matching same-origin value and keeps the legacy value for rollback. Check for duplicate claims in each area across the shell, Motion, and Game before enabling migration.
+
+| Legacy key | Game key | Area |
+| --- | --- | --- |
+| `om-game-sidebar` | `sidebar` | `local` |
+| `om-game-instructions` | `instructions` | `local` |
+| `openmotion.assets.has-my-games` | `assets.has-my-games` | `session` |
+| `om.game-feed.next-tip.v1` | `feed.next-tip.v1` | `local` |
+| `om.game-feed.nudge-dismissed.v1` | `feed.nudge-dismissed.v1` | `session` |
+| `om.game-feed.audio.v1` | `feed.audio.v1` | `local` |
+| `om.game-feed.seed.v1` | `feed.seed.v1` | `session` |
+| `om.game-feed.reactions.v1` | `feed.reactions.v1` | `local` |
+| `om.game-feed.reactions.v2:*` | `feed.reactions.v2:*` | `local` |
+| `openmotion.game.community.seenIds` | `community.seen-ids` | `local` |
+| `openmotion.game.community.following` | `community.following` | `local` |
+| `openmotion.game.community.liked` | `community.liked` | `local` |
+| `openmotion.game.community.reactions` | `community.reactions` | `local` |
+| `openmotion.game.community.followedTopics` | `community.followed-topics` | `local` |
+| `openmotion.game.community.migrated` | `community.migrated` | `local` |
+| `openmotion.game.community.openTab` | `community.open-tab` | `session` |
+| `openmotion.game.community.openTarget` | `community.open-target` | `session` |
+| `og.remix-flow.session.v3` | `remix.session.v3` | `local` |
+| `og.remix-flow.copies.v2` | `remix.copies.v2` | `local` |
+| `og.remix-flow.ai-themes.v1` | `remix.ai-themes.v1` | `local` |
+| `og.remix-flow.strip.v1` | `remix.strip.v1` | `local` |
+| `opengame.share-guide.seen.v1` | `share-guide.seen.v1` | `local` |
+| `opengame.build-wait.v1` | `build-wait.v1` | `local` |
+| `om.superAgent.favoriteModels.v1` | `agent.favorite-models.v1` | `local` |
+| `om.superAgent.agentMemory.v1` | `agent.memory.v1` | `local` |
+| `openmotion.launchHostAgent` | `agent.launch-host` | `local` |
+| `motion.super-agent.read-result.*` | `agent.read-result:*` | `local` |
+| `__opengame_publish_bg__:*` | `publish.bg:*` | `session` |
