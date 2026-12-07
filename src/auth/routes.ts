@@ -378,6 +378,7 @@ export interface AuthRoutesDeps extends AuthMiddlewareDeps {
   oauth21?: OAuth21Config;
   cloudTracking?: CloudTrackingHandle;
   onBrowserLogout?: (sessionKey: string) => Promise<void>;
+  onPatRevoked?: (tokenId: string) => Promise<void>;
 }
 
 const AUTH_ATTR_COOKIE_NAME = 'om_auth_attr';
@@ -2328,6 +2329,9 @@ function renderAuthPopupCallbackResponse(options: {
     const revoked = await revokePat(deps.store, auth, tokenId);
     if (!revoked) {
       return c.json({ code: 'NOT_FOUND', error: 'Token not found or already revoked' }, 404);
+    }
+    if (deps.onPatRevoked) {
+      await deps.onPatRevoked(tokenId).catch(() => {});
     }
     return c.json({ ok: true, id: tokenId });
   });

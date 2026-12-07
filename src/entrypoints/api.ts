@@ -104,10 +104,16 @@ import {
   type AmrPilotSession,
 } from '../auth/amr-pilot-auth.ts';
 import {
+  amrPilotPatCacheKey,
+  amrPilotPatSessionKey,
   amrPilotSessionCacheKey,
+  DEFAULT_PAT_AMR_PILOT_TTL_SEC,
   hasActiveBrowserSessionToken,
   parseCookies,
+  PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
+import { intersectScopesWithRole } from '../auth/store.ts';
+import { hasMinRole as authHasMinRole, hasScope as authHasScope } from '../contracts/auth.ts';
 import { resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { createPilotTurnTokenIssuer, type PilotTurnTokenIssuer } from '../auth/pilot-turn-grants.ts';
 import {
@@ -517,6 +523,49 @@ export function amrPilotSession(
     },
   };
 }
+
+/**
+ * The AMR identity of a Personal Access Token (`pat:<tokenId>`) owned by a real workspace member.
+ * Verifies on every read that the PAT is unrevoked, unexpired, belongs to an active workspace editor/admin/owner,
+ * and carries both `projects:write` and `mcp:tools` effective scopes. Resolves the user's real AMR Pilot identity
+ * (`oidcSub`) through `AmrPilotAuthClient` and caches it so plan tiers, model entitlements, and credit limits
+ * behave identically to an interactive browser session without bypassing account controls.
+ */
+export function amrPilotPatSession(
+  tokenId: string,
+  authCache: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>,
+  authStore: Pick<AuthStore, 'findActivePatById' | 'findMembership'>,
+  amrPilotAuth?: Pick<AmrPilotAuthClient, 'resolveIdentity'>,
+): AmrPilotSession {
+  return {
+    key: amrPilotPatSessionKey(tokenId),
+    async readIdentity() {
+      const pat = await authStore.findActivePatById(tokenId);
+      if (!pat) return null;
+      const membership = await authStore.findMembership(pat.workspaceId, pat.userId);
+      if (!membership || !authHasMinRole(membership, 'editor')) return null;
+      const effectiveScopes = intersectScopesWithRole(pat.scopes, membership.role);
+      const scopeCtx = { scopes: effectiveScopes };
+      if (!authHasScope(scopeCtx, 'projects:write') || !authHasScope(scopeCtx, 'mcp:tools')) {
+        return null;
+      }
+      const cacheKey = amrPilotPatCacheKey(tokenId);
+      const raw = await authCache.get(cacheKey);
+      if (raw) return amrPilotIdentitySchema.parse(JSON.parse(raw));
+      if (!amrPilotAuth) return 'unknown';
+      try {
+        const resolved = await amrPilotAuth.resolveIdentity(membership.user.oidcSub);
+        if (authCache.set) {
+          await authCache.set(cacheKey, JSON.stringify(resolved), DEFAULT_PAT_AMR_PILOT_TTL_SEC).catch(() => {});
+        }
+        return resolved;
+      } catch (error) {
+        if (isCloudError(error) && error.status === 403) return null;
+        throw error;
+      }
+    },
+  };
+}
 /**
  * The asset library of the running api app. The bridge is a process singleton loaded on first use, so the app
  * binds its library here when it is created and the bridge reaches it through this indirection.
@@ -537,18 +586,24 @@ export function isCloudBridgeEnabled(config: Pick<AppConfig, 'APP_DATA_DIR'>): b
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
->, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'>): Promise<CloudBridge> {
+>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
     const pilotTurnTokens = authStore && createPilotTurnTokenIssuer(authStore, config);
+    const amrPilotAuth = amrPilotAuthFromConfig(config);
     return bridgeModule.createCloudBridge({
       dataDir: config.APP_DATA_DIR ?? '',
       publicOrigin: config.APP_PUBLIC_ORIGIN,
-      amrPilotAuth: amrPilotAuthFromConfig(config),
+      amrPilotAuth,
       ...(pilotTurnTokens ? { pilotTurnTokens } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
-        ? { pilotSession: (sessionKey: string) => amrPilotSession(sessionKey, authCache, authStore) }
+        ? {
+            pilotSession: (sessionKey: string) =>
+              sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)
+                ? amrPilotPatSession(sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length), authCache, authStore, amrPilotAuth)
+                : amrPilotSession(sessionKey, authCache, authStore),
+          }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
       library: {
@@ -3046,6 +3101,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
         await (await cloudBridge).stopPilotSession(sessionKey);
       }
     },
+    onPatRevoked: async tokenId => {
+      await authCache.del(amrPilotPatCacheKey(tokenId)).catch(() => {});
+      if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
+        await (await cloudBridge).stopPilotSession(amrPilotPatSessionKey(tokenId));
+      }
+    },
   }));
 
   // -------------------------------------------------------------------------
@@ -3576,15 +3637,41 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //     with one data directory per workspace and user. Without a data disk they return 503.
   // -------------------------------------------------------------------------
 
+  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(config);
+  const publicOriginForBridge = (() => {
+    try {
+      return new URL(config.APP_PUBLIC_ORIGIN).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+
   const toCloudBridge = async (c: Context<AuthEnv>) => {
     const bindings = c.env as Partial<HttpBindings> | undefined;
     if (!cloudBridgeEnabled || !bindings?.incoming || !bindings.outgoing) {
       return c.json({ code: 'CLOUD_BRIDGE_UNAVAILABLE', error: 'Games and conversations are not available on this server.' }, 503);
     }
     const auth = getAuthContext(c);
-    const bridge = await loadCloudBridge(config, authStore);
+    const bridge = await loadCloudBridge(config, authStore, authCache);
+    if ((auth.authMethod === 'pat' || auth.authMethod === 'dev_bypass') && !bindings.incoming.headers.origin && publicOriginForBridge) {
+      // Non-cookie bearer requests have already passed strict bearer authentication and are immune to browser CSRF;
+      // normalize missing Origin so headless API callers satisfy server.ts's same-origin write guard.
+      bindings.incoming.headers.origin = publicOriginForBridge;
+    }
     const sessionKey = auth.authMethod === 'session_cookie' ? c.get('sessionTokenHash') : undefined;
-    const session = config.OPENGAME_INTERNAL_API_TOKEN && sessionKey ? amrPilotSession(sessionKey, authCache, authStore) : undefined;
+    const canUsePatPilot =
+      auth.authMethod === 'pat'
+      && Boolean(auth.tokenId)
+      && authHasMinRole(auth, 'editor')
+      && authHasScope(auth, 'projects:write')
+      && authHasScope(auth, 'mcp:tools');
+    const session = config.OPENGAME_INTERNAL_API_TOKEN
+      ? sessionKey
+        ? amrPilotSession(sessionKey, authCache, authStore)
+        : canUsePatPilot
+          ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth)
+          : undefined
+      : undefined;
     await bridge.handleRequest(bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session);
     return RESPONSE_ALREADY_SENT;
   };
