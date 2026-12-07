@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { productBasePath, validateManifest } from "@opendesignai/contracts";
 import { checkProduct, createFakeHost, formatReport } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
@@ -14,6 +16,17 @@ import pkg from "./package.json" with { type: "json" };
 import { checkDist } from "./check-dist.mjs";
 
 const entry = pkg.name + manifest.od.app.mount.expose.slice(1);
+const cssImports = stubCssImports(new URL("./dist/", import.meta.url));
+after(() => cssImports.deregister());
+
+function stubCssImports(directory) {
+  return registerHooks({
+    load(url, context, nextLoad) {
+      if (!url.startsWith(directory.href) || !url.endsWith(".css")) return nextLoad(url, context);
+      return { format: "module", source: "", shortCircuit: true };
+    },
+  });
+}
 
 function temporaryDirectory(t) {
   const directory = mkdtempSync(join(tmpdir(), "opengame-package-"));
@@ -171,12 +184,22 @@ test("the Game build imports the styles emitted for its entry and lazy chunks", 
   await buildFixture(probe, { outDir, write: true });
   const output = readdirSync(outDir);
   const source = (file) => readFileSync(join(outDir, file), "utf8");
-  assert.match(source("App.js"), /^import "\.\/([^"\n]+\.css)";/);
+  const stylesheetImport = /^import "\.\/([^"\n]+\.css)";/;
+  const entryStylesheet = source("App.js").match(stylesheetImport)?.[1];
+  assert.ok(entryStylesheet, "Expected a stylesheet import in App.js");
+  assert.match(source(entryStylesheet), /\.home\b/);
   assert.match(source("App.js"), /import\("\.\/lazy[^"\n]+\.js"\)/);
   const lazy = output.find((file) => /^lazy.*\.js$/.test(file));
   assert.ok(lazy, "Expected a lazy JS chunk");
-  assert.match(source(lazy), /^import "\.\/([^"\n]+\.css)";/);
+  const lazyStylesheet = source(lazy).match(stylesheetImport)?.[1];
+  assert.ok(lazyStylesheet, "Expected a stylesheet import in the lazy JS chunk");
+  assert.match(source(lazyStylesheet), /\.lazy\b/);
   assert.equal(output.filter((file) => file.endsWith(".css")).length, 2);
+  const outputEntry = pathToFileURL(join(realpathSync(outDir), "App.js"));
+  const cssImports = stubCssImports(new URL("./", outputEntry));
+  t.after(() => cssImports.deregister());
+  const { load } = await import(outputEntry.href);
+  assert.equal((await load()).lazy, 1);
 });
 
 test("the artifact scan checks stylesheet references and the product CSS scope", async (t) => {
