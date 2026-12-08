@@ -1200,7 +1200,7 @@ export function buildStandardSdkModulesSnippet(
     var aMockEvents = [];
     var aTimer = null;
     var aBootAt = Date.now();
-    var aActiveSince = aBootAt;
+    var aActiveSince = aEnabled ? aBootAt : null;
     var aPendingPlayMs = 0;
     var aSessionSeq = 0;
     var aSummarySeq = 0;
@@ -1221,7 +1221,8 @@ export function buildStandardSdkModulesSnippet(
       title: 1, text: 1, content: 1, message: 1, url: 1, query: 1,
       adunitid: 1, ad_unit_id: 1, blockid: 1, block_id: 1, zoneid: 1, zone_id: 1,
       appid: 1, app_id: 1, stack: 1, email: 1, phone: 1, token: 1, cookie: 1,
-      password: 1, secret: 1, ownermemberid: 1, owner_member_id: 1, workspaceid: 1, workspace_id: 1, filepath: 1, file_path: 1
+      password: 1, secret: 1, ownermemberid: 1, owner_member_id: 1, workspaceid: 1, workspace_id: 1, filepath: 1, file_path: 1,
+      product: 1, game_id: 1, publication_id: 1, publish_version: 1, channel: 1, sdk_version: 1, viewport_bucket: 1, locale: 1
     };
     var A_PG_SKIP = {
       game_first_frame: 1, game_ready: 1, game_round_start: 1, game_round_end: 1,
@@ -1261,7 +1262,13 @@ export function buildStandardSdkModulesSnippet(
       } catch (_) {}
       return aUuid();
     }
-    var aAid = aResolveAid();
+    var aAid = null;
+    function aGetAid() {
+      if (aAid === null) {
+        aAid = (aEnabled && aMode !== 'noop') ? aResolveAid() : aUuid();
+      }
+      return aAid;
+    }
     var aSid = aUuid();
     function aViewportBucket() {
       var vw = targetHost.innerWidth > 0 ? targetHost.innerWidth : 0;
@@ -1312,6 +1319,7 @@ export function buildStandardSdkModulesSnippet(
       return true;
     }
     function aRecordUsage(mod, method, outcome, details) {
+      if (!aEnabled) return;
       var key = String(mod || 'unknown').slice(0, 24) + '.' + String(method || 'unknown').slice(0, 32);
       var out = outcome || 'success';
       function bump(map) {
@@ -1410,7 +1418,7 @@ export function buildStandardSdkModulesSnippet(
             type: 'capture',
             id: it.id,
             occurred_at: it.occurredAt,
-            identity: { anonymous_id: aAid, user_id: null, session_id: aSid },
+            identity: { anonymous_id: aGetAid(), user_id: null, session_id: aSid },
             context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '0.0.1', behavior_version: '1' } },
             event: it.event,
             event_version: 1,
@@ -1490,7 +1498,7 @@ export function buildStandardSdkModulesSnippet(
     }
     function aEnqueue(name, source, extra) {
       if (!aEnabled) return;
-      var props = Object.assign({}, aBaseProps, extra || {});
+      var props = Object.assign({}, extra || {}, aBaseProps);
       var rec = { id: aUuid(), occurredAt: new Date().toISOString(), event: name, source: source, properties: props };
       if (aQueue.length >= 80) aQueue.shift();
       aQueue.push(rec);
@@ -1503,7 +1511,7 @@ export function buildStandardSdkModulesSnippet(
       }
     }
     function aOnHide() { void aFlush({ urgent: true }); }
-    function aOnShow() { if (aActiveSince === null) aActiveSince = Date.now(); }
+    function aOnShow() { if (aEnabled && aActiveSince === null) aActiveSince = Date.now(); }
 
     sdkEventListeners.add(function (ev) {
       if (!ev || typeof ev !== 'object') return;
@@ -1580,10 +1588,20 @@ export function buildStandardSdkModulesSnippet(
       },
       flush: function (opts) { return aFlush(opts); },
       setEnabled: function (next) {
-        aEnabled = Boolean(next);
+        var nextEnabled = Boolean(next);
+        if (nextEnabled === aEnabled) return;
+        aEnabled = nextEnabled;
         if (!aEnabled) {
           if (aTimer !== null) { clearTimeout(aTimer); aTimer = null; }
           aQueue.length = 0;
+          aDeltaUsage = Object.create(null);
+          aDeltaTotal = 0;
+          aDeltaErrors = 0;
+          aDeltaUnavailable = 0;
+          aPendingPlayMs = 0;
+          aActiveSince = null;
+        } else {
+          aActiveSince = Date.now();
         }
       },
       isEnabled: function () { return aEnabled; },
