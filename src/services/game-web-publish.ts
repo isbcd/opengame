@@ -178,10 +178,14 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       data: asset === 'index.html' && snapshot.webSdkFallback
         ? injectWebFallbackSdkHtml(data, {
             gameId: snapshot.gameId,
-            publicationId: snapshot.slug,
-            publishVersion: `v${snapshot.version}`,
-            channel: 'web_publish',
-            ...(this.analytics ? { analytics: this.analytics } : {}),
+            ...(this.analytics
+              ? {
+                  publicationId: snapshot.slug,
+                  publishVersion: `v${snapshot.version}`,
+                  channel: 'web_publish',
+                  analytics: this.analytics,
+                }
+              : {}),
           })
         : data,
     };

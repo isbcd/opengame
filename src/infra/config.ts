@@ -175,7 +175,10 @@ const rawConfigSchema = z.object({
   // Public game runtime analytics relay (same-origin /t/events proxy on share host; empty = disabled)
   GAME_RUNTIME_TRACERT_SPM_A: optionalNonEmptyString,
   GAME_RUNTIME_TRACERT_ENDPOINT: optionalNonEmptyString,
-  GAME_RUNTIME_TRACERT_ENVIRONMENT: z.enum(['prod', 'test']).optional(),
+  GAME_RUNTIME_TRACERT_ENVIRONMENT: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.enum(['prod', 'test']).optional(),
+  ),
 });
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {

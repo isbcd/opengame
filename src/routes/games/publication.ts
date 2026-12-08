@@ -150,6 +150,40 @@ function relayCorsHeaders(): Record<string, string> {
 }
 
 /**
+ * Reads up to `maxBytes` from a Request stream, cancelling immediately if the body exceeds the cap
+ * so unauthenticated chunked requests without `Content-Length` cannot allocate unbounded memory.
+ */
+async function readBoundedRequestBody(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const stream = req.body;
+  if (!stream) return new Uint8Array(0);
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
  * Same-origin Tracert Collector v1 relay mounted on the public share host (`/t/events`).
  *
  * Solves three browser constraints for sandboxed game shares (`sandbox allow-scripts allow-pointer-lock`):
@@ -183,16 +217,16 @@ export function tracertRelayRoutes(options: {
       }
     }
 
-    const rawBytes = new Uint8Array(await c.req.arrayBuffer());
-    if (rawBytes.byteLength === 0) {
-      return new Response(JSON.stringify({ code: 'EMPTY_BODY' }), {
-        status: 400,
+    const rawBytes = await readBoundedRequestBody(c.req.raw, MAX_RELAY_BODY_BYTES);
+    if (rawBytes === null) {
+      return new Response(JSON.stringify({ code: 'PAYLOAD_TOO_LARGE' }), {
+        status: 413,
         headers: { ...headers, 'Content-Type': 'application/json' },
       });
     }
-    if (rawBytes.byteLength > MAX_RELAY_BODY_BYTES) {
-      return new Response(JSON.stringify({ code: 'PAYLOAD_TOO_LARGE' }), {
-        status: 413,
+    if (rawBytes.byteLength === 0) {
+      return new Response(JSON.stringify({ code: 'EMPTY_BODY' }), {
+        status: 400,
         headers: { ...headers, 'Content-Type': 'application/json' },
       });
     }
@@ -256,6 +290,7 @@ export function tracertRelayRoutes(options: {
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(RELAY_UPSTREAM_TIMEOUT_MS),
       });
+      await upstreamRes.body?.cancel().catch(() => undefined);
       if (upstreamRes.ok || (upstreamRes.status >= 200 && upstreamRes.status < 300)) {
         return new Response(null, { status: 204, headers });
       }

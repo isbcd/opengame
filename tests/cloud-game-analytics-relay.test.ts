@@ -28,6 +28,12 @@ test('parseConfig validates GAME_RUNTIME_TRACERT_SPM_A and GAME_RUNTIME_TRACERT_
   assert.equal(valid.GAME_RUNTIME_TRACERT_ENDPOINT, 'https://tracert-analytics.com/t/events');
   assert.equal(valid.GAME_RUNTIME_TRACERT_ENVIRONMENT, 'test');
 
+  const emptyEnv = parseConfig({
+    ...baseEnv,
+    GAME_RUNTIME_TRACERT_ENVIRONMENT: '',
+  });
+  assert.equal(emptyEnv.GAME_RUNTIME_TRACERT_ENVIRONMENT, undefined);
+
   assert.throws(
     () =>
       parseConfig({
@@ -50,6 +56,7 @@ test('parseConfig validates GAME_RUNTIME_TRACERT_SPM_A and GAME_RUNTIME_TRACERT_
 test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null and blocks abuse', async () => {
   const upstreamCalls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
   let upstreamStatus = 200;
+  let upstreamBodyCancelled = false;
 
   const app = new Hono().route(
     GAME_RUNTIME_ANALYTICS_RELAY_PATH,
@@ -64,6 +71,18 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
         });
         const status = upstreamStatus;
         upstreamStatus = 200;
+        if (status === 429) {
+          upstreamBodyCancelled = false;
+          const bodyStream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('rate limited'));
+            },
+            cancel() {
+              upstreamBodyCancelled = true;
+            },
+          });
+          return new Response(bodyStream, { status: 429 });
+        }
         return new Response(null, { status });
       },
     }),
@@ -121,13 +140,39 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   assert.equal(badSpm.status, 403);
   assert.equal(upstreamCalls.length, 1);
 
-  // 4. Rejects > 48 KiB payload (413)
+  // 4. Rejects > 48 KiB payload (413), including streaming bodies without Content-Length
   const oversized = await app.request('https://play.open-design.app/t/events', {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
     body: 'x'.repeat(50 * 1024),
   });
   assert.equal(oversized.status, 413);
+  assert.equal(oversized.headers.get('access-control-allow-origin'), '*');
+
+  let chunksEmitted = 0;
+  let streamCancelled = false;
+  const chunkedOversized = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunksEmitted += 1;
+      controller.enqueue(new Uint8Array(16 * 1024));
+    },
+    cancel() {
+      streamCancelled = true;
+    },
+  });
+  const streamed413 = await app.request(
+    new Request('https://play.open-design.app/t/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: chunkedOversized,
+      // @ts-expect-error duplex is required by Node fetch Request for streaming bodies
+      duplex: 'half',
+    }),
+  );
+  assert.equal(streamed413.status, 413);
+  assert.equal(streamed413.headers.get('access-control-allow-origin'), '*');
+  assert.equal(streamCancelled, true, 'oversized streaming body must be cancelled immediately');
+  assert.equal(chunksEmitted <= 5, true);
 
   // 5. Rejects invalid JSON (400) and GET (405)
   const badJson = await app.request('https://play.open-design.app/t/events', {
@@ -138,13 +183,14 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   const getRes = await app.request('https://play.open-design.app/t/events', { method: 'GET' });
   assert.equal(getRes.status, 405);
 
-  // 6. Propagates upstream 429 and maps upstream 500 to 502
+  // 6. Propagates upstream 429 (cancelling body) and maps upstream 500 to 502
   upstreamStatus = 429;
   const r429 = await app.request('https://play.open-design.app/t/events', {
     method: 'POST',
     body: JSON.stringify(validPayload),
   });
   assert.equal(r429.status, 429);
+  assert.equal(upstreamBodyCancelled, true, 'upstream 429 body must be cancelled to release keep-alive socket');
 
   upstreamStatus = 500;
   const r502 = await app.request('https://play.open-design.app/t/events', {
