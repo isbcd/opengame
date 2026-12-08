@@ -1214,6 +1214,7 @@ export function buildStandardSdkModulesSnippet(
     var aQueue = [];
     var aMockEvents = [];
     var aTimer = null;
+    var aPreparingUrgent = false;
     var aBootAt = Date.now();
     var aActiveSince = aEnabled ? aBootAt : null;
     var aPendingPlayMs = 0;
@@ -1506,7 +1507,10 @@ export function buildStandardSdkModulesSnippet(
       var urgent = Boolean(opts && opts.urgent);
       if (aTimer !== null) { clearTimeout(aTimer); aTimer = null; }
       if (!aEnabled) { aQueue.length = 0; return Promise.resolve(); }
-      if (urgent) aEnqueueDeltaSummaries();
+      if (urgent) {
+        aPreparingUrgent = true;
+        try { aEnqueueDeltaSummaries(); } finally { aPreparingUrgent = false; }
+      }
       if (!aQueue.length) return Promise.resolve();
       var batch = aQueue.splice(0, aQueue.length);
       return aSendBatch(batch, urgent);
@@ -1517,6 +1521,7 @@ export function buildStandardSdkModulesSnippet(
       var rec = { id: aUuid(), occurredAt: new Date().toISOString(), event: name, source: source, properties: props };
       if (aQueue.length >= 80) aQueue.shift();
       aQueue.push(rec);
+      if (aPreparingUrgent) return;
       if (aMode === 'mock' || aMode === 'playgama' || aMode === 'minigame') {
         void aFlush({ urgent: false });
       } else if (aQueue.length >= 10) {

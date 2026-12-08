@@ -567,4 +567,49 @@ test('review regressions: skip aid persistence when noop/DNT, clear opt-out aggr
   assert.equal(afterEv.properties.publication_id, undefined, 'caller must not spoof unset publication_id');
   assert.equal(afterEv.properties.legit_key, 42);
   b.dispose();
+
+  // 4. Urgent flush preserves urgent=true when delta enqueue crosses flushBatchSize, and dispose waits for final send
+  const traceCalls: Array<{ op: 'send' | 'dispose'; urgent?: boolean; count?: number }> = [];
+  let tNow = 1_700_000_100_000;
+  const urgentBridge = createGameBridge({ mode: 'production', host: 'web', globalScope: {}, now: () => tNow }).use(
+    createAnalyticsModule({
+      gameId: 'urgent-g',
+      flushIntervalMs: 0,
+      flushBatchSize: 10,
+      transport: {
+        provider: 'spy',
+        send(events, _meta, opts) {
+          traceCalls.push({ op: 'send', urgent: Boolean(opts?.urgent), count: events.length });
+          return { ok: true };
+        },
+        dispose() {
+          traceCalls.push({ op: 'dispose' });
+        },
+      },
+    }),
+  );
+  // 2 boot/session events are already queued; add 7 more -> 9 queued (1 below flushBatchSize=10)
+  for (let i = 0; i < 7; i += 1) {
+    urgentBridge.analytics.track(`step_${i}`, { i });
+  }
+  assert.equal(traceCalls.length, 0);
+  tNow += 3000;
+  urgentBridge.analytics.recordApiUsage('device', 'getViewport', 'success');
+  await urgentBridge.analytics.flush({ urgent: true });
+  assert.equal(traceCalls.length, 1, 'urgent flush must send one combined urgent batch, not re-entrantly flush non-urgently');
+  assert.equal(traceCalls[0].op, 'send');
+  assert.equal(traceCalls[0].urgent, true);
+  assert.equal(traceCalls[0].count, 11);
+
+  // Dispose must complete final flush send BEFORE calling transport.dispose()
+  traceCalls.length = 0;
+  urgentBridge.analytics.track('final_action', { ok: true });
+  urgentBridge.dispose();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(
+    traceCalls.map((c) => c.op),
+    ['send', 'dispose'],
+    'transport.dispose() must run after final flush send settles',
+  );
+  assert.equal(traceCalls[0].urgent, true);
 });

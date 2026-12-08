@@ -240,6 +240,7 @@ export function createAnalyticsModule(
       const queue: AnalyticsEventRecord[] = [];
       let flushTimer: ReturnType<typeof setTimeout> | null = null;
       let flushing: Promise<void> | null = null;
+      let preparingUrgentFlush = false;
 
       // Delta usage buckets (cleared on every summary flush to prevent double counting).
       const deltaUsage = new Map<string, SdkUsageBucket>();
@@ -301,6 +302,7 @@ export function createAnalyticsModule(
           queue.shift();
         }
         queue.push(record);
+        if (preparingUrgentFlush) return;
         if (queue.length >= flushBatchSize) {
           clearTimer();
           void flushNow({ urgent: false });
@@ -415,8 +417,13 @@ export function createAnalyticsModule(
           return;
         }
         if (flushOpts.urgent) {
-          enqueueSessionDelta();
-          enqueueDeltaSummary();
+          preparingUrgentFlush = true;
+          try {
+            enqueueSessionDelta();
+            enqueueDeltaSummary();
+          } finally {
+            preparingUrgentFlush = false;
+          }
         }
         if (queue.length === 0) return;
         if (flushing && !flushOpts.urgent) {
@@ -706,18 +713,20 @@ export function createAnalyticsModule(
         api,
         dispose() {
           if (disposed) return;
-          if (enabled) {
-            enqueueSessionDelta();
-            enqueueDeltaSummary();
-            void flushNow({ urgent: true });
-          }
+          const finalFlush = enabled ? flushNow({ urgent: true }) : null;
           disposed = true;
           clearTimer();
           for (const cleanup of cleanups) {
             try { cleanup(); } catch { /* ignore */ }
           }
           cleanups.length = 0;
-          try { transport.dispose?.(); } catch { /* ignore */ }
+          if (finalFlush) {
+            void finalFlush.finally(() => {
+              try { transport.dispose?.(); } catch { /* ignore */ }
+            });
+          } else {
+            try { transport.dispose?.(); } catch { /* ignore */ }
+          }
         },
       };
     },
