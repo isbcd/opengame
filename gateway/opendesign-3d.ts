@@ -148,7 +148,7 @@ function readEnvConfig(
  * Resolve the total spatial (3D / World) pipeline wait budget.
  * Precedence:
  *   1. Explicit gateway modality override (used by tests / programmatic callers)
- *   2. `OPENMOTION_TRIPO_TIMEOUT_MS` (>= 30s, legacy override)
+ *   2. `tripoTimeoutMs` runtime env (>= 30s, legacy override)
  *   3. `OPENMOTION_GENERATION_TIMEOUT_3D_MS` (>= 30s, modality-specific override)
  *   4. `DEFAULT_MODALITY_TIMEOUT_MS['3d']` (15m single source of truth)
  * Intentionally skips global `OPENMOTION_GENERATION_TIMEOUT_MS` so short image/audio
@@ -163,7 +163,7 @@ export function resolveSpatialTaskTimeoutMs(
   if (typeof explicitOverride === 'number' && Number.isFinite(explicitOverride) && explicitOverride > 0) {
     return Math.floor(explicitOverride);
   }
-  const tripoTimeout = Number(env.OPENMOTION_TRIPO_TIMEOUT_MS);
+  const tripoTimeout = runtimeEnv.with(env).number('tripoTimeoutMs', Number.NaN);
   if (Number.isFinite(tripoTimeout) && tripoTimeout >= MIN_SPATIAL_ENV_TIMEOUT_MS) {
     return Math.floor(tripoTimeout);
   }

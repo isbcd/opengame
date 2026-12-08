@@ -16,6 +16,7 @@ import { ProviderError, readCappedBytes } from '../gateway/network.ts';
 import { createTracker } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { cloudSpatialCatalog, productionApi } from '../gateway/opendesign.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { DEFAULT_MODALITY_TIMEOUT_MS, gatewayFor } from '../gateway/service.ts';
 import { clearOpenDesign3dDiscoveryCache, discoverOpenDesign3d, discoverOpenDesignSpatial, discoverOpenDesignWorld, normalizeTripoAnimation, resolveSpatialTaskTimeoutMs } from '../gateway/opendesign-3d.ts';
 import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
@@ -4762,10 +4763,10 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
     1_020_000,
   );
 
-  // Legacy OPENMOTION_TRIPO_TIMEOUT_MS takes precedence over OPENMOTION_GENERATION_TIMEOUT_3D_MS.
+  // Legacy tripoTimeoutMs takes precedence over OPENMOTION_GENERATION_TIMEOUT_3D_MS.
   assert.equal(
     resolveSpatialTaskTimeoutMs({
-      OPENMOTION_TRIPO_TIMEOUT_MS: '1080000',
+      ...RuntimeEnv.childEnv({ tripoTimeoutMs: '1080000' }),
       OPENMOTION_GENERATION_TIMEOUT_3D_MS: '1020000',
     }),
     1_080_000,
@@ -4773,7 +4774,7 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
   // Invalid (< 30s) TRIPO override falls through to 3D modality env.
   assert.equal(
     resolveSpatialTaskTimeoutMs({
-      OPENMOTION_TRIPO_TIMEOUT_MS: '5000',
+      ...RuntimeEnv.childEnv({ tripoTimeoutMs: '5000' }),
       OPENMOTION_GENERATION_TIMEOUT_3D_MS: '1020000',
     }),
     1_020_000,
@@ -4782,7 +4783,7 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
   // Explicit programmatic override wins (supports fast deterministic timeout tests).
   assert.equal(
     resolveSpatialTaskTimeoutMs(
-      { OPENMOTION_TRIPO_TIMEOUT_MS: '1080000' },
+      RuntimeEnv.childEnv({ tripoTimeoutMs: '1080000' }),
       { modalityTimeoutsMs: { '3d': 75 } },
     ),
     75,
