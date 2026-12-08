@@ -281,8 +281,13 @@ export function tracertRelayRoutes(options: {
 /** Mounted before session resolution. Shared documents have an opaque origin even on localhost. */
 export function publicPreviewRoutes(
   kind: 'game' | 'motion',
-  service: { origin: string; readShare(slug: string, name: string): Promise<Buffer> },
+  service: {
+    origin: string;
+    readShare(slug: string, name: string): Promise<Buffer>;
+    readShareWithMeta?(slug: string, name: string): Promise<{ data: Buffer; projectId?: string }>;
+  },
   appOrigin: string,
+  cloudTracking?: Pick<CloudTrackingHandle, 'trackWebShareView'>,
   options?: { analyticsEndpoint?: string },
 ) {
   const router = publicationRouter();
@@ -305,7 +310,21 @@ export function publicPreviewRoutes(
       !part || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
     )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
     const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
-    const data = await service.readShare(slug, name);
+    const loaded = service.readShareWithMeta
+      ? await service.readShareWithMeta(slug, name)
+      : { data: await service.readShare(slug, name) };
+    const { data, projectId } = loaded;
+    if (c.req.method === 'GET' && name === 'index.html') {
+      try {
+        cloudTracking?.trackWebShareView({
+          publishTarget: kind,
+          shareId: slug,
+          projectId,
+        });
+      } catch {
+        // Public share telemetry must never disrupt share serving.
+      }
+    }
     const assets = service.origin + prefix;
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
     const analyticsConnect = kind === 'game' && options?.analyticsEndpoint ? ` ${options.analyticsEndpoint}` : '';

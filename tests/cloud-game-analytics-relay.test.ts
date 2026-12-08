@@ -207,8 +207,8 @@ test('publicPreviewRoutes allows analytics relay in game CSP connect-src and com
         },
       }),
     )
-    .route('/share/game', publicPreviewRoutes('game', publication, 'https://apps.open-design.ai', { analyticsEndpoint: relayUrl }))
-    .route('/share/motion', publicPreviewRoutes('motion', publication, 'https://apps.open-design.ai', { analyticsEndpoint: relayUrl }));
+    .route('/share/game', publicPreviewRoutes('game', publication, 'https://apps.open-design.ai', undefined, { analyticsEndpoint: relayUrl }))
+    .route('/share/motion', publicPreviewRoutes('motion', publication, 'https://apps.open-design.ai', undefined, { analyticsEndpoint: relayUrl }));
 
   // 1. Verify CSP on game share allows exact relay URL, while motion share does NOT
   const shareRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`);

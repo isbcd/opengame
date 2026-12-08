@@ -3087,11 +3087,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
       }),
     );
   }
-  app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin));
+  app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, cloudTracking));
   if (publication) {
     app.route(
       '/share/game',
-      publicPreviewRoutes('game', publication, appOriginUrl.origin, {
+      publicPreviewRoutes('game', publication, appOriginUrl.origin, cloudTracking, {
         analyticsEndpoint: gameRuntimeAnalytics?.relayUrl,
       }),
     );
