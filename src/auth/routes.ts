@@ -427,24 +427,25 @@ function prefersHtmlResponse(acceptHeader: string | undefined): boolean {
  * - Server errors ask to try again.
  * - An unverified attempt (its state expired, was already used, or was replaced by a newer attempt) asks to sign in
  *   again.
- * - A verified attempt rejected for this account (for example AMR reports it inactive) offers another account; that
- *   login forces the identity provider's sign-in page, so it cannot silently return to the same rejection.
+ * - A verified attempt that still failed (AMR rejected the account, or the identity provider refused the code) asks to
+ *   sign in again with `prompt=login`: the identity provider shows its sign-in page, so the retry cannot silently return
+ *   to the same rejection, the user may pick another account there, and the current session is not revoked.
  */
 function renderSignInFailedHtml(options: { status: number; verified: boolean; returnTo?: string }): string {
-  const kind = options.status >= 500 ? 'retry' : options.verified ? 'account' : 'expired';
+  const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
   const params = new URLSearchParams();
-  if (kind === 'account') params.set('switch', '1');
+  if (kind === 'rejected') params.set('prompt', 'login');
   params.set('returnTo', assertSafeReturnTo(options.returnTo));
   return renderUpgradeHandoffNoticeHtml({
     title: 'Sign in to OpenDesign',
     heading: 'Sign-in did not finish',
     message: {
       retry: 'We could not complete sign-in right now. Please try again in a moment.',
-      account: 'We could not sign you in with this account. Try again or sign in with another account.',
+      rejected: 'We could not sign you in. Sign in again, or use another account.',
       expired: 'This sign-in link has expired or was already used. Sign in again to continue.',
     }[kind],
     primaryHref: `/auth/login?${params.toString()}`,
-    primaryLabel: { retry: 'Try again', account: 'Switch account', expired: 'Sign in again' }[kind],
+    primaryLabel: { retry: 'Try again', rejected: 'Sign in again', expired: 'Sign in again' }[kind],
     secondaryHref: '/',
     secondaryLabel: 'Back to Studio',
   });

@@ -212,13 +212,14 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     const denied = await login();
     assert.equal(denied.status, 403);
     assert.equal(extractCookieValue(denied.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
-    // A browser whose account AMR rejects is offered another account and keeps its destination (OPEND-6602).
+    // A browser whose account AMR rejects is sent back to the identity provider's sign-in page, keeping its destination
+    // (OPEND-6602).
     const deniedPage = await login('text/html');
     assert.equal(deniedPage.status, 403);
     assert.match(deniedPage.headers.get('content-type') ?? '', /^text\/html/);
     assert.equal(extractCookieValue(deniedPage.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
     assert.ok(deniedPage.headers.getSetCookie().some((cookie) => cookie.startsWith('om_oidc_tx=;') && cookie.includes('Max-Age=0')));
-    assert.match(await deniedPage.text(), /href="\/auth\/login\?switch=1&amp;returnTo=%2Fstudio"/);
+    assert.match(await deniedPage.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio"/);
     responseStatus = 404;
     const missing = await login();
     assert.equal(missing.status, 403);
@@ -2170,13 +2171,14 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     assert.equal(replayCb.status, 302);
     assert.equal(replayCb.headers.get('location'), '/');
 
-    // 10. A verified attempt the token endpoint rejects offers another account and keeps the destination
+    // 10. A verified attempt the token endpoint rejects returns to the identity provider's sign-in page, keeping the
+    // destination
     const rejected = await startInteractive();
     failTokenExchangeStatus = 400;
     const rejectedCb = await app.request(rejected.url, { headers: { Cookie: rejected.cookies, Accept: browserAccept } });
     failTokenExchangeStatus = null;
     assert.equal(rejectedCb.status, 401);
-    assert.match(await rejectedCb.text(), /href="\/auth\/login\?switch=1&amp;returnTo=%2Fstudio"/);
+    assert.match(await rejectedCb.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio"/);
 
     // 11. An unexpected failure (here the token request itself throws) asks to try again instead of a raw error body
     const thrown = await startInteractive();
