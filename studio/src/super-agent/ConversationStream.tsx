@@ -1125,6 +1125,8 @@ export function ConversationStream({
       setInlineMentions([]);
       prevInlineKeysRef.current = new Set();
       composerRef.current?.clear();
+      // Switching to another chat drops the composer draft, so the toolbox mark goes with it.
+      toolboxTargetIdRef.current = null;
     }
     if (requestedMode && !chat?.messages.length) {
       enterMode(requestedMode, requestedDesignModule);
@@ -1552,8 +1554,8 @@ export function ConversationStream({
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
       // A Game Toolbox service runs on the game as it is: neither re-copy the template nor send the copy's
       // "deliver as-is without testing" handoff, which would contradict a playtest or IP review request.
+      // The mark stays until another prompt is picked or the chat changes, so a failed send retried keeps it.
       const toolboxRun = Boolean(attachedCopy && toolboxTargetIdRef.current === attachedCopy.id);
-      toolboxTargetIdRef.current = null;
       const copyPlan = planRemixCopySend({
         hasCopy: Boolean(attachedCopy) && !toolboxRun,
         canScaffold: canScaffoldGame,
