@@ -54,7 +54,7 @@ describe('Studio document CSP frame-src allowlist', () => {
   });
 
   it('enforces the same allowlist without widening sources and reports to the same-origin endpoint', () => {
-    const options = { previewOrigin: 'https://preview.open-design.ai' };
+    const options = { appOrigin: 'https://app.open-design.ai', previewOrigin: 'https://preview.open-design.ai' };
     const reporting = buildStudioDocumentSecurityHeaders(options);
     const enforcing = buildStudioDocumentSecurityHeaders({ ...options, enforce: true });
     assert.equal(enforcing['Content-Security-Policy'], reporting['Content-Security-Policy-Report-Only']);
@@ -63,10 +63,10 @@ describe('Studio document CSP frame-src allowlist', () => {
     assert.match(enforcing['Content-Security-Policy']!, /frame-ancestors 'none'/);
     assert.match(enforcing['Content-Security-Policy']!, /report-uri \/api\/security\/csp-report/);
     assert.match(enforcing['Content-Security-Policy']!, /report-to studio-csp/);
-    assert.equal(enforcing['Reporting-Endpoints'], 'studio-csp="/api/security/csp-report"');
+    assert.equal(enforcing['Reporting-Endpoints'], 'studio-csp="https://app.open-design.ai/api/security/csp-report"');
     const sources = enforcing['Content-Security-Policy']!.split('; ').map(part => part.split(' '));
     const scripts = sources.find(([directive]) => directive === 'script-src')!.slice(1);
-    assert.deepEqual(scripts, ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com']);
+    assert.deepEqual(scripts, ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/']);
     const connections = sources.find(([directive]) => directive === 'connect-src')!.slice(1);
     assert.ok(connections.includes("'self'"), 'Automatically injected Web Analytics posts to same-origin /cdn-cgi/rum');
     assert.ok(!scripts.some(source => source.includes('*')), 'No wildcard script host is introduced');
@@ -190,6 +190,7 @@ describe('Studio document CSP frame-src allowlist', () => {
       assert.match(csp, /default-src 'self'/);
       assert.match(csp, /frame-ancestors 'none'/);
       assert.equal(res.headers.get('content-security-policy-report-only'), null);
+      assert.equal(res.headers.get('reporting-endpoints'), 'studio-csp="https://app.open-design.ai/api/security/csp-report"');
       for (const cached of [
         await app.request('https://app.open-design.ai/', { method: 'HEAD' }),
         await app.request('https://app.open-design.ai/', { headers: { 'If-None-Match': res.headers.get('etag')! } }),

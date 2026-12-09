@@ -394,6 +394,7 @@ function normalizeCspOrigin(raw: string | null | undefined): string | null {
  */
 export function buildStudioDocumentSecurityHeaders(
   options: {
+    appOrigin?: string | null;
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
@@ -431,7 +432,7 @@ export function buildStudioDocumentSecurityHeaders(
       "default-src 'self'",
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
       // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com",
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
@@ -446,7 +447,7 @@ export function buildStudioDocumentSecurityHeaders(
       `report-uri ${STUDIO_CSP_REPORT_PATH}`,
       "report-to studio-csp",
     ].join('; '),
-    'Reporting-Endpoints': `studio-csp="${STUDIO_CSP_REPORT_PATH}"`,
+    'Reporting-Endpoints': `studio-csp="${normalizeCspOrigin(options.appOrigin) ?? ''}${STUDIO_CSP_REPORT_PATH}"`,
     'X-Frame-Options': 'DENY',
     'Permissions-Policy': 'identity-credentials-get=(self "https://accounts.google.com")',
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
@@ -3714,6 +3715,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   }
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+    appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
