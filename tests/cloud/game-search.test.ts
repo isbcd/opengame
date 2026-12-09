@@ -260,7 +260,7 @@ describe('GameSearchService + CatalogGameTemplateSearchPort + CloudUserGameProje
       );
       assert.equal(
         userAResult.projects[0]?.cover,
-        `/motion-api/games/star-runner/play/cover.png?v=${encodeURIComponent('2026-12-02T10:00:00.000Z')}`,
+        `/motion-api/games/star-runner/play/cover.png?updatedAt=${encodeURIComponent('2026-12-02T10:00:00.000Z')}`,
       );
       assert.equal(userAResult.projects[1]?.cover, null);
       assert.equal(userAResult.projects[2]?.cover, null);

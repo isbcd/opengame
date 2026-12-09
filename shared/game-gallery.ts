@@ -94,11 +94,12 @@ export function slimGameCardsForLocale<T extends Pick<GameCard, 'i18n'>>(
 /**
  * Adds a content version to a mutable play asset URL so a new game version gets a new URL.
  * Edge caches may keep the unversioned play path for hours. `rev`/`revision` are reserved: the play route reads them
- * as a Shelf revision pin, so this uses `v`.
+ * as a Shelf revision pin. `updatedAt` matches the cache-busting parameter Studio deliverable cards already use, so a
+ * card never adds a second one.
  */
 export function versionedPlayAssetUrl(url: string, version: string | undefined): string {
   if (!version) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}`;
+  return `${url}${url.includes('?') ? '&' : '?'}updatedAt=${encodeURIComponent(version)}`;
 }
 
 /**

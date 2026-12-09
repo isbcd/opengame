@@ -7,7 +7,7 @@ const clean = (file: string) => file;
 test('own game covers carry the content version so a new version gets a new URL', () => {
   const before = gameCardUrls('star', '/motion-api', 'assets/cover.png', clean, undefined, '2026-12-09T04:00:00.000Z');
   const after = gameCardUrls('star', '/motion-api', 'assets/cover.png', clean, undefined, '2026-12-09T04:01:04.000Z');
-  assert.equal(before.cover, '/motion-api/games/star/play/assets/cover.png?v=2026-12-09T04%3A00%3A00.000Z');
+  assert.equal(before.cover, '/motion-api/games/star/play/assets/cover.png?updatedAt=2026-12-09T04%3A00%3A00.000Z');
   assert.notEqual(before.cover, after.cover);
   assert.equal(before.playUrl, '/motion-api/games/star/play/index.html');
 });
@@ -17,7 +17,7 @@ test('cover versions never use the reserved revision pin parameters', () => {
   const params = new URL(cover!, 'https://example.test').searchParams;
   assert.equal(params.get('rev'), null);
   assert.equal(params.get('revision'), null);
-  assert.equal(params.get('v'), 'v1');
+  assert.equal(params.get('updatedAt'), 'v1');
 });
 
 test('publication, absolute and missing covers stay unchanged', () => {
@@ -31,6 +31,6 @@ test('publication, absolute and missing covers stay unchanged', () => {
 });
 
 test('versionedPlayAssetUrl appends to an existing query', () => {
-  assert.equal(versionedPlayAssetUrl('/a.png?x=1', 'v 2'), '/a.png?x=1&v=v%202');
+  assert.equal(versionedPlayAssetUrl('/a.png?x=1', 'v 2'), '/a.png?x=1&updatedAt=v%202');
   assert.equal(versionedPlayAssetUrl('/a.png', undefined), '/a.png');
 });
