@@ -1964,6 +1964,158 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       });
       assert.equal(fixedOk.result.state, 'completed');
       assert.equal(fixedSubmits, 1);
+
+      // 5. Cold cache + first catalog HTTPS deadline AbortError (ABORT_ERR + TimeoutError cause):
+      //    worker retries catalog read, succeeds on second read, and sends paid POST once with Idempotency-Key: jobId.
+      const makeHttpsDeadlineAbort = (): Error => {
+        const err = new Error('The operation was aborted') as Error & { code?: string; cause?: unknown };
+        err.name = 'AbortError';
+        err.code = 'ABORT_ERR';
+        err.cause = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        return err;
+      };
+      let timeoutRetryCatalogCalls = 0;
+      const timeoutRetryPosts: Array<{ idempotencyKey: string | null; output: unknown }> = [];
+      const timeoutRecoverGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'worker-token',
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          const headers = new Headers(init.headers);
+          if (url.pathname === '/api/v1/media/models') {
+            timeoutRetryCatalogCalls += 1;
+            if (timeoutRetryCatalogCalls === 1) {
+              throw makeHttpsDeadlineAbort();
+            }
+            return Response.json({
+              models: [
+                {
+                  model: 'seedream-5.5',
+                  kind: 'image',
+                  enabled: true,
+                  capabilities: {
+                    edits: true,
+                    profiles: {
+                      generations: {
+                        profiles: [
+                          { aspect_ratio: '1:1', resolution: '2K' },
+                          { aspect_ratio: '16:9', resolution: '2K' },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            });
+          }
+          if (url.pathname === '/api/v1/media/images/generations') {
+            const payload = JSON.parse(String(init.body)) as { output?: unknown };
+            timeoutRetryPosts.push({
+              idempotencyKey: headers.get('idempotency-key'),
+              output: payload.output,
+            });
+            return Response.json({ task_id: 'timeout_recovered_task' }, { status: 202 });
+          }
+          if (url.pathname === '/api/v1/media/images/tasks/timeout_recovered_task') {
+            return Response.json({
+              task_id: 'timeout_recovered_task',
+              status: 'succeeded',
+              assets: [{ url: 'https://cdn.example.test/timeout-ok.png', mime_type: 'image/png' }],
+            });
+          }
+          if (url.href === 'https://cdn.example.test/timeout-ok.png') {
+            return new Response(new Uint8Array(pngBytes), { status: 200 });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      });
+      const timeoutRecoverRun = await runWithGateway(timeoutRecoverGateway, {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Worker recovers from first catalog HTTPS deadline',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        assetName: 'Timeout Recovered',
+      });
+      assert.equal(timeoutRecoverRun.result.state, 'completed');
+      assert.equal(timeoutRetryCatalogCalls, 2);
+      assert.equal(timeoutRetryPosts.length, 1);
+      assert.equal(timeoutRetryPosts[0].idempotencyKey, timeoutRecoverRun.result.jobId);
+      assert.deepEqual(timeoutRetryPosts[0].output, { aspect_ratio: '16:9', resolution: '2K' });
+
+      // 6. Exhausted HTTPS deadline aborts during catalog read persist provider_error (not ABORT_ERR) and throw retryable GatewayError.
+      let exhaustedTimeoutCalls = 0;
+      const exhaustedTimeoutFailedUpdates: Array<Record<string, unknown>> = [];
+      const exhaustedTimeoutGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'worker-token',
+        fetcher: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            exhaustedTimeoutCalls += 1;
+            throw makeHttpsDeadlineAbort();
+          }
+          throw new Error('must not submit after catalog timeout exhaustion');
+        },
+      });
+      await assert.rejects(
+        async () => {
+          let claimToken = '';
+          const jobId = randomUUID();
+          const db = createFakeDb({
+            onUpdate(table, values) {
+              const v = values as Record<string, unknown>;
+              if (table === jobs && typeof v.claimToken === 'string') {
+                claimToken = v.claimToken;
+                return [
+                  {
+                    id: jobId,
+                    workspaceId: WID_A,
+                    projectId: null,
+                    state: 'running',
+                    claimToken,
+                    remoteId: null,
+                    inputPayload: {
+                      modality: 'image',
+                      mode: 'text-to-image',
+                      modelId: 'seedream-5.5',
+                      prompt: 'Exhausted catalog timeout',
+                      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+                      assetName: 'Exhausted Timeout',
+                    },
+                  },
+                ];
+              }
+              if (table === jobs && v.state === 'failed') exhaustedTimeoutFailedUpdates.push(v);
+              return [{ id: jobId }];
+            },
+          });
+          await processMediaGenerateJob(
+            {
+              db,
+              storage,
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-timeout-exhaust',
+              gateway: exhaustedTimeoutGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              library: new FakeLibraryFileStore(),
+            },
+            'generate_media',
+            { jobId, workspaceId: WID_A },
+          );
+        },
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.retryable === true &&
+          err.code === 'provider_error' &&
+          err.status === 504,
+      );
+      assert.equal(exhaustedTimeoutCalls, 3);
+      assert.equal(exhaustedTimeoutFailedUpdates[0]?.errorCode, 'provider_error');
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

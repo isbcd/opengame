@@ -1202,6 +1202,178 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(submittedPayloads[1].payload.background, 'transparent');
     assert.equal(submittedPayloads[1].payload.output, undefined);
   });
+
+  it('retries HTTPS deadline AbortError (ABORT_ERR + TimeoutError cause) during catalog lookup, submits once with original Idempotency-Key, exhausts to retryable GatewayError, and preserves caller cancellation', async () => {
+    const makeHttpsDeadlineAbort = (): Error => {
+      const err = new Error('The operation was aborted') as Error & { code?: string; cause?: unknown };
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      err.cause = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      return err;
+    };
+
+    // 1. First catalog read times out with Node https.request AbortError/ABORT_ERR + TimeoutError cause;
+    //    second read succeeds -> paid POST sent exactly once with original Idempotency-Key.
+    let retryCatalogCalls = 0;
+    const paidPosts: Array<{ idempotencyKey: string | null; payload: Record<string, unknown> }> = [];
+    const recoveringGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      fetcher: async (input, init = {}) => {
+        const url = new URL(String(input));
+        const headers = new Headers(init.headers);
+        if (url.pathname === '/api/v1/media/models') {
+          retryCatalogCalls += 1;
+          if (retryCatalogCalls === 1) {
+            throw makeHttpsDeadlineAbort();
+          }
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.5',
+                kind: 'image',
+                enabled: true,
+                capabilities: {
+                  edits: true,
+                  profiles: {
+                    generations: {
+                      profiles: [
+                        { aspect_ratio: '1:1', resolution: '2K' },
+                        { aspect_ratio: '16:9', resolution: '2K' },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (url.pathname === '/api/v1/media/images/generations') {
+          paidPosts.push({
+            idempotencyKey: headers.get('idempotency-key'),
+            payload: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return Response.json({ task_id: 'img_recovered_1' }, { status: 202 });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const activeCaller = new AbortController();
+    const recovered = await recoveringGateway.submitTask(
+      {
+        workspaceId: randomUUID(),
+        externalWorkspaceId: 'ext-ws-timeout',
+        appUserId: 'app-user-timeout',
+        idempotencyKey: 'idem-timeout-recover-1',
+        signal: activeCaller.signal,
+      },
+      {
+        jobId: 'job-timeout-recover-1',
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Recover from first catalog timeout',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        inputs: [],
+      },
+    );
+    assert.equal(recovered.remoteTaskId, 'img_recovered_1');
+    assert.equal(retryCatalogCalls, 2, 'first HTTPS deadline abort must be retried');
+    assert.equal(paidPosts.length, 1, 'paid POST must be sent exactly once');
+    assert.equal(paidPosts[0].idempotencyKey, 'idem-timeout-recover-1');
+    assert.deepEqual(paidPosts[0].payload.output, { aspect_ratio: '16:9', resolution: '2K' });
+
+    // 2. Exhausted HTTPS deadline aborts across all bounded catalog read attempts -> retryable 504 GatewayError (never raw ABORT_ERR).
+    let exhaustedCatalogCalls = 0;
+    let exhaustedPaidPosts = 0;
+    const exhaustedGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          exhaustedCatalogCalls += 1;
+          throw makeHttpsDeadlineAbort();
+        }
+        exhaustedPaidPosts += 1;
+        return new Response('{}', { status: 500 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        exhaustedGateway.submitTask(
+          {
+            workspaceId: randomUUID(),
+            externalWorkspaceId: 'ext-ws-timeout-exhaust',
+            appUserId: 'app-user-timeout-exhaust',
+            signal: activeCaller.signal,
+          },
+          {
+            jobId: 'job-timeout-exhaust-1',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'All catalog reads time out',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.retryable === true &&
+        err.code === 'provider_error' &&
+        err.status === 504,
+    );
+    assert.equal(exhaustedCatalogCalls, 3, 'retryRead must attempt 3 bounded catalog reads before failing');
+    assert.equal(exhaustedPaidPosts, 0, 'exhausted catalog timeout must never submit paid POST');
+
+    // 3. Genuine caller cancellation (signal.aborted === true) is NOT retried and NOT converted to GatewayError.
+    let cancelledCatalogCalls = 0;
+    const cancelController = new AbortController();
+    const cancelGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      fetcher: async (input, init = {}) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          cancelledCatalogCalls += 1;
+          cancelController.abort(new Error('COMMAND_CANCELLED'));
+          const err = new Error('The operation was aborted') as Error & { code?: string; cause?: unknown };
+          err.name = 'AbortError';
+          err.code = 'ABORT_ERR';
+          err.cause = init.signal?.reason;
+          throw err;
+        }
+        throw new Error('must not submit after cancellation');
+      },
+    });
+    await assert.rejects(
+      () =>
+        cancelGateway.submitTask(
+          {
+            workspaceId: randomUUID(),
+            externalWorkspaceId: 'ext-ws-cancel',
+            appUserId: 'app-user-cancel',
+            signal: cancelController.signal,
+          },
+          {
+            jobId: 'job-cancel-catalog',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'Cancelled during catalog lookup',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) => !(err instanceof GatewayError) && err instanceof Error && err.message === 'COMMAND_CANCELLED',
+    );
+    assert.equal(cancelledCatalogCalls, 1, 'caller cancellation must not be retried');
+  });
 });
 
 describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {

@@ -173,6 +173,21 @@ function normalizePlanTier(
   return { plan: tier, mediaEntitlement: 'unknown' };
 }
 
+function isRequestTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown; cause?: unknown };
+  if (err.name === 'TimeoutError') return true;
+  if (err.name === 'AbortError' || err.code === 'ABORT_ERR') {
+    let cursor = err.cause;
+    for (let depth = 0; depth < 3 && cursor && typeof cursor === 'object'; depth += 1) {
+      const cause = cursor as { name?: unknown; cause?: unknown };
+      if (cause.name === 'TimeoutError') return true;
+      cursor = cause.cause;
+    }
+  }
+  return false;
+}
+
 function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
@@ -286,17 +301,38 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     init: RequestInit,
     timeoutMs = 30_000,
   ): Promise<Record<string, unknown>> {
-    const signal = init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
+    const callerSignal = init.signal ?? undefined;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const isReadMethod = method === 'GET' || method === 'HEAD';
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, timeoutSignal])
+      : timeoutSignal;
 
-    const response = await this.fetcher(url, {
-      ...init,
-      redirect: 'error',
-      signal,
-    });
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(url, {
+        ...init,
+        redirect: 'error',
+        signal,
+      });
+      rawText = await readCappedText(response, MAX_JSON_BYTES);
+    } catch (error) {
+      if (
+        isReadMethod &&
+        !callerSignal?.aborted &&
+        (timeoutSignal.aborted || isRequestTimeoutError(error))
+      ) {
+        throw new GatewayError(
+          'provider_error',
+          `OpenDesign gateway request timed out after ${timeoutMs}ms`,
+          { status: 504, retryable: true },
+        );
+      }
+      throw error;
+    }
 
-    const rawText = await readCappedText(response, MAX_JSON_BYTES);
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
       const code =
@@ -552,7 +588,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     } catch (error) {
       if (
         ctx.signal?.aborted ||
-        (error instanceof Error && (error.name === 'AbortError' || error.message === 'COMMAND_CANCELLED'))
+        (error instanceof Error &&
+          ((error.name === 'AbortError' && !isRequestTimeoutError(error)) ||
+            error.message === 'COMMAND_CANCELLED'))
       ) {
         throw error;
       }
@@ -571,6 +609,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }
       const status = (error as { status?: number } | null)?.status;
       if (
+        isRequestTimeoutError(error) ||
         isTransientNetworkError(error) ||
         status === 429 ||
         (typeof status === 'number' && status >= 500 && status <= 599)
@@ -578,7 +617,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         throw new GatewayError(
           'provider_error',
           'OpenDesign model catalog lookup failed temporarily. Try again later.',
-          { status: typeof status === 'number' ? status : 503, retryable: true },
+          {
+            status: typeof status === 'number' ? status : isRequestTimeoutError(error) ? 504 : 503,
+            retryable: true,
+          },
         );
       }
       throw error;
