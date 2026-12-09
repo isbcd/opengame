@@ -351,7 +351,7 @@ interface ActiveSuperAgentChat {
   writes: Promise<unknown>;
   /** Set while stop() saves how the turn ended; the turn's hold is still renewed. */
   savingEnd?: boolean;
-  /** The hold renewal in flight, which stop() lets finish before letting go of the hold. */
+  /** The hold renewals in flight, which stop() lets finish before letting go of the hold. */
   renewal?: Promise<void>;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
@@ -2846,7 +2846,13 @@ export class SuperAgentConversations {
   private async renewHolds(): Promise<void> {
     const renewals: Promise<unknown>[] = [];
     for (const [id, active] of this.active) {
-      if ((!active.stopped || active.savingEnd) && !active.deleted) renewals.push(active.renewal = this.renewHold(id, active));
+      if ((!active.stopped || active.savingEnd) && !active.deleted) {
+        const renewal = this.renewHold(id, active);
+        // A store slower than the heartbeat leaves earlier renewals in flight; stop() waits for all of them.
+        const earlier = active.renewal;
+        active.renewal = earlier ? Promise.allSettled([earlier, renewal]).then(() => {}) : renewal;
+        renewals.push(renewal);
+      }
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {

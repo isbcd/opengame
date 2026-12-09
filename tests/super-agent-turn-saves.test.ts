@@ -129,7 +129,38 @@ describe('saving a running turn when the conversation store fails (OPEND-6664)',
     assert.deepEqual(order, ['hold', 'release'], 'a late renewal would otherwise hold the ended turn again');
   }));
 
-  it('reports a change that could not be saved while the turn is ending', () => fixture(async store => {
+  it('lets go of the turn hold only after every overlapping renewal has finished', () => fixture(async store => {
+    const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
+    const { id, internals } = await runningTurn(service, real => real());
+    const turns = (internals as unknown as { turns: { hold: (...args: unknown[]) => Promise<boolean>; release: (...args: unknown[]) => Promise<void> } }).turns;
+    const renewHolds = (internals as unknown as { renewHolds: () => Promise<void> }).renewHolds.bind(internals);
+    const order: string[] = [];
+    let finishSlowHold = () => {};
+    const slowHold = new Promise<void>(resolve => { finishSlowHold = resolve; });
+    let holds = 0;
+    turns.hold = async () => {
+      holds += 1;
+      const label = `hold-${holds}`;
+      // The first renewal is slower than a heartbeat, so the next heartbeat's renewal starts while it is in flight.
+      if (holds === 1) await slowHold;
+      order.push(label);
+      return true;
+    };
+    const realRelease = turns.release.bind(turns);
+    turns.release = async (...args) => { order.push('release'); return realRelease(...args); };
+
+    const first = renewHolds();
+    const second = renewHolds();
+    await second;
+    const ending = service.stop(id, undefined, 'idle');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    finishSlowHold();
+    await Promise.all([ending, first]);
+
+    assert.deepEqual(order, ['hold-2', 'hold-1', 'release'], 'the slower renewal would otherwise hold the ended turn again');
+  }));
+
+  it('reports a change that could not be saved while the turn is ending',() => fixture(async store => {
     const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
     const { id, active, internals } = await runningTurn(service, async () => { throw new Error('connection terminated'); });
     const ending = active as unknown as { stopped?: boolean };
