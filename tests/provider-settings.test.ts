@@ -809,7 +809,10 @@ test('cancelling account authorization cannot register a provider from a late co
   assert.equal(cancelled.state, 'signed-out'); assert.equal(cancelled.errorCode, undefined); assert.equal(await account.identity(), undefined); account.close();
 }));
 
-test('sign-in setup write failure preserves existing credentials, stays local during cooldown, and never starts the connector', t => fixture(async store => {
+test('sign-in setup write failure preserves existing credentials, stays local during cooldown, and never starts the connector', {
+  // Replacing a directory with a file reports different error codes on Windows.
+  skip: process.platform === 'win32',
+}, t => fixture(async store => {
   const records: SignInRecord[] = [], logs: string[] = [];
   sharedAccount(t, path.join(store.directory, 'shared-account'));
   const account = new OpenDesignAccount(store.directory, {
