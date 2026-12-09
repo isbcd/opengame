@@ -1,13 +1,13 @@
 /**
  * Unified CatalogRegistry service powering opendesign_catalog.
- * Covers templates, skills, design_systems, models_2d, models_3d, and L2 workflow docs
+ * Covers templates, skills, design systems, game assets, community, and L2 workflow docs
  * (enabling workflow discovery even for MCP hosts without resources/read).
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkspaceStore } from './workspace.ts';
 import type { OmTracking } from './shared/tracking.ts';
-import type { CatalogKind } from './shared/registries/types.ts';
+import { gameAssetCatalogDimensions, isGameAssetCatalogKind, type CatalogKind } from './shared/registries/types.ts';
 import { ToolInputError } from './shared/tool-input-error.ts';
 import { templateCatalogFor } from './prism-templates.ts';
 import { designCatalog } from './shared/design-catalog.ts';
@@ -16,6 +16,7 @@ import { rankSearchResults } from './shared/fuzzy-search.ts';
 import { gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
 import type { CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { assetManage } from './gateway/capability-center.ts';
+import { isSkillV2Id, loadSkillsV2Entries, readSkillV2Document } from './gateway/super-agent-instructions.ts';
 import { opendesignStartSkillByDomain, phase1WorkflowNames, readWorkflowResource, workflowRegistry } from './shared/workflow.ts';
 
 export type CatalogQueryInput = {
@@ -258,17 +259,15 @@ export async function dispatchCatalogQuery(
     };
   }
 
-  if (kind === 'models_2d' || kind === 'models_3d') {
-    const dimension = kind === 'models_2d' ? '2d' : '3d';
+  if (isGameAssetCatalogKind(kind)) {
     if (action === 'get') {
-      throw new ToolInputError('Use opendesign_asset_write(action="acquire_catalog") to adopt a catalog model', 'action', 'invalid_combination');
+      throw new ToolInputError('Use opendesign_asset_write(action="acquire_catalog") to adopt a downloadable catalog asset', 'action', 'invalid_combination');
     }
-    const manageAction = action === 'search' || query ? 'search_models' : 'browse_models';
     return assetManage(
       store,
       {
-        action: manageAction,
-        dimension,
+        action: 'search_models',
+        dimension: gameAssetCatalogDimensions[kind],
         ...(query ? { query } : {}),
         ...(cursor ? { cursor } : {}),
       },
@@ -304,6 +303,25 @@ export async function dispatchCatalogQuery(
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for skills get', 'id', 'missing');
+      if (isSkillV2Id(id)) {
+        const doc = await readSkillV2Document(id, referencePath);
+        return {
+          kind: 'skill',
+          tier: 1,
+          id: doc.id,
+          path: doc.path,
+          ...(doc.referencePath ? { referencePath: doc.referencePath } : {}),
+          description: doc.description,
+          content: doc.content,
+          skill: {
+            id: doc.id,
+            name: doc.id,
+            description: doc.description,
+            path: doc.path,
+            content: doc.content,
+          },
+        };
+      }
       if (studio !== 'motion' && studio !== 'game') {
         const catalog = designCatalog();
         const designDetail = catalog.skill(id);
@@ -340,6 +358,9 @@ export async function dispatchCatalogQuery(
     const designPage = sliceCatalogItems(designSkills, limit, cursor);
     return {
       kind: 'skills',
+      core: loadSkillsV2Entries()
+        .filter(item => matchesQuery([item.name, item.description, item.path], query))
+        .map(item => ({ id: item.name, name: item.name, tier: 1 as const, description: item.description, path: item.path })),
       ...(motionIndex ? { motion: motionIndex } : {}),
       design: designPage.items,
       designTotal: designPage.total,

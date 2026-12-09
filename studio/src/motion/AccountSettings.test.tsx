@@ -130,6 +130,14 @@ it('offers a retry after a connection failure, and sign-in again with a feedback
   expect(actions(page)).toEqual(['Sign in again']);
 });
 
+it('shows local storage recovery without network advice', async () => {
+  const error = "Couldn't save your sign-in locally because storage is full or the disk quota was exceeded. Free up space, then retry.";
+  const page = await open({ state: 'signed-out', errorCode: 'local_storage_unavailable', error }, 'zh-CN');
+  expect(actions(page)).toContain('重试');
+  expect(page.querySelector('[role=alert]')?.textContent).toContain('请释放空间后重试');
+  expect(page.querySelector('[role=alert]')?.textContent).not.toContain('网络');
+});
+
 it('shows the account email once, under the name only when the account has a different one', async () => {
   const identity = async (user: AccountSummary['user']) => {
     const page = await open({ state: 'signed-in', user, plan: 'pro', balance: '1.00' });
@@ -163,6 +171,13 @@ it('refreshes Go on checkout return and updates providers only after the plan ch
   expect(notifyProvidersChanged).toHaveBeenCalledTimes(1);
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(billingReads()).toBe(1);
+});
+
+it('shows the available balance with two decimals on Subscription & usage', async () => {
+  const page = await open({ state: 'signed-in', user: { email: 'ada@example.test' }, plan: 'plus', balance: '75.0000' }, 'en', 'subscription');
+  const metrics = page.querySelector('.om-account-metrics')?.textContent ?? '';
+  expect(metrics).toContain('$75.00');
+  expect(metrics).not.toContain('$75.0000');
 });
 
 it('explains that account models still work when the plan and balance cannot be read', async () => {

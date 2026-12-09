@@ -52,7 +52,7 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(![...files].some(file => (file.startsWith('library/templates/catalog/') && !onboardingSourceFiles.includes(file)) || /scripts\/(?:template-library|check-template-library)\.ts$/.test(file)), 'The source catalog and contribution tools must not inflate application packages');
     for (const file of ['docs/assets.md', 'docs/generation-options.md', 'gateway/asset-library.ts', 'gateway/account-media.ts', 'gateway/asset-chat.ts', 'gateway/asset-read.ts', 'shared/asset-tools.ts', 'shared/generation-options.ts']) assert(files.has(file), 'Missing asset runtime or guide: ' + file);
     for (const file of ['scripts/prepare-font.ts', 'scripts/font-specimen.ts', 'shared/font-catalog.ts', 'shared/import-font.ts', 'skills/openmotion-video/fonts/catalog.json']) assert(files.has(file), 'Missing font dependency: ' + file);
-    for (const file of ['game-projects.ts', 'shared/game-contract.ts', 'shared/game-tools.ts', 'shared/community-games.ts', 'shared/game-tags.ts', 'shared/game-community-feed.ts', 'shared/game-community-feed.json', 'shared/community-more-games.json', 'shared/community-game-briefs.json', 'templates/game-downloads.json', 'skills/openmotion-game/SKILL.md', 'skills/openmotion-game/LICENSE-HIGGSFIELD']) assert(files.has(file), 'Missing Game Studio dependency: ' + file);
+    for (const file of ['game-projects.ts', 'gateway/publish-asset-refs.ts', 'shared/change-preservation.ts', 'shared/game-contract.ts', 'shared/game-tools.ts', 'shared/visual-verification.ts', 'shared/community-games.ts', 'shared/game-tags.ts', 'shared/game-community-feed.ts', 'shared/game-community-feed.json', 'shared/community-more-games.json', 'shared/community-game-briefs.json', 'templates/game-downloads.json', 'skills/openmotion-game/SKILL.md', 'skills/openmotion-game/LICENSE-HIGGSFIELD']) assert(files.has(file), 'Missing Game Studio dependency: ' + file);
     for (const file of ['scripts/game-glb-inspect.mjs', 'templates/game-kits/coop-3d/index.html', 'templates/game-kits/coop-3d/client.js', 'templates/game-kits/coop-3d/logic.js', 'templates/game-kits/coop-3d/style.css', 'templates/game-kits/vendor/three.module.min.js', 'templates/game-kits/vendor/GLTFLoader.js', 'templates/game-kits/vendor/SkeletonUtils.js', 'templates/game-kits/vendor/BufferGeometryUtils.js', 'templates/game-kits/vendor/HumanoidRigController.js', 'templates/game-kits/vendor/VfxKit.js', 'templates/game-kits/vendor/CollisionProbe.js', 'templates/game-kits/vendor/GameFeel.js', 'templates/game-kits/vendor/VisualKit.js', 'templates/game-kits/vendor/LICENSE-GameFactory-3A.txt', 'templates/game-kits/vendor/NOTICE-GameFactory-3A.md', 'templates/game-kits/characters/Mage.glb', 'templates/game-kits/characters/Knight.glb', 'templates/game-kits/characters/LICENSE-KayKit.txt']) assert(files.has(file), 'Missing offline game kit dependency: ' + file);
     const gameTemplates = await readdir(new URL('../templates/games/', import.meta.url), { recursive: true, withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
     for (const entry of gameTemplates) if (entry.isFile() && !entry.name.startsWith('.')) {
@@ -66,6 +66,7 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(files.has('gateway/brand-cover.ts'));
     assert(files.has('shared/hyperframes-capture-fix.mjs'), 'The capture recovery preload must ship with every runtime');
     assert(files.has('shared/webmcp-tools.ts'), 'The shared WebMCP adapter must ship with its public tool definitions');
+    assert(files.has('shared/super-agent-choice-card.ts'), 'The dual-track Choice Card runtime module must ship');
     for (const file of ['review-comments.ts', 'shared/review-comments.ts']) assert(files.has(file), 'Missing review comment runtime: ' + file);
     assert(files.has('tracking/device.ts'), 'The device identity runtime dependency must ship');
     for (const script of ['register_motion.py', 'measure_motion.py']) {
@@ -77,7 +78,13 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert([...files].some(file => /^studio\/build\/editor-assets\/soundtrack-[\w-]+\.m4a$/.test(file)), 'The bundled Music scene soundtrack must ship');
     assert([...files].some(file => /^studio\/build\/editor-assets\/sfx-whoosh-[\w-]+\.m4a$/.test(file)), 'Sound Studio template previews must ship');
     assert(![...files].some(file => /^studio\/build\/editor-assets\/three-js-.*\.webp$/.test(file)), 'Skill posters are hosted and loaded on demand');
-    assert(![...files].some(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file)), 'Skill preview animations are loaded on demand');
+    const studioClips = [...files].filter(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file));
+    assert.equal(studioClips.length, 3, 'Only the three offline Video Studio hero showcase clips ship with Studio');
+    for (const name of ['video-vfx-bullet', 'video-vfx-liquid', 'video-vfx-fpv']) {
+      const built = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
+      assert(built, `Missing Video Studio showcase clip: ${name}`);
+      assert.deepEqual(await readFile(built), await readFile(`studio/src/motion/scene-art/${name}.mp4`));
+    }
     assert(files.has('studio/skill-cover-attribution.md'));
     assert(![...files].some(file => /^(?:\.agents\/skills\/|tests\/|studio\/(?:src|tests)\/)|\.map$|publish-test-package|acceptance\.md$/.test(file)));
     for (const [workflow, definition] of Object.entries(workflowRegistry)) {

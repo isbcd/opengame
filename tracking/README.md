@@ -146,6 +146,12 @@ Successful completion also reports the confirmed account ID as `amr_user_id`,
 so account counts can deduplicate across installations and join AMR account facts.
 For sign-in and export results, `diagnostics_version=1` identifies the reporting producer. Count sign-in failures with `outcome=failure`; the app cancel action, the connector's browser cancellation receipt, and an active service shutdown emit `cancelled` (`cancel_source` of `app`, `browser`, or `shutdown`). Exit 130 alone is an interruption, not evidence of cancellation. `failed_stage` identifies the stage associated with `error_kind` independently of the last observed stage.
 
+Account-storage write failures report `error_code=local_storage_unavailable` and a bounded
+`failure_reason` of `local_storage_permission_denied`, `local_storage_file_busy`,
+`local_storage_disk_full`, `local_storage_invalid_path` or `local_storage_unknown`.
+Connector failures include `error_kind=credential_persist_error` when available; known
+network failures instead report `failure_reason=network_error`. No path or raw write error is sent.
+
 Export requests, worker results and Studio results are separate populations. Use `check_code` for the first failing rule or technical check, `verification_reason` for the observed failure mode, and `render_reason` for recognized renderer signatures. An absent optional diagnostic means the producer had no corresponding evidence. Source paths, command output and activation URLs are excluded.
 
 Connector failures can include an allowlisted system or npm error code. The additional
@@ -841,7 +847,7 @@ All plugin login and upgrade touchpoints share the closed `entitlementHookIds` e
   & Sound composer gates (`studio_generate`, `studio_free_gate`), and Cloud Share / Game Publish
   (`game_publish_signin`, `game_publish_panel_signin`, `game_publish_failed_signin`, `game_publish_post_signin`,
   `game_publish_telegram_signin`, `game_publish_unlisted_upgrade`, `cloud_share_signin`). Supplementary navigation and
-  setup clicks (`open_account`, `open_subscription`, `get_api_key`, `connect_provider`, plus fallback
+  setup clicks (`open_account`, `open_subscription`, `open_upgrade` — the header account menu's Upgrade row for plans below Max —, `get_api_key`, `connect_provider`, plus fallback
   `open_browser_signin` and `open_account_settings` which carry `hook_id` without a checkout `entry_id`) record intent
   without joining to a specific checkout `entry_id`. Super Agent's inline sign-in / upgrade cards report under the same
   Media gate hooks (`studio_generate` / `studio_free_gate`, `page_name=creative_studio`, `studio_id=game`): the in-card
