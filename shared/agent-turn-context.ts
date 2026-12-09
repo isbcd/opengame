@@ -39,6 +39,7 @@ export const TURN_CONTEXT_MAX_OPTIONS = 16;
 const OPTION_MAX_BYTES = 80;
 
 export type TurnContext = {
+  /** Selected studio or fine-grained composer mode (default prior, never a hard lock over explicit user prompts). */
   entryMode: EntryMode;
   /** The composer options sent with this turn, as the user saw them (e.g. "Platformer", "Pixel art", "9:16"). */
   options?: readonly string[];
