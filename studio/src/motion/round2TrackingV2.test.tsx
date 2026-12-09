@@ -8,7 +8,6 @@ import {
 } from './trackingV2';
 import {
   reportAdsClick,
-  reportAdsHubPageView,
   reportAdsRecreateModalShown,
 } from '../scenario/adsTracking';
 
@@ -42,8 +41,7 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
     vi.unstubAllGlobals();
   });
 
-  it('bridges Ads Studio hub page view, recreate modal view, and template clicks to v2 events', async () => {
-    reportAdsHubPageView(false);
+  it('bridges Ads Studio recreate modal view and template clicks to v2 events without duplicating page_viewed', async () => {
     reportAdsRecreateModalShown('ad_tpl_coffee_01');
     reportAdsClick('ads_templates', 'open_template', {
       templateId: 'ad_tpl_coffee_01',
@@ -53,7 +51,7 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
 
     await flushTrackingV2();
 
-    expect(sentPackets.some(p => p.event_name === 'page_viewed' && p.studio === 'motion' && p.properties.scene === 'templates')).toBe(true);
+    expect(sentPackets.some(p => p.event_name === 'page_viewed')).toBe(false);
     expect(sentPackets.some(p =>
       p.event_name === 'element_viewed'
       && p.properties.area === 'template_detail'

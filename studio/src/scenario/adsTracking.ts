@@ -5,7 +5,6 @@ import { embeddedView, newTrackingId, optionId, send, slugField, type Fields } f
 import {
   trackV2ElementClicked,
   trackV2ElementViewed,
-  trackV2PageViewed,
 } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
@@ -17,7 +16,7 @@ export type AdsArea = Extract<
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
 
-/** One page_view per Ads Studio hub activation. */
+/** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
   send('page_view', {
     ...ADS_PAGE,
@@ -25,10 +24,6 @@ export function reportAdsHubPageView(hasProject: boolean): void {
     embedded: embeddedView(),
     has_project: hasProject,
   });
-  trackV2PageViewed({
-    page: 'studio',
-    scene: 'templates',
-  }, { studio: 'motion' });
 }
 
 /** One page_view per Ads Studio 3-step workbench activation, tagged with the scenario slug. */
@@ -40,10 +35,6 @@ export function reportAdsWorkbenchPageView(scenarioId: string, hasProject: boole
     has_project: hasProject,
     ...slugField('scene_id', scenarioId),
   });
-  trackV2PageViewed({
-    page: 'studio',
-    scene: 'templates',
-  }, { studio: 'motion' });
 }
 
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
