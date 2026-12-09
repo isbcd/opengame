@@ -6,9 +6,12 @@
  * Returns null for an ID that is not there; throws a 503 when the catalog is not bound yet or cannot be read.
  * An attached Motion project is looked up in the workspace's projects (OPEND-6673).
  */
+import { and, desc, eq } from 'drizzle-orm';
 import { loadLibrarySkills, loadSkillCards } from '../../shared/library-skill-catalog.ts';
+import { isUuid } from '../../shared/project-validation.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { DbExecutor } from '../db/client.ts';
+import { projects } from '../db/schema/projects.ts';
 import type { CatalogPort } from './catalog-service.ts';
 import { loadProjectOrThrow } from './project-files-service.ts';
 
@@ -46,6 +49,37 @@ export function motionAttachmentCatalog(source: () => MotionAttachmentCatalogSou
       }
     },
   };
+}
+
+export type AttachableMotionProjectSummary = {
+  id: string;
+  title: string;
+  templateId?: string;
+};
+
+/**
+ * Lists non-trashed Motion projects of a workspace that a cloud turn can attach (OPEND-6781).
+ * Returns an empty list for an invalid workspace ID; database failures are thrown.
+ */
+export async function listAttachableMotionProjects(
+  db: DbExecutor,
+  workspaceId: string,
+): Promise<AttachableMotionProjectSummary[]> {
+  if (!isUuid(workspaceId)) return [];
+  const rows = await db
+    .select({
+      id: projects.id,
+      title: projects.title,
+      templateId: projects.templateId,
+    })
+    .from(projects)
+    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.trashed, false)))
+    .orderBy(desc(projects.createdAt), desc(projects.id));
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    ...(row.templateId ? { templateId: row.templateId } : {}),
+  }));
 }
 
 /**

@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { loadLibrarySkills } from '../../shared/library-skill-catalog.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { randomUUID } from 'node:crypto';
-import { findAttachableMotionProject, motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../../src/services/motion-attachment-catalog.ts';
+import {
+  findAttachableMotionProject,
+  listAttachableMotionProjects,
+  motionAttachmentCatalog,
+  type MotionAttachmentCatalogSource,
+} from '../../src/services/motion-attachment-catalog.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -61,10 +66,15 @@ describe('Skill and template lookup for cloud turn attachments (OPEND-6350)', ()
   });
 });
 
-describe('Motion project lookup for cloud turn attachments (OPEND-6673)', () => {
+describe('Motion project lookup for cloud turn attachments (OPEND-6673, OPEND-6781)', () => {
   const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
 
-  it('finds only a project of the workspace that is not in the trash', { skip: !connectionString }, async () => {
+  it('returns an empty list for a malformed workspace ID without hitting the database', async () => {
+    const unusedDb = {} as Parameters<typeof listAttachableMotionProjects>[0];
+    assert.deepEqual(await listAttachableMotionProjects(unusedDb, 'not-a-uuid'), []);
+  });
+
+  it('finds and lists only projects of the workspace that are not in the trash', { skip: !connectionString }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
     await runMigrations({ connectionString });
@@ -90,6 +100,12 @@ describe('Motion project lookup for cloud turn attachments (OPEND-6673)', () => 
       assert.equal(await findAttachableMotionProject(db, workspace, theirs), null, 'a project of another workspace');
       assert.equal(await findAttachableMotionProject(db, workspace, randomUUID()), null, 'a project that does not exist');
       assert.equal(await findAttachableMotionProject(db, workspace, 'not-a-uuid'), null, 'a malformed ID');
+
+      assert.deepEqual(
+        await listAttachableMotionProjects(db, workspace),
+        [{ id: live, title: 'Promo cut' }],
+        'lists only non-trashed projects of the requested workspace',
+      );
     } finally {
       await close();
     }

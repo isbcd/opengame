@@ -42,7 +42,7 @@ import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
-import { setMotionProjectLookup } from './cloud/motion-projects.ts';
+import { setMotionProjectLister, setMotionProjectLookup, type CloudMotionProjectSummary } from './cloud/motion-projects.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
@@ -126,10 +126,14 @@ export type CloudBridgeOptions = {
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
   /**
-   * The workspace's Motion projects, which the api keeps in PostgreSQL (OPEND-6673): one that is not in the trash, by
-   * its ID, or null. Attached Motion projects are checked against it before a cloud turn starts.
+   * The workspace's Motion projects, which the api keeps in PostgreSQL (OPEND-6673, OPEND-6781): `find` checks one
+   * non-trashed project by ID before a cloud turn starts, and `list` enumerates attachable Motion projects for the
+   * workspace resource catalog.
    */
-  motionProjects?: { find(workspaceId: string, projectId: string): Promise<{ title: string } | null> };
+  motionProjects?: {
+    find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
+    list?(workspaceId: string): Promise<CloudMotionProjectSummary[]>;
+  };
   /** Tracking v2 cloud hooks (work_created, work_usable_reached, turn_finished, feedback_submitted). */
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
@@ -321,7 +325,12 @@ export async function createCloudBridge(
         });
       }
       const motionProjects = options.motionProjects;
-      if (motionProjects) setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
+      if (motionProjects) {
+        setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
+        if (motionProjects.list) {
+          setMotionProjectLister(store.directory, () => motionProjects.list!(owner.workspaceId));
+        }
+      }
       const library = options.library;
       if (library) {
         setLibraryAccess(store.directory, {

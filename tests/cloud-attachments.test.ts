@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
 import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { setMotionProjectLister } from '../gateway/cloud/motion-projects.ts';
 import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
@@ -544,6 +545,31 @@ test('the cloud resource list offers workspace games, bundled Design catalog ite
         listed.items[0]!.previewUrl,
         `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
       );
+
+      // When cloud Motion projects are registered via PG, cloud lists and searches them by title (OPEND-6781).
+      const MOTION_ID = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+      const MOTION_TPL_ID = '9c2f5b41-7e31-4a82-9a14-31bc9c7420aa';
+      setMotionProjectLister(cloudStore.directory, async () => [
+        { id: MOTION_ID, title: '晨光' },
+        { id: MOTION_TPL_ID, title: 'Launch Reel', templateId: 'kinetic-launch' },
+      ]);
+      try {
+        const projects = await collectWorkspaceResources(cloudStore, { kind: 'projects', limit: 50 });
+        assert.equal(projects.counts.motionProjects, 2);
+        const motionItems = projects.items.filter(item => item.kind === 'motion-project');
+        assert.deepEqual(motionItems, [
+          { id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' },
+          { id: MOTION_TPL_ID, kind: 'motion-project', title: 'Launch Reel', subtitle: 'Template · kinetic-launch' },
+        ]);
+
+        const searched = await collectWorkspaceResources(cloudStore, { kind: 'all', query: '晨光', limit: 60 });
+        assert.deepEqual(
+          searched.items.filter(item => item.kind === 'motion-project'),
+          [{ id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' }],
+        );
+      } finally {
+        setMotionProjectLister(cloudStore.directory, undefined);
+      }
     });
   } finally {
     process.env = saved;

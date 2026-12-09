@@ -77,7 +77,12 @@ import {
   integrationHost,
 } from '../../shared/integration.ts';
 import { loadLibrarySkills, skillNextStep } from '../../shared/library-skill-catalog.ts';
-import { findAttachableMotionProject, motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
+import {
+  findAttachableMotionProject,
+  listAttachableMotionProjects,
+  motionAttachmentCatalog,
+  type MotionAttachmentCatalogSource,
+} from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -656,6 +661,10 @@ interface CloudBridgeModule {
       skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
       template(id: string): Promise<{ title: string } | null>;
     };
+    motionProjects?: {
+      find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
+      list?(workspaceId: string): Promise<Array<{ id: string; title: string; templateId?: string }>>;
+    };
     library?: {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
@@ -882,8 +891,11 @@ export function loadCloudBridge(config: Pick<AppConfig,
             trailers: createPgGameTrailerStores(db),
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
-            // Attached Motion projects are checked against the workspace's projects before a turn starts (OPEND-6673).
-            motionProjects: { find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId) },
+            // Attached Motion projects are listed and checked against the workspace's projects (OPEND-6673, OPEND-6781).
+            motionProjects: {
+              find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
+              list: (workspaceId: string) => listAttachableMotionProjects(db, workspaceId),
+            },
           }
         : {}),
       ...(db && cloudDesignStudioEnabled(config, true)
