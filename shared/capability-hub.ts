@@ -1,5 +1,11 @@
 import { isDesignScenario } from './design-project.ts';
-import type { SuperAgentArtifact, SuperAgentContextTag, SuperAgentDesignModuleId, SuperAgentResourceAttachment } from './super-agent.ts';
+import type {
+  SuperAgentArtifact,
+  SuperAgentContextTag,
+  SuperAgentDesignModuleId,
+  SuperAgentInteractionTrack,
+  SuperAgentResourceAttachment,
+} from './super-agent.ts';
 
 export type CapabilityDomainId =
   | 'motion'
@@ -251,6 +257,9 @@ export type SuperAgentHandoffPayload = {
   existingChatId?: string;
   /** Route to `existingChatId` when another view is showing, instead of dropping the handoff. */
   openExistingChat?: boolean;
+  /** Optional session/turn dual-track binding for this handoff (templates/resources/quick-starts lock to 'direct'). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
 };
 
 export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgentResourceAttachment | null {

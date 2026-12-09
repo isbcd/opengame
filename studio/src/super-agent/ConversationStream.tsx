@@ -9,18 +9,22 @@ import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-cont
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
 import {
+  findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
+  summarizeChoiceCardSelections,
   superAgentChatPresentation,
   superAgentIntentMeta,
   type SuperAgentActionCard,
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentChatSummary,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
   type SuperAgentEngine,
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
+  type SuperAgentInteractionTrack,
   type SuperAgentMessage,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
@@ -35,6 +39,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
+import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -558,6 +563,9 @@ export function ConversationStream({
       requestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      interactionTrack?: SuperAgentInteractionTrack;
+      supportsChoiceCard?: boolean;
+      choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ) => Promise<boolean>;
   onUpdateQueued?: (
@@ -607,6 +615,21 @@ export function ConversationStream({
 }) {
   /** Per conversation: the last game its remix note followed (see the note below the timeline). */
   const lastNoteGameRef = useRef(new Map<string, string>());
+  /** Latest active unresolved Choice Card draft so typing in the bottom composer preserves dirty selections. */
+  const activeChoiceCardDraftRef = useRef<SuperAgentChoiceCardDraft | null>(null);
+  useEffect(() => {
+    activeChoiceCardDraftRef.current = null;
+  }, [chat?.id]);
+  useEffect(() => {
+    const tracked = activeChoiceCardDraftRef.current;
+    if (!tracked) return;
+    const origin = chat?.messages.length
+      ? findChoiceCardOriginTurn(chat.messages, tracked.card.id)
+      : {};
+    if (!origin.cardMessage || !origin.isLatestTurn || origin.cardMessage.choiceCard?.submitted) {
+      activeChoiceCardDraftRef.current = null;
+    }
+  }, [chat?.messages]);
   /** A share asked for from the remix note while its game was not in the viewer. */
   const pendingShareRef = useRef<{ chatId: string; artifactId: string; at: number } | null>(null);
   useEffect(() => {
@@ -1010,6 +1033,8 @@ export function ConversationStream({
       ...(lastUser.mode ? { mode: lastUser.mode } : {}),
       overrideAttachments: lastUser.attachments ?? [],
       keepDraftAttachments: true,
+      ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
+      ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
       ...(engine ? { engine } : {}),
     });
   }, [chat, onSend]);
@@ -1900,6 +1925,8 @@ export function ConversationStream({
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
           initialArtifact: toGameArtifact(remixCopy, displayTitle),
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
         });
         if (!ok) restoreComposerDraft(draftSnapshot);
         return;
@@ -2093,6 +2120,8 @@ export function ConversationStream({
             // A built-in template copy is playable before the Agent starts editing it, so open it right away.
             ...(ready || isBuiltInTemplateRemix ? { initialArtifact: toGameArtifact(effectiveGameForInstructions, displayTitle) } : {}),
             requestId: firstSendId,
+            interactionTrack: 'direct',
+            supportsChoiceCard: false,
           });
           if (ok) {
             if (effectiveScopeKeyRef.current === scopeAtStart) firstSendRef.current = null;
@@ -2336,36 +2365,103 @@ export function ConversationStream({
         return;
       }
 
+      const isFirstTurnBlankChat =
+        !chat?.messages.length
+        && !chat?.externalHandoff
+        && !(chat?.artifacts?.length);
+      const isBlankDesignMode =
+        activeMode?.id === 'design'
+        || activeMode?.id === 'website'
+        || activeMode?.id === 'deck'
+        || activeMode?.id === 'document';
+      const isBlankGameMode = activeMode?.id === 'game' && !activeModeOptions.gameTemplate && !communityRemix;
+      const isBlankMotionMode = activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model';
+      const isEligibleCreativeAlignMode =
+        isBlankGameMode || isBlankDesignMode || isBlankMotionMode || activeMode === null;
+      const enableCreativeAlign =
+        isFirstTurnBlankChat
+        && outgoingAttachments.length === 0
+        && !initialArtifact
+        && !communityRemix
+        && !pendingHiddenInstructionsRef.current
+        && isEligibleCreativeAlignMode;
+      const activeCardDraft =
+        !isRunning && !editingQueuedId && activeChoiceCardDraftRef.current?.isDirty
+          ? activeChoiceCardDraftRef.current
+          : null;
+      const matchedCardOrigin = activeCardDraft && chat?.messages.length
+        ? findChoiceCardOriginTurn(chat.messages, activeCardDraft.card.id)
+        : {};
+      const canMergeChoiceCardDraft = Boolean(
+        activeCardDraft
+        && matchedCardOrigin.isLatestTurn
+        && matchedCardOrigin.cardMessage?.choiceCard
+        && !matchedCardOrigin.cardMessage.choiceCard.submitted,
+      );
+      let outgoingBody = rawBody;
+      let mergedChoiceCardResponse: SuperAgentChoiceCardResponse | undefined;
+      let effectiveModeId = activeMode?.id;
+      let effectiveContextTags = contextTags;
+      let effectiveHiddenInstructions = hiddenInstructions;
+      if (canMergeChoiceCardDraft && activeCardDraft) {
+        const summaryLines = summarizeChoiceCardSelections(activeCardDraft.card, activeCardDraft.selections)
+          .map(item => `- ${item.groupLabel}: ${item.optionLabels.join(', ')}`);
+        if (summaryLines.length > 0) {
+          outgoingBody = `${rawBody}\n\n${t('Proceed with these choices:')}\n${summaryLines.join('\n')}`;
+        }
+        mergedChoiceCardResponse = {
+          cardId: activeCardDraft.card.id,
+          selections: activeCardDraft.selections,
+          generateConceptArt: false,
+          usedDefaults: false,
+        };
+        if (!effectiveModeId && matchedCardOrigin.originUser?.mode) {
+          effectiveModeId = matchedCardOrigin.originUser.mode;
+        }
+        if (!effectiveContextTags?.length && matchedCardOrigin.originUser?.contextTags?.length) {
+          effectiveContextTags = matchedCardOrigin.originUser.contextTags;
+        }
+        if (!effectiveHiddenInstructions && matchedCardOrigin.originUser?.hiddenInstructions?.trim()) {
+          effectiveHiddenInstructions = matchedCardOrigin.originUser.hiddenInstructions;
+        }
+        activeChoiceCardDraftRef.current = null;
+      }
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       const optimisticId = `optimistic-${Date.now()}`;
       if (isImmediateTurn) {
         setPendingSubmission({
           id: optimisticId,
-          text: rawBody,
+          text: outgoingBody,
           ...(bodySegments ? { segments: bodySegments } : {}),
           attachments: outgoingAttachments,
-          contextTags,
+          contextTags: effectiveContextTags,
           startedAt: Date.now(),
         });
         followRef.current = true;
       }
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
-        const ok = await onSend(rawBody, {
+        const ok = await onSend(outgoingBody, {
           ...(bodySegments ? { segments: bodySegments } : {}),
           overrideAttachments: outgoingAttachments,
-          ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          ...(contextTags?.length ? { contextTags } : {}),
-          ...(activeMode ? { mode: activeMode.id } : {}),
+          ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+          ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+          ...(effectiveModeId ? { mode: effectiveModeId } : {}),
           ...(activeMode?.id === 'coding' && activeModeOptions.codingWorkdir.trim()
             ? { workingDir: activeModeOptions.codingWorkdir.trim() }
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
           ...(cloudGameFirstSendId ? { requestId: cloudGameFirstSendId } : {}),
+          ...(mergedChoiceCardResponse ? { choiceCardResponse: mergedChoiceCardResponse } : {}),
+          interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
+          supportsChoiceCard: enableCreativeAlign,
         });
         if (!ok) {
+          if (canMergeChoiceCardDraft && activeCardDraft) {
+            activeChoiceCardDraftRef.current = activeCardDraft;
+          }
           restoreComposerDraft(draftSnapshot);
         } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
           firstSendRef.current = null;
@@ -2971,7 +3067,27 @@ export function ConversationStream({
               onOpenInAssets={onOpenInAssets}
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'))}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
+                interactionTrack: 'direct',
+                supportsChoiceCard: false,
+                keepDraftAttachments: true,
+              })}
+              onSubmitChoiceCard={submission => {
+                activeChoiceCardDraftRef.current = null;
+                const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
+                return onSend(submission.text, {
+                  ...(originUser?.mode ? { mode: originUser.mode } : {}),
+                  ...(originUser?.contextTags?.length ? { contextTags: originUser.contextTags } : {}),
+                  ...(originUser?.hiddenInstructions?.trim() ? { hiddenInstructions: originUser.hiddenInstructions } : {}),
+                  interactionTrack: 'direct',
+                  supportsChoiceCard: false,
+                  choiceCardResponse: submission.response,
+                  keepDraftAttachments: true,
+                });
+              }}
+              onChoiceCardDraftChange={draft => {
+                activeChoiceCardDraftRef.current = draft;
+              }}
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
               onSwitchAgent={engineId => void resendFailedTurn(engineId)}

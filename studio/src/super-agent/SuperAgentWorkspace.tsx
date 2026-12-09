@@ -26,6 +26,7 @@ import {
   type SuperAgentActionCard,
   type SuperAgentArtifact,
   type SuperAgentChat,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentDesignModuleId,
   type SuperAgentEngine,
   type SuperAgentChatSummary,
@@ -33,6 +34,7 @@ import {
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentResourceAttachment,
@@ -1642,6 +1644,8 @@ export function SuperAgentWorkspace({
     intent?: SuperAgentIntent;
     title?: string;
     initialArtifact?: Partial<SuperAgentArtifact>;
+    interactionTrack?: SuperAgentInteractionTrack;
+    supportsChoiceCard?: boolean;
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
@@ -1658,6 +1662,8 @@ export function SuperAgentWorkspace({
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
+      ...(init?.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
+      ...(init?.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
       ...(init?.requestId ? { requestId: init.requestId } : {}),
       ...(init?.turn ? { turn: init.turn } : {}),
     });
@@ -1900,6 +1906,9 @@ export function SuperAgentWorkspace({
       keepDraftAttachments?: boolean;
       /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
       engine?: SuperAgentEngine;
+      interactionTrack?: SuperAgentInteractionTrack;
+      supportsChoiceCard?: boolean;
+      choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ): Promise<boolean> => {
     // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
@@ -1914,7 +1923,7 @@ export function SuperAgentWorkspace({
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
-      const turnPayload = {
+      const turnPayload: SuperAgentTurnInput = {
         requestId,
         text,
         ...(meta?.segments?.length ? { segments: meta.segments } : {}),
@@ -1929,6 +1938,9 @@ export function SuperAgentWorkspace({
         reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
         permissionMode,
         attachments: outgoingAttachments,
+        ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
+        ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
+        ...(meta?.choiceCardResponse ? { choiceCardResponse: meta.choiceCardResponse } : {}),
       };
       if (meta?.engine && meta.engine !== selection.engine) {
         userPickedEngineRef.current = true;
@@ -1958,6 +1970,8 @@ export function SuperAgentWorkspace({
       const init = {
         ...(targetIntent ? { intent: targetIntent } : {}),
         ...(meta?.initialArtifact ? { initialArtifact: meta.initialArtifact } : {}),
+        ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
+        ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
       };
       if (activeChat) {
         const target = await ensureChatCreated(init);
@@ -2960,6 +2974,8 @@ export function SuperAgentWorkspace({
     return handleSend(prompt, {
       ...(att ? { overrideAttachments: [att], keepDraftAttachments: true } : {}),
       followUpBehavior: 'queue',
+      interactionTrack: 'direct',
+      supportsChoiceCard: false,
       ...(ownsHandOff ? { onTargetChat: (chatId: string) => claimAgentEdit(id, chatId) } : {}),
     }).then(sent => {
       if (ownsHandOff && !sent) clearAgentEdit(id);
@@ -3093,6 +3109,7 @@ export function SuperAgentWorkspace({
         const { conversation } = await createSuperAgentChat({
           engine: selection.engine, model: selection.model !== 'default' ? selection.model : undefined,
           runtimeId: selection.runtimeId, permissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
+          interactionTrack: 'direct', supportsChoiceCard: false,
           requestId: trialRemix.current.requestId,
         });
         trialRemix.current = null;
@@ -3491,6 +3508,12 @@ export function SuperAgentWorkspace({
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
           ? activeChat
           : null;
+        const handoffTrack: SuperAgentInteractionTrack =
+          reuse || existingChatId || payload.initialArtifact || handoffAttachments.length > 0 || payload.hiddenInstructions?.trim()
+            ? 'direct'
+            : (payload.interactionTrack ?? 'direct');
+        const handoffSupportsChoiceCard =
+          handoffTrack === 'creative-align' && payload.supportsChoiceCard === true;
         const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -3513,6 +3536,8 @@ export function SuperAgentWorkspace({
             permissionMode,
           }),
           attachments: handoffAttachments,
+          interactionTrack: handoffTrack,
+          supportsChoiceCard: handoffSupportsChoiceCard,
         };
 
         if (!existingChatId) {
@@ -3532,6 +3557,8 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+            interactionTrack: handoffTrack,
+            supportsChoiceCard: handoffSupportsChoiceCard,
             turn,
           });
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);

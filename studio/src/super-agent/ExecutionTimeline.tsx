@@ -6,9 +6,11 @@ import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  hasStreamingChoiceCardFence,
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
+  stripStreamingChoiceCardFence,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -29,7 +31,7 @@ import {
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
@@ -53,7 +55,10 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
+
+export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
   id: string;
@@ -67,6 +72,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   hasRunning: boolean;
+  hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
   durationMs?: number;
 };
@@ -232,7 +238,11 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
   return rawTurns.map((group, idx) => {
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
-    const allAssistant = group.rest.filter(m => m.role === 'assistant' && (m.text.trim() || !m.artifactIds?.length));
+    const allAssistant = group.rest.filter(
+      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || Boolean(m.choiceCardStreaming) || !m.artifactIds?.length),
+    );
+    const hasStreamingChoiceCard = isCurrentRunningTurn
+      && allAssistant.some(m => !m.choiceCard && (Boolean(m.choiceCardStreaming) || hasStreamingChoiceCardFence(m.text)));
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -258,7 +268,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     } else {
       const trailingAssistant = group.rest
         .slice(lastWorkIdx + 1)
-        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || !m.artifactIds?.length));
+        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length));
       if (trailingAssistant.length > 0) {
         assistantItems = trailingAssistant;
         const trailingIds = new Set(trailingAssistant.map(m => m.id));
@@ -382,6 +392,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       hasRunning,
+      hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
       durationMs,
     };
@@ -1153,7 +1164,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(message.text.trim(), t);
+  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1507,6 +1518,8 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
+              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              if (!commentaryContent) return null;
               return (
                 <article
                   key={msg.id}
@@ -1518,7 +1531,7 @@ function WorkLogSection({
                   <div className="om-sa-message-body">
                     <div className="om-sa-assistant-content">
                       <SimpleMarkdown
-                        content={normalizeInternalJargon(msg.text.trim(), t)}
+                        content={commentaryContent}
                         collapsibleCodeBlocks
                         onCopyCode={onCopyText}
                         onOpenWebUrl={onOpenWebUrl}
@@ -2234,6 +2247,8 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onSubmitChoiceCard,
+  onChoiceCardDraftChange,
   agentRecovery,
   onSignInAgent,
   onSwitchAgent,
@@ -2266,6 +2281,8 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
+  onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
@@ -2615,8 +2632,9 @@ export function ExecutionTimeline({
               return (
                 <>
                   {turn.assistantItems.map(msg => {
+                    const withoutChoiceFence = stripStreamingChoiceCardFence(msg.text);
                     const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      msg.text, [...deliverableArtifacts, ...presentations],
+                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
                     );
                     const cleanedContent = normalizeInternalJargon(
                       stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
@@ -2624,19 +2642,42 @@ export function ExecutionTimeline({
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
-                          <div className="om-sa-assistant-content">
-                            <SimpleMarkdown
-                              content={cleanedContent}
-                              collapsibleCodeBlocks
-                              onCopyCode={onCopyText}
-                              onOpenWebUrl={onOpenWebUrl}
-                              onOpenFilePath={onOpenFilePath}
+                          {cleanedContent.trim() && (
+                            <div className="om-sa-assistant-content">
+                              <SimpleMarkdown
+                                content={cleanedContent}
+                                collapsibleCodeBlocks
+                                onCopyCode={onCopyText}
+                                onOpenWebUrl={onOpenWebUrl}
+                                onOpenFilePath={onOpenFilePath}
+                              />
+                            </div>
+                          )}
+                          {msg.choiceCard && (
+                            <ChoiceCard
+                              card={msg.choiceCard}
+                              isLatestTurn={isLastTurn}
+                              disabled={busy || sending || Boolean(chat.approvals?.length)}
+                              onSubmit={onSubmitChoiceCard}
+                              onDraftChange={onChoiceCardDraftChange}
                             />
-                          </div>
+                          )}
                         </div>
                       </article>
                     );
                   })}
+
+                  {isActiveTurn && turn.hasStreamingChoiceCard && !turn.assistantItems.some(m => Boolean(m.choiceCard)) && (
+                    <div
+                      className="om-sa-choice-streaming"
+                      data-choice-card-streaming="true"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <Sparkle size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
+                      <span>{t('Preparing direction choices…')}</span>
+                    </div>
+                  )}
 
                   {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
                     <div className="om-sa-action-cards">

@@ -35,7 +35,22 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     event?.preventDefault();
     const prompt = draft.trim();
     send('ui_click', { page_name: 'creative_studio', area: 'studio_bar', element: 'open_studio', ...slugField('studio_id', mode), nav_target: 'super-agent' });
-    queueSuperAgentHandoff(prompt ? { prompt, mode, newChat: true, autoSend: true } : { prompt: t(hint), mode, newChat: true, autoSend: false });
+    const allowCreativeAlign =
+      mode === 'game'
+      || mode === 'design'
+      || mode === 'website'
+      || mode === 'deck'
+      || mode === 'motion';
+    queueSuperAgentHandoff(prompt
+      ? {
+          prompt,
+          mode,
+          newChat: true,
+          autoSend: true,
+          interactionTrack: allowCreativeAlign ? 'creative-align' : 'direct',
+          supportsChoiceCard: allowCreativeAlign,
+        }
+      : { prompt: t(hint), mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     setDraft('');
     onOpenAgent();
   };

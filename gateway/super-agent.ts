@@ -115,13 +115,17 @@ import {
   countUnifiedDiffStats,
   describeSuperAgentApproval,
   detectIntentFromPrompt,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
+  hasStreamingChoiceCardFence,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
   isPaidGenerationPolicy,
   isSuperAgentId,
+  isSuperAgentInteractionTrack,
   modeToSuperAgentIntent,
   normalizeSuperAgentMessagePhase,
   normalizeOpenMotionToolName,
@@ -129,6 +133,9 @@ import {
   resolveArtifactChatIntent,
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
+  resolveSuperAgentTurnTrack,
+  sanitizeChoiceCardSelections,
+  stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -137,6 +144,8 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentChatSummary,
+  type SuperAgentChoiceCard,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentEngine,
   type SuperAgentFeedbackReason,
@@ -145,6 +154,7 @@ import {
   type SuperAgentFollowUpMode,
   type SuperAgentGameBuildPhase,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentLiveMediaJob,
   type SuperAgentLiveMediaModality,
   type SuperAgentLiveMediaState,
@@ -434,6 +444,10 @@ interface ActiveSuperAgentChat {
   v2IsWorkUsableBeforeTurn?: boolean;
   v2TraceId?: string;
   v2Actor?: CloudTrackingBridgeActor;
+  /** Resolved interaction track (`direct` vs `creative-align`) for this turn. */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** Whether this turn's client supports rendering an interactive Choice Card. */
+  supportsChoiceCard?: boolean;
 }
 
 /** Upper bound for token counts in telemetry (10B tokens), replacing the mistaken 24h duration cap. */
@@ -1306,6 +1320,31 @@ function validateTurnInput(
   if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
     throw new Error('Invalid activeArtifactId');
   }
+  if (input.interactionTrack !== undefined && !isSuperAgentInteractionTrack(input.interactionTrack)) {
+    throw new Error('interactionTrack must be "direct" or "creative-align"');
+  }
+  if (input.supportsChoiceCard !== undefined && typeof input.supportsChoiceCard !== 'boolean') {
+    throw new Error('supportsChoiceCard must be boolean');
+  }
+  if (input.choiceCardResponse !== undefined) {
+    const resp = input.choiceCardResponse as unknown;
+    if (!resp || typeof resp !== 'object' || Array.isArray(resp)) {
+      throw new Error('choiceCardResponse must be an object');
+    }
+    const obj = resp as Record<string, unknown>;
+    if (typeof obj.cardId !== 'string' || !obj.cardId.trim() || obj.cardId.length > 120) {
+      throw new Error('choiceCardResponse.cardId must be a non-empty string');
+    }
+    if (!obj.selections || typeof obj.selections !== 'object' || Array.isArray(obj.selections)) {
+      throw new Error('choiceCardResponse.selections must be an object');
+    }
+    if (obj.generateConceptArt !== undefined && typeof obj.generateConceptArt !== 'boolean') {
+      throw new Error('choiceCardResponse.generateConceptArt must be boolean');
+    }
+    if (obj.usedDefaults !== undefined && typeof obj.usedDefaults !== 'boolean') {
+      throw new Error('choiceCardResponse.usedDefaults must be boolean');
+    }
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1328,6 +1367,8 @@ function queuedItemToTurnInput(
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
     ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
+    ...(item.interactionTrack ? { interactionTrack: item.interactionTrack } : {}),
+    ...(item.supportsChoiceCard !== undefined ? { supportsChoiceCard: item.supportsChoiceCard } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -3280,6 +3321,30 @@ export class SuperAgentConversations {
     return chat;
   }
 
+  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
+    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
+      return snapshot;
+    }
+    let mutated = false;
+    const messages = snapshot.messages.map(msg => {
+      if (msg.role !== 'assistant' || !msg.text) return msg;
+      let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
+      let streamingCard = false;
+      if (isLiveTurn || msg.status === 'streaming') {
+        streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
+        sanitized = stripStreamingChoiceCardFence(sanitized);
+      }
+      if (sanitized === msg.text && !streamingCard) return msg;
+      mutated = true;
+      return {
+        ...msg,
+        text: sanitized,
+        ...(streamingCard ? { choiceCardStreaming: true } : {}),
+      };
+    });
+    return mutated ? { ...snapshot, messages } : snapshot;
+  }
+
   async get(id: string): Promise<SuperAgentChat> {
     const chat = await this.readChat(id, true);
     const gameArtifacts = chat.artifacts.filter(artifact =>
@@ -3301,7 +3366,8 @@ export class SuperAgentConversations {
         if (previewUrl) artifact.previewUrl = previewUrl;
       }));
     }
-    return chat;
+    const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
+    return this.prepareLiveDisplaySnapshot(chat, isLive);
   }
 
   private async loadAllChats(): Promise<SuperAgentChat[]> {
@@ -3405,6 +3471,10 @@ export class SuperAgentConversations {
     permissionMode?: SuperAgentPermissionMode;
     /** Optional candidate Prism Skills version for non-production evaluation runs. */
     pilotSkillsVersion?: string;
+    /** Optional initial interaction track hint for interactive 0->1 Studio sessions. */
+    interactionTrack?: SuperAgentInteractionTrack;
+    /** Whether the calling client can render an interactive Choice Card on Turn 1. */
+    supportsChoiceCard?: boolean;
     /** Creating again with the same request ID returns the conversation it created (OPEND-6092). */
     requestId?: string;
   } = {}): Promise<SuperAgentChat> {
@@ -3522,6 +3592,26 @@ export class SuperAgentConversations {
       ? requestedDir.slice(0, 1024)
       : undefined;
     const externalHandoff = sanitizeExternalHandoff(input.externalHandoff);
+    const lockedDirectAtCreate = Boolean(
+      externalHandoff
+      || input.initialArtifact?.kind
+      || evalSkillsVersion
+      || input.intent === 'coding',
+    );
+    const initialSupportsChoiceCard = lockedDirectAtCreate
+      ? false
+      : input.supportsChoiceCard === true && input.interactionTrack !== 'direct'
+        ? true
+        : input.supportsChoiceCard === false || input.interactionTrack === 'direct'
+          ? false
+          : undefined;
+    const initialInteractionTrack: SuperAgentInteractionTrack | undefined = lockedDirectAtCreate
+      ? 'direct'
+      : initialSupportsChoiceCard === false
+        ? 'direct'
+        : isSuperAgentInteractionTrack(input.interactionTrack)
+          ? input.interactionTrack
+          : undefined;
     const chat: SuperAgentChat = {
       id,
       title: explicitTitle ?? 'New conversation',
@@ -3532,6 +3622,8 @@ export class SuperAgentConversations {
       engine,
       ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim().slice(0, 300) } : {}),
       permissionMode,
+      ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
+      ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
       createdAt: now,
       updatedAt: now,
       state: 'idle',
@@ -4428,7 +4520,8 @@ export class SuperAgentConversations {
               lastUpdatedAt = latest.updatedAt;
               lastState = latest.state;
               if (res.writableLength < 2 * 1024 * 1024) {
-                res.write(`event: chat\ndata: ${JSON.stringify(latest)}\n\n`);
+                const displayLatest = this.prepareLiveDisplaySnapshot(latest, activeExternally);
+                res.write(`event: chat\ndata: ${JSON.stringify(displayLatest)}\n\n`);
               }
             }
             scheduleExternalPoll(activeExternally ? 1000 : 3000);
@@ -4501,8 +4594,10 @@ export class SuperAgentConversations {
       this.streamStates.delete(id);
       return;
     }
+    const isLive = this.active.has(id) || snapshot.state === 'running' || snapshot.state === 'waiting';
+    const display = this.prepareLiveDisplaySnapshot(snapshot, isLive);
     this.streamEventSeq += 1;
-    const { state, update } = chatStreamUpdate(this.streamStates.get(id), snapshot, String(this.streamEventSeq));
+    const { state, update } = chatStreamUpdate(this.streamStates.get(id), display, String(this.streamEventSeq));
     this.streamStates.set(id, state);
     // A subscriber whose write is skipped below misses this event; its next patch names a state it does not
     // hold, so it reconnects for the whole conversation.
@@ -4516,11 +4611,13 @@ export class SuperAgentConversations {
   private publishClusterStream(id: string, snapshot: SuperAgentChat): void {
     if (!this.cluster) return;
     const active = this.active.get(id);
+    const isLive = Boolean(active) || snapshot.state === 'running' || snapshot.state === 'waiting';
+    const display = this.prepareLiveDisplaySnapshot(snapshot, isLive);
     if (active) {
       const forceFull = this.forceFullClusterSnapshot.delete(id);
       this.clusterStreamSeq += 1;
       const prevState = forceFull ? undefined : this.clusterStreamStates.get(id);
-      const { state, update } = chatStreamUpdate(prevState, snapshot, String(this.clusterStreamSeq));
+      const { state, update } = chatStreamUpdate(prevState, display, String(this.clusterStreamSeq));
       this.clusterStreamStates.set(id, state);
       void this.cluster.publishStream(id, {
         holdToken: active.holdToken ?? '',
@@ -4536,7 +4633,7 @@ export class SuperAgentConversations {
         holdToken: '',
         eventId: String(this.clusterStreamSeq),
         event: 'chat',
-        data: JSON.stringify(snapshot),
+        data: JSON.stringify(display),
       }).catch(() => {});
     }
   }
@@ -4682,6 +4779,7 @@ export class SuperAgentConversations {
       if (msg.durationMs !== undefined) existing.durationMs = msg.durationMs;
       if (msg.toolEvent) existing.toolEvent = msg.toolEvent;
       if (msg.artifactIds) existing.artifactIds = msg.artifactIds;
+      if (msg.choiceCard) existing.choiceCard = msg.choiceCard;
     } else {
       active.chat.messages.push({ ...msg, text: nextText });
     }
@@ -4706,6 +4804,8 @@ export class SuperAgentConversations {
     runtimeId?: string;
     bin?: string;
     limitMs: number;
+    interactionTrack?: SuperAgentInteractionTrack;
+    supportsChoiceCard?: boolean;
   }): ActiveSuperAgentChat {
     let finish = () => {};
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -4723,6 +4823,8 @@ export class SuperAgentConversations {
       approvalTimeoutMs: init.turnOptions?.approvalTimeoutMs === undefined ? undefined : Math.floor(init.turnOptions.approvalTimeoutMs),
       paidGenerationPolicy: init.turnOptions?.paidGenerationPolicy,
       failFastOnApproval: init.turnOptions?.failFastOnApproval,
+      ...(init.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
+      ...(init.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
       done,
       finish,
       turnStartedAt: init.startedAt,
@@ -4935,7 +5037,7 @@ export class SuperAgentConversations {
       this.preparing.add(id);
       this.preparingHoldTokens.set(id, holdToken);
       releaseControl = await this.attachChatControl(id, holdToken);
-      const chat = await this.get(id);
+      const chat = await this.readChat(id, true);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
       // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
       // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
@@ -5123,12 +5225,49 @@ export class SuperAgentConversations {
           }
         }
       }
-      const modeIntent = modeToSuperAgentIntent(input.mode);
+      const choiceCardOrigin = input.choiceCardResponse
+        ? findChoiceCardOriginTurn(chat.messages, input.choiceCardResponse.cardId)
+        : {};
+      const effectiveMode = input.mode ?? choiceCardOrigin.originUser?.mode;
+      const effectiveContextTags = sanitizedContextTags?.length
+        ? sanitizedContextTags
+        : sanitizeContextTags(choiceCardOrigin.originUser?.contextTags);
+      const effectiveHiddenInstructions = input.hiddenInstructions?.trim()
+        ? input.hiddenInstructions.trim()
+        : choiceCardOrigin.originUser?.hiddenInstructions?.trim();
+      const effectiveInput: SuperAgentTurnInput = {
+        ...input,
+        ...(effectiveMode ? { mode: effectiveMode } : {}),
+        ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+        ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+      };
+      const modeIntent = modeToSuperAgentIntent(effectiveInput.mode);
       if (modeIntent) {
         chat.intent = modeIntent;
       } else if (!chat.intent || chat.intent === 'chat') {
-        chat.intent = detectIntentFromPrompt(input.text, input.attachments);
+        chat.intent = detectIntentFromPrompt(effectiveInput.text, effectiveInput.attachments);
       }
+
+      const isFollowUpTurn = chat.messages.some(m => m.role === 'user' || m.role === 'assistant');
+      const isTemplateOrRemix = Boolean(
+        (effectiveHiddenInstructions && /built-in template|remix/i.test(effectiveHiddenInstructions))
+        || chat.remote?.session?.gameId,
+      );
+      const resolvedTrack = resolveSuperAgentTurnTrack({
+        requestedTrack: effectiveInput.interactionTrack,
+        requestedSupportsChoiceCard: effectiveInput.supportsChoiceCard,
+        chatInteractionTrack: chat.interactionTrack,
+        failFastOnApproval: effectiveInput.failFastOnApproval === true || Boolean(chat.remote?.evalSkillsVersion),
+        isFollowUpTurn,
+        hasExternalHandoff: Boolean(chat.externalHandoff),
+        isTemplateOrRemix,
+        hasAttachments: Boolean(effectiveInput.attachments?.length),
+        hasExistingArtifacts: chat.artifacts.length > 0 || Boolean(chat.remote?.session?.gameId),
+        isCoding: chat.intent === 'coding' || effectiveInput.mode === 'coding',
+        resolvedIntent: chat.intent,
+        mode: effectiveInput.mode,
+        promptText: effectiveInput.text,
+      });
 
       startingPilot?.abort.signal.throwIfAborted();
 
@@ -5151,9 +5290,9 @@ export class SuperAgentConversations {
         releaseControl,
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
-        turnOptions: input,
+        turnOptions: effectiveInput,
         startedAt,
-        attachedDesignComments: (input.attachments ?? []).flatMap(attachment => {
+        attachedDesignComments: (effectiveInput.attachments ?? []).flatMap(attachment => {
           if (attachment?.kind !== 'browser-annotation' || attachment.annotation?.mode !== 'design-comment') return [];
           const { projectId, commentId } = attachment.annotation;
           return [{ projectId, commentId }];
@@ -5162,6 +5301,8 @@ export class SuperAgentConversations {
         runtimeId: resolvedRuntimeId,
         bin: resolvedBin,
         limitMs: resolvedRuntimeId === PILOT_RUNTIME_ID ? pilotTurnLimitMs() : SUPER_AGENT_TURN_TIMEOUT_MS,
+        interactionTrack: resolvedTrack.interactionTrack,
+        supportsChoiceCard: resolvedTrack.supportsChoiceCard,
       });
       this.active.set(id, active);
       holding = false;
@@ -5282,22 +5423,44 @@ export class SuperAgentConversations {
       active.touchedDesignIds = new Set();
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
-      const sanitizedSegments = sanitizePromptSegments(input.segments);
+      chat.interactionTrack = resolvedTrack.interactionTrack;
+      chat.supportsChoiceCard = resolvedTrack.supportsChoiceCard;
+      if (effectiveInput.choiceCardResponse) {
+        const targetMsg = choiceCardOrigin.cardMessage;
+        if (targetMsg?.choiceCard && !targetMsg.choiceCard.submitted) {
+          const sanitizedSelections = sanitizeChoiceCardSelections(
+            targetMsg.choiceCard,
+            effectiveInput.choiceCardResponse.selections,
+          );
+          targetMsg.choiceCard = {
+            ...targetMsg.choiceCard,
+            submitted: {
+              selections: sanitizedSelections,
+              generateConceptArt: false,
+              usedDefaults: effectiveInput.choiceCardResponse.usedDefaults === true,
+              submittedAt: startedAt,
+            },
+          };
+        }
+      }
+      const sanitizedSegments = sanitizePromptSegments(effectiveInput.segments);
       // An attached Motion project is stored under its workspace title, which the turn context lists (OPEND-6673).
-      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(input.attachments), motionTitles);
-      const runInput = sanitizedAttachments ? { ...input, attachments: sanitizedAttachments } : input;
+      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(effectiveInput.attachments), motionTitles);
+      const runInput = sanitizedAttachments ? { ...effectiveInput, attachments: sanitizedAttachments } : effectiveInput;
       this.pushMessage(active, {
         id: userMessageId,
         role: 'user',
-        text: input.text,
+        text: effectiveInput.text,
         createdAt: Date.now(),
         ...(canonicalTurnId !== userMessageId ? { trackingTurnId: canonicalTurnId } : {}),
         ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
         ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
-        ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+        ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
         // Kept so a failed turn can be retried with the same model and generation parameters.
-        ...(input.hiddenInstructions?.trim() ? { hiddenInstructions: input.hiddenInstructions.trim() } : {}),
-        ...(input.mode && SUPER_AGENT_MODE_IDS.includes(input.mode) ? { mode: input.mode } : {}),
+        ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+        ...(effectiveInput.mode && SUPER_AGENT_MODE_IDS.includes(effectiveInput.mode) ? { mode: effectiveInput.mode } : {}),
+        interactionTrack: resolvedTrack.interactionTrack,
+        supportsChoiceCard: resolvedTrack.supportsChoiceCard,
       }, true);
       await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
@@ -5403,6 +5566,8 @@ export class SuperAgentConversations {
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
           ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
           createdAt: now,
           updatedAt: now,
         };
@@ -7107,6 +7272,8 @@ export class SuperAgentConversations {
       active.v2TurnId = canonicalV2TurnId(record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
+      active.interactionTrack = latestUserMessage?.interactionTrack ?? chat.interactionTrack;
+      active.supportsChoiceCard = latestUserMessage?.supportsChoiceCard ?? chat.supportsChoiceCard;
       if (
         latestUserMessage &&
         active.v2TurnId &&
@@ -7213,6 +7380,7 @@ export class SuperAgentConversations {
       try {
         const version = edited ? (await designs.recordAgentChange(project.projectId)).version : null;
         if (shown && !version) continue;
+        (active.touchedDesignIds ??= new Set()).add(project.projectId);
         await this.presentChatArtifact(active, await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }), false);
       } catch (error) {
         console.warn('[super-agent] Pilot design delivery failed', { projectId: project.projectId, error: (error as Error)?.message });
@@ -10801,6 +10969,42 @@ export class SuperAgentConversations {
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
+      }
+    }
+    if (!active.deleted) {
+      const turnMutatedProject = Boolean(
+        active.mutatedGameIds?.size
+        || active.writtenGameCodeIds?.size
+        || active.deliveredGameRevisions?.size
+        || active.touchedDesignIds?.size
+        || active.touchedMotionIds?.size,
+      );
+      const canAttachChoiceCard =
+        !error
+        && state === 'idle'
+        && active.interactionTrack === 'creative-align'
+        && active.supportsChoiceCard === true
+        && !turnMutatedProject;
+      const choiceTurnStartIdx = active.turnUserMessageId
+        ? active.chat.messages.findIndex(m => m.id === active.turnUserMessageId)
+        : -1;
+      const choiceTurnSlice = choiceTurnStartIdx >= 0
+        ? active.chat.messages.slice(choiceTurnStartIdx + 1)
+        : active.chat.messages;
+      let attachedChoiceCard = false;
+      for (let idx = choiceTurnSlice.length - 1; idx >= 0; idx -= 1) {
+        const msg = choiceTurnSlice[idx];
+        if (msg.role !== 'assistant' || !msg.text) continue;
+        const extracted = extractSuperAgentChoiceCardFromText(msg.text, {
+          allowChoiceCard: canAttachChoiceCard && !attachedChoiceCard,
+          allowConceptArt: false,
+          fallbackId: `choice:${msg.id}`,
+        });
+        msg.text = extracted.text;
+        if (extracted.choiceCard && !attachedChoiceCard) {
+          msg.choiceCard = extracted.choiceCard;
+          attachedChoiceCard = true;
+        }
       }
     }
     active.chat.state = error ? 'failed' : state;
