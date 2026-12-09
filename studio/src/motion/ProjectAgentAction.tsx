@@ -26,6 +26,15 @@ export function ProjectAgentAction() {
   const [openingAgent, setOpeningAgent] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const currentProject = workspace.status?.projectId === projectId ? projectId : '';
+  const latestProjectRef = useRef(currentProject);
+  latestProjectRef.current = currentProject;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const canCopy = Boolean(currentProject && !workspace.busy && !history.busy && !writeBlockedReason);
   const project = workspace.projects.find(item => item.id === currentProject);
   const projectTitle = project?.title || workspace.status?.projectTitle || t('Untitled');
@@ -49,57 +58,62 @@ export function ProjectAgentAction() {
     );
   }
 
-  if (!externalAgentSetup) {
-    if (!openInSuperAgent) return null;
-    const handleOpenInAgent = async () => {
-      if (!canCopy || switchingDisabled || settingsOpen || openingAgent) return;
-      setOpeningAgent(true);
-      try {
-        await waitForPendingDomEditSaves();
-        openInSuperAgent({
-          prompt: '',
-          mode: 'motion',
-          title: projectTitle,
-          initialArtifact: {
-            id: `motion:${currentProject}`,
+  const handleOpenInAgent = async () => {
+    if (!openInSuperAgent || !canCopy || switchingDisabled || settingsOpen || openingAgent) return;
+    const targetProject = currentProject;
+    const targetTitle = projectTitle;
+    const targetSessionId = workspace.status?.sessionId;
+    setOpeningAgent(true);
+    try {
+      await waitForPendingDomEditSaves();
+      if (!mountedRef.current || latestProjectRef.current !== targetProject) return;
+      openInSuperAgent({
+        prompt: '',
+        mode: 'motion',
+        title: targetTitle,
+        initialArtifact: {
+          id: `motion:${targetProject}`,
+          kind: 'motion-project',
+          title: targetTitle,
+          projectId: targetProject,
+          ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+        },
+        attachments: [
+          {
+            id: targetProject,
             kind: 'motion-project',
-            title: projectTitle,
-            projectId: currentProject,
-            ...(workspace.status?.sessionId ? { sessionId: workspace.status.sessionId } : {}),
+            title: targetTitle,
           },
-          attachments: [
-            {
-              id: currentProject,
-              kind: 'motion-project',
-              title: projectTitle,
-            },
-          ],
-        });
-      } catch {
-        // Keep the user in the editor if flushing pending edits fails.
-      } finally {
-        setOpeningAgent(false);
-      }
-    };
+        ],
+      });
+    } catch {
+      // Keep the user in the editor if flushing pending edits fails.
+    } finally {
+      if (mountedRef.current) setOpeningAgent(false);
+    }
+  };
 
-    return (
-      <Tooltip label={t('Ask Agent')}>
-        <Button
-          variant="plain"
-          size="sm"
-          className="motion-project-agent-trigger inline-flex items-center gap-1.5"
-          disabled={!canCopy || switchingDisabled || settingsOpen || openingAgent}
-          loading={openingAgent}
-          aria-label={t('Ask Agent')}
-          onClick={() => void handleOpenInAgent()}
-        >
-          <RemixIcon name="sparkling-line" size={13} />
-          <span>{t('Ask Agent')}</span>
-        </Button>
-      </Tooltip>
-    );
-  }
-  return <Popover.Root modal={false} open={open} onOpenChange={next => {
+  const askAgentButton = openInSuperAgent ? (
+    <Tooltip label={t('Ask Agent')}>
+      <Button
+        variant="plain"
+        size="sm"
+        className="motion-project-agent-trigger inline-flex items-center gap-1.5"
+        disabled={!canCopy || switchingDisabled || settingsOpen || openingAgent}
+        loading={openingAgent}
+        aria-label={t('Ask Agent')}
+        onClick={() => void handleOpenInAgent()}
+      >
+        <RemixIcon name="sparkling-line" size={13} />
+        <span>{t('Ask Agent')}</span>
+      </Button>
+    </Tooltip>
+  ) : null;
+
+  if (!externalAgentSetup) return askAgentButton;
+  return <>
+    {askAgentButton}
+    <Popover.Root modal={false} open={open} onOpenChange={next => {
     if (next) setHasOpened(true);
     setOpen(next);
   }}>
@@ -122,7 +136,8 @@ export function ProjectAgentAction() {
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>
-  </Popover.Root>;
+  </Popover.Root>
+  </>;
 }
 
 function ProjectAgentContent({ projectId, canCopy, onClose, onCopyFailure }: { projectId: string; canCopy: boolean; onClose: () => void; onCopyFailure: () => void }) {

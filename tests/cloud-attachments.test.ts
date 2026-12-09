@@ -948,10 +948,17 @@ test('motion-project attachments and motion editor annotations serialize for clo
       timeRange: { start: 2.0, end: 4.5 },
       comment: 'Make this headline brighter',
       selectedElements: [
-        { label: 'Headline', tagName: 'h1', selector: '#hero-title', hfId: 'hf-1', sourceFile: 'scenes/intro.html', text: 'Config 2026' },
+        {
+          label: 'Headline',
+          tagName: 'h1',
+          selector: '#hero-title',
+          hfId: 'hf-1',
+          sourceFile: '/om_gpt_secret123/scenes/intro.html?omBridge=tok_secret',
+          text: 'Config 2026 https://preview.example/om_gpt_secret123/index.html?omBridge=tok_secret',
+        },
       ],
       timelineClips: [
-        { id: 'clip-1', label: 'Intro', start: 0, duration: 4.5, track: 0, kind: 'composition' },
+        { id: 'clip-1', label: 'Intro ?omBridge=tok_secret', start: 0, duration: 4.5, track: 0, kind: 'composition' },
       ],
     },
   };
@@ -972,4 +979,5 @@ test('motion-project attachments and motion editor annotations serialize for clo
   assert.deepEqual(entries[1].timeRange, { start: 2.0, end: 4.5 });
   assert.equal((entries[1].timelineClips as Array<{ id: string }>)[0].id, 'clip-1');
   assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
+  assert.doesNotMatch(text, /om_gpt_secret123|omBridge|tok_secret/, 'Motion selection fields redact preview tokens');
 });

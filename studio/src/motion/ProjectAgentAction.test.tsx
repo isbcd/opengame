@@ -194,3 +194,31 @@ it('opens the current Motion project in Super Agent on cloud when external MCP s
     ],
   });
 });
+
+it('aborts Ask Agent handoff when the active project changes while pending saves flush', async () => {
+  state.externalAgentSetup = false;
+  let resolveSave!: () => void;
+  state.save = vi.fn(() => new Promise<void>(resolve => {
+    resolveSave = resolve;
+  }));
+  state.openInSuperAgent = vi.fn();
+
+  await renderAction();
+  const askButton = button('Ask Agent');
+  expect(askButton).toBeTruthy();
+
+  await act(async () => {
+    askButton.click();
+  });
+
+  state.projectId = 'project-b';
+  state.statusProjectId = 'project-b';
+  await renderAction();
+
+  await act(async () => {
+    resolveSave();
+    await Promise.resolve();
+  });
+
+  expect(state.openInSuperAgent).not.toHaveBeenCalled();
+});
