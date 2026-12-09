@@ -900,6 +900,47 @@ test('cloud turn: a restart leaves the turn running and the next request picks i
   });
 }));
 
+test('queued media policy: current restrictions win over saved auto without overwriting the chat permission', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ permissionMode: 'auto' });
+    const first = pilotInputRequestId(chat.id, 'first');
+    await service().start(chat.id, { requestId: 'first', text: 'Start' }, runtime);
+    await until(() => pilot.inputs.has(first), 'Pilot holds first input');
+    const implicit = await service().enqueueMessage(chat.id, { requestId: 'implicit', text: 'Implicit policy' }, runtime.pilotAccess);
+    assert.equal(implicit.queuedMessages?.[0]?.permissionMode, undefined);
+    assert.equal(implicit.queuedMessages?.[0]?.paidGenerationPolicy, undefined);
+    await service().enqueueMessage(chat.id, { requestId: 'explicit', text: 'Explicit auto', permissionMode: 'auto', paidGenerationPolicy: 'auto' }, runtime.pilotAccess);
+    await service().enqueueMessage(chat.id, { requestId: 'forbid', text: 'Policy tightened again', permissionMode: 'auto', paidGenerationPolicy: 'auto' }, runtime.pilotAccess);
+
+    await service().updatePreferences({ autoMultimodalGeneration: false });
+    // In particular, the explicit auto request is constrained by current paid policy even if the chat is auto.
+    pilot.emit(reply('1', 'Started.'));
+    pilot.finish(first, 'completed');
+    const implicitId = pilotInputRequestId(chat.id, 'implicit');
+    await until(() => pilot.inputs.has(implicitId), 'implicit queued input runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+    pilot.emit(reply('2', 'Implicit done.'));
+    pilot.finish(implicitId, 'completed');
+    const explicitId = pilotInputRequestId(chat.id, 'explicit');
+    await until(() => pilot.inputs.has(explicitId), 'explicit queued input runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+
+    await service().update(chat.id, { permissionMode: 'on-request' });
+    await service().updatePreferences({ paidGenerationPolicy: 'forbid' });
+    pilot.emit(reply('3', 'Explicit done.'));
+    pilot.finish(explicitId, 'completed');
+    const forbidId = pilotInputRequestId(chat.id, 'forbid');
+    await until(() => pilot.inputs.has(forbidId), 'forbid queued input runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'forbid' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'on-request');
+    pilot.emit(reply('4', 'Done.'));
+    pilot.finish(forbidId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
 test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and Stop still ends it', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime }) => {

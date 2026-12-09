@@ -3074,9 +3074,11 @@ export class SuperAgentConversations {
   }
 
   private resolveEffectivePaidPolicy(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): PaidGenerationPolicy {
+    const workspacePolicy = resolvePaidGenerationPolicy(prefs, process.env);
+    if (workspacePolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') return 'forbid';
     if (isPaidGenerationPolicy(active?.paidGenerationPolicy)) return active.paidGenerationPolicy;
     if (isPaidGenerationPolicy(this.options.paidGenerationPolicy)) return this.options.paidGenerationPolicy;
-    return resolvePaidGenerationPolicy(prefs, process.env);
+    return workspacePolicy;
   }
 
   private resolveFailFastOnApproval(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): boolean {
@@ -4864,7 +4866,10 @@ export class SuperAgentConversations {
         }
       }
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
-        chat.permissionMode = input.permissionMode;
+        // A pending message must not undo a more restrictive permission chosen while it was queued.
+        if (!internalOptions?.consumeQueuedId || chat.permissionMode !== 'on-request' || input.permissionMode !== 'auto') {
+          chat.permissionMode = input.permissionMode;
+        }
       }
       if (input.workingDir !== undefined) {
         const trimmedDir = clientDirectory(input.workingDir);
@@ -4892,6 +4897,15 @@ export class SuperAgentConversations {
         chat.intent = detectIntentFromPrompt(input.text, input.attachments);
       }
 
+      // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
+      // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
+      let turnOptions = input;
+      if (internalOptions?.consumeQueuedId && input.paidGenerationPolicy !== undefined) {
+        const currentPolicy = this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
+        if (currentPolicy === 'forbid' || (currentPolicy === 'ask' && input.paidGenerationPolicy === 'auto')) {
+          turnOptions = { ...input, paidGenerationPolicy: currentPolicy };
+        }
+      }
       startingPilot?.abort.signal.throwIfAborted();
       if (internalOptions?.consumeQueuedId) {
         this.queuedPilot.delete(internalOptions.consumeQueuedId);
@@ -4910,7 +4924,7 @@ export class SuperAgentConversations {
         releaseControl,
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
-        turnOptions: input,
+        turnOptions,
         startedAt,
         attachedDesignComments: (input.attachments ?? []).flatMap(attachment => {
           if (attachment?.kind !== 'browser-annotation' || attachment.annotation?.mode !== 'design-comment') return [];
@@ -5128,7 +5142,6 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const unboundUploads = await this.validateUploadAttachmentsForChat(id, sanitizedAttachments);
     if (!this.cluster) await this.assertNotOwnedExternally(id);
-    const queuedPaidPolicy = input.paidGenerationPolicy ?? this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
     const nextQueuedId = randomUUID();
     let recordedQueued = false;
     if (pilotAccess?.sessionKey && this.cluster) {
@@ -5157,10 +5170,8 @@ export class SuperAgentConversations {
           ...(input.engine ? { engine: input.engine } : {}),
           ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
-          ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto'
-            ? { permissionMode: input.permissionMode }
-            : { permissionMode: chat.permissionMode }),
-          paidGenerationPolicy: queuedPaidPolicy,
+          ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
+          ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
           ...(input.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),
           ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
@@ -6526,8 +6537,7 @@ export class SuperAgentConversations {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
     const prefs = await this.getPreferences();
     const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
-    const hardForbid = this.options.paidGenerationPolicy === 'forbid' || resolvePaidGenerationPolicy(prefs, process.env) === 'forbid';
-    const mode = paidPolicy === 'forbid' || hardForbid ? 'forbid'
+    const mode = paidPolicy === 'forbid' ? 'forbid'
       : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
       : 'ask';
     await this.endPilotTurn(active, await runPilotTurn(active, {

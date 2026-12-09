@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
-import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
+import { createPilotClient, type PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
@@ -247,14 +247,33 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
   }
 }));
 
+test('pilot SDK compatibility preserves existing send options and the media policy on the wire', async t => {
+  let wire: unknown;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    wire = JSON.parse(String(init.body));
+    return Response.json({ commandId: 'fixture-command' });
+  });
+  const client = createPilotClient({}, { getTicket: async () => 'fixture-ticket' }, ['https://pilot.invalid'])!;
+  const options: PilotSendInputOptions = {
+    model: { provider: 'fixture-provider', id: 'fixture-model' },
+    attachments: [{ kind: 'image', uri: 'fixture-image', mimeType: 'image/png' }],
+    mcpToken: 'fixture-access',
+    mcpRefreshToken: 'fixture-refresh',
+    mcpTokenExpiresIn: 60,
+    mediaPolicy: { version: 1, mode: 'ask' },
+  };
+  assert.deepEqual(await client.sendInput('fixture-session', 'Text', 'fixture-request', options).execute(), { commandId: 'fixture-command' });
+  assert.deepEqual(wire, { ...options, text: 'Text', requestId: 'fixture-request' });
+});
+
 test('cloud paid media policy reaches the real SDK HTTP body and policy denials are persisted as blocked tools', () => fixture(async store => {
   const env = { ...process.env };
-  const service = new SuperAgentConversations(store);
+  let service = new SuperAgentConversations(store);
   let chatFile = '';
   const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')), () => true, mountsOf, requestId => {
     const mode = requestId.split(':').at(-1);
     if (mode === 'auto' || mode === 'always-allow') return [];
-    const code = mode === 'forbid' || mode === 'always-allow-forbid' ? 'paid_media_forbidden' : 'paid_media_approval_unavailable';
+    const code = mode === 'forbid' || mode === 'always-allow-forbid' || mode === 'workspace-forbid' || mode === 'option-forbid' ? 'paid_media_forbidden' : 'paid_media_approval_unavailable';
     return [{ type: 'tool', callId: 'media-' + mode, name: 'generate_media', outcome: 'failed',
       text: `[media_error:permission_denied] ${code}: Media generation denied.` }];
   });
@@ -276,6 +295,7 @@ test('cloud paid media policy reaches the real SDK HTTP body and policy denials 
       ['auto', 'auto', 'auto', 'auto'],
       ['always-allow', 'ask', 'on-request', 'auto'],
       ['always-allow-forbid', 'forbid', 'auto', 'forbid'],
+      ['workspace-forbid', 'auto', 'auto', 'forbid'],
     ] as const) {
       if (requestId === 'always-allow') {
         // Simulate a conversation in which the user previously selected Always allow.
@@ -283,6 +303,7 @@ test('cloud paid media policy reaches the real SDK HTTP body and policy denials 
         recorded.generationAutoApproved = true;
         await writeFile(chatFile, JSON.stringify(recorded));
       }
+      if (requestId === 'workspace-forbid') await service.updatePreferences({ paidGenerationPolicy: 'forbid' });
       await service.start(chat.id, { requestId, text: 'Create an icon.', paidGenerationPolicy: policy, permissionMode }, runtime);
       const finished = await service.waitForChat(chat.id);
       assert.equal(finished.state, 'idle', finished.error);
@@ -297,6 +318,16 @@ test('cloud paid media policy reaches the real SDK HTTP body and policy denials 
         assert.equal(tool?.fileOp, undefined);
       }
     }
+    await service.updatePreferences({ paidGenerationPolicy: 'auto' });
+    await service.close();
+    service = new SuperAgentConversations(store, { paidGenerationPolicy: 'forbid' });
+    const restricted = await service.create({ permissionMode: 'auto' });
+    chatFile = await service.file(restricted.id);
+    await service.start(restricted.id, { requestId: 'option-forbid', text: 'Create an icon.', paidGenerationPolicy: 'auto' }, runtime);
+    const finished = await service.waitForChat(restricted.id);
+    assert.equal(finished.state, 'idle', finished.error);
+    assert.deepEqual(pilot.received.at(-1)!.mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.equal(finished.messages.find(message => message.id === 'tool:media-option-forbid')?.toolEvent?.status, 'blocked');
   } finally {
     await service.close();
     process.env = env;

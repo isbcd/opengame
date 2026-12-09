@@ -613,6 +613,21 @@ test('pilot media policy snapshot survives session rebuild and uncertain retry',
   assert.equal(record.remote?.activeInput, undefined);
 });
 
+test('pilot media policy: same-request retries keep their persisted policy and legacy records fail closed', async () => {
+  for (const snapshot of [
+    { version: 1, mode: 'ask' } as const,
+    undefined,
+    { version: 2, mode: 'auto' } as unknown as PilotMediaPolicy,
+    { version: 1, mode: 'unknown' } as unknown as PilotMediaPolicy,
+  ]) {
+    const { record, pilot, turn, deps } = setup();
+    record.remote = { activeInput: { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: snapshot } };
+    assert.equal((await runPilotTurn(turn, { ...turnInput, mediaPolicy: { version: 1, mode: 'auto' } }, deps)).state, 'idle');
+    assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: snapshot?.mode === 'ask' ? 'ask' : 'forbid' });
+    assert.deepEqual((pilot.sends[0].persisted as any).activeInput.mediaPolicy, pilot.sends[0].mediaPolicy);
+  }
+});
+
 test('pilot turn: a session missing twice fails the turn and clears the send record', async () => {
   const { record, pilot, calls, turn, deps } = setup();
   pilot.steps = ['not_found', 'not_found'];

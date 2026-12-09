@@ -29,13 +29,8 @@ function withMediaPolicy(client: PilotClient): PilotClient {
   client.sendInput = (id: string, text: string, requestId?: string, options?: PilotSendInputOptions) => {
     if (!options?.mediaPolicy) return original(id, text, requestId, options);
     return wire.command(`/v1/sessions/${encodeURIComponent(id)}/inputs`, {
+      ...options,
       text,
-      model: options.model,
-      attachments: options.attachments,
-      mcpToken: options.mcpToken,
-      mcpRefreshToken: options.mcpRefreshToken,
-      mcpTokenExpiresIn: options.mcpTokenExpiresIn,
-      mediaPolicy: options.mediaPolicy,
     }, 'commandId', requestId);
   };
   return client;
