@@ -64,7 +64,7 @@ export const StudioHeader = memo(function StudioHeader({
   const { rightCollapsed, setRightCollapsed, setRightPanelTab } = usePanelLayoutContext();
   const fileManager = useFileManagerContextOptional();
   const fileTreeError = Boolean(fileManager?.fileTreeError && fileManager.fileTree.length === 0);
-  const isRendering = renderQueue.isRendering;
+  const isRendering = renderQueue.exportBusy;
   const ffmpegMissing = renderQueue.ffmpegMissing;
   useEffect(() => setExportOpen(false), [projectId]);
 

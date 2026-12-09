@@ -19,7 +19,7 @@ const editHistory = {
   undoLabel: undefined as string | undefined,
   redoLabel: undefined as string | undefined,
 };
-const renderQueue = { isRendering: false, ffmpegMissing: false };
+const renderQueue = { isRendering: false, exportBusy: false, ffmpegMissing: false };
 
 vi.mock("../contexts/StudioContext", () => ({
   useStudioShellContext: () => ({
@@ -54,6 +54,7 @@ beforeEach(() => {
   editHistory.undoLabel = undefined;
   editHistory.redoLabel = undefined;
   renderQueue.isRendering = false;
+  renderQueue.exportBusy = false;
 });
 
 afterEach(() => {
