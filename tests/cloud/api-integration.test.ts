@@ -2762,9 +2762,21 @@ describe('Cloud API Entrypoint — Auth Isolation & First-Access Welcome Bootstr
       headers: { Accept: 'text/html,application/xhtml+xml' },
     });
     assert.equal(publicGuideBrowserRes.status, 302);
-    assert.equal(publicGuideBrowserRes.headers.get('location'), '/mcp-setup?host=codex');
+    assert.equal(
+      publicGuideBrowserRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=codex&utm_content=connect_guide',
+    );
     assert.match(publicGuideBrowserRes.headers.get('vary') ?? '', /\bAccept\b/i);
     assert.equal(publicGuideBrowserRes.headers.get('cache-control'), 'no-store');
+
+    const workbuddyGuideBrowserRes = await app.request('/connect/guide?host=workbuddy', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(workbuddyGuideBrowserRes.status, 302);
+    assert.equal(
+      workbuddyGuideBrowserRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=workbuddy&utm_content=connect_guide',
+    );
 
     const publicConfigRes = await app.request('/connect/config?host=codex');
     assert.equal(publicConfigRes.status, 200);
@@ -3172,6 +3184,10 @@ describe('Cloud API Entrypoint — End-to-End Product, Studio & Streamable HTTP 
         'https://motion.example.test/',
       ),
     );
+    const templatesPreviewUrl = new URL(previewStructured.url ?? previewStructured.previewUrl ?? '');
+    assert.equal(templatesPreviewUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(templatesPreviewUrl.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(templatesPreviewUrl.searchParams.get('utm_content'), 'templates');
 
     // 9b. openmotion_open_preview(providers) aligns with CLOUD_P1_FEATURES.modelProviders gate
     const providersPreviewRes = await callMcp(801, 'tools/call', {
@@ -3189,6 +3205,9 @@ describe('Cloud API Entrypoint — End-to-End Product, Studio & Streamable HTTP 
     assert.equal(providersPreviewUrl.searchParams.get('entry_from'), 'agent_media_upgrade_free');
     assert.equal(providersPreviewUrl.searchParams.get('embed'), '1');
     assert.equal(providersPreviewUrl.searchParams.get('provider'), null);
+    assert.equal(providersPreviewUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(providersPreviewUrl.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(providersPreviewUrl.searchParams.get('utm_content'), 'providers');
     assert.match(providersPreview.previewHandoff.instructions, /Verify that Default models is visible/);
     assert.match(providersPreview.previewHandoff.instructions, /Settings > Account/);
     assert.match(providersPreview.previewHandoff.instructions, /Subscription & usage/);
@@ -6847,7 +6866,7 @@ describe('Cloud game publication', () => {
       }),
     });
     const status = async () => (await f.request(f.publication, { headers: f.headers })).json();
-    const confirm = (url: string, headers = f.headers) => f.request(url, {
+    const confirm = (url: string, headers: Record<string, string> = f.headers) => f.request(url, {
       method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded',
         'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-User': '?1' },
       body: new URLSearchParams({ decision: 'approve' }),
@@ -6859,7 +6878,9 @@ describe('Cloud game publication', () => {
     const pending = await initial.json();
     assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
     assert.equal((await status()).active, null);
-    assert.equal((await f.request(pending.approvalUrl, { headers: f.headers })).status, 200);
+    const page = await f.request(pending.approvalUrl, { headers: f.headers });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('referrer-policy'), 'strict-origin');
     const signedOut = await f.request(pending.approvalUrl);
     assert.equal(signedOut.status, 401);
     assert.match(await signedOut.text(), /Sign in to approve/);
@@ -6869,6 +6890,19 @@ describe('Cloud game publication', () => {
     const peer = await f.session({ ...f.actor, userId: randomUUID() });
     assert.equal((await confirm(pending.approvalUrl, peer)).status, 404);
     assert.equal((await f.request(pending.approvalUrl, { headers: agentHeaders })).status, 401);
+    for (const origin of ['https://other.example.test', 'null']) {
+      assert.equal((await confirm(pending.approvalUrl, { ...f.headers, Origin: origin })).status, 403);
+    }
+    const missingOrigin = await confirm(pending.approvalUrl, { Cookie: f.headers.Cookie });
+    assert.equal(missingOrigin.status, 403);
+    assert.match(await missingOrigin.text(), /Approval unavailable/);
+    const missingMetadata = await f.request(pending.approvalUrl, {
+      method: 'POST', headers: { ...f.headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ decision: 'approve' }),
+    });
+    assert.equal(missingMetadata.status, 403);
+    assert.match(await missingMetadata.text(), /Approval unavailable/);
+    assert.equal((await call('publish', pending.approvalId)).status, 409);
     assert.equal((await confirm(pending.approvalUrl)).status, 200);
     await writeFile(path.join(f.root, 'index.html'), '<html><body>Updated fixture</body></html>');
     const staleContent = await call('publish', pending.approvalId);
@@ -7858,6 +7892,35 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
     } finally {
       setGameShelfForTesting(undefined);
     }
+  });
+
+  it('serves bundled Design catalog routes and template thumbnails without auth', async () => {
+    const { app } = createApiFixture({ config: designConfig });
+    const templatesRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/templates?limit=1`);
+    assert.equal(templatesRes.status, 200);
+    const templatesBody = (await templatesRes.json()) as {
+      items: Array<{ id: string; entry: string; previewUrl: string }>;
+      nextCursor: string | null;
+    };
+    assert.equal(templatesBody.items.length, 1);
+    assert.ok(templatesBody.nextCursor, 'catalog pagination returns nextCursor when more templates exist');
+    const first = templatesBody.items[0]!;
+
+    const skillsRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/skills`);
+    assert.equal(skillsRes.status, 200);
+    const skillsBody = (await skillsRes.json()) as { skills: unknown[] };
+    assert.ok(skillsBody.skills.length > 0);
+
+    const previewRes = await app.request(`${MAIN_ORIGIN}${first.previewUrl}?thumb=1`);
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.headers.get('access-control-allow-origin'), '*');
+    assert.match(previewRes.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+    assert.match(await previewRes.text(), /data-om-thumb-guard/);
+
+    const brandsRes = await app.request(`${MAIN_ORIGIN}/motion-api/brand-kits/catalog`);
+    assert.equal(brandsRes.status, 200);
+    const brandsBody = (await brandsRes.json()) as { entries: unknown[] };
+    assert.ok(brandsBody.entries.length > 0);
   });
 
   it('stays deferred without the isolated preview origin', async () => {
