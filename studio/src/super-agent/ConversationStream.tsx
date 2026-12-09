@@ -876,7 +876,7 @@ export function ConversationStream({
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate;
+  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(-1);
     setSelectedStarterId(null);
@@ -3421,6 +3421,7 @@ export function ConversationStream({
                 type="button"
                 variant="plain"
                 className="om-sa-prompt-starter-card"
+                title={starter.hint}
                 data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
                 onClick={() => applyStarterPrompt(starter)}
               >
@@ -3428,14 +3429,11 @@ export function ConversationStream({
                   className="om-sa-prompt-starter-thumb"
                   src={starter.coverUrl}
                   alt=""
-                  width={40}
-                  height={40}
+                  width={28}
+                  height={28}
                   decoding="async"
                 />
-                <span className="om-sa-prompt-starter-copy">
-                  <strong className="om-sa-prompt-starter-title">{starter.label}</strong>
-                  <span className="om-sa-prompt-starter-hint">{starter.hint}</span>
-                </span>
+                <span className="om-sa-prompt-starter-title">{starter.label}</span>
                 {index === 0 && !starterHandDismissed && (
                   <span className="om-sa-starter-guide-hand" aria-hidden="true">
                     <img src={guideHandUrl} alt="" />
