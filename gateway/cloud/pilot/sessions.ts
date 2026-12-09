@@ -42,7 +42,7 @@ import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
-import { attachedGameId } from './attachments.ts';
+import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
@@ -63,14 +63,20 @@ export interface PilotTurn {
 
 export type PilotSessionGame = { gameId: string; shelfProjectId?: string };
 
+/**
+ * The sandbox name of a conversation's own attachments project, mounted read-only at `/workspace/refs/_attachments/`
+ * when the conversation has no game to copy attachments into (OPEND-6562). Project IDs never start with `_`.
+ */
+export const ATTACHMENTS_MOUNT = '_attachments';
+
 /** OpenDesign's generalized System Prompt + Skills package in Prism, pinned to one version per environment. */
 export type PilotSkills = SessionSkillPackageConfig;
 
 /** The Prism resource of OpenGame's Skills package, unless `APP_PILOT_SKILLS_RESOURCE_ID` names another. */
 export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
 
-/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/server.ts` + `instructions.ts`). */
-export const CLOUD_PILOT_ENABLED_STUDIOS = ['game'] as const;
+/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/pilot-game-kernel.ts` + `instructions.ts`). */
+export const CLOUD_PILOT_ENABLED_STUDIOS = ['game', 'design', 'motion'] as const;
 
 export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
 
@@ -138,6 +144,12 @@ export interface PilotSessions {
   /** Summary of the earlier conversation for a fresh session; empty on the first turn. Never throws. */
   sessionSummary(turn: PilotTurn): Promise<string>;
   createPilotClient(turn: PilotTurn): PilotSessionsClient;
+  /**
+   * Mounts the conversation's attachments project read-only into its running session, or mounts it again when the
+   * session has it, since a read-only mount shows the files the project had when it was mounted. Records the mount
+   * so later sessions of the conversation mount it too (OPEND-6562).
+   */
+  mountAttachments(turn: PilotTurn, session: PilotSession, shelfProjectId: string): Promise<void>;
 }
 
 export type PilotSessionErrorCode =
@@ -149,7 +161,9 @@ export type PilotSessionErrorCode =
   | 'pilot_unavailable'
   | 'skills_unavailable'
   | 'not_configured'
-  | 'project_binding_unverified';
+  | 'project_binding_unverified'
+  /** Pilot no longer has the conversation's session; a new one must be started (OPEND-6562). */
+  | 'session_missing';
 
 export class PilotSessionError extends Error {
   readonly code: PilotSessionErrorCode;
@@ -163,8 +177,13 @@ export class PilotSessionError extends Error {
 export type PilotSessionsDeps = {
   /** Workspace data directory; its game store decides which games belong to the caller. */
   workspaceDir: string;
-  /** Writes the conversation record and resolves once it is durable. */
+  /** Writes the conversation record. A failed write is retried with the record's next write. */
   persist(turn: PilotTurn): Promise<unknown>;
+  /**
+   * Writes what must be stored before Pilot is asked to create a session, and throws when it could not be stored, so a
+   * lost answer can still be retried with the same request ID. Defaults to `persist`.
+   */
+  record?(turn: PilotTurn): Promise<void>;
   /** The Pilot client, or null when Pilot is not configured. Defaults to the process-wide client. */
   client?: () => PilotSessionsClient | null;
   /** The conversation project table; the one bound to `workspaceDir` by default (OPEND-6489). */
@@ -264,6 +283,16 @@ async function verifyMounts(
   return mounted;
 }
 
+/** Whether Pilot no longer has the session; false when it has it or cannot say. */
+async function sessionGone(client: PilotSessionsClient, sessionId: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const status = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
+    return status.sessionId !== sessionId;
+  } catch (error) {
+    return errorCode(error) === 'not_found';
+  }
+}
+
 /**
  * What OpenGame asks Pilot to mount and how Pilot reports it. The directory is named after the project, never its
  * Shelf ID (OPEND-6489).
@@ -279,12 +308,15 @@ export async function mountSessionProject(
   sessionId: string,
   project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
   signal?: AbortSignal,
+  /** Mounts the project again over the session's mount of it, so a read-only mount shows the project's latest files. */
+  remount = false,
 ): Promise<PilotProjectMount> {
   if (!project.shelfProjectId) {
     throw new PilotSessionError('project_binding_unverified', 'This project is not kept in Shelf, so it cannot be mounted.');
   }
   const input: PilotProjectMountInput = { shelfProjectId: project.shelfProjectId, name: project.projectId, access: project.access };
-  const mount = await observePilotRequest('mount_project', () => client.mountProject(sessionId, input, signal));
+  const mount = await observePilotRequest('mount_project', () =>
+    client.mountProject(sessionId, remount ? { ...input, remount } : input, signal));
   if (
     mount?.name !== input.name || mount.shelfProjectId !== input.shelfProjectId
     || mount.path !== projectMountPath(input.name, input.access) || mount.writable !== (input.access === 'rw')
@@ -356,14 +388,22 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
 
   /**
    * The game this turn works on: the game attached to the turn's message (directly, or as the game of a preview
-   * annotation or its errors), else the game the session is bound to, else the latest game the conversation
-   * produced. Attached and bound games must exist in this workspace.
+   * annotation or its errors), else the currently visible game artifact (`chat.activeArtifactId`), else the game
+   * the session is bound to, else the latest game the conversation produced. Attached and bound games must exist
+   * in this workspace.
    */
   async function turnGame(turn: PilotTurn): Promise<PilotSessionGame | undefined> {
     const { chat } = turn;
     const message = turn.turnUserMessageId ? chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
     const attached = attachedGameId(message?.attachments);
     if (attached) return findGame(attached, true);
+    const activeArtifact = chat.activeArtifactId
+      ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+      : undefined;
+    if (activeArtifact?.kind === 'game-project' && activeArtifact.projectId) {
+      const visibleGame = await findGame(activeArtifact.projectId, false);
+      if (visibleGame) return visibleGame;
+    }
     const bound = chat.remote?.session?.gameId;
     if (bound) return findGame(bound, true);
     const produced = chat.artifacts.findLast(item => item.kind === 'game-project' && item.projectId);
@@ -395,8 +435,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
   }
 
   /**
-   * The conversation's projects, after recording the turn's game and attached design projects as ones the
-   * conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
+   * The conversation's projects, after recording the turn's game and attached design and Motion projects as ones
+   * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
   async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<ChatProjectRecord[]> {
@@ -410,6 +450,12 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }
     for (const design of await attachedDesigns(turn)) {
       await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
+    }
+    // Attached Motion projects were checked when the turn started (OPEND-6673). They stay in the cloud workspace, so
+    // they are recorded without a Shelf project and never mounted; the turn context lists them for the Motion tools.
+    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
+    for (const projectId of attachedMotionProjectIds(message?.attachments)) {
+      await projectStore.add(turn.chat.id, { studio: 'motion', projectId, access: 'rw' });
     }
     const projects = await projectStore.list(turn.chat.id);
     return (await mayWrite()) ? projects : projects.map(project => ({ ...project, access: 'ro' as const }));
@@ -433,9 +479,14 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     // Passed as fallback instructions when no Prism package is bound or an older version omits `instructions`;
     // Pilot replaces this with `pkg.instructions.content` whenever the pinned Prism version provides it.
     const instructions = buildPilotInstructions();
-    const mounts = projects.flatMap(project => mountOf(project) ?? []);
-    const skills = effectivePilotSkills(deps.skills, chat, env);
     const previous = chat.remote?.session;
+    // The attachments project is not one of the conversation's projects; a new session keeps it mounted, so files
+    // attached in earlier turns stay where the conversation says they are.
+    const mounts = [
+      ...projects.flatMap(project => mountOf(project) ?? []),
+      ...(previous?.mounts ?? []).filter(mount => mount.projectId === ATTACHMENTS_MOUNT),
+    ];
+    const skills = effectivePilotSkills(deps.skills, chat, env);
     const resend = reason === 'retry'
       && previous?.pendingRequestId !== undefined
       && sameMounts(previous.mounts, mounts)
@@ -463,7 +514,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       // Record the request before calling Pilot, so a lost answer is retried with the same ID.
       chat.threadId = undefined;
       chat.remote = { ...chat.remote, session: record };
-      await deps.persist(turn);
+      await (deps.record ? deps.record(turn) : deps.persist(turn));
       try {
         deadline.throwIfAborted();
         const { sessionId } = await observePilotRequest('create_session', () =>
@@ -593,6 +644,36 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     },
 
     rebuildSession,
+
+    async mountAttachments(turn, session, shelfProjectId) {
+      const current = turn.chat.remote?.session;
+      const mount: SuperAgentPilotMount = { projectId: ATTACHMENTS_MOUNT, shelfProjectId, access: 'ro' };
+      const mounted = current?.mounts?.some(item => item.projectId === ATTACHMENTS_MOUNT) ?? false;
+      const client = requireClient();
+      const signal = turn.abortController?.signal;
+      const deadline = turnDeadline(turn);
+      try {
+        try {
+          await mountSessionProject(client, session.sessionId, mount, deadline, mounted);
+        } catch (error) {
+          // Pilot has it mounted although the record lost it (a write that failed): mount it again over that one.
+          if (mounted || errorCode(error) !== 'mount_conflict') throw error;
+          await mountSessionProject(client, session.sessionId, mount, deadline, true);
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof PilotSessionError) throw error;
+        // Pilot answers not_found for a session it no longer has and for a project it cannot find: ask which.
+        if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
+          throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
+        }
+        throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
+      }
+      if (current && !current.mounts?.some(item => sameMount(item, mount))) {
+        current.mounts = [...(current.mounts ?? []).filter(item => item.projectId !== ATTACHMENTS_MOUNT), mount];
+        await deps.persist(turn);
+      }
+    },
 
     async sessionSummary(turn) {
       try {

@@ -1,14 +1,24 @@
+import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
+import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
+import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
+import { publicToolName } from '../../shared/public-names.mjs';
 import { formatFileVersion } from '../studio/etag.ts';
+import {
+  assertNoActiveMotionAgentTurn,
+  PROJECT_AGENT_ACTIVE_MESSAGE,
+  PROJECT_AGENT_ACTIVE_RENAME_MESSAGE,
+} from '../studio/agent-turn-lock.ts';
+import { isPhase1MotionWriteTool, phase1MotionWriteProjectId } from '../../shared/phase1-motion-write-tools.ts';
 import { readMcpProjectFile, type ProjectFileQuery } from '../mcp/project-file-read.ts';
 import {
   createCloudTracking,
@@ -67,7 +77,7 @@ import {
   integrationHost,
 } from '../../shared/integration.ts';
 import { loadLibrarySkills, skillNextStep } from '../../shared/library-skill-catalog.ts';
-import { motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
+import { findAttachableMotionProject, motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -214,7 +224,12 @@ import { MotionWebPublishService } from '../services/motion-web-publish.ts';
 import { MotionShareStorage } from '../services/motion-share-storage.ts';
 import { createMotionSourceLoader } from '../services/motion-share-source.ts';
 import { GameWebPublishService } from '../services/game-web-publish.ts';
-import { createPgPilotTurnStores, PROCESS_TURN_HOLDER } from '../services/agent-turns.ts';
+import {
+  createPgPilotTurnStores,
+  findActiveMotionAgentTurn,
+  PROCESS_TURN_HOLDER,
+  type ActiveProjectAgentTurn,
+} from '../services/agent-turns.ts';
 import { createPgConversationStores } from '../services/agent-conversations.ts';
 import { createPgChatProjectStores } from '../services/agent-chat-projects.ts';
 import {
@@ -267,6 +282,7 @@ import { hasMinRole, hasScope, requireProgrammaticEdit, type AuthContext } from 
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import type { PilotTurnStores } from '../contracts/pilot-turns.ts';
 import type { StoragePort } from '../contracts/storage.ts';
+import { readRetrySaveRequestId } from '../contracts/jobs.ts';
 import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -275,6 +291,7 @@ import { cloudDataRoot, getConfig, isCloudBridgeEnabled, type AppConfig } from '
 import { createLogger, type Logger } from '../infra/logger.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
 import { QueueService } from '../infra/queues.ts';
+import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
@@ -549,7 +566,7 @@ const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
 const ACTIVE_JOB_STATES = ['queued', 'running', 'cancelling'] as const;
 
 export type ApiQueuesPort = StudioQueuesPort &
-  Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport'>;
+  Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport' | 'waitForMediaIngestJob' | 'removeFinishedMediaIngestJob'>;
 
 export type ApiEventBusPort = StudioEventBusPort &
   McpEventBusPort & {
@@ -865,6 +882,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
             trailers: createPgGameTrailerStores(db),
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
+            // Attached Motion projects are checked against the workspace's projects before a turn starts (OPEND-6673).
+            motionProjects: { find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId) },
           }
         : {}),
       ...(db && cloudDesignStudioEnabled(config, true)
@@ -943,6 +962,11 @@ export interface CreateApiAppDeps {
   readonly gameSearchTemplateCatalog?: GameTemplateCatalogPort;
   /** Library files in Shelf; defaults to the process Shelf client (OPEND-6234). */
   readonly library?: LibraryFileStore | null;
+  /**
+   * Overrides the PostgreSQL active-turn lookup that the Motion write guards depend on, so tests that
+   * do not model `agent_turns` / `agent_chats` can still exercise write routes (OPEND-6424).
+   */
+  readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
 }
 
 export interface ApiAppServices {
@@ -1914,31 +1938,31 @@ function createCloudMediaJobsPort(deps: {
     if (existing.projectId && auth.authMethod === 'oauth_bearer') {
       await loadProjectOrThrow(deps.db, auth.workspaceId, existing.projectId, { allowTrashed: true, auth });
     }
-    const readRetrySaveRequestId = (row: typeof jobs.$inferSelect): string | null => {
-      const result = row.resultJson;
-      if (result && typeof result === 'object' && !Array.isArray(result)) {
-        const value = (result as Record<string, unknown>).retrySaveRequestId;
-        if (typeof value === 'string' && value.length > 0) return value;
-      }
-      return null;
-    };
     const buildRetrySaveQueueJobId = (row: typeof jobs.$inferSelect): string =>
       `${jobId}__retry_save__${row.claimToken ?? 'init'}__${requestId}`;
 
-    if (
-      existing.state === 'queued' &&
-      existing.stage === 'saving' &&
-      existing.savePending &&
-      existing.remoteId &&
-      readRetrySaveRequestId(existing) === requestId
-    ) {
+    // A replay of the request that already started this retry returns that retry's current job
+    // instead of a conflict, so a client that lost the first response can recover the outcome.
+    const replayRetrySave = async (
+      row: typeof jobs.$inferSelect,
+    ): Promise<Record<string, unknown> | null> => {
+      if (readRetrySaveRequestId(row.resultJson) !== requestId) return null;
+      if (row.state === 'completed') return { job: serializeJob(row) };
+      if (!row.savePending || !row.remoteId) return null;
+      if (row.state === 'running') return { job: serializeJob(row) };
+      if (row.state !== 'queued' || row.stage !== 'saving') return null;
+      // Re-enqueue with the same BullMQ jobId: a no-op when the first enqueue landed, and
+      // recovery when the API process stopped between the PG update and the Redis enqueue.
       await deps.queues.enqueueMediaGenerate(
         'retry_save_generation',
         { jobId, workspaceId: auth.workspaceId },
-        { jobId: buildRetrySaveQueueJobId(existing) },
+        { jobId: buildRetrySaveQueueJobId(row) },
       );
-      return { job: serializeJob(existing) };
-    }
+      return { job: serializeJob(row) };
+    };
+
+    const replayed = await replayRetrySave(existing);
+    if (replayed) return replayed;
     if (!existing.savePending || !existing.remoteId || existing.state !== 'failed') {
       throw new CloudError('INVALID_ARGUMENT', 'Media job does not have a pending save to retry.', {
         status: 409,
@@ -1990,21 +2014,8 @@ function createCloudMediaJobsPort(deps: {
         .from(jobs)
         .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.kind, 'media_generate')))
         .limit(1);
-      if (
-        current &&
-        current.state === 'queued' &&
-        current.stage === 'saving' &&
-        current.savePending &&
-        current.remoteId &&
-        readRetrySaveRequestId(current) === requestId
-      ) {
-        await deps.queues.enqueueMediaGenerate(
-          'retry_save_generation',
-          { jobId, workspaceId: auth.workspaceId },
-          { jobId: buildRetrySaveQueueJobId(current) },
-        );
-        return { job: serializeJob(current) };
-      }
+      const replayedCurrent = current ? await replayRetrySave(current) : null;
+      if (replayedCurrent) return replayedCurrent;
       throw new CloudError('INVALID_ARGUMENT', 'Media job does not have a pending save to retry.', {
         status: 409,
         applied: false,
@@ -2170,6 +2181,7 @@ function buildProjectPreviewHandoff(
 export function createMcpDomainPorts(deps: {
   db: Database;
   storage: StoragePort;
+  queues: AssetReadPreviewDeps['queues'];
   config: AppConfig;
   runtimeRoot: string;
   authStore: AuthStore;
@@ -2953,16 +2965,19 @@ export function createMcpDomainPorts(deps: {
           const assetId = String(args.assetId ?? '');
           const versionId = String(args.versionId ?? '');
           const metadata = await deps.assets.getAssetVersionMetadata(auth, { assetId, versionId }, { allowTrash: true });
-          // The file is read through the api, which checks access on every request; no presigned URL is issued.
+          const { asset, version } = await deps.assets.getAsset(auth, assetId, versionId);
+          const read = await readAssetPreviews(
+            { queues: deps.queues, storage: deps.storage }, auth.workspaceId, asset, version!, args,
+          );
+          // The original file stays readable through the api, which checks access on every request.
           return {
-            assetId,
-            versionId,
+            ...read,
             mimeType: metadata.mimeType,
             bytes: metadata.sizeBytes,
             sha256: metadata.sha256,
             url: assetMediaUrl(metadata.assetId, metadata.versionId),
             metadata: metadata.metadata,
-          };
+          } as unknown as Record<string, unknown>;
         }
 
         throw new CloudError('INVALID_ARGUMENT', `Unsupported asset action '${action}'`, {
@@ -2991,6 +3006,114 @@ export function createMcpDomainPorts(deps: {
       const ws = await deps.authStore.findWorkspaceById(workspaceId);
       return (ws?.defaultModels ?? {}) as Record<string, string | undefined>;
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Phase-1 Motion Bridge Handler (Shared by the API App and Its Route Tests)
+// ---------------------------------------------------------------------------
+
+export interface Phase1CallHandlerDeps {
+  /** Reads the caller that the surrounding auth middleware already resolved. */
+  readonly getAuth: (c: Context<AuthEnv>) => AuthContext;
+  /** Active project fallback for write tools that omit an explicit `projectId`. */
+  readonly resolveActiveProjectId: (auth: AuthContext) => Promise<string>;
+  /** Active Super Agent turn lookup; write tools fail closed when the lookup rejects. */
+  readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
+  readonly dispatch: McpToolDispatcher['dispatch'];
+}
+
+/** POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher. */
+export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
+  return async (c: Context<AuthEnv>) => {
+    const auth = deps.getAuth(c);
+    let body: { name?: unknown; arguments?: unknown };
+    try {
+      const parsed = await c.req.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Body must be a JSON object');
+      }
+      body = parsed as { name?: unknown; arguments?: unknown };
+    } catch {
+      throw new CloudError('INVALID_ARGUMENT', 'Request body must be a JSON object with name and optional arguments', {
+        status: 400,
+        applied: false,
+      });
+    }
+
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      throw new CloudError('INVALID_ARGUMENT', 'Tool name is required', { status: 400, applied: false });
+    }
+
+    // Normalize once so the soft-lock guard and the dispatcher always agree on the tool identity.
+    const toolName = publicToolName(body.name);
+
+    if (auth.authMethod !== 'pilot_turn') {
+      const argsObj =
+        body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments)
+          ? (body.arguments as Record<string, unknown>)
+          : {};
+      const toolAction = typeof argsObj.action === 'string' ? argsObj.action : '';
+      if (isPhase1MotionWriteTool(toolName, argsObj)) {
+        let targetProjectId = phase1MotionWriteProjectId(toolName, argsObj, '');
+        if (!targetProjectId) {
+          targetProjectId = await deps.resolveActiveProjectId(auth).catch(() => '');
+        }
+        if (targetProjectId) {
+          // Write tools fail closed: an unverifiable lock state returns a retryable 503.
+          await assertNoActiveMotionAgentTurn(
+            deps.resolveActiveAgentTurn
+              ? (projectId) => deps.resolveActiveAgentTurn!(auth, projectId)
+              : undefined,
+            targetProjectId,
+            toolAction === 'rename' ? PROJECT_AGENT_ACTIVE_RENAME_MESSAGE : PROJECT_AGENT_ACTIVE_MESSAGE,
+          );
+        }
+      }
+    }
+
+    const result = await deps.dispatch(toolName, body.arguments ?? {}, {
+      auth,
+      supportsMcpAppsUi: false,
+      skipMcpToolTracking: true,
+    });
+
+    const firstContent = result.content?.[0];
+    const firstText = firstContent?.type === 'text' ? firstContent.text : undefined;
+
+    if (result.isError) {
+      if (result.structuredContent?.code === 'PUBLISH_APPROVAL_REQUIRED') return c.json(result.structuredContent, 409);
+      const structuredError = (result.structuredContent as { error?: Record<string, unknown> } | undefined)?.error;
+      const rawStatus = typeof structuredError?.status === 'number' ? structuredError.status : 400;
+      const status = (rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 400) as ContentfulStatusCode;
+      const code = typeof structuredError?.code === 'string' ? structuredError.code : 'TOOL_FAILED';
+      const message =
+        typeof structuredError?.message === 'string'
+          ? structuredError.message
+          : firstText || 'Tool execution failed';
+      return c.json(
+        {
+          code,
+          error: message,
+          message,
+          applied: structuredError?.applied ?? false,
+          ...(structuredError?.details ? { details: structuredError.details } : {}),
+        },
+        status,
+      );
+    }
+
+    if (result.structuredContent !== undefined) {
+      return c.json(result.structuredContent, 200);
+    }
+    if (typeof firstText === 'string' && firstText.trim()) {
+      try {
+        return c.json(JSON.parse(firstText), 200);
+      } catch {
+        return c.json({ ok: true, text: firstText }, 200);
+      }
+    }
+    return c.json({ ok: true }, 200);
   };
 }
 
@@ -3519,7 +3642,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const mcpDispatcher = new McpToolDispatcher(
     config,
     { ...createMcpDomainPorts({
-      db, storage,
+      db, storage, queues,
       config,
       runtimeRoot,
       authStore,
@@ -4886,69 +5009,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
 
   // POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher.
-  app.post('/motion-api/phase1/call', authWithWelcome, async (c) => {
-    const auth = getAuthContext(c);
-    let body: { name?: unknown; arguments?: unknown };
-    try {
-      const parsed = await c.req.json();
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Body must be a JSON object');
-      }
-      body = parsed as { name?: unknown; arguments?: unknown };
-    } catch {
-      throw new CloudError('INVALID_ARGUMENT', 'Request body must be a JSON object with name and optional arguments', {
-        status: 400,
-        applied: false,
-      });
-    }
-
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      throw new CloudError('INVALID_ARGUMENT', 'Tool name is required', { status: 400, applied: false });
-    }
-
-    const result = await mcpDispatcher.dispatch(body.name, body.arguments ?? {}, {
-      auth,
-      supportsMcpAppsUi: false,
-      skipMcpToolTracking: true,
-    });
-
-    const firstContent = result.content?.[0];
-    const firstText = firstContent?.type === 'text' ? firstContent.text : undefined;
-
-    if (result.isError) {
-      if (result.structuredContent?.code === 'PUBLISH_APPROVAL_REQUIRED') return c.json(result.structuredContent, 409);
-      const structuredError = (result.structuredContent as { error?: Record<string, unknown> } | undefined)?.error;
-      const rawStatus = typeof structuredError?.status === 'number' ? structuredError.status : 400;
-      const status = (rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 400) as ContentfulStatusCode;
-      const code = typeof structuredError?.code === 'string' ? structuredError.code : 'TOOL_FAILED';
-      const message =
-        typeof structuredError?.message === 'string'
-          ? structuredError.message
-          : firstText || 'Tool execution failed';
-      return c.json(
-        {
-          code,
-          error: message,
-          message,
-          applied: structuredError?.applied ?? false,
-          ...(structuredError?.details ? { details: structuredError.details } : {}),
-        },
-        status,
-      );
-    }
-
-    if (result.structuredContent !== undefined) {
-      return c.json(result.structuredContent, 200);
-    }
-    if (typeof firstText === 'string' && firstText.trim()) {
-      try {
-        return c.json(JSON.parse(firstText), 200);
-      } catch {
-        return c.json({ ok: true, text: firstText }, 200);
-      }
-    }
-    return c.json({ ok: true }, 200);
-  });
+  app.post('/motion-api/phase1/call', authWithWelcome, createPhase1CallHandler({
+    getAuth: (c) => getAuthContext(c),
+    resolveActiveProjectId: async (auth) => (await workspace.getCatalog(auth).catch(() => null))?.activeId ?? '',
+    // Deferred so this registration may precede the resolver's own initialization below.
+    resolveActiveAgentTurn: (auth, projectId) => resolveActiveAgentTurn(auth, projectId),
+    dispatch: (toolName, toolArgs, ctx) => mcpDispatcher.dispatch(toolName, toolArgs, ctx),
+  }));
 
   // GET /motion-api/generations & POST /motion-api/generations/:id/cancel — Studio media generation polling/cancel aliases.
   app.get('/motion-api/generations', authWithWelcome, async (c) => {
@@ -5048,6 +5115,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
   app.use('/motion-api/account/*', authWithWelcome);
 
+  const resolveActiveAgentTurn = (auth: AuthContext, projectId: string) =>
+    deps.resolveActiveAgentTurn
+      ? deps.resolveActiveAgentTurn(auth, projectId)
+      : findActiveMotionAgentTurn(db, auth.workspaceId, projectId);
+
   app.route(
     '/',
     createProjectsRouter({
@@ -5059,6 +5131,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       archives,
       catalog,
       exports: exportsService,
+      resolveActiveAgentTurn,
       authStore,
       cloudTracking,
       workUsableMilestones,
@@ -5426,6 +5499,23 @@ export function createApiApp(deps: CreateApiAppDeps): {
       throw error;
     }
   });
+  // Bundled read-only Design Studio templates, skills, and design systems (public like brand-kits/catalog
+  // so both guests and sandboxed preview iframes without cookies can load thumbnails without 401/disk writes).
+  app.on(['GET', 'HEAD', 'OPTIONS'], '/motion-api/design/catalog/*', async (c) => {
+    const url = new URL(c.req.url);
+    const sub = url.pathname.slice('/motion-api/design/'.length);
+    const result = await serveDesignCatalog(c.req.method, sub, url.searchParams, {
+      previewCacheControl: 'public, max-age=300',
+    });
+    if (!result) {
+      return c.json({ error: { code: 'NOT_FOUND', message: `Unknown design catalog endpoint: ${url.pathname}` } }, 404);
+    }
+    return new Response(
+      c.req.method === 'HEAD' || !result.body ? null : new Uint8Array(result.body),
+      { status: result.status, headers: result.headers },
+    );
+  });
+
   // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments, exports and
   // export downloads. Comment preview images, verification and desktop-only actions stay deferred, and so does all of
   // Design Studio without its storage (OPEND-6489).
@@ -5639,6 +5729,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     history,
     assetNames,
     workRounds,
+    resolveActiveAgentTurn,
     cloudTracking,
     workUsableMilestones,
     fontsDir: detectedFontsDir,
@@ -5866,6 +5957,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const catalogFilmstripBakeState = new RedisCatalogFilmstripBakeState(redisCmd);
   // Replicas keep separate Prism caches; share how to restore a publication pinned by a peer.
   setPrismPublicationIndex(new RedisPrismPublicationIndex(redisCmd));
+  // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
+  set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
   const rateLimiter = new RateLimiter(redisCmd);
   const authStore = createPgAuthStore(dbHandle.db);
   const authCache = createRedisAuthCache(redisCmd);

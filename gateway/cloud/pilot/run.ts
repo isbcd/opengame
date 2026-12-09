@@ -12,9 +12,10 @@
  * to `chat.remote.activeInput` before sending and cleared only once Pilot's answer is known.
  *
  * How a turn ends is decided by Pilot's state for that input (OPEND-6093). Stop asks Pilot to cancel and the
- * turn ends on Pilot's answer. A turn whose process went away is picked up from the recorded input and the
- * recorded event cursor (`resumePilotTurn`). An input the conversation no longer follows is cancelled before
- * the next one is sent.
+ * turn ends on Pilot's answer. A turn whose process went away, or that could not learn whether Pilot holds its
+ * input, is picked up from the recorded input and the recorded event cursor (`resumePilotTurn`). An input the
+ * conversation no longer follows is cancelled before the next one is sent. Once an input ends, the recorded cursor
+ * moves to its last event, so the next turn does not show its remaining events (OPEND-6671).
  *
  * Each send carries tokens for OpenGame's cloud MCP (OPEND-6188), issued for the conversation's owner, the conversation and
  * this input's request ID; which games they reach is decided by the conversation's project table (OPEND-6489): an access token Pilot hands to the Agent's MCP connection, which lasts as long as the
@@ -27,7 +28,8 @@ import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts'
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
-import type { PilotHandover } from './attachments.ts';
+import { projectMountPath } from '../../../shared/agent-projects.ts';
+import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -49,7 +51,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import type { PilotSession, PilotSessionGame, PilotSessions, PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -129,17 +131,28 @@ export type PilotTurnDeps = {
   readGame(gameId: string): Promise<PilotGame>;
   /** Optional metadata lookup for mounted projects (design scenario, title, status, or reference ownership). */
   readProjectMeta?: (record: ChatProjectRecord) => Promise<Omit<PilotContextProject, 'record'> | undefined>;
-  /** Writes the conversation record to disk and resolves once it is durable. */
+  /** Writes the conversation record. A failed write is retried with the record's next write, so the turn goes on. */
   persist(): Promise<unknown>;
+  /**
+   * Writes what must be stored before Pilot is sent an input, and throws when it could not be stored: an input the
+   * stored record does not have cannot be picked up or cancelled after a restart. Defaults to `persist`.
+   */
+  record?(): Promise<void>;
   /** Aborted when the user stops the turn or the conversation closes. */
   signal: AbortSignal;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
   /**
-   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into the session's project
-   * and returns the attachment list and the images to show the model.
+   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into a project mounted into the
+   * session and returns the attachment list and the images to show the model.
    */
-  attachments?: { handOver(projectId: string | undefined): Promise<PilotHandover> };
+  attachments?: {
+    /** Whether the turn has a stored file to copy for the Agent. */
+    readonly hasFiles: boolean;
+    /** The Shelf project of the conversation's own attachments, for a conversation without a game (OPEND-6562). */
+    conversationProject(): Promise<string>;
+    handOver(target: AttachmentTarget | undefined): Promise<PilotHandover>;
+  };
   /**
    * Issues the turn's OpenGame MCP tokens and revokes them when the turn ends (OPEND-6188). Without it, or for a
    * conversation without a game, the input is sent without tokens: the turn runs, but the Agent cannot call
@@ -170,12 +183,16 @@ export type PilotTurnOutcome =
   /** The turn was ended locally by its owner; the caller has already ended it. */
   | { state: 'stopped' };
 
-/** A picked-up turn can also find Pilot unreachable; the input stays recorded and the turn can be picked up again. */
+/**
+ * A turn can also end without an answer from Pilot: its send stayed uncertain, or Pilot could not be asked about its
+ * input. Nothing is concluded; the input stays recorded and the turn is picked up again (OPEND-6671).
+ */
 export type PilotResumeOutcome = PilotTurnOutcome | { state: 'unreachable' };
 
 /** What Pilot says about a recorded input. */
 export type PilotInputSettlement =
-  | { kind: 'completed' }
+  /** `finalCursor` is the input's last event. */
+  | { kind: 'completed'; finalCursor: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'cancelled' }
   | { kind: 'running' }
@@ -186,7 +203,6 @@ export type PilotInputSettlement =
 
 export const PILOT_MESSAGES = {
   previousTurnRunning: 'The previous message is still running on the cloud Agent. Try again in a moment.',
-  sendUncertain: 'Could not reach the cloud Agent. Try again.',
   sessionLost: 'The cloud Agent session could not be restored. Try again.',
   gameNotFound: "Could not find this conversation's game.",
   emptyMessage: 'A non-empty message is required.',
@@ -234,6 +250,7 @@ function sessionErrorMessage(error: unknown): string {
     case 'no_workspace_access': return PILOT_MESSAGES.noWorkspaceAccess;
     case 'pilot_unavailable': return PILOT_MESSAGES.unavailable;
     case 'not_configured': return PILOT_MESSAGES.notConfigured;
+    case 'session_missing': return PILOT_MESSAGES.sessionLost;
     default: return error instanceof Error && error.message ? error.message : PILOT_MESSAGES.unavailable;
   }
 }
@@ -303,7 +320,10 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
 
 /** The message for attachments that could not be put into the game's project. */
 function handOverErrorMessage(error: unknown): string {
-  return error instanceof CloudTurnError ? error.message : ATTACHMENT_MESSAGES.unavailable;
+  if (error instanceof CloudTurnError) return error.message;
+  // The files could not be mounted into the session: that is the cloud Agent, not the uploads.
+  if (error instanceof PilotSessionError) return sessionErrorMessage(error);
+  return ATTACHMENT_MESSAGES.unavailable;
 }
 
 class TurnStopped extends Error {}
@@ -361,7 +381,7 @@ export async function settlePilotInput(
     }
   }
   switch (status.state) {
-    case 'completed': return { kind: 'completed' };
+    case 'completed': return { kind: 'completed', finalCursor: status.finalCursor };
     case 'cancelled': return { kind: 'cancelled' };
     case 'failed': return { kind: 'failed', reason: status.reason };
     case 'queued':
@@ -380,7 +400,9 @@ type SendResult =
   /** Pilot did not take the input; the send record can go. */
   | { kind: 'rejected'; error: unknown }
   /** Pilot already holds a different input with this ID; keep the send record. */
-  | { kind: 'conflict'; error: unknown };
+  | { kind: 'conflict'; error: unknown }
+  /** Stop was requested before anything was sent; Pilot does not hold the input. */
+  | { kind: 'stopped' };
 
 type FinalInput = Awaited<ReturnType<PilotInputClient['waitForInput']>>;
 
@@ -408,21 +430,53 @@ async function startCursor(
 ): Promise<string | null | undefined> {
   if (session.fresh) return null;
   if (recorded?.sessionId === session.sessionId) return recorded.value;
+  // Progress is optional; completion does not depend on it.
+  return lastSettledCursor(client, session.sessionId, null, signal);
+}
+
+/**
+ * The cursor of the session's last settled event after `from`, or `from` itself when there is none, read from the
+ * session history. `undefined` when the history cannot be read or is longer than the page limit.
+ */
+async function lastSettledCursor(
+  client: PilotInputClient,
+  sessionId: string,
+  from: string | null,
+  signal: AbortSignal,
+): Promise<string | null | undefined> {
   try {
-    let after: string | null = null;
-    let last: string | null = null;
+    let after = from;
+    let last = from;
     for (let page = 0; page < HISTORY_PAGES; page += 1) {
       const result = await observePilotRequest('read_history', () =>
-        client.readHistory(session.sessionId, { after, limit: HISTORY_PAGE, signal }),
+        client.readHistory(sessionId, { after, limit: HISTORY_PAGE, signal }),
       );
       if (result.items.length) last = result.items[result.items.length - 1].cursor;
       if (!result.next) return last;
       after = result.next;
     }
   } catch {
-    // Progress is optional; completion does not depend on it.
+    // The caller keeps what it had.
   }
   return undefined;
+}
+
+/**
+ * Where the events of an input that has ended stop (OPEND-6671): the final cursor Pilot reports for a completed input,
+ * otherwise the session's last settled event after the recorded cursor, since a failed or cancelled input reports
+ * none. `undefined` when that cannot be read; the recorded cursor then stays.
+ */
+async function endCursor(
+  client: PilotInputClient,
+  chat: SuperAgentChat,
+  record: SuperAgentPilotInput,
+  finalCursor: string | null,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (finalCursor) return finalCursor;
+  const recorded = chat.remote?.cursor;
+  const from = recorded?.sessionId === record.sessionId ? recorded.value : null;
+  return (await lastSettledCursor(client, record.sessionId, from, signal)) ?? undefined;
 }
 
 /**
@@ -589,11 +643,16 @@ function turnGuards(chat: SuperAgentChat, deps: Pick<PilotTurnDeps, 'signal' | '
     checkStopped() {
       if (deps.signal.aborted) throw new TurnStopped();
     },
-    /** Ends the recorded input, and with it the OpenGame MCP tokens of its turn. */
-    async clearActiveInput(requestId: string) {
+    /**
+     * Ends the recorded input, and with it the OpenGame MCP tokens of its turn. `endCursor` is the input's last event
+     * (see `endCursor()`): the next turn's events start after it, so that turn does not show this input's events.
+     */
+    async clearActiveInput(requestId: string, endCursor?: string) {
       const remote = chat.remote;
-      if (!remote || remote.activeInput?.requestId !== requestId) return;
+      const record = remote?.activeInput;
+      if (!remote || !record || record.requestId !== requestId) return;
       delete remote.activeInput;
+      if (endCursor) remote.cursor = { sessionId: record.sessionId, value: endCursor };
       await deps.persist();
       try {
         await deps.turnToken?.issuer.revoke(requestId);
@@ -677,7 +736,7 @@ async function followToEnd(input: {
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
-  await clearActiveInput(record.requestId);
+  await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
@@ -694,13 +753,14 @@ export async function runPilotTurn(
   turn: PilotTurn,
   input: PilotTurnInput,
   deps: PilotTurnDeps,
-): Promise<PilotTurnOutcome> {
+): Promise<PilotResumeOutcome> {
   const { chat } = turn;
   const { signal, sessions } = deps;
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
   const requestId = pilotInputRequestId(chat.id, input.requestId);
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
+  const recordBeforeSend = () => (deps.record ? deps.record() : deps.persist());
 
   /** One send attempt; a deadline overrun counts as an uncertain result. */
   const attempt = async (
@@ -751,6 +811,8 @@ export async function runPilotTurn(
     attachments: readonly AttachmentRef[],
   ): Promise<SendResult> => {
     const { sessionId } = session;
+    // Stop may have been requested while the turn got here (OPEND-6671); nothing has reached Pilot yet.
+    if (chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested) return { kind: 'stopped' };
     const tokens = await mcpTokens();
     const options: SendInputOptions = {
       ...(attachments.length ? { attachments } : {}),
@@ -802,15 +864,20 @@ export async function runPilotTurn(
       checkStopped();
       if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
-      await clearActiveInput(earlier.requestId);
+      // An input Pilot does not hold has no events to step over.
+      await clearActiveInput(earlier.requestId, settled.kind === 'absent'
+        ? undefined
+        : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal));
     }
 
     // Step 1: the session and the conversation's game.
     let session: PilotSession;
     try {
       const selection = publishTurnAttachment(turn);
-      const bound = chat.remote?.session?.gameId ?? chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
-      if (selection && bound && selection.id !== bound) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
+      const visibleGameId = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
+      const bound = visibleGameId ?? chat.remote?.session?.gameId;
+      const knownInChat = Boolean(selection && chat.artifacts.some(item => item.kind === 'game-project' && item.projectId === selection.id));
+      if (selection && bound && selection.id !== bound && !knownInChat) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
       session = await sessions.ensureSession(turn);
     } catch (error) {
       checkStopped();
@@ -860,16 +927,37 @@ export async function runPilotTurn(
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession): Promise<string> => {
       const activeId = current.game?.gameId;
-      let activeRecord: ChatProjectRecord | undefined = activeId
-        ? current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
-          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 }
-        : undefined;
+      let activeRecord: ChatProjectRecord | undefined;
+      const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
+      const explicitProjectAttachment = turnAttachments?.findLast(
+        item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+      );
+      if (explicitProjectAttachment) {
+        const attachedStudio = explicitProjectAttachment.kind === 'game-project'
+          ? 'game'
+          : explicitProjectAttachment.kind === 'design-project'
+            ? 'design'
+            : 'motion';
+        activeRecord = current.projects.find(
+          item => item.studio === attachedStudio && item.projectId === explicitProjectAttachment.id && item.access === 'rw',
+        );
+      }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'design-project' ? 'design' : activeArtifact?.kind === 'motion-project' ? 'motion' : undefined;
+        const activeStudio = activeArtifact?.kind === 'game-project'
+          ? 'game'
+          : activeArtifact?.kind === 'design-project'
+            ? 'design'
+            : activeArtifact?.kind === 'motion-project'
+              ? 'motion'
+              : undefined;
         if (activeStudio && activeArtifact?.projectId) {
           activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
         }
+      }
+      if (!activeRecord && activeId) {
+        activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
+          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
@@ -889,11 +977,26 @@ export async function runPilotTurn(
       );
     };
 
-    // Step 2: the input. Attachments go into the session's project first, where Pilot reads them.
+    // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
+    // game's project when the session may write it, otherwise the conversation's own attachments project, mounted
+    // read-only once the files are in it (OPEND-6562). A read-only mount shows a project as it was when mounted, so
+    // files copied into a game the person may only read would not show.
+    const handOver = async (attachments: NonNullable<PilotTurnDeps['attachments']>, current: PilotSession): Promise<PilotHandover> => {
+      const bound = current.game;
+      const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
+      if (bound?.shelfProjectId && writable) {
+        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+      }
+      if (!attachments.hasFiles) return attachments.handOver(undefined);
+      const shelfProjectId = await attachments.conversationProject();
+      const handed = await attachments.handOver({ shelfProjectId, mountDir: projectMountPath(ATTACHMENTS_MOUNT, 'ro') });
+      await sessions.mountAttachments(turn, current, shelfProjectId);
+      return handed;
+    };
     const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
-      const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
+      const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
@@ -908,7 +1011,22 @@ export async function runPilotTurn(
       built = await buildInput(session);
     } catch (error) {
       checkStopped();
-      return { state: 'failed', error: handOverErrorMessage(error) };
+      if (errorCode(error) !== 'session_missing') return { state: 'failed', error: handOverErrorMessage(error) };
+      // Pilot no longer has the session the turn's files were to be mounted into: start a new one, as a send would.
+      log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
+      try {
+        session = await sessions.rebuildSession(turn);
+      } catch (rebuildError) {
+        checkStopped();
+        return { state: 'failed', error: sessionErrorMessage(rebuildError) };
+      }
+      checkStopped();
+      try {
+        built = await buildInput(session);
+      } catch (retryError) {
+        checkStopped();
+        return { state: 'failed', error: handOverErrorMessage(retryError) };
+      }
     }
     checkStopped();
 
@@ -922,7 +1040,7 @@ export async function runPilotTurn(
       activeInput: record,
       ...(typeof after === 'string' ? { cursor: { sessionId: session.sessionId, value: after } } : {}),
     };
-    await deps.persist();
+    await recordBeforeSend();
 
     let result = await deliver(client, session, built.text, requestId, built.attachments);
     if (result.kind === 'session-missing') {
@@ -936,7 +1054,7 @@ export async function runPilotTurn(
       checkStopped();
       record.sessionId = session.sessionId;
       after = null;
-      await deps.persist();
+      await recordBeforeSend();
       try {
         built = await buildInput(session);
       } catch (error) {
@@ -948,8 +1066,13 @@ export async function runPilotTurn(
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
     switch (result.kind) {
+      case 'stopped':
+        await clearActiveInput(requestId);
+        return { state: 'cancelled' };
       case 'uncertain':
-        return fail(PILOT_MESSAGES.sendUncertain, false);
+        // Pilot may hold the input: the turn keeps running and is picked up to reconcile it (OPEND-6671).
+        log('Could not tell whether Pilot holds the input; the turn will be picked up', { chatId: chat.id, requestId });
+        return { state: 'unreachable' };
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(PILOT_MESSAGES.rejected, false);
@@ -969,7 +1092,8 @@ export async function runPilotTurn(
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
     if (record.stopRequested) await cancelPilotInput(client, record, signal);
 
-    const outcome = await followToEnd({
+    // When Pilot cannot be asked, the input stays recorded and the turn is picked up again.
+    return await followToEnd({
       chat,
       deps,
       client,
@@ -977,8 +1101,6 @@ export async function runPilotTurn(
       after,
       ...(session.game ? { game: session.game } : {}),
     });
-    // The input stays recorded; the next message settles it first.
-    return outcome.state === 'unreachable' ? { state: 'failed', error: PILOT_MESSAGES.sendUncertain } : outcome;
   } catch (error) {
     if (error instanceof TurnStopped) return { state: 'stopped' };
     throw error;
