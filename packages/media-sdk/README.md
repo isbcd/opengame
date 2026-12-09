@@ -20,6 +20,9 @@ Unified, zero-dependency multimodal Media SDK for **OpenDesign / AMR** (`https:/
   - **Audio**: `speech` (preserves word/character alignment timestamps in `result`), `music` (`durationSeconds -> music_length_ms`), `soundEffects`, `getTask`, `wait`, `resume`.
   - **3D & Worlds**: `/3d/tasks` & `/worlds/tasks`, `~` task IDs, shared `createDeadline()`, multi-artifact `downloadArtifact` / `downloadAllArtifacts`.
   - **Uploads, Assets & Pricing**: 3-step presigned upload with magic-byte MIME sniffing, HTTP 413 `prepareUpload` recovery, SSRF-safe downloads stripping `Authorization` on cross-origin 302 redirects, server-authoritative `pricing.estimate()`.
+- **Multi-Tier Concurrency Queue & Adaptive Backpressure (`concurrency`)**:
+  - Built-in FIFO + priority queue with per-tenant `scopeKey` isolation (Free user bursts never starve Pro users), dynamic billing limit override (`limit` > `plan` tier table `free=3 / go=10 / plus=20 / pro=30 / max=30`), per-modality & per-model caps, `AbortSignal` queue cancellation, and AIMD 429 cooldown + pre-`taskId` requeue (never requeues after a remote `taskId` exists).
+  - Single-process apps work out of the box in memory; multi-instance Cloud backends can plug in a 2-method Redis/DB `leaseAdapter` (`tryAcquire` / `release`).
 - **Unified Capability & Schema Engine (Never Calls Deprecated `expand=schema`)**:
   - Combines live authenticated `GET /api/v1/media/models?include_audio=true` (ADR 0005), live/cached public `GET /api/v1/public/media/catalog`, a deterministically synced frozen snapshot (`npm run sync:amr`), and the extensible fallback registry under strict **`server-wins`** precedence.
   - Normalizes ALL 5 modalities into ONE strongly typed `NormalizedMediaModel` (`inputs`, `limits`, `pricing`, `fields`, `image`, `video`, `audio`, `spatial`).

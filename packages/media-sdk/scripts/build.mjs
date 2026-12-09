@@ -103,7 +103,7 @@ async function rewriteDeclarationExtensions(dir) {
       await rewriteDeclarationExtensions(full);
     } else if (entry.name.endsWith('.d.ts')) {
       const content = await fs.readFile(full, 'utf8');
-      const rewritten = content.replace(/((?:from|import)\s+['"]\.{1,2}\/[^'"]+?)\.ts(['"])/g, '$1.js$2');
+      const rewritten = content.replace(/((?:from\s+|import\s*\(?)\s*['"]\.{1,2}\/[^'"]+?)\.ts(['"])/g, '$1.js$2');
       if (rewritten !== content) {
         await fs.writeFile(full, rewritten, 'utf8');
       }

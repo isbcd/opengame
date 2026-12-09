@@ -8,18 +8,94 @@ import { createCatalogNamespaces } from './modalities/catalog.ts';
 import { createImagesNamespace } from './modalities/image.ts';
 import { createSpatialNamespace } from './modalities/spatial.ts';
 import { createVideosNamespace } from './modalities/video.ts';
-import type { MediaClientOptions, MediaModality } from './types.ts';
+import {
+  createConcurrencyScheduler,
+  type MediaConcurrencyScheduler,
+} from './scheduler.ts';
+import type {
+  MediaClientOptions,
+  MediaModality,
+  MediaTaskCheckpoint,
+  RequestControlOptions,
+} from './types.ts';
 import { createUploadsNamespace } from './uploads.ts';
+
+function wrapScheduled<TReq extends RequestControlOptions & { readonly model: string }, TRes>(
+  scheduler: MediaConcurrencyScheduler | undefined,
+  modality: MediaModality,
+  clientOnProgress: MediaClientOptions['onProgress'],
+  fn: (req: TReq) => Promise<TRes>,
+): (req: TReq) => Promise<TRes> {
+  if (!scheduler) return fn;
+  return (req: TReq) => {
+    let submitted = false;
+    const origOnSubmitted = req.onTaskSubmitted;
+    const wrappedReq: TReq = {
+      ...req,
+      onTaskSubmitted: async (cp: MediaTaskCheckpoint) => {
+        submitted = true;
+        await origOnSubmitted?.(cp);
+      },
+    };
+    return scheduler.run(
+      {
+        scopeKey: req.scopeKey,
+        plan: req.plan,
+        modality,
+        model: req.model,
+        priority: req.priority,
+        signal: req.signal,
+        deadlineAt: req.deadlineAt,
+        onProgress: req.onProgress ?? clientOnProgress,
+        hasSubmittedTask: () => submitted,
+      },
+      () => fn(wrappedReq),
+    );
+  };
+}
 
 export function createMediaClient(options: MediaClientOptions) {
   const ctx = createClientContext(options);
+  const scheduler: MediaConcurrencyScheduler | undefined =
+    options.concurrency === true
+      ? createConcurrencyScheduler()
+      : options.concurrency && options.concurrency.enabled !== false
+        ? createConcurrencyScheduler(options.concurrency)
+        : undefined;
+
   const uploads = createUploadsNamespace(ctx);
   const catalog = createCatalogNamespaces(ctx);
-  const images = createImagesNamespace(ctx, uploads);
-  const videos = createVideosNamespace(ctx, uploads);
-  const audio = createAudioNamespace(ctx);
-  const threeD = createSpatialNamespace(ctx, uploads, '3d');
-  const worlds = createSpatialNamespace(ctx, uploads, 'world');
+  const rawImages = createImagesNamespace(ctx, uploads);
+  const rawVideos = createVideosNamespace(ctx, uploads);
+  const rawAudio = createAudioNamespace(ctx);
+  const rawThreeD = createSpatialNamespace(ctx, uploads, '3d');
+  const rawWorlds = createSpatialNamespace(ctx, uploads, 'world');
+
+  // Schedule full task lifecycles (`generate`/`edit`/`speech`/`music`/`soundEffects`) through the
+  // concurrency queue while leaving `getTask`/`wait`/`resume`/`cancel` unblocked to prevent deadlocks.
+  const images = {
+    ...rawImages,
+    generate: wrapScheduled(scheduler, 'image', options.onProgress, rawImages.generate),
+    edit: wrapScheduled(scheduler, 'image', options.onProgress, rawImages.edit),
+  };
+  const videos = {
+    ...rawVideos,
+    generate: wrapScheduled(scheduler, 'video', options.onProgress, rawVideos.generate),
+  };
+  const audio = {
+    ...rawAudio,
+    speech: wrapScheduled(scheduler, 'audio', options.onProgress, rawAudio.speech),
+    music: wrapScheduled(scheduler, 'audio', options.onProgress, rawAudio.music),
+    soundEffects: wrapScheduled(scheduler, 'audio', options.onProgress, rawAudio.soundEffects),
+  };
+  const threeD = {
+    ...rawThreeD,
+    generate: wrapScheduled(scheduler, '3d', options.onProgress, rawThreeD.generate),
+  };
+  const worlds = {
+    ...rawWorlds,
+    generate: wrapScheduled(scheduler, 'world', options.onProgress, rawWorlds.generate),
+  };
 
   return {
     config: Object.freeze({
@@ -30,7 +106,10 @@ export function createMediaClient(options: MediaClientOptions) {
       allowPrivateUrls: ctx.allowPrivateUrls,
       pollIntervalMs: ctx.pollIntervalMs,
       timeouts: ctx.timeouts,
+      concurrencyEnabled: Boolean(scheduler),
     }),
+    /** Active concurrency & adaptive backpressure scheduler when `options.concurrency` is enabled. */
+    scheduler,
     models: catalog.models,
     pricing: catalog.pricing,
     assets: catalog.assets,

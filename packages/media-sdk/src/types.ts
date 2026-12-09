@@ -6,6 +6,8 @@
  * Runtime-agnostic: zero Node-only types so Cloud, Edge, Browser, and Node callers share one contract.
  */
 
+import type { MediaConcurrencyOptions } from './scheduler.ts';
+
 export type MediaModality = 'image' | 'video' | 'audio' | '3d' | 'world';
 
 export type MediaModelKind =
@@ -25,6 +27,7 @@ export type AuthProvider =
   | (() => string | Promise<string>);
 
 export type MediaProgressPhase =
+  | 'queued_locally'
   | 'uploading'
   | 'submitting'
   | 'queued'
@@ -40,6 +43,8 @@ export type MediaProgressEvent = {
   readonly model?: string;
   readonly taskId?: string;
   readonly attempt?: number;
+  readonly queuePosition?: number;
+  readonly queueDepth?: number;
   readonly downloadedBytes?: number;
   readonly totalBytes?: number;
 };
@@ -322,6 +327,12 @@ export type RequestControlOptions = {
   /** Shared absolute epoch ms deadline across multi-step pipelines (e.g. 3D base -> rig -> retarget). */
   readonly deadlineAt?: number;
   readonly pollIntervalMs?: number;
+  /** Tenant/user isolation key for concurrency queuing (e.g. `userId` in multi-tenant Cloud backends). */
+  readonly scopeKey?: string;
+  /** Membership plan tier for dynamic concurrency limits (e.g. `'free'`, `'go'`, `'plus'`, `'pro'`, `'max'`). */
+  readonly plan?: string;
+  /** Higher values run earlier within the same concurrency scope (default `0`, ties break FIFO). */
+  readonly priority?: number;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
   readonly onTaskSubmitted?: (checkpoint: MediaTaskCheckpoint) => void | Promise<void>;
 };
@@ -544,6 +555,11 @@ export type MediaClientOptions = {
   readonly verifyBeforeRetry?: () => void | Promise<void>;
   /** Optional binary preparation hook (e.g. image resize/compress with alpha preservation; also called on HTTP 413 recovery). */
   readonly prepareUpload?: (candidate: PreparedUploadCandidate) => PreparedUploadResult | Promise<PreparedUploadResult>;
+  /**
+   * Optional client-side concurrency queue, multi-tier / per-tenant rate limiter, and adaptive 429 lane backpressure.
+   * Pass `true` for sensible defaults, or a `MediaConcurrencyOptions` object (including dynamic `limit`/`plan` or a Redis `leaseAdapter`).
+   */
+  readonly concurrency?: boolean | MediaConcurrencyOptions;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
   readonly onTaskSubmitted?: (checkpoint: MediaTaskCheckpoint) => void | Promise<void>;
 };

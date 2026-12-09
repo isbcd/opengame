@@ -46,6 +46,22 @@ export {
 } from './http.ts';
 
 export {
+  createConcurrencyScheduler,
+  isBusyConcurrencyError,
+  BUSY_CONCURRENCY_ERROR_CODES,
+  DEFAULT_PLAN_CONCURRENCY_LIMITS,
+  type ConcurrencyLease,
+  type ConcurrencyLeaseAdapter,
+  type ConcurrencyLeaseRequest,
+  type ConcurrencyLimitResolverContext,
+  type ConcurrencySchedulerStats,
+  type LaneThrottleSnapshot,
+  type MediaConcurrencyOptions,
+  type MediaConcurrencyScheduler,
+  type ScheduleTaskOptions,
+} from './scheduler.ts';
+
+export {
   AMR_PUBLIC_CATALOG_SNAPSHOT,
   fetchPublicMediaCatalog,
   getSnapshotPublicCatalog,
