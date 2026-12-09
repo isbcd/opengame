@@ -4,6 +4,7 @@ import { classifyAuthHttpError, notifyAuthRecovery } from './authRecoveryStore';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model, GenerationJob, GenerateInput } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import {
   clearGatewayCacheState,
   getFreshCachedGateway,
@@ -61,33 +62,43 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { suppressAuthRecovery?: boolean },
+  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
-  if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') invalidateGatewayCache();
+  const upperMethod = method.toUpperCase();
+  const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
+  if (!isRead) invalidateGatewayCache();
   const trackingContext = currentTrackingContext();
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
-  const response = await fetch(apiUrl(path), {
-    method,
-    headers: Object.keys(headers).length ? headers : undefined,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
-  if (catalogVersion) {
-    const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
-    lastCatalogVersion = catalogVersion;
-    if (changed) {
-      invalidateGatewayCache();
-      if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+  const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
+  const executeFetch = async (signal?: AbortSignal) => {
+    const response = await fetch(apiUrl(path), {
+      method,
+      headers: Object.keys(headers).length ? headers : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    });
+    const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
+    if (catalogVersion) {
+      const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
+      lastCatalogVersion = catalogVersion;
+      if (changed) {
+        invalidateGatewayCache();
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+      }
     }
-  }
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await response.json()) as Record<string, unknown>;
-  } catch {
-    // Non-JSON response body.
-  }
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await response.json()) as Record<string, unknown>;
+    } catch {
+      // Non-JSON response body.
+    }
+    return { response, data };
+  };
+  const { response, data } = timeoutMs > 0 || options?.signal
+    ? await runWithRequestTimeout(executeFetch, timeoutMs, options?.signal)
+    : await executeFetch();
   if (!response.ok) {
     const message = typeof data.error === 'string'
       ? data.error
@@ -127,7 +138,9 @@ export async function loadModels(options?: { refresh?: boolean }): Promise<Model
     do {
       const query = new URLSearchParams({ offset: String(offset), limit: '100' });
       if (options?.refresh) query.set('refresh', 'true');
-      const page: { models?: Model[]; nextOffset?: number | null; catalogRefreshing?: boolean } = await gatewayRequest(`models?${query.toString()}`);
+      const page: { models?: Model[]; nextOffset?: number | null; catalogRefreshing?: boolean } = await retryOnTimeout(
+        () => gatewayRequest(`models?${query.toString()}`),
+      );
       if (page.catalogRefreshing) refreshing = true;
       if (Array.isArray(page.models)) models.push(...page.models);
       offset = typeof page.nextOffset === 'number' ? page.nextOffset : null;
@@ -161,9 +174,10 @@ export async function loadGateway(): Promise<LoadedGateway> {
   // Cloud API exposes public `models/status` + `models/catalog`, not `models/capabilities`
   // or `capabilities?action=catalog` (which would 401/404 on cloud guests and signed-in users).
   const run = Promise.all([
-    cloud ? gatewayRequest<GatewayStatus>('models/status') : statusRequest(),
-    cloud ? gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog')
-      .then(async catalog => ({ models: catalog.models ?? await loadModels(), mode: catalog.mode }))
+    retryOnTimeout(() => (cloud ? gatewayRequest<GatewayStatus>('models/status') : statusRequest())),
+    cloud
+      ? retryOnTimeout(() => gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog'))
+          .then(async catalog => ({ models: catalog.models ?? await loadModels(), mode: catalog.mode }))
       : loadModels().then(models => ({ models, mode: undefined })),
     cloud
       ? Promise.resolve(undefined)
