@@ -4480,7 +4480,9 @@ export class SuperAgentConversations {
 
   /**
    * Saves how a turn ended, then shows it. When the end cannot be stored, the turn is shown as failed rather than
-   * finished: the stored conversation still says it is running, and reads turn that into an interruption.
+   * finished, and the stored conversation still says it is running. A cloud turn whose input is recorded there is
+   * picked up by the next request for the conversation, which asks Pilot how the input ended and stores that result;
+   * any other turn is shown as interrupted when the conversation is read.
    */
   private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
     const id = active.chat.id;
