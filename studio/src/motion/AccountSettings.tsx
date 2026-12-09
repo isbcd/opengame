@@ -362,6 +362,9 @@ function subscribeHostedAccount(listener: () => void) {
 }
 let pendingCloudAccountSummary: Promise<CloudSummaryApiResponse> | null = null;
 let pendingCloudBillingSummary: Promise<CloudSummaryApiResponse> | null = null;
+// An identity change discovered by a successful summary read is announced to
+// other account-scoped consumers, but the shared account store is already fresh.
+const verifiedSummaryEvents = new WeakSet<Event>();
 let cloudBillingEpoch = 0;
 function invalidateCloudBillingSummary(): void {
   pendingCloudBillingSummary = null;
@@ -388,14 +391,15 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
 
 function fetchCloudAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<CloudSummaryApiResponse> {
   if (options?.billing) {
-    pendingCloudAccountSummary = null;
     if (!options.coalesce) {
+      pendingCloudAccountSummary = null;
       invalidateCloudBillingSummary();
       return gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true');
     }
     // Background chrome refreshes (focus and route transitions) can overlap.
     // Share only in-flight refreshes; explicit billing reads still bypass them.
     if (!pendingCloudBillingSummary) {
+      pendingCloudAccountSummary = null;
       const request = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true').finally(() => {
         if (pendingCloudBillingSummary === request) pendingCloudBillingSummary = null;
       });
@@ -407,6 +411,9 @@ function fetchCloudAccountSummary(options?: { billing?: boolean; coalesce?: bool
     pendingCloudAccountSummary = null;
     return gatewayRequest<CloudSummaryApiResponse>('account/summary');
   }
+  // A fresh billing read also contains the account identity and workspace.
+  // Never issue a second read merely because another automatic consumer needs it.
+  if (pendingCloudBillingSummary) return pendingCloudBillingSummary;
   if (!pendingCloudAccountSummary) {
     const request = gatewayRequest<CloudSummaryApiResponse>('account/summary').finally(() => {
       if (pendingCloudAccountSummary === request) pendingCloudAccountSummary = null;
@@ -569,8 +576,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     const current = ++request.current;
     const change = hostedAccountChange;
     const billingEpoch = cloudBillingEpoch;
+    const sharesBilling = cloud && coalesce && (billing || Boolean(pendingCloudBillingSummary));
     const superseded = () => current !== request.current || (cloud && (
-      change !== hostedAccountChange || (billing && coalesce && billingEpoch !== cloudBillingEpoch)
+      change !== hostedAccountChange || (sharesBilling && billingEpoch !== cloudBillingEpoch)
     ));
     try {
       const value: CloudAccountSummary = cloud
@@ -579,6 +587,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (superseded()) return;
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
+      let identityChanged = false;
       if (cloud) {
         if (value.state === 'signed-in') {
           setCloudAuthHint('authenticated');
@@ -587,12 +596,19 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           invalidateCloudBillingSummary();
           if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
-        const changed = setPrivateSwrIdentity(value.state === 'signed-in' ? {
+        identityChanged = setPrivateSwrIdentity(value.state === 'signed-in' ? {
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
-        if (changed) window.dispatchEvent(new Event('motion:account-changed'));
       }
       updateAccount(value); setError(false);
+      if (identityChanged) {
+        hostedAccountChange++;
+        pendingCloudAccountSummary = null;
+        invalidateCloudBillingSummary();
+        const event = new Event('motion:account-changed');
+        verifiedSummaryEvents.add(event);
+        window.dispatchEvent(event);
+      }
       return value;
     } catch (error) {
       if (superseded()) return;
@@ -611,8 +627,13 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     if (eager) {
       void refresh(false, true, cloud && isKnownCloudGuest());
     }
-    const update = () => {
+    const update = (event: Event) => {
       if (cloud && isCloudSignOutDispatch()) return;
+      if (cloud && verifiedSummaryEvents.has(event)) {
+        request.current++;
+        setError(false);
+        return;
+      }
       // Identity/workspace and checkout events must never reuse an older
       // background billing read, even when the new account is signed in.
       if (cloud) invalidateCloudBillingSummary();

@@ -15,6 +15,7 @@ import { trackMotion } from './tracking';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { setPrivateSwrIdentity } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -475,6 +476,7 @@ it('coalesces only overlapping automatic hosted billing refreshes', async () => 
   hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
   const first = readHostedAccountSummary(true, true);
   const second = readHostedAccountSummary(true, true);
+  const ordinary = readHostedAccountSummary(false, true);
   expect(hooks.request).toHaveBeenCalledTimes(1);
   hooks.request.mockResolvedValueOnce(summary);
   expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
@@ -482,10 +484,41 @@ it('coalesces only overlapping automatic hosted billing refreshes', async () => 
   complete(summary);
   expect((await first).state).toBe('signed-in');
   expect((await second).state).toBe('signed-in');
+  expect((await ordinary).state).toBe('signed-in');
   hooks.request.mockResolvedValueOnce(summary);
   expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
   expect(hooks.request).toHaveBeenCalledTimes(3);
   resetAccountSummaryCacheForTest();
+});
+
+it('publishes one verified cold account read to all consumers without refetching on its own identity event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const accounts: Array<ReturnType<typeof useAccountSummary>['account']> = [];
+  const Subscriber = ({ index }: { index: number }) => {
+    accounts[index] = useAccountSummary().account;
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  const announce = vi.fn();
+  window.addEventListener('motion:account-changed', announce);
+  try {
+    hooks.request.mockResolvedValue({ authenticated: true, user: { id: 'fresh-session' }, activeWorkspace: { id: 'workspace' }, billing: { plan: 'free' } });
+    await act(async () => root!.render(<><Subscriber index={0} /><Subscriber index={1} /></>));
+    expect(accounts.map(account => account?.userId)).toEqual(['fresh-session', 'fresh-session']);
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener('motion:account-changed', announce);
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
 });
 
 it('does not publish an automatic billing read from before an account-change event', async () => {

@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -9,7 +9,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
 import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
-import { clearAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { HorizontalRail } from './HorizontalRail';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
@@ -34,20 +34,14 @@ const GAME_HINTS = AGENT_HINTS.filter(hint => hint.mode === 'game');
  * The general Agent entry: type a brief and send it straight into a new Super Agent chat. Sending an empty box
  * prefills the hint shown instead (never sends it), so the visitor can adjust it first.
  */
-function AgentCard({ hostedGame, active, onSubmit }: { hostedGame: boolean; active: boolean; onSubmit: (handoff: SuperAgentHandoffPayload) => void }) {
+function AgentCard({ hostedGame, onSubmit }: { hostedGame: boolean; onSubmit: (handoff: SuperAgentHandoffPayload) => void }) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const [draft, setDraft] = useState(() => {
     const pending = hostedGame ? readAuthPendingDraft() : null;
-    if (pending?.action !== 'create_game') return '';
-    const cancelled = new URLSearchParams(window.location.search).get('auth_cancelled') === '1';
-    return !pending.autoResume || cancelled || isKnownCloudGuest() ? pending.instruction ?? '' : '';
+    return pending?.action === 'create_game' && matchesAuthReturnPath(pending.returnTo)
+      ? pending.instruction ?? '' : '';
   });
-  const draftVersion = useRef(0);
-  useLayoutEffect(() => {
-    // Invalidate the send intent if the keep-alive Home surface is left or unmounted.
-    return () => { draftVersion.current++; };
-  }, [active]);
   const hints = hostedGame ? GAME_HINTS : AGENT_HINTS;
   const hint = hints[useRotatingIndex(hints.length) % hints.length];
   const label = hostedGame ? t('Create a game') : t('Create anything');
@@ -58,27 +52,13 @@ function AgentCard({ hostedGame, active, onSubmit }: { hostedGame: boolean; acti
       onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false });
     } else if (hostedGame) {
       if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-        const version = ++draftVersion.current;
-        const isCurrent = () => version === draftVersion.current;
-        chrome.startGuestSignIn({
-          action: 'create_game',
-          instruction: prompt,
-          resumeInPlace: {
-            isCurrent,
-            submit: requestId => {
-              if (!isCurrent()) return;
-              draftVersion.current++;
-              onSubmit(gameBriefHandoff(prompt, requestId));
-              setDraft('');
-            },
-          },
-        });
+        chrome.startGuestSignIn({ action: 'create_game', instruction: draft });
         return;
       }
       const pending = readAuthPendingDraft();
-      const saved = pending?.action === 'create_game' ? pending : null;
+      const saved = pending?.action === 'create_game' && matchesAuthReturnPath(pending.returnTo) ? pending : null;
       if (saved) clearAuthPendingDraft();
-      onSubmit(gameBriefHandoff(prompt, saved?.instruction === prompt ? saved.idempotencyKey : crypto.randomUUID()));
+      onSubmit(gameBriefHandoff(prompt, saved?.instruction?.trim() === prompt ? saved.idempotencyKey : crypto.randomUUID()));
     } else {
       onSubmit({ prompt, newChat: true, autoSend: true });
     }
@@ -95,7 +75,7 @@ function AgentCard({ hostedGame, active, onSubmit }: { hostedGame: boolean; acti
       <span className="om-home-agent-tagline">{label}</span>
       <div className="om-home-agent-prompt">
         <textarea className="om-home-agent-input" aria-label={label} placeholder={t(hint.text)} rows={3}
-          value={draft} onChange={event => { draftVersion.current++; setDraft(event.target.value); }} onKeyDown={onKeyDown} />
+          value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
         <Button variant="plain" type="submit" className="om-home-agent-go" aria-label={t('Send')}><RemixIcon name="arrow-right-line" size={16} /></Button>
       </div>
     </form>
@@ -140,7 +120,7 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
         {showCampaignHero && <div className="om-home-campaign">
           <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
         </div>}
-        {showAgent && <AgentCard hostedGame={hostedGame} active={active} onSubmit={handoff => {
+        {showAgent && <AgentCard hostedGame={hostedGame} onSubmit={handoff => {
           // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
           track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
           queueSuperAgentHandoff(handoff);

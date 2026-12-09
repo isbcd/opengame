@@ -198,7 +198,7 @@ export function AuthRecoveryNotice({
   }
 
   const canManuallyResume = Boolean(
-    pendingDraft &&
+    pendingDraft && pendingDraft.action !== 'create_game' &&
       (pendingDraft.templateId ||
         pendingDraft.instruction ||
         pendingDraft.action === 'create_project' ||

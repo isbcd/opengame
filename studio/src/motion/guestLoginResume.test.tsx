@@ -9,9 +9,8 @@ import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
-import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { MotionApp } from './MotionApp';
-import { AUTH_POPUP_MESSAGE_TYPE } from '../../../shared/auth-popup';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
@@ -41,7 +40,7 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
-  // Existing full-page round-trip tests exercise the blocked-popup fallback.
+  // Assert that the Home entry never opens an OIDC popup.
   vi.spyOn(window, 'open').mockReturnValue(null);
 });
 
@@ -204,7 +203,9 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(returnTo).toBe('/explore');
     expect(input.value).toBe(prompt);
     const pending = readAuthPendingDraft();
-    expect(pending).toMatchObject({ action: 'create_game', instruction: prompt, autoResume: true });
+    expect(pending).toMatchObject({ action: 'create_game', instruction: prompt });
+    expect(pending?.autoResume).toBeUndefined();
+    expect(window.open).not.toHaveBeenCalled();
     expectedKey = pending!.idempotencyKey;
     expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && /\/(games|chats|turn)$/.test(String(url)))).toEqual([]);
     act(() => root.unmount());
@@ -214,13 +215,13 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     setCloudAuthHint('authenticated');
     writes = stubGameApi();
     await mountApp();
-    if (entry === 'cancelled sign-in') {
-      expect(writes).toEqual([]);
-      expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
-      expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
-      expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
-      await act(async () => send().click());
-    }
+    expect(writes).toEqual([]);
+    expect(location.pathname).toBe('/explore');
+    expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
+    expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+    expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+    expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+    await act(async () => send().click());
   } else {
     await act(async () => send().click());
   }
@@ -245,75 +246,23 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(readAuthPendingDraft()).toBeNull();
 });
 
-it.each(['success', 'dismissed', 'edited', 'unverified', 'left'])('keeps the Home document and resumes only the current popup intent (%s)', async outcome => {
+it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
-  setCloudAuthHint('guest');
-  stubGuestApi();
+  setCloudAuthHint('authenticated');
   history.replaceState(null, '', '/explore');
-  await mountApp();
-
-  const popup = { closed: false, focus: vi.fn(), close: vi.fn() } as unknown as Window;
-  vi.mocked(window.open).mockReturnValue(popup);
-  const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
   const prompt = 'Race gliders through a canyon.';
-  const changeDraft = (value: string) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-  await act(async () => changeDraft(prompt));
-  await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
+  sessionStorage.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify({
+    action: 'create_game', instruction: prompt, returnTo: '/explore',
+    autoResume: true, savedAt: Date.now(), idempotencyKey: 'legacy-brief',
+  }));
+  const writes = stubGameApi();
+  await mountApp();
   await settle();
-  expect(readAuthPendingDraft()).toBeNull();
-  expect(input.value).toBe(prompt);
-  const signIn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Sign in now'))!;
-  await act(async () => signIn.click());
-  expect(assign).not.toHaveBeenCalled();
-  const login = new URL(String(vi.mocked(window.open).mock.calls[0]![0]), location.origin);
-  expect(login.searchParams.get('popup')).toBe('1');
-  expect(login.searchParams.get('returnTo')).toBe('/explore');
-  expect(readAuthPendingDraft()).toBeNull();
-
-  if (outcome === 'dismissed') {
-    await act(async () => document.querySelector<HTMLButtonElement>('.om-epm-close')!.click());
-  } else if (outcome === 'edited') {
-    await act(async () => changeDraft('An edited brief'));
-  } else if (outcome === 'left') {
-    await act(async () => {
-      history.pushState(null, '', '/motion');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
-    await settle();
-    await act(async () => {
-      history.pushState(null, '', '/explore');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
-    await settle();
-  }
-  const writes = outcome === 'unverified' ? [] : stubGameApi();
-  // The shared helper still verifies the session by reading the real account API.
-  await act(async () => {
-    const data = { type: AUTH_POPUP_MESSAGE_TYPE, status: 'success', attemptId: login.searchParams.get('popup_id'), ts: Date.now() };
-    // A callback can arrive on multiple completion channels; only one brief is sent.
-    for (let i = 0; i < 2; i++) window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data }));
-  });
-  if (outcome === 'success') {
-    await settle(() => writes.length >= 2, 3_000);
-    expect(writes.map(write => write.path)).toEqual([SUPER_AGENT_API + '/chats', SUPER_AGENT_API + '/chats/' + SAMPLE_SESSION + '/turn']);
-    expect(writes[1].body).toMatchObject({ text: prompt, mode: 'game', requestId: writes[0].body.requestId });
-    expect(location.pathname).toBe('/agent/' + SAMPLE_SESSION);
-    expect(input.value).toBe('');
-  } else {
-    await settle();
-    expect(writes).toEqual([]);
-    if (outcome === 'unverified') {
-      expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && /\/(games|chats|turn)$/.test(String(url)))).toEqual([]);
-    }
-    expect(location.pathname).toBe('/explore');
-    expect(input.value).toBe(outcome === 'edited' ? 'An edited brief' : prompt);
-  }
-  expect(assign).not.toHaveBeenCalled();
-  expect(readAuthPendingDraft()).toBeNull();
+  expect(location.pathname).toBe('/explore');
+  expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(writes).toEqual([]);
 });
 
 it('rotates only game examples on hosted Home and opens the selected example as an editable game draft', async () => {
@@ -351,6 +300,7 @@ async function signInFrom(click: () => HTMLButtonElement | undefined) {
   expect(assign).toHaveBeenCalledTimes(1);
   const loginUrl = new URL(String(assign.mock.calls[0]![0]), location.origin);
   expect(loginUrl.pathname).toBe('/auth/login');
+  expect(loginUrl.searchParams.has('popup')).toBe(false);
   return loginUrl.searchParams.get('returnTo')!;
 }
 

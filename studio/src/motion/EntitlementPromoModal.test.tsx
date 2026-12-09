@@ -103,6 +103,22 @@ it('persists caller state only when a blocked popup falls back to full-page sign
   expect(assign).toHaveBeenCalledTimes(1);
 });
 
+it('commits the shared loading surface before a normal sign-in redirect and restores the gate on browser Back', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {
+    expect(host.querySelector('.motion-loading[role="status"]')).not.toBeNull();
+    expect(host.querySelector('.om-epm-cta')).toBeNull();
+  });
+  const persist = vi.fn();
+  render(true, { onBeforeAuthRedirect: persist });
+  await clickSignIn();
+  expect(openAuthPopup).not.toHaveBeenCalled();
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(assign).toHaveBeenCalledTimes(1);
+  await act(async () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
+  expect(host.querySelector('.motion-loading')).toBeNull();
+  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+});
+
 it('allows retry after disconnect and ignores the abandoned popup timeout', async () => {
   let finishPopup!: (outcome: { kind: 'timeout' }) => void;
   openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {

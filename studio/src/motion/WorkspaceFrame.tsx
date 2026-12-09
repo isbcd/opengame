@@ -1,4 +1,4 @@
-import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
+import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
 import { clearAuthPendingDraft, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
@@ -518,47 +518,28 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
-    const previous = readAuthPendingDraft();
-    const idempotencyKey = intent.idempotencyKey ?? (
-      intent.action === 'create_game' && previous?.action === 'create_game' && previous.instruction === intent.instruction
-        ? previous.idempotencyKey : undefined
-    );
-    const persistDraft = (requestId = idempotencyKey) => saveAuthPendingDraft({
+    const draftOnly = intent.action === 'create_game';
+    const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
-      idempotencyKey: requestId,
+      idempotencyKey: intent.idempotencyKey,
       returnTo,
-      autoResume: true,
+      autoResume: !draftOnly,
     });
-    if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners() && intent.action === 'create_game' && intent.resumeInPlace) {
-      const requestId = idempotencyKey ?? crypto.randomUUID();
-      const resume = intent.resumeInPlace;
-      let cancelled = false;
-      const isCurrent = () => !cancelled && resume.isCurrent() && currentReturnToPath() === returnTo;
-      // The popup retains the live Home composer. Only persist an auto-resume
-      // draft when the popup is blocked and the document must be replaced.
+    if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
+      // Home Send only saves the draft when the user actually starts sign-in.
+      // Returning from the login page must not start a billable generation.
+      if (!draftOnly) persistDraft();
       openEntitlementModal({
         mode: 'guest',
-        hookId: 'studio_generate',
+        hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
         returnTo,
-        preferPopup: true,
-        onBeforeAuthRedirect: () => { if (isCurrent()) persistDraft(requestId); },
-        onAuthSuccess: () => { if (isCurrent()) resume.submit(requestId); },
-        onAuthCancel: () => { cancelled = true; },
+        ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
-      preloadWorkspaceSurface('agent');
       return;
     }
     persistDraft();
-    if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
-      openEntitlementModal({
-        mode: 'guest',
-        hookId: intent.action === 'create_game' ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
-        returnTo,
-      });
-      return;
-    }
     const loginUrl = buildLoginUrl(returnTo);
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
@@ -567,13 +548,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
-    if (draft.action === 'create_game') {
-      if (draft.instruction) {
-        queueSuperAgentHandoff(gameBriefHandoff(draft.instruction, draft.idempotencyKey));
-        navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
-      }
-      return true;
-    }
+    // Home drafts are restored by the original composer, never replayed.
+    if (draft.action === 'create_game') return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
       const GAME_INTERACTION_RESUME_TTL_MS = 5 * 60_000;
       if (Date.now() - draft.savedAt > GAME_INTERACTION_RESUME_TTL_MS) return true;
@@ -652,7 +628,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const pending = readAuthPendingDraft();
     if (!pending?.autoResume) return;
-    const isGameDraft = pending.action === 'create_game' || pending.action === 'game_reaction' || pending.action === 'game_favorite';
+    const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
       hostedAccount?.state === 'signed-out' || hostedAccount?.state === 'reauth-required';
     if (isGameDraft) {
