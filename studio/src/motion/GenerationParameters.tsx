@@ -12,6 +12,7 @@ import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { peekCachedGateway } from './gatewayCache';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
@@ -398,7 +399,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
     const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
     // Touchpoint 08: the hint opens the resolution gate (touchpoint 11), which reports its own view and Pricing click.
-    const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro' });
+    const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
       <Button
@@ -412,8 +413,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
           window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
       >
-        <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() =>
-          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />
+        {openPopover !== null && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() =>
+          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
           {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}

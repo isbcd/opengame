@@ -41,6 +41,8 @@ export function yearEndAudience(account: AccountLike): Pick<YearEndFields, 'plan
 
 export function yearEndFields(touchpoint: YearEndTouchpoint, options: {
   account?: AccountLike;
+  /** The cached gateway plan, used while the account summary has not loaded yet. */
+  fallbackPlan?: string | null;
   campaign: boolean;
   targetTier?: YearEndTargetTier;
   targetInterval?: 'month' | 'year';
@@ -48,6 +50,7 @@ export function yearEndFields(touchpoint: YearEndTouchpoint, options: {
   return {
     touchpoint_id: touchpoint,
     ...yearEndAudience(options.account),
+    ...(!options.account && normalizePlanTier(options.fallbackPlan ?? undefined) ? { plan_tier: normalizePlanTier(options.fallbackPlan ?? undefined)! } : {}),
     ...(options.targetTier ? { plan_tier_target: options.targetTier } : {}),
     ...(options.targetInterval ? { billing_cycle: BILLING_CYCLE[options.targetInterval] } : {}),
     ...(options.campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
