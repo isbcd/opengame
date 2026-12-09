@@ -5,7 +5,7 @@ import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import {
   DEFAULT_GAME_PREVIEW_TOKEN_TTL_SEC,
@@ -642,6 +642,7 @@ export class GamePlayService {
 
     let sawUnauthorizedDraft = false;
     let sawForbiddenDraft = false;
+    let sawInsufficientScopeDraft = false;
     let sawRevokedShare = false;
 
     for (const kind of order) {
@@ -673,6 +674,10 @@ export class GamePlayService {
 
         if (!options.auth) {
           sawUnauthorizedDraft = true;
+          continue;
+        }
+        if (!hasScope(options.auth, 'projects:read')) {
+          sawInsufficientScopeDraft = true;
           continue;
         }
 
@@ -754,6 +759,13 @@ export class GamePlayService {
       throw new CloudError('FORBIDDEN', 'You do not have access to preview this game draft', {
         status: 403,
         applied: false,
+      });
+    }
+    if (sawInsufficientScopeDraft) {
+      throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'projects:read'", {
+        status: 403,
+        applied: false,
+        details: { requiredScope: 'projects:read' },
       });
     }
     if (sawUnauthorizedDraft) {
