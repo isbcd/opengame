@@ -713,6 +713,8 @@ export function ConversationStream({
   const appliedDraftSeedRef = useRef<number | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
+  // Id of the game a Game Toolbox service was just aimed at; its send skips the one-click remix copy fast path.
+  const toolboxTargetIdRef = useRef<string | null>(null);
   // Set when a draft seed lands in this commit, so a chat switch committed alongside it (a new-chat handoff
   // leaving an open conversation) does not clear the prefill. Reset after every commit's effects.
   const seededThisCommitRef = useRef(false);
@@ -1548,8 +1550,12 @@ export function ConversationStream({
       });
       const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length;
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
+      // A Game Toolbox service runs on the game as it is: neither re-copy the template nor send the copy's
+      // "deliver as-is without testing" handoff, which would contradict a playtest or IP review request.
+      const toolboxRun = Boolean(attachedCopy && toolboxTargetIdRef.current === attachedCopy.id);
+      toolboxTargetIdRef.current = null;
       const copyPlan = planRemixCopySend({
-        hasCopy: Boolean(attachedCopy),
+        hasCopy: Boolean(attachedCopy) && !toolboxRun,
         canScaffold: canScaffoldGame,
         templatePicked: Boolean(activeModeOptions.gameTemplate),
         paramsDiffer: copyParamsDiffer,
@@ -2487,7 +2493,11 @@ export function ConversationStream({
                 if (sending || scaffoldingGame || submittingRef.current) return;
                 quickStartPromptRef.current = prompt.trim() || null;
                 const target = meta?.targetGame;
+                toolboxTargetIdRef.current = target?.kind === 'game-project' ? target.id : null;
                 if (target) {
+                  // Drop a deferred handoff's hidden instructions: they were written for another game.
+                  pendingHiddenInstructionsRef.current = undefined;
+                  pendingContextTagsRef.current = undefined;
                   // Same as a draft seed: forget the inline mentions so replacing the text does not drop attachments.
                   setInlineMentions([]);
                   prevInlineKeysRef.current = new Set();
