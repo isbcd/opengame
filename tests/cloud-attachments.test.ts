@@ -953,8 +953,8 @@ test('motion-project attachments and motion editor annotations serialize for clo
           tagName: 'h1',
           selector: '#hero-title',
           hfId: 'hf-1',
-          sourceFile: '/om_gpt_secret123/scenes/intro.html?omBridge=tok_secret',
-          text: 'Config 2026 https://preview.example/om_gpt_secret123/index.html?omBridge=tok_secret',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          text: 'Config 2026 https://preview.example/~t/om_gpt_secret123.sig456/index.html?omBridge=tok_secret',
         },
       ],
       timelineClips: [

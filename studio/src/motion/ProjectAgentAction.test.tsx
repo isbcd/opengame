@@ -203,7 +203,7 @@ it('aborts Ask Agent handoff when the active project changes while pending saves
   }));
   state.openInSuperAgent = vi.fn();
 
-  await renderAction();
+  await render();
   const askButton = button('Ask Agent');
   expect(askButton).toBeTruthy();
 
@@ -213,7 +213,7 @@ it('aborts Ask Agent handoff when the active project changes while pending saves
 
   state.projectId = 'project-b';
   state.statusProjectId = 'project-b';
-  await renderAction();
+  await render();
 
   await act(async () => {
     resolveSave();
