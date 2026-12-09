@@ -1241,6 +1241,25 @@ function sharedTrailerStores(){
   return {trailers,media,alive,trailerStore,mediaStore};
 }
 
+test('with a trailer runner, the run is handed off instead of recorded here, and status reads move it on (OPEND-6533)',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const started:Array<{gameId:string;publicId:string;mode:string;files:string[]}>=[],advanced:string[]=[];let failStart=false;
+  service.setTrailerRunner({
+    start:async run=>{if(failStart)throw Error('queue down');started.push({gameId:run.gameId,publicId:run.publicId,mode:run.mode,files:(await readdir(run.gameDir)).sort()});},
+    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1'};await shared.trailerStore.save(gameId,next);return next;},
+  });
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  const start=await service.startTrailer(game.id,{mode:'playable_fail_close'});
+  assert.equal(start.status,'recording');assert.deepEqual(service.stages,[],'nothing is recorded in this process');
+  assert.equal(started.length,1);assert.equal(started[0].mode,'playable_fail_close');assert(started[0].files.includes('game.json'),'the runner gets the game folder');
+  const status=await service.trailer(game.id);assert.equal(status.status,'rendering');assert.deepEqual(advanced,['recording']);
+  assert.equal((status as any).exportJobId,undefined,'the export job stays private');assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
+  // A run the runner could not take fails at once, with the reason.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,status:'failed'});failStart=true;
+  const failed=await service.startTrailer(game.id);assert.equal(failed.status,'failed');assert.match(failed.error!,/^Recording failed: queue down/);
+}));
+
 test('cloud trailers are recorded in the trailer store and their files kept in the media store, so another server serves them',()=>fixture(async(_,workspace)=>{
   const shared=sharedTrailerStores();
   const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);

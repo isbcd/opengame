@@ -66,6 +66,7 @@ export interface GameTrailerRecordDeps {
   readonly runtimeRoot?: string;
   readonly tmpBaseDir?: string;
   readonly recordGameTrailerFn?: RecordGameTrailerFn;
+  readonly finishRecording?: typeof finishGameTrailerRecording;
 }
 
 /** The recording a worker leaves beside the staged game for the api to compose (OPEND-6533). */
@@ -89,6 +90,7 @@ export async function processGameTrailerRecordJob(
   const prefix = gameTrailerStagingPrefix(payload.workspaceId, payload.runId);
   const gamePrefix = `${prefix}game/`;
   const run = { workspaceId: payload.workspaceId, runId: payload.runId };
+  const finish = deps.finishRecording ?? finishGameTrailerRecording;
   let recorded: RecordedGameTrailer | undefined;
   try {
     if (!deps.storage.listKeys) throw new Error('Object storage cannot list the staged game');
@@ -114,12 +116,12 @@ export async function processGameTrailerRecordJob(
     const recording: GameTrailerRecording = { clips: recorded.clips, hasAudio: recorded.hasAudio, cover: { name: coverName, path: recorded.cover.path } };
     const manifest = Buffer.from(JSON.stringify(recording));
     await deps.storage.putObject(`${prefix}${GAME_TRAILER_RECORDING_FILE}`, manifest, 'application/json', manifest.byteLength);
-    await finishGameTrailerRecording(deps.db, run, {});
+    await finish(deps.db, run, {});
     return { clips: recorded.clips.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn('Game trailer recording failed', { runId: payload.runId, error: message });
-    await finishGameTrailerRecording(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => {});
+    await finish(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => false);
     throw error;
   } finally {
     await recorded?.dispose().catch(() => {});
