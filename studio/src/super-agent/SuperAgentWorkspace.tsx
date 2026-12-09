@@ -3431,6 +3431,10 @@ export function SuperAgentWorkspace({
       });
       if (payload.initialArtifact) {
         const intent = modeChatIntent(payload.mode);
+        // Creating the routed chat is an async side effect: only apply it while the composer still belongs to the
+        // scope this handoff was accepted in, otherwise the user's newer task/conversation is pulled away.
+        const handoffScopeKey = composerScopeRef.current.key;
+        const scopeStillOwned = () => composerScopeRef.current.key === handoffScopeKey;
         void createSuperAgentChat({
           ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
           engine: selection.engine,
@@ -3441,6 +3445,7 @@ export function SuperAgentWorkspace({
           initialArtifact: payload.initialArtifact,
         })
           .then(created => {
+            if (!scopeStillOwned()) return;
             applyChatSnapshot(created.conversation, true);
             if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, created.conversation.id);
             if (created.conversation.artifacts.length > 0) setViewerOpen(true);
@@ -3457,6 +3462,12 @@ export function SuperAgentWorkspace({
 
     void (async () => {
       beginSending();
+      // Capture the composer scope before awaiting chat creation. `applyChatSnapshot`/`onChatIdChange` skip the
+      // routed-chat check on an initial load, so a user who opens another conversation or starts a new task while
+      // creation is pending must not be dragged into the newly created chat, and a failed turn must not restore
+      // the handoff draft into that newer conversation.
+      const handoffScopeKey = composerScopeRef.current.key;
+      const scopeStillOwned = () => composerScopeRef.current.key === handoffScopeKey;
       try {
         const intent = modeChatIntent(payload.mode);
         const target = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
@@ -3473,7 +3484,8 @@ export function SuperAgentWorkspace({
               })
             ).conversation;
 
-        if (target.id !== activeChat?.id) {
+        // Leave the created chat unrouted when the composer scope changed while creation was pending.
+        if (target.id !== activeChat?.id && scopeStillOwned()) {
           applyChatSnapshot(target, true);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, target.id);
           if (target.artifacts.length > 0) setViewerOpen(true);
@@ -3486,8 +3498,10 @@ export function SuperAgentWorkspace({
           : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
         if (!existingChatId) {
-          setAttachments([]);
-          setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
+          if (scopeStillOwned()) {
+            setAttachments([]);
+            setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
+          }
         }
         const result = await startSuperAgentTurn(target.id, {
           requestId,
@@ -3509,8 +3523,12 @@ export function SuperAgentWorkspace({
           }),
           attachments: handoffAttachments,
         });
-        if (!existingChatId || routedChatIdRef.current === target.id) applyChatSnapshot(result.conversation, false);
+        if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === target.id)) {
+          applyChatSnapshot(result.conversation, false);
+        }
       } catch (error) {
+        // A stale failure must not inject the old handoff prompt/attachments into a newer conversation.
+        if (!scopeStillOwned()) return;
         if (existingChatId) {
           showToast(error instanceof Error ? error.message : t('Could not start Super Agent'));
           return;

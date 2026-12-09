@@ -198,6 +198,13 @@ export function resourceDisplaySubtitle({ kind, subtitle, scenario, modality, si
   }).join(' · ');
 }
 
+/**
+ * Resource picker panel with its own upload queue.
+ *
+ * Note: the Studio composer does not mount this panel; it uploads through
+ * `ConversationStream.handleFilesUpload`, which also keeps a batch's successful files when a later file fails.
+ * The panel is retained for reuse and keeps the same partial-success retention so a future mount inherits it.
+ */
 export function ResourcePickerPanel({
   open,
   chatId,

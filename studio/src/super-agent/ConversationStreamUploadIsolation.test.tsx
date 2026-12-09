@@ -1014,6 +1014,77 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     expect(container!.querySelector<HTMLElement>('[contenteditable="true"]')?.textContent?.trim() ?? '').toBe('');
   });
 
+  it('retains already-uploaded attachments from the live composer batch when a later file fails (OPEND-6676)', async () => {
+    uploadSuperAgentFile
+      .mockResolvedValueOnce(makeAttachment('att-ok', 'first.png'))
+      .mockRejectedValueOnce(new Error('Second file too large'));
+    const onNotify = vi.fn();
+    let latestAttachments: SuperAgentResourceAttachment[] = [];
+
+    function Harness() {
+      const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([]);
+      latestAttachments = attachments;
+      return (
+        <I18nProvider initialLocale="en">
+          <ConversationStream
+            active
+            chat={makeChat('chat-partial', 'Partial')}
+            routedChatId="chat-partial"
+            loading={false}
+            loadFailed={false}
+            sending={false}
+            sidebarOpen={false}
+            viewerOpen={false}
+            counts={null}
+            attachments={attachments}
+            agents={[{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }]}
+            selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+            permissionMode="auto"
+            onRetryLoad={vi.fn()}
+            onOpenSidebar={vi.fn()}
+            onToggleViewer={vi.fn()}
+            onRenameChat={vi.fn()}
+            onChangeSelection={vi.fn()}
+            onChangePermissionMode={vi.fn()}
+            onSend={vi.fn(async () => true)}
+            onStop={vi.fn()}
+            onApprove={vi.fn()}
+            onAttachmentsChange={setAttachments}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onOpenFilePath={vi.fn()}
+            onOpenWebUrl={vi.fn()}
+            onCopyText={vi.fn()}
+            onNotify={onNotify}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+            onError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    act(() => { root!.render(<Harness />); });
+    await flush();
+
+    const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    await act(async () => {
+      triggerFileInput(fileInput, [
+        new File([new Uint8Array([1])], 'first.png', { type: 'image/png' }),
+        new File([new Uint8Array([2])], 'second.png', { type: 'image/png' }),
+      ]);
+    });
+    await flush();
+
+    // The successful file stays attached; the failed file is reported instead of discarding the batch.
+    expect(latestAttachments.map(item => item.title)).toEqual(['first.png']);
+    expect(container!.textContent).toContain('first.png');
+    expect(container!.textContent).not.toContain('second.png');
+    expect(onNotify).toHaveBeenCalledTimes(1);
+    expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('second.png'), 'error');
+    expect(container!.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.disabled).toBe(false);
+  });
+
   it('retains already-uploaded items in ResourcePickerPanel when a later file fails (OPEND-6676)', async () => {
     uploadSuperAgentFile
       .mockResolvedValueOnce(makeAttachment('att-ok', 'first.png'))
