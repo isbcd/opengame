@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import http from 'node:http';
 import { describe, it } from 'node:test';
 import { Hono } from 'hono';
 import sharp from 'sharp';
@@ -1776,5 +1777,201 @@ describe('OpenDesignModelGateway Image Model Metadata Hydration (OPEND-6733)', (
     assert.equal(submitted[1].quality, 'medium');
     assert.equal(submitted[1].background, 'transparent');
     assert.deepEqual(submitted[1].images, ['ref_fixed_1']);
+  });
+
+  it('retries Node https/http-style internal timeout AbortError on catalog GET, returns retryable GatewayError when exhausted, and preserves caller cancellation', async () => {
+    // Helper wrapping Node's real http.request so AbortSignal.timeout produces Node's
+    // exact production AbortError ({ name: 'AbortError', code: 'ABORT_ERR', cause: TimeoutError }).
+    const nodeHttpFetcher: typeof fetch = (raw, init = {}) =>
+      new Promise<Response>((resolve, reject) => {
+        const url = new URL(String(raw));
+        const req = http.request(
+          url,
+          {
+            method: init.method ?? 'GET',
+            headers: Object.fromEntries(new Headers(init.headers)),
+            signal: init.signal ?? undefined,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+            res.on('error', reject);
+            res.on('end', () => {
+              resolve(
+                new Response(Buffer.concat(chunks), {
+                  status: res.statusCode ?? 502,
+                  headers: Object.fromEntries(
+                    Object.entries(res.headers).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+                  ),
+                }),
+              );
+            });
+          },
+        );
+        req.on('error', reject);
+        if (typeof init.body === 'string' || init.body instanceof Uint8Array) {
+          req.write(init.body);
+        }
+        req.end();
+      });
+
+    let mode: 'recover-on-second' | 'always-hang' | 'cancel-hang' = 'recover-on-second';
+    let catalogAttempts = 0;
+    let submitCalls = 0;
+    const openServerResponses: http.ServerResponse[] = [];
+    let onFirstCatalogRequest: (() => void) | null = null;
+
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/api/v1/media/models') {
+        catalogAttempts += 1;
+        if (mode === 'recover-on-second' && catalogAttempts === 1) {
+          openServerResponses.push(res);
+          return; // Intentionally hang until requestJson internal timeout fires
+        }
+        if (mode === 'always-hang' || mode === 'cancel-hang') {
+          openServerResponses.push(res);
+          onFirstCatalogRequest?.();
+          onFirstCatalogRequest = null;
+          return; // Intentionally hang
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ models: MULTI_RATIO_CATALOG_MODELS }));
+        return;
+      }
+      if (url.pathname === '/api/v1/media/images/generations') {
+        submitCalls += 1;
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ task_id: `img_timeout_recover_${submitCalls}` }));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end('{}');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const ctx = {
+        workspaceId: randomUUID(),
+        externalWorkspaceId: 'ws-timeout',
+        appUserId: 'usr-timeout',
+      };
+
+      // 1. First catalog GET hits internal timeout (Node AbortError / ABORT_ERR), second attempt recovers via retryRead.
+      const recoveringGateway = new OpenDesignModelGateway({
+        apiUrl: baseUrl,
+        linkUrl: baseUrl,
+        internalToken: 'test-token',
+        fetcher: nodeHttpFetcher,
+        requestTimeoutMs: 250,
+        retryBaseDelayMs: 1,
+      });
+      const recovered = await recoveringGateway.submitTask(ctx, {
+        jobId: 'job-timeout-recover',
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'ceramic bowl',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        inputs: [],
+      });
+      assert.equal(recovered.remoteTaskId, 'img_timeout_recover_1');
+      assert.equal(catalogAttempts, 2, 'first internal timeout should retry and recover on second attempt');
+      assert.equal(submitCalls, 1);
+
+      // 2. All 3 bounded catalog attempts time out -> returns retryable GatewayError (never ABORT_ERR).
+      mode = 'always-hang';
+      catalogAttempts = 0;
+      const exhaustedGateway = new OpenDesignModelGateway({
+        apiUrl: baseUrl,
+        linkUrl: baseUrl,
+        internalToken: 'test-token',
+        fetcher: nodeHttpFetcher,
+        requestTimeoutMs: 100,
+        retryBaseDelayMs: 1,
+      });
+      await assert.rejects(
+        () =>
+          exhaustedGateway.submitTask(ctx, {
+            jobId: 'job-timeout-exhausted',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'ceramic bowl',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            inputs: [],
+          }),
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.code === 'provider_error' &&
+          err.status === 503 &&
+          err.retryable === true,
+      );
+      assert.equal(catalogAttempts, 3, 'catalog timeout must use all 3 bounded retryRead attempts before failing');
+      assert.equal(submitCalls, 1, 'exhausted catalog timeout must never submit paid task');
+
+      // 3. Genuine caller-initiated cancellation during cache-miss refresh aborts immediately without retrying.
+      mode = 'cancel-hang';
+      catalogAttempts = 0;
+      const { store, cache } = createMemoryCatalogCache();
+      store.set(
+        'om:gateway:models:ws-timeout:usr-timeout',
+        JSON.stringify([
+          {
+            id: 'opendesign:other-image',
+            provider: 'opendesign',
+            modelId: 'other-image',
+            label: 'Other Image',
+            modality: 'image',
+            mode: 'text-to-image',
+            source: 'live',
+          },
+        ]),
+      );
+      const cancelGateway = new OpenDesignModelGateway({
+        apiUrl: baseUrl,
+        linkUrl: baseUrl,
+        internalToken: 'test-token',
+        cache,
+        fetcher: nodeHttpFetcher,
+        requestTimeoutMs: 5_000,
+        retryBaseDelayMs: 1,
+      });
+      const callerAbort = new AbortController();
+      const firstRequestArrived = new Promise<void>((resolve) => {
+        onFirstCatalogRequest = resolve;
+      });
+      const pendingSubmit = cancelGateway.submitTask(
+        { ...ctx, signal: callerAbort.signal },
+        {
+          jobId: 'job-caller-cancel',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'ceramic bowl',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+          inputs: [],
+        },
+      );
+      await firstRequestArrived;
+      callerAbort.abort(new Error('COMMAND_CANCELLED'));
+      await assert.rejects(
+        () => pendingSubmit,
+        (err: unknown) =>
+          !(err instanceof GatewayError) &&
+          err instanceof Error &&
+          (err.name === 'AbortError' || err.message === 'COMMAND_CANCELLED'),
+      );
+      assert.equal(catalogAttempts, 1, 'caller-initiated cancellation must not retry catalog reads');
+      assert.equal(submitCalls, 1);
+    } finally {
+      for (const res of openServerResponses) {
+        res.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

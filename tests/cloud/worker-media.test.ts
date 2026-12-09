@@ -3987,4 +3987,235 @@ describe('worker-media: image model metadata hydration via OpenDesignModelGatewa
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('retries internal catalog timeout AbortError in worker, maps exhausted timeout to retryable provider_error, and honors worker cancel signal', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-timeout-'));
+    try {
+      const storage = new InMemoryStorage();
+      const pngBytes = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 60, g: 120, b: 200, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const createNodeTimeoutAbortError = (reason: unknown): Error => {
+        const err = new Error('The operation was aborted', { cause: reason }) as Error & { code: string };
+        err.name = 'AbortError';
+        err.code = 'ABORT_ERR';
+        return err;
+      };
+
+      const hangUntilSignalAborts = (signal?: AbortSignal | null): Promise<Response> =>
+        new Promise<Response>((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(createNodeTimeoutAbortError(signal.reason));
+            return;
+          }
+          signal?.addEventListener(
+            'abort',
+            () => reject(createNodeTimeoutAbortError(signal.reason)),
+            { once: true },
+          );
+        });
+
+      const basePayload = {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        externalWorkspaceId: 'ext-ws-timeout',
+        appUserId: 'app-user-timeout',
+        prompt: 'studio product render',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        references: [],
+        assetName: 'Timeout Case',
+      };
+
+      // 1. First catalog GET times out with Node's AbortError (ABORT_ERR + TimeoutError cause), second succeeds.
+      let recoverAttempts = 0;
+      const recoveringGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'tok',
+        requestTimeoutMs: 25,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            recoverAttempts += 1;
+            if (recoverAttempts === 1) {
+              return hangUntilSignalAborts(init.signal);
+            }
+            return Response.json({ models: MULTI_RATIO_IMAGE_MODELS });
+          }
+          if (url.pathname === '/api/v1/media/images/generations') {
+            return Response.json({ task_id: 'task_timeout_recovered' }, { status: 202 });
+          }
+          if (url.pathname === '/api/v1/media/images/tasks/task_timeout_recovered') {
+            return Response.json({
+              task_id: 'task_timeout_recovered',
+              status: 'succeeded',
+              assets: [{ asset_id: 'a1', url: 'https://cdn.example.test/ok.png', mime_type: 'image/png', size_bytes: pngBytes.byteLength }],
+            });
+          }
+          return new Response(new Uint8Array(pngBytes), { status: 200, headers: { 'Content-Type': 'image/png' } });
+        },
+      });
+      const recoverJobId = randomUUID();
+      const { db: recoverDb } = makeWorkerJobHarness({ jobId: recoverJobId, inputPayload: basePayload });
+      const recoveredRes = await processMediaGenerateJob(
+        {
+          db: recoverDb,
+          storage,
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-timeout',
+          gateway: recoveringGateway,
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 16,
+            height: 16,
+          }),
+          library: new FakeLibraryFileStore(),
+        },
+        'generate_media',
+        { jobId: recoverJobId, workspaceId: WID_A },
+      );
+      assert.equal(recoveredRes.state, 'completed');
+      assert.equal(recoverAttempts, 2, 'worker catalog lookup should retry once after internal timeout and complete');
+
+      // 2. All 3 catalog GET attempts time out -> worker persists errorCode='provider_error' (not ABORT_ERR) and throws retryable GatewayError.
+      let exhaustedAttempts = 0;
+      let exhaustedSubmits = 0;
+      const exhaustedGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'tok',
+        requestTimeoutMs: 25,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            exhaustedAttempts += 1;
+            return hangUntilSignalAborts(init.signal);
+          }
+          exhaustedSubmits += 1;
+          return Response.json({ task_id: 'never' }, { status: 202 });
+        },
+      });
+      const exhaustedJobId = randomUUID();
+      const exhaustedEvents: Array<Record<string, unknown>> = [];
+      const { db: exhaustedDb, jobUpdates: exhaustedUpdates } = makeWorkerJobHarness({
+        jobId: exhaustedJobId,
+        inputPayload: basePayload,
+      });
+      await assert.rejects(
+        () =>
+          processMediaGenerateJob(
+            {
+              db: exhaustedDb,
+              storage,
+              eventBus: {
+                publish: async (_ch, payload) => {
+                  exhaustedEvents.push(payload as Record<string, unknown>);
+                  return 1;
+                },
+                subscribe: async () => async () => {},
+              },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-timeout',
+              gateway: exhaustedGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              library: new FakeLibraryFileStore(),
+            },
+            'generate_media',
+            { jobId: exhaustedJobId, workspaceId: WID_A },
+          ),
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.code === 'provider_error' &&
+          err.status === 503 &&
+          err.retryable === true,
+      );
+      assert.equal(exhaustedAttempts, 3, 'should attempt all 3 bounded catalog reads before failing');
+      assert.equal(exhaustedSubmits, 0);
+      assert.ok(exhaustedUpdates.some((u) => u.state === 'failed' && u.errorCode === 'provider_error'));
+      assert.equal(exhaustedUpdates.some((u) => u.errorCode === 'ABORT_ERR'), false);
+      assert.equal(exhaustedEvents.find((e) => e.state === 'failed')?.errorCode, 'provider_error');
+
+      // 3. Active worker cancellation via Redis cancel bus while catalog lookup is pending -> marks job cancelled without retrying.
+      let cancelCatalogAttempts = 0;
+      let cancelSubmits = 0;
+      const cancelListeners: Array<() => void> = [];
+      const catalogStarted = Promise.withResolvers<void>();
+      const releasePendingFetch = Promise.withResolvers<void>();
+      const cancelGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'tok',
+        requestTimeoutMs: 5_000,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            cancelCatalogAttempts += 1;
+            catalogStarted.resolve();
+            return Promise.race([
+              hangUntilSignalAborts(init.signal),
+              releasePendingFetch.promise.then(() => Response.json({ models: MULTI_RATIO_IMAGE_MODELS })),
+            ]);
+          }
+          cancelSubmits += 1;
+          return Response.json({ task_id: 'never' }, { status: 202 });
+        },
+      });
+      const cancelJobId = randomUUID();
+      const cancelEvents: Array<Record<string, unknown>> = [];
+      const { db: cancelDb, jobUpdates: cancelUpdates } = makeWorkerJobHarness({
+        jobId: cancelJobId,
+        inputPayload: basePayload,
+      });
+      const runningCancelJob = processMediaGenerateJob(
+        {
+          db: cancelDb,
+          storage,
+          eventBus: {
+            publish: async (_ch, payload) => {
+              cancelEvents.push(payload as Record<string, unknown>);
+              return 1;
+            },
+            subscribe: async (ch, handler) => {
+              cancelListeners.push(() => handler({}, ch));
+              return async () => {};
+            },
+          },
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-timeout',
+          gateway: cancelGateway,
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          library: new FakeLibraryFileStore(),
+        },
+        'generate_media',
+        { jobId: cancelJobId, workspaceId: WID_A },
+      );
+      await catalogStarted.promise;
+      for (const trigger of cancelListeners) trigger();
+      await assert.rejects(() => runningCancelJob);
+      releasePendingFetch.resolve();
+      assert.equal(cancelCatalogAttempts, 1, 'cancelled job must not retry catalog lookup');
+      assert.equal(cancelSubmits, 0);
+      assert.ok(cancelUpdates.some((u) => u.state === 'cancelled'));
+      assert.equal(cancelUpdates.some((u) => u.state === 'failed'), false);
+      assert.equal(cancelEvents.filter((e) => e.state === 'cancelled').length, 1);
+      assert.equal(cancelEvents.filter((e) => e.state === 'failed').length, 0);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

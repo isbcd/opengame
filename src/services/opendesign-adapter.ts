@@ -76,6 +76,8 @@ export interface OpenDesignGatewayOptions {
   cache?: ModelCatalogCache;
   /** Optional base delay (ms) for read-only retry backoff (defaults to retryRead's 2000ms). */
   retryBaseDelayMs?: number;
+  /** Optional per-request JSON timeout in milliseconds (defaults to 30000ms). */
+  requestTimeoutMs?: number;
 }
 
 function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
@@ -179,6 +181,23 @@ function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
 
+function isTimeoutAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const name = (error as { name?: unknown }).name;
+  const code = (error as { code?: unknown }).code;
+  if (name !== 'AbortError' && code !== 'ABORT_ERR') return false;
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause && typeof cause === 'object' && (cause as { name?: unknown }).name === 'TimeoutError') {
+    return true;
+  }
+  const nestedCause = (cause as { cause?: unknown } | undefined)?.cause;
+  return Boolean(
+    nestedCause &&
+      typeof nestedCause === 'object' &&
+      (nestedCause as { name?: unknown }).name === 'TimeoutError',
+  );
+}
+
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
@@ -224,6 +243,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly mediaStreamer: (url: string, init: RequestInit) => Promise<Response>;
   private readonly cache?: ModelCatalogCache;
   private readonly retryBaseDelayMs?: number;
+  private readonly requestTimeoutMs: number;
   private readonly allowHttpTargets: boolean;
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly liveCatalogSnapshots = new WeakSet<Model[]>();
@@ -249,6 +269,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         : (url, init) => streamMedia(url, init));
     this.cache = options.cache;
     this.retryBaseDelayMs = options.retryBaseDelayMs;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
   }
 
   /**
@@ -289,19 +310,36 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private async requestJson(
     url: string,
     init: RequestInit,
-    timeoutMs = 30_000,
+    timeoutMs = this.requestTimeoutMs,
   ): Promise<Record<string, unknown>> {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal;
 
-    const response = await this.fetcher(url, {
-      ...init,
-      redirect: 'error',
-      signal,
-    });
-
-    const rawText = await readCappedText(response, MAX_JSON_BYTES);
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(url, {
+        ...init,
+        redirect: 'error',
+        signal,
+      });
+      rawText = await readCappedText(response, MAX_JSON_BYTES);
+    } catch (error) {
+      // Node's https.request rejects with AbortError (code: ABORT_ERR, cause: TimeoutError)
+      // when an internal timeout signal fires. Convert non-caller timeouts into TimeoutError
+      // so retryRead classifies them as transient instead of caller cancellation.
+      if (!init.signal?.aborted && (timeoutSignal.aborted || isTimeoutAbortError(error))) {
+        const timeoutError = new Error(
+          `OpenDesign gateway request timed out after ${timeoutMs}ms`,
+          { cause: error },
+        );
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      throw error;
+    }
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
       const code =
@@ -558,6 +596,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
     if (
       error instanceof Error &&
+      !isTimeoutAbortError(error) &&
       (error.name === 'AbortError' || error.message === 'COMMAND_CANCELLED')
     ) {
       return error;
