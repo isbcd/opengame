@@ -27,7 +27,7 @@ describe('commercialization gate tracking v2', () => {
     ['start_sign_in', 'studio_generate', {}, { element: 'sign_in', hook_id: 'onboarding_signin' }],
     ['open_pricing', 'studio_free_gate', {}, { element: 'upgrade', nav_target: 'pricing', hook_id: 'free_limit_gate' }],
     ['open_pricing', 'failure_card_topup', { recharge: true }, { element: 'recharge', nav_target: 'pricing', hook_id: 'insufficient_balance_gate' }],
-    ['view_running_tasks', 'failure_card_concurrency', {}, { element: 'view_running_tasks', hook_id: 'plan_tier_gate' }],
+    ['view_running_tasks', 'failure_card_concurrency', {}, { element: 'cta_secondary', option_value: 'view_running_tasks', hook_id: 'plan_tier_gate' }],
     ['view_billing', 'failure_card_billing_attention', {}, { element: 'manage_subscription', hook_id: 'insufficient_balance_gate' }],
   ] as const)('maps a %s click on %s to its v2 element', (element, hookId, options, expected) => {
     reportAgentGateClickV2(element, hookId, ENTRY, options);

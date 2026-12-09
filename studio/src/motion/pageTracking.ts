@@ -303,11 +303,15 @@ export function reportEntitlementGateClick(page: NonNullable<Fields<'ui_click'>[
   send('ui_click', { page_name: page, area: 'entitlement_gate', element, hook_id: hookId, ...extra });
 }
 /** v2 element for each v1 gate-card click; top-ups report `recharge` instead of `upgrade`. */
+/**
+ * Dictionary elements for Agent gate card actions. "View running tasks" is the concurrency card's secondary action;
+ * the dictionary has no element of its own for it, so it reports `cta_secondary` with an `option_value`.
+ */
 const V2_GATE_CLICK_ELEMENTS = {
-  start_sign_in: 'sign_in',
-  open_pricing: 'upgrade',
-  view_running_tasks: 'view_running_tasks',
-  view_billing: 'manage_subscription',
+  start_sign_in: { element: 'sign_in' },
+  open_pricing: { element: 'upgrade' },
+  view_running_tasks: { element: 'cta_secondary', option_value: 'view_running_tasks' },
+  view_billing: { element: 'manage_subscription' },
 } as const;
 /**
  * v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry.
@@ -322,9 +326,9 @@ export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string
 /** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
 export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
   entryId: string | undefined, options: { recharge?: boolean } = {}) {
-  const v2Element = element === 'open_pricing' && options.recharge ? 'recharge' : V2_GATE_CLICK_ELEMENTS[element];
+  const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
-    page: 'studio', area: 'card', element: v2Element,
+    page: 'studio', area: 'card', ...v2Element,
     ...(element === 'open_pricing' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   }, { studio: 'game', workType: 'game' });
