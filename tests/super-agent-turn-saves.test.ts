@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SuperAgentConversations } from '../../gateway/super-agent.ts';
-import type { SuperAgentChat } from '../../shared/super-agent.ts';
-import { fixture } from '../fixtures.ts';
+import { SuperAgentConversations } from '../gateway/super-agent.ts';
+import type { SuperAgentChat } from '../shared/super-agent.ts';
+import { fixture } from './fixtures.ts';
 
 type Internals = {
   active: Map<string, unknown>;
