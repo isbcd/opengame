@@ -306,6 +306,30 @@ test('pilot retry: tightening cannot replay when cancellation of the prior input
   assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'auto' });
 });
 
+for (const outcome of ['running', 'unreachable'] as const) {
+  test(`pilot retry: user Stop wins when a tightening cannot settle the old ${outcome} input`, async t => {
+    const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+    const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original } }));
+    pilot.inputs.set(sendId, { state: 'processing', reason: null, finalCursor: null });
+    pilot.obeysCancel = false;
+    let userStopping = false;
+    deps.isStopRequested = () => userStopping;
+    const cancel = pilot.cancel.bind(pilot);
+    t.mock.method(pilot, 'cancel', (...args: Parameters<typeof pilot.cancel>) => {
+      const command = cancel(...args);
+      return { ...command, execute: async () => {
+        userStopping = true;
+        if (outcome === 'unreachable') pilot.reachable = false;
+        return command.execute();
+      } };
+    });
+    assert.deepEqual(await runPilotTurn({ chat }, { ...input, mediaPolicy: { version: 1, mode: 'forbid' } }, deps), { state: 'cancelled' });
+    assert.deepEqual(pilot.sent, []);
+    assert.equal(chat.remote?.activeInput?.stopRequested, true);
+    assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'auto' });
+  });
+}
+
 test('pilot retry: the restricted replacement skips events left by the cancelled input (OPEND-6671)', async () => {
   const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
   const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original, cursor: { sessionId: 's-1', value: '1' } } }));
@@ -349,7 +373,7 @@ test('pilot retry: Stop during an uncertain send prevents a policy-tightened rep
   assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'auto' });
 });
 
-test('pilot retry: a completed uncertain input wins over Stop and policy tightening', async t => {
+test('pilot retry: a completed uncertain input wins over Stop and policy tightening even after a transient lookup failure', async t => {
   const { chat, pilot, deps } = turnSetup();
   let mode: 'auto' | 'forbid' = 'auto';
   deps.resolveMediaPolicy = async () => ({ version: 1, mode });
@@ -365,8 +389,15 @@ test('pilot retry: a completed uncertain input wins over Stop and policy tighten
       throw sdkError('result_uncertain');
     } };
   });
+  const getInput = pilot.getInput.bind(pilot);
+  let lookups = 0;
+  t.mock.method(pilot, 'getInput', async (...args: Parameters<typeof pilot.getInput>) => {
+    if (++lookups === 1) throw sdkError('network');
+    return getInput(...args);
+  });
   assert.deepEqual(await runPilotTurn({ chat }, { ...input, mediaPolicy: { version: 1, mode: 'auto' } }, deps), { state: 'idle' });
   assert.deepEqual(pilot.sent, [sendId]);
+  assert.equal(lookups, 2, 'the uncertain send is settled using a fresh lookup');
   assert.equal(chat.remote?.activeInput, undefined);
   assert.deepEqual(chat.messages.map(message => message.text), ['Completed before Stop.']);
 });
@@ -1326,8 +1357,8 @@ test('cloud turn: steering a turn released after an uncertain send cancels its i
     const first = pilotInputRequestId(chat.id, 'req-1');
     const send = pilot.sendInput.bind(pilot);
     let answering = false;
-    pilot.sendInput = (sessionId: string, text: string, requestId?: string) => {
-      const command = send(sessionId, text, requestId);
+    pilot.sendInput = (...args) => {
+      const command = send(...args);
       return { ...command, execute: async () => {
         await command.execute();
         if (!answering) throw Object.assign(sdkError('result_uncertain'), { uncertain: true });
@@ -1347,6 +1378,9 @@ test('cloud turn: steering a turn released after an uncertain send cancels its i
     const second = pilotInputRequestId(chat.id, 'req-2');
     await until(() => pilot.sent.includes(second), 'the new message is sent');
     assert.equal(pilot.inputs.get(first)?.state, 'cancelled', 'the released input is cancelled first');
+    assert.deepEqual(pilot.mediaPolicies, [
+      { version: 1, mode: 'ask' }, { version: 1, mode: 'ask' }, { version: 1, mode: 'ask' },
+    ]);
     pilot.emit(reply('1', 'Puzzle ready.'));
     pilot.finish(second, 'completed');
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');

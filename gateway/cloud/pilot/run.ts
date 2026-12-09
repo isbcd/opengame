@@ -155,6 +155,8 @@ export type PilotTurnDeps = {
   resolveMediaPolicy?: () => Promise<PilotMediaPolicy>;
   /** Rebinds the active turn and its grant before the replacement ID can be sent. False if the user stopped. */
   replaceInputRequestId?: (previous: string, next: string) => Promise<boolean>;
+  /** A user Stop, distinct from the stop record written by a policy tightening. */
+  isStopRequested?: () => boolean;
   sendDeadlineMs?: number;
   queueDeadlineMs?: number;
   streamSettleMs?: number;
@@ -792,6 +794,7 @@ export async function runPilotTurn(
     });
     checkStopped();
     if (settled.kind === 'running' || settled.kind === 'unreachable') {
+      if (deps.isStopRequested?.()) return { state: 'cancelled' };
       const error = alreadyStopping
         ? (settled.kind === 'running' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable)
         : PILOT_MESSAGES.mediaPolicyChanged;

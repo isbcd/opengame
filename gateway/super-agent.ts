@@ -6562,6 +6562,7 @@ export class SuperAgentConversations {
     }, {
       ...this.pilotTurnDeps(active, runtime),
       resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
+      isStopRequested: () => !!active.pilotStop || active.stopped,
       replaceInputRequestId: async (previous, next) => {
         if (active.stopped || active.pilotStop) return false;
         if (active.pilotGrant) {
