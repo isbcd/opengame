@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invalidateGatewayCache, loadGateway, peekCachedGateway, prefetchGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
+import { getGatewayCacheGeneration, peekCachedMediaGateway, saveCachedGateway } from './gatewayCache';
+import { resolveCapabilityCatalog } from '../../../shared/capability-registry';
+import { readWorkspacePage } from './workspacePageRouting';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 
@@ -197,8 +200,17 @@ it('rechecks cloud membership on the next read and never prefills a stale upgrad
     return Response.json({ models: [] });
   });
 
-  expect((await loadGateway()).status.providers[0]?.plan).toBe('free');
-  expect(peekCachedGateway()).toBeUndefined();
+  const free = await loadGateway();
+  expect(free.status.providers[0]?.plan).toBe('free');
+  expect(peekCachedMediaGateway()).toBeUndefined();
+  // Routing must still be able to resolve a runtime-promoted scene using
+  // cached metadata, independently of the unavailable billing hint.
+  const capabilities = resolveCapabilityCatalog([
+    { id: 'upscale-4k', status: 'live', channels: { gui: true, mcp: true } },
+  ]);
+  saveCachedGateway({ ...free, capabilities }, getGatewayCacheGeneration());
+  expect(peekCachedMediaGateway()).toBeUndefined();
+  expect(readWorkspacePage('', '', '/create/upscale-4k', peekCachedGateway()?.capabilities).studio?.scene.id).toBe('upscale-4k');
   // Repeated route warmup should not add requests; actual reads revalidate.
   prefetchGateway();
   expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(1);

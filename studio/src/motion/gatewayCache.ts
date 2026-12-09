@@ -37,6 +37,8 @@ function readSessionEntry(): StoredGatewayEntry | null {
       typeof parsed !== 'object' ||
       !parsed.value ||
       !Array.isArray(parsed.value.status?.providers) ||
+      parsed.value.status.providers.some(provider => !provider || typeof provider.id !== 'string') ||
+      !Array.isArray(parsed.value.models) ||
       typeof parsed.prefillUntil !== 'number' ||
       typeof parsed.cloud !== 'boolean' ||
       (parsed.authScope !== 'guest' && parsed.authScope !== 'signed-in')
@@ -108,8 +110,13 @@ export function getGatewayCacheGeneration(): number {
   return cacheGeneration;
 }
 
-/** Returns the last cached gateway snapshot (even if stale) for instant Frame-0 UI prefill. */
+/** Returns the last cached snapshot for metadata consumers, including route resolution. */
 export function peekCachedGateway(): LoadedGateway | undefined {
+  return activeEntry()?.value;
+}
+
+/** Prefill media views without presenting an upgrade gate from stale billing. */
+export function peekCachedMediaGateway(): LoadedGateway | undefined {
   const entry = activeEntry();
   // Do not paint an upgrade gate from a previous signed-in cloud billing read.
   // The user's subscription may have changed in the AMR console since that read.
