@@ -106,6 +106,7 @@
 .om-home-model-label small { font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
 .om-home-model-label > span { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; }
 .om-home-model-featured {
+  overflow: visible;
   background: var(--motion-neutral-n11);
   transition: border-color .2s;
 }
@@ -117,12 +118,14 @@
   height: 100%;
   padding: 0;
   border: 0;
+  border-radius: inherit;
+  overflow: hidden;
   background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
-.om-home-model-featured::after {
+.om-home-model-featured-trigger::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(
     180deg,
@@ -149,32 +152,73 @@
 }
 .om-home-model-featured-body {
   position: relative; z-index: 1;
-  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 5px;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 6px;
   width: 100%; min-width: 0; padding: 16px 18px;
 }
-.om-home-model-featured-promo {
-  position: absolute; top: 12px; left: 12px; z-index: 2;
-  display: inline-flex; align-items: center; gap: 6px;
-  max-width: calc(100% - 24px); height: 26px; padding: 0 10px;
-  border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1;
+.om-home-model-featured-brand {
+  display: inline-flex;
+  align-items: center;
+  filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--motion-neutral-n11) 75%, transparent));
+}
+.om-home-model-featured-brand .motion-brand-lockup {
+  height: 16px;
+  width: auto;
+}
+.om-home-nb3-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 24px);
+  height: 36px;
+  padding: 0 14px 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
   color: var(--motion-overlay-ink);
-  background: color-mix(in srgb, var(--motion-neutral-n11) 72%, color-mix(in srgb, var(--motion-gold) 18%, transparent));
-  border: 1px solid color-mix(in srgb, var(--motion-gold) 52%, transparent);
+  background: color-mix(in srgb, var(--motion-neutral-n11) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 14%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--motion-neutral-n11) 42%, transparent);
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
 }
-.om-home-model-featured-promo-icon { color: var(--motion-gold); flex: none; }
-.om-home-model-featured-promo-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.om-home-nb3-badge:hover:not(:disabled),
+.om-home-nb3-badge:focus-visible {
+  background: color-mix(in srgb, var(--motion-neutral-n11) 92%, transparent);
+  border-color: color-mix(in srgb, var(--motion-gold) 48%, transparent);
+  transform: translateY(-1px);
+}
+.om-home-nb3-badge-icon {
+  color: var(--motion-gold);
+  flex: none;
+}
+.om-home-nb3-badge-text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.om-home-nb3-badge-highlight {
+  color: var(--motion-gold);
+  font-weight: 800;
+}
+@media (prefers-reduced-motion: reduce) {
+  .om-home-nb3-badge { transition: none; }
+  .om-home-nb3-badge:hover:not(:disabled),
+  .om-home-nb3-badge:focus-visible { transform: none; }
+}
 .om-home-model-featured-title {
   font-size: clamp(26px, 2vw, 34px); line-height: 1.06; font-weight: 800; letter-spacing: -.02em;
   color: var(--motion-gold);
   text-shadow: 0 2px 14px color-mix(in srgb, var(--motion-neutral-n11) 60%, transparent);
-}
-.om-home-model-featured-subtitle {
-  max-width: 100%; font-size: 13px; line-height: 1.38; font-weight: 400;
-  color: color-mix(in srgb, var(--motion-overlay-ink) 86%, transparent);
-  text-shadow: 0 1px 8px color-mix(in srgb, var(--motion-neutral-n11) 70%, transparent);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .om-home-model-hellowan {
   align-items: flex-end;

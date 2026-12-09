@@ -10,10 +10,14 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
 import { useAccountSignIn } from './AccountSettings';
+import { NANO_BANANA_SIGNUP_PROMO_ENABLED } from './nanoBananaPromoAudience';
 import { sceneDestination, studioDestination, type StudioDestination } from './creativeStudios';
 import type { AssetDraft } from './AssetComposer';
 import type { ModelHub } from './modelHubs';
 import catalogData from './model-hubs/nano-banana-3/catalog.json';
+import nanoBananaHeroVideo from './model-hubs/nano-banana-3/hero-5s.mp4?no-inline';
+import nanoBananaHeroPoster from './model-hubs/nano-banana-3/hero-car.webp';
+import nanoBananaBannerWide from './model-hubs/nano-banana-3/hero-banner-wide.webp';
 
 interface CategoryDef {
   id: string;
@@ -174,7 +178,11 @@ export function NanoBananaModelHubView({
 
   const toast = useToast();
   const accountSignIn = useAccountSignIn('account', toast.showToast);
-  const showSignUpPromo = accountSignIn.state.account?.state === 'signed-out';
+  const showSignUpPromo = NANO_BANANA_SIGNUP_PROMO_ENABLED && accountSignIn.state.account?.state === 'signed-out';
+  const [prefersReducedMotion] = useState(
+    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
   const dialogRef = useRef<HTMLDivElement>(null);
   const masonryRef = useRef<HTMLDivElement>(null);
   const [masonryCount, setMasonryCount] = useState(() => columnsForWidth(typeof window !== 'undefined' ? window.innerWidth : 1280));
@@ -316,52 +324,82 @@ export function NanoBananaModelHubView({
   const upscaleBlurPx = upscaleRes === '0.5K' ? 2.4 : upscaleRes === '2K' ? 0.6 : 0;
 
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Create Image');
-  const summaryText = pickText(
-    '一句话生成与修改图片，共享 Open Design 钱包与会员权益。',
-    hub.summary,
-  );
-  const badgeText = pickText(
-    '首次注册赠送 100 张免费 Nano Banana 3 生成额度',
-    'Sign up to get 100 free Nano Banana 3 generations',
+  const subtitleText = pickText(
+    '支持局部重绘、拆层抠图、配色文字与 8K 超清放大，共享 Open Design 钱包与会员权益。',
+    'Local inpainting, layer cutout, brand typography & 8K upscale — shared Open Design wallet & membership.',
   );
 
   return (
     <main className="om-explore om-model-hub-page">
       <div className="om-discovery-page om-model-hub om-model-hub-showcase" data-hub={hub.id}>
-        <header className="om-hub-editorial-header">
-          <div className="om-hub-editorial-main">
-            <div className="om-hub-editorial-title-block">
-              <div className="om-hub-editorial-heading-row">
-                <h1>{hub.latestModel}</h1>
-                {showSignUpPromo && (
+        <header className="om-nb3-hero-banner">
+          <div className="om-nb3-hero-media" aria-hidden="true">
+            <div className="om-nb3-hero-stage">
+              <img
+                className="om-nb3-hero-stage-bg"
+                src={nanoBananaBannerWide}
+                alt=""
+                loading="eager"
+              />
+              {!prefersReducedMotion && (
+                <video
+                  className="om-nb3-hero-stage-video"
+                  src={nanoBananaHeroVideo}
+                  poster={nanoBananaHeroPoster}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="om-nb3-hero-copy">
+            <h1 className="om-nb3-hero-title">
+              <span className="om-nb3-hero-brand">{hub.latestModel}</span>
+              <span className="om-nb3-hero-benefit">
+                {pickText('注册即赠送 100 张免费生成额度！', 'Sign up for 100 Free Generations!')}
+              </span>
+            </h1>
+
+            <p className="om-nb3-hero-sub">{subtitleText}</p>
+
+            <div className="om-nb3-hero-actions">
+              {showSignUpPromo ? (
+                <>
                   <Button
                     type="button"
                     variant="plain"
-                    className="om-nb3-hub-badge"
+                    className="om-nb3-hero-cta-primary"
                     disabled={accountSignIn.busy}
                     onClick={() => void accountSignIn.action('login')}
                   >
-                    <svg className="om-nb3-hub-badge-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5" />
-                      <path d="M17 14h.01" />
-                    </svg>
-                    <span>{badgeText}</span>
+                    <span>{pickText('立即注册领 100 张免费额度', 'Claim 100 Free Generations')}</span>
                     <RemixIcon name="arrow-right-line" size={14} />
                   </Button>
-                )}
-              </div>
-              <p>{summaryText}</p>
-            </div>
-
-            <div className="om-hub-editorial-controls">
-              <Button
-                type="button"
-                variant="plain"
-                className="om-hub-editorial-cta"
-                onClick={onOpenStudio}
-              >
-                <span>{primaryCtaText}</span>
-              </Button>
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-nb3-hero-cta-secondary"
+                    onClick={onOpenStudio}
+                  >
+                    <span>{primaryCtaText}</span>
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="om-nb3-hero-cta-primary"
+                  onClick={onOpenStudio}
+                >
+                  <span>{primaryCtaText}</span>
+                  <RemixIcon name="arrow-right-line" size={14} />
+                </Button>
+              )}
             </div>
           </div>
         </header>

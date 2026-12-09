@@ -472,7 +472,13 @@
     "Creative Ads": "创意广告",
     "Filter cinema templates": "按题材筛选影视模板",
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底",
-    "Sign up to get 100 free Nano Banana 3 generations": "首次注册赠送 100 张免费 Nano Banana 3 生成额度"
+    "Sign up to get 100 free Nano Banana 3 generations": "首次注册赠送 100 张免费 Nano Banana 3 生成额度",
+    "Sign up & get": "注册即送",
+    "New user gift": "新客已赠",
+    "free credits!": "张额度!",
+    "Sign up now": "立即注册",
+    "100 free": "100张",
+    "credits_label": "额度"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -947,7 +953,13 @@
     "Creative Ads": "クリエイティブ広告",
     "Filter cinema templates": "シネマテンプレートを絞り込む",
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景",
-    "Sign up to get 100 free Nano Banana 3 generations": "初回登録で Nano Banana 3 無料生成 100 枚をプレゼント"
+    "Sign up to get 100 free Nano Banana 3 generations": "初回登録で Nano Banana 3 無料生成 100 枚をプレゼント",
+    "Sign up & get": "登録特典",
+    "New user gift": "新規特典",
+    "free credits!": "回無料!",
+    "Sign up now": "今すぐ登録",
+    "100 free": "100枚",
+    "credits_label": "無料枠"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1422,7 +1434,13 @@
     "Creative Ads": "크리에이티브 광고",
     "Filter cinema templates": "시네마 템플릿 필터링",
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경",
-    "Sign up to get 100 free Nano Banana 3 generations": "첫 가입 시 Nano Banana 3 무료 생성 100장 증정"
+    "Sign up to get 100 free Nano Banana 3 generations": "첫 가입 시 Nano Banana 3 무료 생성 100장 증정",
+    "Sign up & get": "가입 혜택",
+    "New user gift": "신규 선물",
+    "free credits!": "장 무료!",
+    "Sign up now": "지금 가입",
+    "100 free": "100장",
+    "credits_label": "크레딧"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1897,7 +1915,13 @@
     "Creative Ads": "Kreativwerbung",
     "Filter cinema templates": "Filmvorlagen filtern",
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund",
-    "Sign up to get 100 free Nano Banana 3 generations": "Bei Erstanmeldung 100 kostenlose Nano Banana 3-Generierungen"
+    "Sign up to get 100 free Nano Banana 3 generations": "Bei Erstanmeldung 100 kostenlose Nano Banana 3-Generierungen",
+    "Sign up & get": "Registrieren",
+    "New user gift": "Neukunden",
+    "free credits!": "Gratis!",
+    "Sign up now": "Anmelden",
+    "100 free": "100",
+    "credits_label": "Gratis-Credits"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2372,7 +2396,13 @@
     "Creative Ads": "Pubs créatives",
     "Filter cinema templates": "Filtrer les modèles cinéma",
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre",
-    "Sign up to get 100 free Nano Banana 3 generations": "100 générations Nano Banana 3 gratuites à la première inscription"
+    "Sign up to get 100 free Nano Banana 3 generations": "100 générations Nano Banana 3 gratuites à la première inscription",
+    "Sign up & get": "Inscription",
+    "New user gift": "Nouveau",
+    "free credits!": "offerts !",
+    "Sign up now": "S’inscrire",
+    "100 free": "100",
+    "credits_label": "crédits offerts"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2847,7 +2877,13 @@
     "Creative Ads": "Креативная реклама",
     "Filter cinema templates": "Фильтровать киношаблоны",
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон",
-    "Sign up to get 100 free Nano Banana 3 generations": "100 бесплатных генераций Nano Banana 3 при первой регистрации"
+    "Sign up to get 100 free Nano Banana 3 generations": "100 бесплатных генераций Nano Banana 3 при первой регистрации",
+    "Sign up & get": "За регистрацию",
+    "New user gift": "Новым",
+    "free credits!": "бесплатно!",
+    "Sign up now": "Войти",
+    "100 free": "100",
+    "credits_label": "кредитов"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3322,7 +3358,13 @@
     "Creative Ads": "Anuncios creativos",
     "Filter cinema templates": "Filtrar plantillas de cine",
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio",
-    "Sign up to get 100 free Nano Banana 3 generations": "100 generaciones gratis de Nano Banana 3 al registrarte por primera vez"
+    "Sign up to get 100 free Nano Banana 3 generations": "100 generaciones gratis de Nano Banana 3 al registrarte por primera vez",
+    "Sign up & get": "Regístrate",
+    "New user gift": "Bienvenida",
+    "free credits!": "gratis!",
+    "Sign up now": "Registrarse",
+    "100 free": "100",
+    "credits_label": "créditos gratis"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3797,7 +3839,13 @@
     "Creative Ads": "Anúncios criativos",
     "Filter cinema templates": "Filtrar modelos de cinema",
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo",
-    "Sign up to get 100 free Nano Banana 3 generations": "Ganhe 100 gerações grátis do Nano Banana 3 no primeiro cadastro"
+    "Sign up to get 100 free Nano Banana 3 generations": "Ganhe 100 gerações grátis do Nano Banana 3 no primeiro cadastro",
+    "Sign up & get": "Cadastre-se",
+    "New user gift": "Boas-vindas",
+    "free credits!": "grátis!",
+    "Sign up now": "Cadastrar",
+    "100 free": "100",
+    "credits_label": "créditos grátis"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4272,7 +4320,13 @@
     "Creative Ads": "Spot creativi",
     "Filter cinema templates": "Filtra modelli cinema",
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito",
-    "Sign up to get 100 free Nano Banana 3 generations": "100 generazioni gratuite di Nano Banana 3 alla prima registrazione"
+    "Sign up to get 100 free Nano Banana 3 generations": "100 generazioni gratuite di Nano Banana 3 alla prima registrazione",
+    "Sign up & get": "Registrati",
+    "New user gift": "Benvenuto",
+    "free credits!": "gratis!",
+    "Sign up now": "Iscriviti",
+    "100 free": "100",
+    "credits_label": "crediti gratis"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4747,6 +4801,12 @@
     "Creative Ads": "Yaratıcı Reklamlar",
     "Filter cinema templates": "Sinema şablonlarını filtrele",
     "Native 8K game characters with real layer split & clean Alpha": "Doğal 8K oyun karakterleri, gerçek katman ayrımı ve temiz Alpha şeffaf arka plan",
-    "Sign up to get 100 free Nano Banana 3 generations": "İlk kayıtta 100 ücretsiz Nano Banana 3 görsel üretim hakkı"
+    "Sign up to get 100 free Nano Banana 3 generations": "İlk kayıtta 100 ücretsiz Nano Banana 3 görsel üretim hakkı",
+    "Sign up & get": "Kayıt ol",
+    "New user gift": "Yeni üye",
+    "free credits!": "ücretsiz!",
+    "Sign up now": "Kayıt Ol",
+    "100 free": "100",
+    "credits_label": "ücretsiz kredi"
   }
 }

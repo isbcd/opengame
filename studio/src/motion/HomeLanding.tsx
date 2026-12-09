@@ -9,6 +9,7 @@ import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useAccountSignIn } from './AccountSettings';
+import { resolveNanoBananaTicketAudience, type NanoBananaTicketAudience } from './nanoBananaPromoAudience';
 import { useRotatingIndex } from './HomePromptBox';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
@@ -66,16 +67,53 @@ function AgentCard({ onSubmit }: { onSubmit: (handoff: SuperAgentHandoffPayload)
   );
 }
 
-const NANO_BANANA_CARD_COPY = {
-  promo: 'Sign up to get 100 free Nano Banana 3 generations',
-  subtitle: 'Native 8K game characters with real layer split & clean Alpha',
-} as const;
+function NanoBananaPromoBadge({
+  audience,
+  busy,
+  onClick,
+}: {
+  audience: NanoBananaTicketAudience;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const isGuest = audience === 'guest';
+  const prefix = isGuest ? t('Sign up & get') : t('New user gift');
+  const highlight = t('100 free');
+  const suffix = locale === 'en' ? 'credits' : t('credits_label');
+  const spacer = locale === 'zh-CN' || locale === 'ja' ? '' : ' ';
+
+  return (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-home-nb3-badge"
+      data-audience={audience}
+      disabled={isGuest && busy}
+      onClick={event => {
+        event.stopPropagation();
+        onClick();
+      }}
+    >
+      <svg className="om-home-nb3-badge-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="8" width="18" height="4" rx="1" />
+        <path d="M12 8v13" />
+        <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+        <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+      </svg>
+      <span className="om-home-nb3-badge-text">
+        <span>{prefix}{spacer}</span>
+        <strong className="om-home-nb3-badge-highlight">{highlight}</strong>
+        <span>{spacer}{suffix}</span>
+      </span>
+    </Button>
+  );
+}
 
 function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
-  const { t } = useI18n();
   const toast = useToast();
   const accountSignIn = useAccountSignIn('account', toast.showToast);
-  const showSignUpPromo = accountSignIn.state.account?.state === 'signed-out';
+  const ticketAudience = resolveNanoBananaTicketAudience(accountSignIn.state.account);
 
   return (
     <div
@@ -109,28 +147,24 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta
           />
         )}
         <span className="om-home-model-featured-body">
+          <span className="om-home-model-featured-brand" aria-hidden="true">
+            <BrandLogo variant="editor" compact />
+          </span>
           <strong className="om-home-model-featured-title" lang="en">{hub.title}</strong>
-          <span className="om-home-model-featured-subtitle">{t(NANO_BANANA_CARD_COPY.subtitle)}</span>
         </span>
       </Button>
-      {showSignUpPromo && (
-        <Button
-          variant="plain"
-          type="button"
-          className="om-home-model-featured-promo"
-          disabled={accountSignIn.busy}
-          onClick={event => {
-            event.stopPropagation();
-            void accountSignIn.action('login');
+      {ticketAudience && (
+        <NanoBananaPromoBadge
+          audience={ticketAudience}
+          busy={accountSignIn.busy}
+          onClick={() => {
+            if (ticketAudience === 'guest') {
+              void accountSignIn.action('login');
+            } else {
+              onOpen();
+            }
           }}
-        >
-          <svg className="om-home-model-featured-promo-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5" />
-            <path d="M17 14h.01" />
-          </svg>
-          <span className="om-home-model-featured-promo-text">{t(NANO_BANANA_CARD_COPY.promo)}</span>
-          <RemixIcon name="arrow-right-line" size={11} />
-        </Button>
+        />
       )}
     </div>
   );
