@@ -3320,3 +3320,29 @@ test('re-confirming the current status keeps updatedAt, a real status change mov
   const building = await service.status(game.id, 'building');
   assert.notEqual(building.updatedAt, ready.updatedAt);
 }));
+
+test('gameHttp returns sandboxed opengame:startup failure HTML instead of raw JSON when game is missing for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  let status = 0;
+  let headers: Record<string, string> = {};
+  let body = '';
+  const handled = await gameHttp(
+    { method: 'GET', headers: {} } as any,
+    {
+      writeHead(code: number, values: Record<string, string>) {
+        status = code;
+        headers = values;
+      },
+      end(chunk: unknown) {
+        body = String(chunk ?? '');
+      },
+    } as any,
+    new URL('/motion-api/games/nonexistent-game-id/play/index.html?gameStartup=1', 'http://localhost'),
+    workspace,
+    async () => ({}),
+  );
+  assert.equal(handled, true);
+  assert.equal(status, 404);
+  assert.match(headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!body.includes('"Game not found"'));
+}));
