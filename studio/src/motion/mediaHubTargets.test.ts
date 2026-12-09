@@ -25,10 +25,10 @@ describe('mediaHubTargets', () => {
     expect(findMediaShowcaseHubTarget('gpt-image-2-6')).toMatchObject({ modality: 'image', sceneId: 'text-to-image' });
     expect(findMediaShowcaseHubTarget('happywan')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
     expect(findMediaShowcaseHubTarget('seedance-2-5')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
+    expect(findMediaShowcaseHubTarget('gemini-4')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
     expect(findMediaShowcaseHubTarget('fable-5-2')).toBeUndefined();
-    expect(findMediaShowcaseHubTarget('gemini-4')).toBeUndefined();
     expect(mediaShowcaseHubsForModality('image').map(item => item.id)).toEqual(['nano-banana-3', 'gpt-image-2-6']);
-    expect(mediaShowcaseHubsForModality('video').map(item => item.id)).toEqual(['happywan', 'seedance-2-5']);
+    expect(mediaShowcaseHubsForModality('video').map(item => item.id)).toEqual(['happywan', 'seedance-2-5', 'gemini-4']);
   });
 
   it('prefers runnable primary matches over unconfigured or family fallbacks', () => {

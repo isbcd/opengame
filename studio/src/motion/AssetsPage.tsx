@@ -71,16 +71,23 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     tab: studio?.initialTab ?? null,
     hub: studio?.communityHub ?? null,
   });
+  const pendingBannerHubRef = useRef<MediaShowcaseHubId | null>(
+    studio?.initialTab === 'community' ? (studio.communityHub ?? null) : null,
+  );
+  const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
   const [mobileView, setMobileView] = useState<'library' | 'create'>('create');
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
   const nextPropTab = studio?.initialTab ?? null;
   const nextPropHub = studio?.communityHub ?? null;
+  const nextPropArrival = studio?.communityHubArrival ?? 0;
   if (studio?.draftKey && studio.draftKey !== draftKeyState) {
     setDraftKeyState(studio.draftKey);
     setDraft(studio.initialDraft ?? { modality: studio.destination.scene.modality, prompt: '', references: [] });
     if (studio.destination.scene.modality !== 'audio') {
       prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
+      lastBannerArrivalRef.current = nextPropArrival;
+      pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
       setSelected(undefined);
@@ -92,12 +99,18 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     }
   } else if (
     studio
-    && (prevPropsRouteRef.current.tab !== nextPropTab
+    && (lastBannerArrivalRef.current !== nextPropArrival
+      || prevPropsRouteRef.current.tab !== nextPropTab
       || prevPropsRouteRef.current.hub !== nextPropHub)
   ) {
+    const isBannerArrival = lastBannerArrivalRef.current !== nextPropArrival;
+    lastBannerArrivalRef.current = nextPropArrival;
     prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
     setStudioTab(studio.initialTab ?? undefined);
     setCommunityHub(nextPropHub);
+    if (isBannerArrival) {
+      pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
+    }
   }
   const [conversations, setConversations] = useState<AssetChatSummary[]>(() => initialHistory?.conversations ?? []), [historyLoading, setHistoryLoading] = useState(() => !initialHistory), [historyError, setHistoryError] = useState<string>(), [historyRetry, setHistoryRetry] = useState(0), [selectingTask, setSelectingTask] = useState(false);
   const studioForm = studio && !selected ? studio : undefined;
@@ -173,7 +186,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setMobileView('create');
     setDockCollapsedState(false);
   };
-  const appliedCommunityHubRef = useRef<MediaShowcaseHubId | null>(null);
   const matchHubModelId = useCallback((hubId: MediaShowcaseHubId): string | undefined => {
     const gateway = studio?.catalog.catalog;
     if (!gateway || !studio) return undefined;
@@ -184,14 +196,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
   useEffect(() => {
-    if (!hasCommunity || !communityView || !communityHub || !studio) {
-      if (!communityHub) appliedCommunityHubRef.current = null;
-      return;
-    }
-    if (appliedCommunityHubRef.current === communityHub) return;
-    const matchedModelId = matchHubModelId(communityHub);
+    const pendingHub = pendingBannerHubRef.current;
+    if (!hasCommunity || !communityView || !pendingHub || !studio) return;
+    if (!studio.catalog.catalog) return;
+    pendingBannerHubRef.current = null;
+    const matchedModelId = matchHubModelId(pendingHub);
     if (!matchedModelId) return;
-    appliedCommunityHubRef.current = communityHub;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
@@ -777,7 +787,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setDockCollapsedState(false);
   };
   const blankCanvas = (layout === 'canvas' || isImageDockStudio) && browser.data?.total === 0 && !placeholderJobs.length && !browser.query && (mediaGenerations || browser.source === 'all');
-  const canCollapseDock = Boolean(isImageDockStudio && creating && !guide && !blankCanvas && !selected);
+  const canCollapseDock = Boolean(isImageDockStudio && creating && !selected && (communityView || (!guide && !blankCanvas)));
   useEffect(() => {
     if (!canCollapseDock) {
       setDockCollapsed(false);
@@ -804,11 +814,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         manualExpandScrollTop.current = Math.min(manualExpandScrollTop.current, top);
         return;
       }
-      if (delta > 6 && top > 80 && top - manualExpandScrollTop.current > 72) {
-        const activeEl = document.activeElement;
-        const focusedInDock = Boolean(activeEl && dockShellRef.current?.contains(activeEl));
+      if (delta > 0 && top > 80 && top - manualExpandScrollTop.current > 72) {
         const hasOpenOverlay = Boolean(document.querySelector('[role="dialog"], [role="listbox"], .om-media-form-popup'));
-        if (!focusedInDock && !hasOpenOverlay && !uploadingRef.current) {
+        if (!hasOpenOverlay && !uploadingRef.current) {
           setDockCollapsed(true);
         }
       }
@@ -872,17 +880,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t('Prompt and settings loaded'), 'info');
   };
   const selectStudioTab = (nextTab: StudioRouteTab, nextHub: MediaShowcaseHubId | null = nextTab === 'community' ? communityHub : null) => {
+    const resolvedHub = nextTab === 'community' ? nextHub : null;
+    pendingBannerHubRef.current = null;
     setStudioTab(nextTab);
     if (nextTab === 'community') {
       setCommunityHub(nextHub);
       void ensureActiveLocaleNamespaces(['model-hub']);
     }
-    studio?.onSelectStudioTab?.(nextTab, nextTab === 'community' ? nextHub : null, true);
+    studio?.onSelectStudioTab?.(nextTab, resolvedHub, true);
     setDockCollapsedState(false);
     gallery.current?.scrollTo({ top: 0 });
   };
   const handleSelectCommunityHub = (nextHub: MediaShowcaseHubId | null) => {
-    appliedCommunityHubRef.current = null;
+    pendingBannerHubRef.current = null;
     setCommunityHub(nextHub);
     studio?.onSelectStudioTab?.('community', nextHub, true);
     setDockCollapsedState(false);
@@ -890,8 +900,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const handleCommunityRemix = (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string) => {
     if (!studio) return;
+    pendingBannerHubRef.current = null;
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId) : undefined;
-    if (sourceHubId) appliedCommunityHubRef.current = sourceHubId;
     const nextModality = studio.destination.scene.modality;
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     setDraft(current => ({
@@ -984,11 +994,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           {hasCommunity && <Button variant="plain" className="om-nav-item" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;
-      const inlineImageHeading = isImageDockStudio && !guide && !communityView && studioHeadingTabs
-        ? <div className="om-assets-heading om-image-inline-heading">{studioHeadingTabs}</div>
-        : undefined;
       return <>
-      {studio ? !inlineImageHeading && <header className="om-assets-heading">{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
+      {studio ? <header className="om-assets-heading">{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <Suspense fallback={<div className="om-studio-community-loading"><Skeleton className="om-featured-template-skeleton" /></div>}>
@@ -1009,8 +1016,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           placeholderJobs={placeholderJobs}
           emptyContent={studioEmpty}
           blankCanvas={blankCanvas}
-          alwaysShowHeader={isImageDockStudio}
-          headerSlot={inlineImageHeading}
           onOpenDetail={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }}
           onReusePrompt={applyPrompt}
           onUseReference={studio.destination.scene.modality === 'image' ? attachReference : undefined}

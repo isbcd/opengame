@@ -595,6 +595,13 @@ it('round-trips ?tab=community and ?hub= on image/video generators, keeps them a
     communityHub: 'happywan',
   });
   expect(videoHref).toBe('/create/text-to-video?tab=community&hub=happywan');
+  const geminiVideoHref = workspacePageHref('http://localhost/explore', {
+    studio: mediaEditorDestination('text-to-video'),
+    studioTab: 'community',
+    communityHub: 'gemini-4',
+  });
+  expect(geminiVideoHref).toBe('/create/text-to-video?tab=community&hub=gemini-4');
+  expect(readWorkspacePage('?tab=community&hub=gemini-4', '', '/create/text-to-image').communityHub).toBeUndefined();
   expect(workspacePageHref(`http://localhost${videoHref}`, { explore: true })).toBe('/explore');
   expect(
     workspacePageHref(`http://localhost${videoHref}`, {

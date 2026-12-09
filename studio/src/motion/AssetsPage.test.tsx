@@ -1807,22 +1807,45 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(modelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Nano Banana 3', 'GPT Image 2.0']);
   expect(modelTabs[2].getAttribute('data-active')).toBe('true');
 
-  // Switching to Nano Banana 3 switches the showcase wall and the composer model.
+  // Smooth scrolling down the Image Community masonry wall auto-collapses the floating dock.
+  expect(lastComposerCanCollapseDock).toBe(true);
+  expect(lastComposerDockCollapsed).toBe(false);
+  const communityMainEl = container.querySelector<HTMLElement>('.om-assets-main')!;
+  Object.defineProperty(communityMainEl, 'scrollTop', { configurable: true, writable: true, value: 0 });
+  for (const nextTop of [24, 48, 72, 92, 95]) {
+    communityMainEl.scrollTop = nextTop;
+    await act(async () => communityMainEl.dispatchEvent(new Event('scroll')));
+  }
+  expect(lastComposerDockCollapsed).toBe(true);
+  expect(container.querySelector('.om-image-dock-shell')?.getAttribute('data-collapsed')).toBe('true');
+
+  // Switching to Nano Banana 3 filter tab updates the showcase wall without changing the composer model.
+  chooseImageModel.mockClear();
   await act(async () => modelTabs[1].click());
   await flush();
   expect(selectImageTab).toHaveBeenCalledWith('community', 'nano-banana-3', true);
-  expect(chooseImageModel).toHaveBeenLastCalledWith(nanoBanana3.id, true);
+  expect(chooseImageModel).not.toHaveBeenCalled();
   expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('nano-banana-3');
 
-  // Remixing a template populates prompt and aspect ratio into the in-place draft.
+  // Remixing a template expands the dock, switches to that template's model, and populates prompt/aspect.
   const firstRemix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta');
   expect(firstRemix).not.toBeNull();
   await act(async () => firstRemix!.click());
   await flush();
+  expect(lastComposerDockCollapsed).toBe(false);
+  expect(chooseImageModel).toHaveBeenLastCalledWith(nanoBanana3.id, true);
   expect(rememberImage.mock.lastCall?.[0].prompt.length).toBeGreaterThan(0);
   expect(rememberImage.mock.lastCall?.[0].shotPreferences?.aspect).toBeTruthy();
 
-  // Video studio with Happywan hub switches between Happywan/Wan 2.7 and Seedance 2.5 cleanly.
+  // Top studio tabs stay pinned in .om-assets-main > .om-assets-heading across Community, Generations, and How it works.
+  await act(async () => headingTabs[1].click());
+  await flush();
+  const generationsHeading = container.querySelector('.om-assets-main > header.om-assets-heading');
+  expect(generationsHeading).not.toBeNull();
+  expect(container.querySelector('.om-image-inline-heading')).toBeNull();
+  expect([...generationsHeading!.querySelectorAll<HTMLButtonElement>('.om-choice-tabs button')].map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
+
+  // Video studio with Happywan hub keeps composer model stable when browsing model tabs, and switches on remix.
   const seedanceModel = {
     id: 'account:doubao-seedance-2-5-260628',
     provider: 'account',
@@ -1869,11 +1892,26 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   await flush();
 
   expect(chooseVideoModel).toHaveBeenCalledWith(happywanModel.id, true);
+  chooseVideoModel.mockClear();
   const videoModelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
-  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Happywan', 'Seedance 2.5']);
+  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Happywan', 'Seedance 2.5', 'Gemini 4 Neon']);
+  // Browsing Seedance 2.5 and Gemini 4 Neon templates does NOT switch the composer's selected model.
   await act(async () => videoModelTabs[2].click());
   await flush();
-  expect(chooseVideoModel).toHaveBeenLastCalledWith(seedanceModel.id, true);
+  expect(chooseVideoModel).not.toHaveBeenCalled();
+  // Clicking Remix on a Seedance 2.5 template DOES switch the composer to Seedance 2.5.
+  const seedanceRemix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta');
+  expect(seedanceRemix).not.toBeNull();
+  await act(async () => seedanceRemix!.click());
+  await flush();
+  expect(chooseVideoModel).toHaveBeenCalledWith(seedanceModel.id, true);
+  // Switching to Gemini 4 Neon displays its curated videos without overriding the model.
+  chooseVideoModel.mockClear();
+  await act(async () => videoModelTabs[3].click());
+  await flush();
+  expect(chooseVideoModel).not.toHaveBeenCalled();
+  expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('gemini-4');
+  expect(container.querySelectorAll('.om-hub-showcase-card').length).toBeGreaterThan(50);
 });
 
 it('keeps curated studio backgrounds for Model Hub remix drafts and collapses the Image dock on gallery scroll', async () => {

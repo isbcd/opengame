@@ -150,6 +150,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const skillBriefs = useRef(new Map<string, SkillParameters>());
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
+  const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
   const libraryClosed = useRef(onLibraryClose); libraryClosed.current = onLibraryClose;
@@ -532,6 +533,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openModelHub = (modelHub: string) => {
     const mediaTarget = findMediaShowcaseHubTarget(modelHub);
     if (mediaTarget) {
+      setCommunityHubArrival(value => value + 1);
       navigatePage({
         studio: mediaEditorDestination(mediaTarget.sceneId),
         studioTab: 'community',
@@ -916,6 +918,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
         studioVisit={studioVisit}
+        communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         studioDrafts={studioDrafts}
         skillBriefs={skillBriefs}

@@ -1069,7 +1069,6 @@ it('browses both Explore shelves, opens exact details and restores the selected 
 });
 
 it.each([
-  ['gemini-4', 'model-hub'],
   ['fable-5-2', 'model-hub'],
   ['text-to-image', 'create'],
 ])('uses the same Back to Explore control for the %s home destination', async (target, destination) => {
@@ -1184,15 +1183,23 @@ it('opens the design workflow directly while preserving the OpenAds game context
   }
 });
 
-it('opens the Gemini 4 hub from its home model card and returns with browser Back', async () => {
+it('opens Gemini 4 Community from its home model card and preserves the legacy /model-hub/gemini-4 video wall', async () => {
   await mount();
   await click('Explore');
   const card = () => container.querySelector<HTMLButtonElement>('.om-explore-host:not([hidden]) .om-home-model[data-hub="gemini-4"]');
   await waitForMount(card, 'Gemini 4 card');
   await act(async () => card()!.click());
+  expect(page()).toMatchObject({ explore: false, modelHub: null, studioTab: 'community', communityHub: 'gemini-4' });
+  expect(location.pathname).toBe('/create/text-to-video');
+  expect(new URLSearchParams(location.search).get('tab')).toBe('community');
+  expect(new URLSearchParams(location.search).get('hub')).toBe('gemini-4');
+  await traverse(-1);
+  expect(page().explore).toBe(true);
+
+  // Direct visits to the legacy /model-hub/gemini-4 URL still render the full HubVideoWall.
+  history.pushState(null, '', '/model-hub/gemini-4');
+  await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
   expect(page()).toMatchObject({ explore: false, modelHub: 'gemini-4' });
-  expect(location.pathname).toBe('/model-hub/gemini-4');
-  expect(location.search).not.toContain('hub=gemini-4');
   await waitForMount(() => container.querySelector('.om-model-hub-hero h1'), 'Gemini 4 hub');
   expect(container.querySelector('.om-model-hub-hero h1')?.textContent).toBe('Gemini 4 Neon');
   const wall = () => [...container.querySelectorAll<HTMLButtonElement>('.om-hub-video .om-gallery-cover')];
@@ -1221,10 +1228,6 @@ it('opens the Gemini 4 hub from its home model card and returns with browser Bac
   expect(wall()).toHaveLength(gemini4Videos.length);
   await click('Back to Explore');
   expect(page()).toMatchObject({ explore: true, modelHub: null });
-  await act(async () => card()!.click());
-  expect(page()).toMatchObject({ explore: false, modelHub: 'gemini-4' });
-  await traverse(-1);
-  expect(page().explore).toBe(true);
 });
 
 it('opens the first project from the Motion Studio banner even if another project is open', async () => {
@@ -2627,6 +2630,7 @@ it.each([
   ['gpt-image-2-6', '/create/text-to-image'],
   ['happywan', '/create/text-to-video'],
   ['seedance-2-5', '/create/text-to-video'],
+  ['gemini-4', '/create/text-to-video'],
 ] as const)('opens %s directly inside %s Community with Back to Explore', async (hubId, expectedPath) => {
   await mount();
   await click('Explore');

@@ -4,15 +4,55 @@ import { useEffect } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
 import { RemixIcon } from '../icons/RemixIcons';
+import { findMediaStudio } from '../../../shared/studio-catalog';
+import { studioDestination } from './creativeStudios';
 import {
   isMediaShowcaseHubId,
   mediaShowcaseHubsForModality,
   type MediaShowcaseHubId,
+  type MediaShowcaseHubTarget,
   type MediaShowcaseModality,
 } from './mediaHubTargets';
-import { findModelHub } from './modelHubs';
+import { findModelHub, type ModelHub } from './modelHubs';
 import { aspectRatioLabel, ModelShowcaseGallery, type ShowcaseCaseEntry } from './ModelShowcaseGallery';
 import { ModelAvatar } from './settingsPrimitives';
+
+const cinemaTextToVideo = studioDestination(findMediaStudio('cinema')!, 'text-to-video');
+
+function parseVideoRatio(ratio: string): number {
+  const [w, h] = ratio.split('/').map(Number);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return 16 / 9;
+  return Math.max(0.56, Math.min(2.35, w / h));
+}
+
+function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh: boolean): ShowcaseCaseEntry[] {
+  if (hub.cases?.length) {
+    return hub.cases.map(item => ({
+      ...item,
+      sourceModelLabel: hub.latestModel,
+      sourceHubId: target.id,
+    }));
+  }
+  if (!hub.videos.length) return [];
+  return [...hub.videos]
+    .sort((a, b) => b.views - a.views)
+    .map(video => ({
+      id: `${hub.id}-${video.id}`,
+      title: video.title,
+      tag: video.category,
+      poster: video.poster,
+      video: video.video,
+      videoHd: video.source,
+      author: video.author,
+      sourceUrl: video.post,
+      aspectRatio: parseVideoRatio(video.ratio),
+      durationSec: video.duration,
+      prompt: isZh ? (video.notes || video.notesEn || video.title) : (video.notesEn || video.notes || video.title),
+      destination: cinemaTextToVideo,
+      sourceModelLabel: hub.latestModel,
+      sourceHubId: target.id,
+    }));
+}
 
 export interface StudioCommunityShowcaseProps {
   modality: MediaShowcaseModality;
@@ -54,26 +94,17 @@ export function StudioCommunityShowcase({
   const selectedTarget = selectedHubId ? targets.find(item => item.id === selectedHubId) : undefined;
   const selectedHub = selectedTarget ? findModelHub(selectedTarget.id) : undefined;
 
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const modelHubsForModality = targets
     .map(target => ({ target, hub: findModelHub(target.id) }))
     .filter((entry): entry is { target: typeof targets[number]; hub: NonNullable<ReturnType<typeof findModelHub>> } => Boolean(entry.hub));
 
   const combinedCases = interleaveCaseLists(
-    modelHubsForModality.map(({ target, hub }) =>
-      (hub.cases ?? []).map<ShowcaseCaseEntry>(item => ({
-        ...item,
-        sourceModelLabel: hub.latestModel,
-        sourceHubId: target.id,
-      })),
-    ),
+    modelHubsForModality.map(({ target, hub }) => hubShowcaseEntries(hub, target, isZh)),
   );
 
-  const cases: readonly ShowcaseCaseEntry[] = selectedHub
-    ? (selectedHub.cases ?? []).map(item => ({
-      ...item,
-      sourceModelLabel: selectedHub.latestModel,
-      sourceHubId: selectedTarget?.id,
-    }))
+  const cases: readonly ShowcaseCaseEntry[] = selectedHub && selectedTarget
+    ? hubShowcaseEntries(selectedHub, selectedTarget, isZh)
     : combinedCases;
 
   const modelNames = modelHubsForModality.map(entry => entry.hub.latestModel).join(' · ');

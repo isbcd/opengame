@@ -1,7 +1,7 @@
 import { isModelRunnableOnProvider, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 
 export type MediaShowcaseModality = Extract<Modality, 'image' | 'video'>;
-export type MediaShowcaseHubId = 'nano-banana-3' | 'gpt-image-2-6' | 'happywan' | 'seedance-2-5';
+export type MediaShowcaseHubId = 'nano-banana-3' | 'gpt-image-2-6' | 'happywan' | 'seedance-2-5' | 'gemini-4';
 
 export interface MediaShowcaseHubTarget {
   readonly id: MediaShowcaseHubId;
@@ -49,6 +49,13 @@ export const MEDIA_SHOWCASE_HUB_TARGETS: readonly MediaShowcaseHubTarget[] = [
     sceneId: 'text-to-video',
     primaryModelPattern: /seedance[\s._/-]*v?2[.\s_-]5(?!\d|\.\d)/i,
     fallbackModelPattern: /seedance/i,
+  },
+  {
+    id: 'gemini-4',
+    label: 'Gemini 4 Neon',
+    modality: 'video',
+    sceneId: 'text-to-video',
+    primaryModelPattern: /gemini[\s._/-]*4/i,
   },
 ];
 

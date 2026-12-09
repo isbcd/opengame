@@ -3105,18 +3105,6 @@ video.om-step-output-art {
   font-size: var(--motion-text-step-10);
   font-variant-numeric: tabular-nums;
 }
-.om-image-inline-heading {
-  margin: 0;
-  padding: 0;
-  min-height: 0;
-  border: 0;
-  display: inline-flex;
-  align-items: center;
-}
-.om-image-inline-heading .om-choice-tabs {
-  background: var(--ea-surface, var(--motion-panel));
-  border: 1px solid var(--ea-border, var(--motion-border-subtle));
-}
 .om-gen-view-scale {
   background: var(--ea-surface, var(--motion-panel));
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
@@ -3840,6 +3828,9 @@ video.om-step-output-art {
 /* In-studio Community model switcher + showcase layout */
 .om-assets-page[data-community="true"][data-image-dock="true"] .om-assets-main {
   padding-bottom: 280px;
+}
+.om-assets-page[data-community="true"][data-image-dock="true"][data-dock-collapsed="true"] .om-assets-main {
+  padding-bottom: 108px;
 }
 .om-assets-page[data-community="true"][data-video-studio="true"] .om-assets-main {
   padding-bottom: var(--motion-space-40);
