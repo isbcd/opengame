@@ -1426,3 +1426,49 @@ test('exportProject reports an accurate blocked-resource count above the stored 
     await cleanup();
   }
 });
+
+test('poster and document scenarios scaffold, normalize aliases, filter lists, and round-trip via Open Design ZIP (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  try {
+    const poster = await service.create({ requestId: 'poster-create-1', scenario: 'poster', title: 'Summer Launch' });
+    assert.equal(poster.scenario, 'poster');
+    assert.equal(poster.entry, 'index.html');
+    const posterHtml = (await service.readFile(poster.id, 'index.html')).content;
+    assert.match(posterHtml, /data-scenario="poster"/);
+    assert.match(posterHtml, /Summer Launch/);
+
+    const doc = await service.create({ requestId: 'doc-create-1', scenario: 'document', title: 'Q3 Strategy' });
+    assert.equal(doc.scenario, 'document');
+    assert.equal(doc.entry, 'index.html');
+    const docHtml = (await service.readFile(doc.id, 'index.html')).content;
+    assert.match(docHtml, /<article>/);
+    assert.match(docHtml, /@media print/);
+
+    const fromSlides = await service.create({ requestId: 'slides-alias-1', scenario: 'slides', title: 'Weekly Sync' });
+    assert.equal(fromSlides.scenario, 'deck');
+    const fromPpt = await service.create({ requestId: 'ppt-alias-1', scenario: 'ppt', title: 'Investor Pitch' });
+    assert.equal(fromPpt.scenario, 'deck');
+    const fromDocAlias = await service.create({ requestId: 'doc-alias-1', scenario: 'doc', title: 'Spec Draft' });
+    assert.equal(fromDocAlias.scenario, 'document');
+
+    assert.equal((await service.list({ scenario: 'poster' })).length, 1);
+    assert.equal((await service.list({ scenario: 'document' })).length, 2);
+    assert.equal((await service.list({ scenario: 'slides' })).length, 2);
+
+    const exportedPoster = await service.exportProject(poster.id, { format: 'open-design' });
+    const posterZip = path.join(dir, 'poster-roundtrip.zip');
+    await writeFile(posterZip, exportedPoster.data);
+    const importedPoster = await service.importPath(posterZip);
+    assert.equal(importedPoster.length, 1);
+    assert.equal(importedPoster[0].scenario, 'poster');
+
+    const exportedDoc = await service.exportProject(doc.id, { format: 'open-design' });
+    const docZip = path.join(dir, 'doc-roundtrip.zip');
+    await writeFile(docZip, exportedDoc.data);
+    const importedDoc = await service.importPath(docZip);
+    assert.equal(importedDoc.length, 1);
+    assert.equal(importedDoc[0].scenario, 'document');
+  } finally {
+    await cleanup();
+  }
+});
