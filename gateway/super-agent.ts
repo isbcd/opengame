@@ -4720,8 +4720,9 @@ export class SuperAgentConversations {
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
       // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
-      // (OPEND-6671): a follow-up waits for it rather than cancelling it.
-      if (pilotTurnResumable(chat)) {
+      // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
+      // cancels the earlier input first and sends only once Pilot confirms.
+      if (pilotTurnResumable(chat) && input.followUpBehavior !== 'steer') {
         if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
         throw new Error(PILOT_MESSAGES.previousTurnRunning);
       }

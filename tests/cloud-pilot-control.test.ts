@@ -1016,6 +1016,40 @@ test('cloud turn: a send that stays uncertain keeps the turn running with its gr
   });
 }));
 
+test('cloud turn: steering a turn released after an uncertain send cancels its input and sends the new message (OPEND-6671)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    const send = pilot.sendInput.bind(pilot);
+    let answering = false;
+    pilot.sendInput = (sessionId: string, text: string, requestId?: string) => {
+      const command = send(sessionId, text, requestId);
+      return { ...command, execute: async () => {
+        await command.execute();
+        if (!answering) throw Object.assign(sdkError('result_uncertain'), { uncertain: true });
+        return { commandId: 'cmd' };
+      } };
+    };
+    const getInput = pilot.getInput.bind(pilot);
+    pilot.getInput = async (sessionId: string, requestId: string) => {
+      if (!answering) throw sdkError('network');
+      return getInput(sessionId, requestId);
+    };
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    await until(() => !service().active.has(chat.id), 'the turn is let go');
+
+    answering = true;
+    await service().start(chat.id, { requestId: 'req-2', text: 'Make a puzzle instead', followUpBehavior: 'steer' }, runtime);
+    const second = pilotInputRequestId(chat.id, 'req-2');
+    await until(() => pilot.sent.includes(second), 'the new message is sent');
+    assert.equal(pilot.inputs.get(first)?.state, 'cancelled', 'the released input is cancelled first');
+    pilot.emit(reply('1', 'Puzzle ready.'));
+    pilot.finish(second, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
 test('cloud turn: after a restart the scan picks a turn up with its grant while nobody has the conversation open', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime, grants }) => {
@@ -1666,7 +1700,7 @@ test('cloud turn: a Stop that arrives while the hold is confirmed keeps the turn
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
     // The send is a queued message going out; it stays queued with its credential when the turn does not start.
     const queuedPilot = (service() as any).queuedPilot as Map<string, unknown>;
-    queuedPilot.set('queued-1', runtime.pilotAccess);
+    queuedPilot.set('queued-1', { chatId: chat.id, access: runtime.pilotAccess });
     await assert.rejects((service() as any).start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime, { consumeQueuedId: 'queued-1' }));
     assert.equal(queuedPilot.has('queued-1'), true, 'the queued message can still be sent');
     await settle();
