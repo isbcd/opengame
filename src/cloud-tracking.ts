@@ -118,6 +118,7 @@ export interface CloudTrackingOptions {
   readonly internalPrincipals?: InternalPrincipalsMatcher;
   readonly prodHostAllowlist?: readonly string[];
   readonly onUnregisteredEnv?: (rawEnv: string) => void;
+  readonly onInferredTestOrigin?: (hostname: string) => void;
   readonly onDroppedEvent?: (reason: string, detail?: unknown) => void;
 }
 
@@ -368,6 +369,16 @@ export function createCloudTracking(
       options.onUnregisteredEnv?.(rawEnv);
       if (!options.onUnregisteredEnv) {
         console.error(`[tracking-v2] ALERT: unregistered APP_TRACKING_ENV="${rawEnv}"`);
+      }
+    },
+    onInferredTestOrigin: (hostname) => {
+      options.onInferredTestOrigin?.(hostname);
+      if (!options.onInferredTestOrigin) {
+        console.warn(
+          `[tracking-v2] WARNING: APP_TRACKING_ENV is unset in a production container and APP_PUBLIC_ORIGIN host "${hostname}" ` +
+            'is not an allowlisted production host; inferring env="test". Add it to APP_TRACKING_PROD_HOSTS ' +
+            'or set APP_TRACKING_ENV=production if this is a custom production domain.',
+        );
       }
     },
   });

@@ -238,11 +238,25 @@ export interface ResolveEnvGateInput {
   prodApiKey?: string | null;
   nonProdApiKey?: string | null;
   onUnregisteredEnv?: (rawEnv: string) => void;
+  /** Notified when an unrecognized HTTPS APP_PUBLIC_ORIGIN is inferred as the `test` environment. */
+  onInferredTestOrigin?: (hostname: string) => void;
+}
+
+/**
+ * RFC 2606 reserved example domains that never denote a real deployment. They are shipped as
+ * placeholders in deploy manifests, so treating them as a live environment would silently enable
+ * tracking against a fictional host.
+ */
+const PLACEHOLDER_EXAMPLE_DOMAINS = ['example.com', 'example.org', 'example.net'] as const;
+
+function isPlaceholderExampleHost(hostname: string): boolean {
+  return PLACEHOLDER_EXAMPLE_DOMAINS.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
 }
 
 function inferEnvFromPublicOrigin(
   rawOrigin: string | null | undefined,
   prodHostAllowlist: readonly string[] | undefined,
+  onInferredTestOrigin?: (hostname: string) => void,
 ): V2Env | undefined {
   const trimmed = rawOrigin?.trim();
   if (!trimmed) return undefined;
@@ -257,13 +271,30 @@ function inferEnvFromPublicOrigin(
   }
   const hostname = parsed.hostname.toLowerCase();
   if (!hostname) return undefined;
-  if (LOOPBACK_HOSTS.has(hostname)) {
-    return 'development';
-  }
   const hostGate = new ProdHostAllowlistGate(prodHostAllowlist ?? DEFAULT_PROD_HOST_ALLOWLIST);
+  // An explicitly allowlisted HTTPS origin always wins, so operators can positively recognize a
+  // production domain even when it resembles a placeholder.
   if (parsed.protocol === 'https:' && hostGate.checkClientHost('production', parsed.origin).allowed) {
     return 'production';
   }
+  // Everything below fails closed: a production container must not silently run tracking as
+  // development or test because of a defaulted, insecure, or placeholder origin.
+  if (LOOPBACK_HOSTS.has(hostname)) {
+    // deploy/docker-compose.services.yml defaults APP_PUBLIC_ORIGIN to http://127.0.0.1:4173.
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:') {
+    // Insecure HTTP is never a valid cloud deployment origin without an explicit APP_TRACKING_ENV.
+    return undefined;
+  }
+  if (isPlaceholderExampleHost(hostname)) {
+    // deploy/k8s/configmap.yaml ships https://motion.example.com as a placeholder origin.
+    return undefined;
+  }
+  // Unrecognized HTTPS origin (for example a test or preview lane): infer `test` so production
+  // analytics are never polluted, and let the caller warn that a custom production domain needs
+  // APP_TRACKING_PROD_HOSTS or an explicit APP_TRACKING_ENV.
+  onInferredTestOrigin?.(hostname);
   return 'test';
 }
 
@@ -313,7 +344,8 @@ function validateTrackingKeyIsolation(
  * - Explicit APP_TRACKING_ENV takes precedence and fails fast on unregistered values
  * - In production container (NODE_ENV=production) when APP_TRACKING_ENV is unset: infers from
  *   APP_PUBLIC_ORIGIN (shared across api, worker-media, and worker-render) checked against the
- *   production host allowlist, and still fails fast if APP_PUBLIC_ORIGIN is missing or invalid
+ *   production host allowlist, and still fails fast if APP_PUBLIC_ORIGIN is missing or invalid.
+ *   Loopback, non-HTTPS, and RFC 2606 placeholder origins fail closed instead of inferring an env.
  * - In local/non-production without APP_TRACKING_ENV: defaults OFF (never falls back to production)
  * - Enforces key isolation when tracking sinks are active and prod/non-prod keys are configured
  */
@@ -337,7 +369,11 @@ export function resolveTrackingEnvironmentGate(input: ResolveEnvGateInput): EnvG
 
   // APP_TRACKING_ENV is unset
   if (isProdContainer) {
-    const inferred = inferEnvFromPublicOrigin(input.publicOrigin, input.prodHostAllowlist);
+    const inferred = inferEnvFromPublicOrigin(
+      input.publicOrigin,
+      input.prodHostAllowlist,
+      input.onInferredTestOrigin,
+    );
     if (inferred) {
       return validateTrackingKeyIsolation(inferred, input);
     }
@@ -346,7 +382,7 @@ export function resolveTrackingEnvironmentGate(input: ResolveEnvGateInput): EnvG
         enabled: false,
         env: 'development',
         startupError:
-          'Missing APP_TRACKING_ENV (and could not infer environment from APP_PUBLIC_ORIGIN) in production container while tracking sinks are configured.',
+          'Missing APP_TRACKING_ENV (and could not infer environment from APP_PUBLIC_ORIGIN; loopback, non-HTTPS, placeholder example.com/org/net, and invalid origins fail closed) in production container while tracking sinks are configured.',
       };
     }
   }
