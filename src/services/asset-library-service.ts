@@ -40,13 +40,12 @@ import type { QueueService } from '../infra/queues.ts';
 import { projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
   assertTenantScopedKey,
-  derivedAssetKey,
+  assetReadPreviewPrefix,
   thumbnailKey,
   uploadLicenseStagingKey,
   uploadStagingKey,
   workspaceBlobKey,
 } from '../infra/storage.ts';
-import { ASSET_READ_PREVIEW_PREFIX } from '../contracts/jobs.ts';
 import { loadProjectOrThrow } from './project-files-service.ts';
 import {
   libraryFileGone,
@@ -1922,7 +1921,7 @@ export class AssetLibraryService {
     await this.library
       .remove(workspaceId, { projectId: row.shelfProjectId, path: row.shelfPath }, row.id)
       .catch(() => {});
-    await this.storage.deletePrefix(derivedAssetKey(workspaceId, row.sha256, ASSET_READ_PREVIEW_PREFIX)).catch(() => 0);
+    await this.storage.deletePrefix(assetReadPreviewPrefix(workspaceId, row.sha256)).catch(() => 0);
   }
 
   /**

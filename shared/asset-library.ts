@@ -177,7 +177,6 @@ export type AssetReadResult = {
   previews: AssetReadPreview[];
   content: AssetReadContent[];
 };
-/** Media belongs in native content, never duplicated in JSON metadata or persisted chat messages. */
 /** At most this many video frames are decoded by one read; more requested timestamps are sampled evenly. */
 export const ASSET_READ_MAX_VIDEO_FRAMES = 4;
 
@@ -227,6 +226,7 @@ export function selectAssetRead(
   return { start, duration };
 }
 
+/** Media belongs in native content, never duplicated in JSON metadata or persisted chat messages. */
 export function assetReadToolResult(value: AssetReadResult) {
   const { content, ...metadata } = value;
   return { content: [{ type: 'text' as const, text: JSON.stringify(metadata) }, ...content], structuredContent: metadata };

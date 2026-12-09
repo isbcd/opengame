@@ -3254,7 +3254,7 @@ describe('worker-media: extract_asset_read (OPEND-6565)', () => {
       assert.deepEqual(result.previews.map(preview => preview.timestamp), [0.6, 3.2]);
       assert.equal(new Set(result.previews.map(preview => preview.key)).size, 2);
       for (const [index, preview] of result.previews.entries()) {
-        assert.ok(preview.key.startsWith(derivedAssetKey(WID_A, sha256, 'read-').slice(0, -'read-'.length)));
+        assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`));
         assert.equal((await storage.getObjectBuffer(preview.key)).toString(), `frame-${[0.6, 3.2][index]}`);
         assert.equal(preview.mimeType, 'image/png');
         assert.ok(!('data' in preview));
@@ -3309,7 +3309,7 @@ describe('worker-media: extract_asset_read audio and failures (OPEND-6565)', () 
     const [preview] = result.previews;
     assert.equal(preview.start, 1.5);
     assert.equal(preview.mimeType, 'audio/wav');
-    assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read-`) && preview.key.endsWith('.wav'));
+    assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`) && preview.key.endsWith('.wav'));
     assert.equal((await storage.getObjectBuffer(preview.key)).toString(), 'RIFFwave');
   });
 

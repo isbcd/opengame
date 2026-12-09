@@ -23,6 +23,7 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { cancelChannel, jobChannel, projectChannel } from '../../src/infra/redis.ts';
 import {
+  assetReadPreviewKey,
   derivedAssetKey,
   exportKey,
   thumbnailKey,
@@ -133,6 +134,8 @@ class MemoryStorage implements StoragePort {
   }
 
   async deletePrefix(prefix: string): Promise<number> {
+    // Same contract as StorageService.deletePrefix: only a scoped folder ending in '/'.
+    if (!prefix.endsWith('/')) throw new Error('deletePrefix requires a safe scoped trailing-slash prefix');
     let deleted = 0;
     for (const key of [...this.objects.keys()]) {
       if (key.startsWith(prefix)) {
@@ -587,7 +590,7 @@ describe('AssetLibraryService: Presigned Tickets, Confirm Ownership, URL Import 
       },
     });
     const service = new AssetLibraryService({ db, storage, library, queues: { enqueueMediaIngest: async () => ({}) as never } });
-    const readPreview = derivedAssetKey(WID_A, SHA_A, 'read-0123456789abcdef.png');
+    const readPreview = assetReadPreviewKey(WID_A, SHA_A, '0123456789abcdef.png');
     const otherDerived = derivedAssetKey(WID_A, SHA_A, 'sprite.jpg');
     await storage.putObject(readPreview, Buffer.from('frame'), 'image/png');
     await storage.putObject(otherDerived, Buffer.from('sprite'), 'image/jpeg');

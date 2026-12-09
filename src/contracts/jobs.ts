@@ -145,9 +145,6 @@ export const extractAssetReadPayloadSchema = z.object({
   duration: z.number().min(0.1).max(15).optional(),
 });
 
-/** Derived-storage name prefix of the previews `extract_asset_read` stores under the version's bytes. */
-export const ASSET_READ_PREVIEW_PREFIX = 'read-';
-
 /** What `extract_asset_read` returns: preview locations in object storage, never the media bytes themselves. */
 export type ExtractAssetReadJobResult = {
   previews: Array<{

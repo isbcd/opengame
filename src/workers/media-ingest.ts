@@ -24,7 +24,7 @@ import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import { ASSET_READ_PREVIEW_PREFIX, type ExtractAssetReadJobResult, type MediaIngestJobName, type MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -66,6 +66,7 @@ import {
 } from '../infra/queues.ts';
 import { jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
+  assetReadPreviewKey,
   assertTenantScopedKey,
   catalogBlobKey,
   derivedAssetKey,
@@ -3049,7 +3050,7 @@ export async function handleExtractAssetReadJob(
           : { kind: modality, maxEdge: ASSET_READ_MAX_EDGE, ...(modality === 'video' ? { timestamp } : {}) }))
         .digest('hex')
         .slice(0, 16);
-      const key = derivedAssetKey(payload.workspaceId, version.sha256, `${ASSET_READ_PREVIEW_PREFIX}${previewKey}.${isAudio ? 'wav' : 'png'}`);
+      const key = assetReadPreviewKey(payload.workspaceId, version.sha256, `${previewKey}.${isAudio ? 'wav' : 'png'}`);
       await deps.storage.putObject(key, bytes, previewMedia.mimeType, bytes.byteLength);
       previews.push({
         key,
