@@ -28,7 +28,8 @@ import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts'
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
-import type { PilotHandover } from './attachments.ts';
+import { projectMountPath } from '../../../shared/agent-projects.ts';
+import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -50,7 +51,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import type { PilotSession, PilotSessionGame, PilotSessions, PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -142,10 +143,16 @@ export type PilotTurnDeps = {
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
   /**
-   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into the session's project
-   * and returns the attachment list and the images to show the model.
+   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into a project mounted into the
+   * session and returns the attachment list and the images to show the model.
    */
-  attachments?: { handOver(projectId: string | undefined): Promise<PilotHandover> };
+  attachments?: {
+    /** Whether the turn has a stored file to copy for the Agent. */
+    readonly hasFiles: boolean;
+    /** The Shelf project of the conversation's own attachments, for a conversation without a game (OPEND-6562). */
+    conversationProject(): Promise<string>;
+    handOver(target: AttachmentTarget | undefined): Promise<PilotHandover>;
+  };
   /**
    * Issues the turn's OpenGame MCP tokens and revokes them when the turn ends (OPEND-6188). Without it, or for a
    * conversation without a game, the input is sent without tokens: the turn runs, but the Agent cannot call
@@ -966,11 +973,25 @@ export async function runPilotTurn(
       );
     };
 
-    // Step 2: the input. Attachments go into the session's project first, where Pilot reads them.
+    // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
+    // game's project, or for a conversation without a game its own attachments project, mounted read-only once the
+    // files are in it (OPEND-6562).
+    const handOver = async (attachments: NonNullable<PilotTurnDeps['attachments']>, current: PilotSession): Promise<PilotHandover> => {
+      const bound = current.game;
+      if (bound?.shelfProjectId) {
+        const access = current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw';
+        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, access) });
+      }
+      if (!attachments.hasFiles) return attachments.handOver(undefined);
+      const shelfProjectId = await attachments.conversationProject();
+      const handed = await attachments.handOver({ shelfProjectId, mountDir: projectMountPath(ATTACHMENTS_MOUNT, 'ro') });
+      await sessions.mountAttachments(turn, current, shelfProjectId);
+      return handed;
+    };
     const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
-      const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
+      const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
