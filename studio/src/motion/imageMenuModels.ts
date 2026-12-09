@@ -11,8 +11,6 @@ export const editImageScene = studioScenes.find(scene => scene.id === 'image-edi
 
 const flagshipFamilies = [
   /^gpt-image-2[.-]6(?:-|$)/,
-  /^nano-banana-3$/,
-  /^nano-banana-3-lite$/,
   /^seedream-5[.-]5$/,
   /^nano-banana-2[.-]1$/,
   /^nano-banana-2(?:[.-]0)?$/,
@@ -22,28 +20,7 @@ const flagshipFamilies = [
   /^seedream-5[.-]0$/,
   /^nano-banana-2-lite$/,
 ];
-const flagshipLabels = [
-  'GPT Image 2.6',
-  'Nano Banana 3',
-  'Nano Banana 3 Lite',
-  'Seedream 5.5',
-  'Nano Banana 2.1',
-  'Nano Banana 2',
-  'GPT Image 2',
-  'Seedream 5.0 Pro',
-  'Seedream 5.0 Flash',
-  'Seedream 5.0',
-  'Nano Banana 2 Lite',
-];
-const flagshipBadges: Readonly<Record<string, 'New' | 'Popular'>> = {
-  'GPT Image 2.6': 'New',
-  'Nano Banana 3': 'New',
-  'Nano Banana 3 Lite': 'New',
-  'Seedream 5.5': 'New',
-  'Nano Banana 2.1': 'Popular',
-  'Nano Banana 2': 'Popular',
-  'GPT Image 2': 'Popular',
-};
+const flagshipLabels = ['GPT Image 2.6', 'Seedream 5.5', 'Nano Banana 2.1', 'Nano Banana 2', 'GPT Image 2', 'Seedream 5.0 Pro', 'Seedream 5.0 Flash', 'Seedream 5.0', 'Nano Banana 2 Lite'];
 const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '-');
 function modelName(model: Model) {
   const parts = model.modelId.split('/');
@@ -58,14 +35,13 @@ export function imageModelLabel(model: Model) {
   const family = familyIndex(model);
   const label = flagshipLabels[family];
   if (!label) return model.label;
-  if (label !== 'GPT Image 2.6') return label;
+  if (family !== 0) return label;
   const variant = modelName(model).match(/(?:-|\.)6-(.+)$/)?.[1];
   return variant ? label + ' ' + variant.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ') : label;
 }
 export function imageModelBadge(model: Model) {
   if (model.modality === 'video') return videoModelBadge(model);
-  const label = flagshipLabels[familyIndex(model)];
-  return label ? flagshipBadges[label] : undefined;
+  return ['New', 'New', 'Popular', 'Popular', 'Popular'][familyIndex(model)];
 }
 export function isOpenDesignProvider(providerId: string) {
   return isOpenDesignMonetizationProvider(providerId);

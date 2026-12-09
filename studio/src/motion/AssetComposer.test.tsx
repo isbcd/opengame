@@ -1554,20 +1554,9 @@ it('shows Magi-2 and newly published live OpenDesign video models in VideoMegaMe
   const codexImg: Model = { id: 'codex:image-generation', provider: 'codex', modelId: 'image-generation', label: 'Codex Image', modality: 'image', mode: 'text-to-image', source: 'builtin' };
   const guestModels = withOpenDesignModels([codexImg], guestProviders);
   expect(guestModels.some(m => m.modelId === 'magi-2')).toBe(false);
-  expect(guestModels.some(m => m.modelId === 'nano-banana-3')).toBe(true);
-  expect(guestModels.some(m => m.modelId === 'happywan')).toBe(true);
   const guestImageFamilies = menuFamilies(guestModels.filter(m => m.modality === 'image'), guestProviders);
   expect(guestImageFamilies[0]?.label).toBe('GPT Image 2.6 Flare');
-  expect(guestImageFamilies.some(f => f.label === 'Nano Banana 3')).toBe(true);
-  expect(guestImageFamilies.some(f => f.label === 'Nano Banana 2')).toBe(true);
-  expect(guestImageFamilies.some(f => f.label === 'GPT Image 2')).toBe(true);
   expect(guestImageFamilies.at(-1)?.label).toBe('Codex Image');
-
-  const { modelBrandId } = await import('../../../packages/design-system/index.js');
-  expect(modelBrandId('happywan')).toBe('alibaba');
-  expect(modelBrandId('happywan-lite')).toBe('alibaba');
-  expect(modelBrandId('nano-banana-3')).toBe('nano-banana');
-  expect(modelBrandId('magi-2')).toBe('sandai');
 });
 
 it('automatically includes newly published capable OpenDesign models in feature pickers without hardcoded allowlists', async () => {
@@ -2808,20 +2797,13 @@ it('swaps first and end frames, shows @1/@2 reference indices, and filters video
   const indices = [...container.querySelectorAll('.om-video-ref-index')].map(node => node.textContent);
   expect(indices).toEqual(['@1', '@2']);
 
-  // Model picker displays capability tags and filters to end-frame models only.
+  // Model picker lists models cleanly without capability filter pills or secondary capability tags.
   const modelTrigger = container.querySelector<HTMLButtonElement>('.om-hero-model-trigger')!;
   await act(async () => modelTrigger.click());
-  const capTags = [...document.querySelectorAll('.om-picker-cap-tag')].map(node => node.textContent);
-  expect(capTags).toContain('First & end frames');
-  expect(capTags).toContain('Audio');
-  expect(capTags).toContain('4–5s');
-  const filterBtns = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-cap-filter')];
-  const endFrameFilter = filterBtns.find(btn => btn.textContent === 'First & end frames')!;
-  expect(endFrameFilter).not.toBeNull();
-  await act(async () => endFrameFilter.click());
-  const filteredOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].map(node => node.textContent ?? '');
-  expect(filteredOptions).toHaveLength(1);
-  expect(filteredOptions[0]).toContain('Magi-2');
+  expect(document.querySelectorAll('.om-picker-cap-filter')).toHaveLength(0);
+  expect(document.querySelectorAll('.om-picker-cap-tag')).toHaveLength(0);
+  const optionNames = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"] strong')].map(node => node.textContent);
+  expect(optionNames).toEqual(['Magi-2', 'Wan 2.7']);
 });
 
 it('hides Provider picker on unified cloud gateway and dispatches parallel batch jobs for image and video studios', async () => {

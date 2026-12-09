@@ -75,11 +75,8 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
   const anyOpenDesignReady = hasReadyOpenDesignMediaProvider(providers);
   const presentModelIds = new Set(families.flatMap(family => family.variants.map(variant => variant.modelId)));
   const pendingOpenDesign = openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));
-  const orderedFamilies = anyOpenDesignReady
-    ? [...families].sort((a, b) => Number(b.ready) - Number(a.ready))
-    : families;
   const modelItems = [
-    ...orderedFamilies.map(family => {
+    ...families.map(family => {
       const pending = anyOpenDesignReady && !family.ready;
       const badge = pending ? 'Soon' : imageModelBadge(family.representative);
       return <Button key={family.key} variant="plain" className="om-nav-item om-media-mega-row"
