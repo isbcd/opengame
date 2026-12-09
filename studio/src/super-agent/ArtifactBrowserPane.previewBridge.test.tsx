@@ -61,6 +61,7 @@ function renderPane(props: {
   artifacts: SuperAgentArtifact[];
   activeTabId: string;
   onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
 }) {
   const noop = vi.fn();
   return act(async () => {
@@ -84,6 +85,7 @@ function renderPane(props: {
           onClosePane={noop}
           onAttachArtifact={noop}
           onAttachBrowserAnnotation={props.onAttachBrowserAnnotation}
+          onNotify={props.onNotify}
           onOpenInDesignStudio={noop}
           onOpenInMotionStudio={noop}
           onOpenInAssets={noop}
@@ -605,15 +607,18 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
     const onAttach = vi.fn();
     const onNotify = vi.fn();
     let snapshotCalls = 0;
+    const requestedRevisions: Array<string | null> = [];
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('/games/proj-slow-shot/preview-url')) {
+          requestedRevisions.push(new URL(url, window.location.href).searchParams.get('revision'));
           return new Response(
             JSON.stringify({
               url: `${PREVIEW_ORIGIN}/motion-api/games/proj-slow-shot/play/~t/om_gpt_slow.sig/index.html?rev=rev-slow`,
+              revision: 'rev-slow',
               expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
@@ -651,14 +656,22 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
     });
     await flush(6);
 
-    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Slow Capture Game"]')!;
-    const token = new URL(iframe.getAttribute('src')!).searchParams.get('omBridge')!;
-    vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
+    // A versioned artifact requests its pinned revision; the signed response must confirm it.
+    expect(requestedRevisions).toContain('rev-slow');
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Slow Capture Game"]');
+    expect(iframe).not.toBeNull();
+    const src = new URL(iframe!.getAttribute('src')!);
+    expect(src.origin).toBe(PREVIEW_ORIGIN);
+    expect(src.searchParams.get('revision')).toBe('rev-slow');
+    const token = src.searchParams.get('omBridge')!;
+    expect(token).toMatch(/^omb_/);
+    vi.useFakeTimers();
+    const postSpy = vi.spyOn(iframe!.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
       const msg = message as { type?: string; requestId?: string };
       if (msg?.type === 'om:preview-capture' && msg.requestId) {
         setTimeout(() => {
           window.dispatchEvent(new MessageEvent('message', {
-            source: iframe.contentWindow,
+            source: iframe!.contentWindow,
             origin: PREVIEW_ORIGIN,
             data: { type: 'om:preview-capture-result', token, requestId: msg.requestId, dataUrl: TINY_PNG_DATA_URL, width: 640, height: 360 },
           }));
@@ -667,10 +680,13 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
     });
 
     const captureBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Capture screenshot to chat"]')!;
-    await act(async () => {
-      captureBtn.click();
-      await new Promise(resolve => setTimeout(resolve, 700));
-    });
+    await act(async () => captureBtn.click());
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'om:preview-capture', token }), PREVIEW_ORIGIN);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(snapshotCalls).toBe(0);
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(onAttach).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
     await flush(6);
 
     expect(snapshotCalls).toBe(0);
