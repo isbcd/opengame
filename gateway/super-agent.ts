@@ -2455,6 +2455,8 @@ type TurnSaveResult = 'saved' | 'released' | 'failed';
 const TURN_SAVE_ATTEMPTS = 4;
 const TURN_SAVE_RETRY_MS = 250;
 const TURN_END_NOT_SAVED = 'The result of this turn could not be saved. Send the message again.';
+/** Ends a turn's work here once its saves were released; the turn is already being let go, so it is never shown. */
+const TURN_NO_LONGER_HERE = 'This task no longer runs here: another process took it over or its conversation was deleted.';
 
 function conversationSaveFailed(): CloudTurnError {
   return new CloudTurnError(503, 'CONVERSATION_SAVE_FAILED', 'The conversation could not be saved. Try again in a moment.');
@@ -4465,9 +4467,15 @@ export class SuperAgentConversations {
     }
   }
 
-  /** Saves the turn's conversation now; throws when it could not be stored, so what depends on it is not done. */
+  /**
+   * Saves the turn's conversation now; throws unless it was stored, so what depends on it is not done. A save that
+   * was released (another process holds the turn, or the conversation was deleted) is not stored either: the turn is
+   * being let go, and Pilot must not be sent what this process no longer records.
+   */
   private async persistOrThrow(active: ActiveSuperAgentChat): Promise<void> {
-    if ((await this.persist(active, true)) === 'failed') throw conversationSaveFailed();
+    const saved = await this.persist(active, true);
+    if (saved === 'failed') throw conversationSaveFailed();
+    if (saved === 'released') throw new Error(TURN_NO_LONGER_HERE);
   }
 
   /**

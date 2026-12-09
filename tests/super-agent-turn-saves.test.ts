@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
+import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
+import { CHAT_SAVE_CONFLICT, CHAT_TURN_HELD_ELSEWHERE } from '../src/contracts/agent-conversations.ts';
 import { fixture } from './fixtures.ts';
 
 type Internals = {
@@ -183,5 +185,33 @@ describe('saving a running turn when the conversation store fails (OPEND-6664)',
     await assert.rejects(deps.record(), { code: 'CONVERSATION_SAVE_FAILED' });
     assert.equal(await deps.persist(), 'failed', 'other saves report the failure without ending the turn');
     await service.stop(id, undefined, 'cancelled');
+  }));
+
+  it('makes a cloud turn stop before Pilot when another process took the turn over', () => fixture(async store => {
+    const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
+    const { active, internals, events } = await runningTurn(service, async () => { throw new Error(CHAT_TURN_HELD_ELSEWHERE); });
+    const turn = active as { runtimeId?: string; abortController?: AbortController; stopped?: boolean };
+    turn.runtimeId = PILOT_RUNTIME_ID;
+    turn.abortController ??= new AbortController();
+    const deps = internals.pilotTurnDeps(active, { origin: 'http://127.0.0.1:4173' }) as { record(): Promise<void> };
+
+    await assert.rejects(deps.record(), { message: /no longer runs here/ });
+    assert.equal(turn.stopped, true, 'the turn is let go for the process that holds it');
+    assert.ok(!events.includes('broadcast:failed'), 'nothing is shown as failed here');
+  }));
+
+  it('makes a cloud turn stop before Pilot when its conversation was deleted', () => fixture(async store => {
+    const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
+    const { id, active, internals, events } = await runningTurn(service, async () => { throw new Error(CHAT_SAVE_CONFLICT); });
+    (internals as unknown as { stores: { chats: { read: (chatId: string) => Promise<unknown> } } }).stores.chats.read = async () => null;
+    const turn = active as { runtimeId?: string; abortController?: AbortController };
+    turn.runtimeId = PILOT_RUNTIME_ID;
+    turn.abortController ??= new AbortController();
+    const deps = internals.pilotTurnDeps(active, { origin: 'http://127.0.0.1:4173' }) as { record(): Promise<void> };
+
+    await assert.rejects(deps.record(), { message: /no longer runs here/ });
+    await (active as { done?: Promise<void> }).done;
+    assert.equal(internals.active.has(id), false, 'the turn ends');
+    assert.ok(!events.includes('broadcast:failed'), 'nothing is shown as failed');
   }));
 });
