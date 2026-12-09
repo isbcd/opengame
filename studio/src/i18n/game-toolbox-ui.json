@@ -33,7 +33,8 @@
     "Make a game above first; these services work on a game you made.": "先在上面做一个游戏，这些服务都作用在你做好的游戏上。",
     "Make a game first": "先做一个游戏",
     "Remove an attachment from the composer first to use Try it.": "输入框里的附件已满，先移除一个再用「试一试」。",
-    "Attachments full": "附件已满"
+    "Attachments full": "附件已满",
+    "When to use": "什么时候用"
   },
   "ja": {
     "Game Toolbox": "ゲームツールボックス",
@@ -69,7 +70,8 @@
     "Make a game above first; these services work on a game you made.": "まず上でゲームを作ってください。これらのサービスは作ったゲームに対して動きます。",
     "Make a game first": "先にゲームを作る",
     "Remove an attachment from the composer first to use Try it.": "「試す」を使うには、入力欄の添付を 1 つ外してください。",
-    "Attachments full": "添付が上限です"
+    "Attachments full": "添付が上限です",
+    "When to use": "使うタイミング"
   },
   "ko": {
     "Game Toolbox": "게임 도구함",
@@ -105,7 +107,8 @@
     "Make a game above first; these services work on a game you made.": "먼저 위에서 게임을 만드세요. 이 서비스들은 만든 게임에 적용됩니다.",
     "Make a game first": "먼저 게임 만들기",
     "Remove an attachment from the composer first to use Try it.": "“사용해 보기”를 쓰려면 입력창의 첨부 하나를 먼저 제거하세요.",
-    "Attachments full": "첨부 한도 도달"
+    "Attachments full": "첨부 한도 도달",
+    "When to use": "언제 쓰나요"
   },
   "de": {
     "Game Toolbox": "Game-Werkzeugkasten",
@@ -141,7 +144,8 @@
     "Make a game above first; these services work on a game you made.": "Erstelle oben zuerst ein Spiel; diese Dienste arbeiten mit einem Spiel, das du gemacht hast.",
     "Make a game first": "Erst ein Spiel erstellen",
     "Remove an attachment from the composer first to use Try it.": "Entferne zuerst einen Anhang im Eingabefeld, um Ausprobieren zu nutzen.",
-    "Attachments full": "Anhänge voll"
+    "Attachments full": "Anhänge voll",
+    "When to use": "Wann verwenden"
   },
   "fr": {
     "Game Toolbox": "Boîte à outils de jeu",
@@ -177,7 +181,8 @@
     "Make a game above first; these services work on a game you made.": "Créez d’abord un jeu ci-dessus ; ces services s’appliquent à un jeu que vous avez créé.",
     "Make a game first": "Créez d’abord un jeu",
     "Remove an attachment from the composer first to use Try it.": "Retirez d’abord une pièce jointe du champ de saisie pour utiliser Essayer.",
-    "Attachments full": "Pièces jointes pleines"
+    "Attachments full": "Pièces jointes pleines",
+    "When to use": "Quand l’utiliser"
   },
   "ru": {
     "Game Toolbox": "Набор инструментов для игр",
@@ -213,7 +218,8 @@
     "Make a game above first; these services work on a game you made.": "Сначала создайте игру выше: эти сервисы работают с вашей игрой.",
     "Make a game first": "Сначала создайте игру",
     "Remove an attachment from the composer first to use Try it.": "Чтобы использовать «Попробовать», сначала удалите одно вложение из поля ввода.",
-    "Attachments full": "Вложений максимум"
+    "Attachments full": "Вложений максимум",
+    "When to use": "Когда использовать"
   },
   "es": {
     "Game Toolbox": "Caja de herramientas de juego",
@@ -249,7 +255,8 @@
     "Make a game above first; these services work on a game you made.": "Crea primero un juego arriba; estos servicios trabajan sobre un juego que hayas hecho.",
     "Make a game first": "Crea un juego primero",
     "Remove an attachment from the composer first to use Try it.": "Quita primero un adjunto del cuadro de texto para usar Probar.",
-    "Attachments full": "Adjuntos llenos"
+    "Attachments full": "Adjuntos llenos",
+    "When to use": "Cuándo usarlo"
   },
   "pt-BR": {
     "Game Toolbox": "Caixa de ferramentas de jogo",
@@ -285,7 +292,8 @@
     "Make a game above first; these services work on a game you made.": "Crie um jogo acima primeiro; estes serviços atuam em um jogo que você fez.",
     "Make a game first": "Crie um jogo primeiro",
     "Remove an attachment from the composer first to use Try it.": "Remova primeiro um anexo da caixa de texto para usar Experimentar.",
-    "Attachments full": "Anexos cheios"
+    "Attachments full": "Anexos cheios",
+    "When to use": "Quando usar"
   },
   "it": {
     "Game Toolbox": "Cassetta degli attrezzi di gioco",
@@ -321,7 +329,8 @@
     "Make a game above first; these services work on a game you made.": "Crea prima un gioco qui sopra; questi servizi agiscono su un gioco che hai creato.",
     "Make a game first": "Crea prima un gioco",
     "Remove an attachment from the composer first to use Try it.": "Rimuovi prima un allegato dal campo di testo per usare Prova.",
-    "Attachments full": "Allegati pieni"
+    "Attachments full": "Allegati pieni",
+    "When to use": "Quando usarlo"
   },
   "tr": {
     "Game Toolbox": "Oyun Araç Kutusu",
@@ -357,6 +366,7 @@
     "Make a game above first; these services work on a game you made.": "Önce yukarıda bir oyun yap; bu hizmetler yaptığın bir oyun üzerinde çalışır.",
     "Make a game first": "Önce bir oyun yap",
     "Remove an attachment from the composer first to use Try it.": "Dene’yi kullanmak için önce giriş kutusundan bir eki kaldır.",
-    "Attachments full": "Ekler dolu"
+    "Attachments full": "Ekler dolu",
+    "When to use": "Ne zaman kullanılır"
   }
 }
