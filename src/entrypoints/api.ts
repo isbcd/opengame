@@ -86,6 +86,7 @@ import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-ar
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { VERSION } from '../../shared/version.ts';
+import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
 import { editorProjectIdFromPath, isEditorSpaPath, isNotFoundSpaPath } from '../../shared/spa-routes.ts';
 import {
   providerSettingsPreview,
@@ -291,6 +292,7 @@ import { cloudDataRoot, getConfig, isCloudBridgeEnabled, type AppConfig } from '
 import { createLogger, type Logger } from '../infra/logger.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
+import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
@@ -4373,6 +4375,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.route('/', createAuthRoutes({
     ...authDeps,
+    authRateLimiter: requestRateLimiter,
     cloudTracking,
     onBrowserLogout: async sessionKey => {
       if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
@@ -5887,8 +5890,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // while returning an authentic HTTP 404 status code.
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
+      const modelHubLocale = parseLocalizedModelHubPath(pathname)?.locale;
+      const localizedHtml = injectLocalizedModelHubSeo(rawHtml, pathname, config.APP_PUBLIC_ORIGIN);
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
-        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(rawHtml), browserObservabilityConfig),
+        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(localizedHtml, modelHubLocale), browserObservabilityConfig),
         cloudTracking.browserConfig(),
       );
       const preconnectHints = [
@@ -5918,7 +5923,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const cloudAuthState = config.AUTH_MODE === 'dev'
         ? 'dev'
         : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}">`;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}">`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');

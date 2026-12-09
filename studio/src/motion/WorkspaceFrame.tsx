@@ -2,7 +2,7 @@ import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -1236,6 +1236,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     },
     onOpenBrandKit: brandKitEnabled ? kitId => navigatePage({ settings: 'brand-kit', brandKit: kitId ?? null, assets: false, skills: false, templates: false }) : undefined,
     onOpenMcp: () => openMcp(undefined, undefined, false),
+    onOpenModelHub: openModelHub,
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
@@ -1251,6 +1252,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1436,12 +1438,14 @@ export function WorkspaceGoogleOneTap({
   showToast,
   dismissToast,
   navigateToLogin,
+  stayOnPage,
 }: {
   bfBannerVisible: boolean;
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
   navigateToLogin?: (url: string) => void;
+  stayOnPage?: boolean | (() => boolean);
 }) {
   const { locale, t } = useI18n();
   const { account, error, refresh } = useAccountSummary();
@@ -1494,6 +1498,7 @@ export function WorkspaceGoogleOneTap({
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={stayOnPage}
       refreshAccount={async () => { await refresh(false); }}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}
