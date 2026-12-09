@@ -569,7 +569,7 @@ export function ExploreYearEndArcadeHero({
     } else {
       const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
       selectChannel(nextIdx);
-      reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx, entryId, method);
+      reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx + 1, entryId, method);
     }
   }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerWipeBeam, wiped]);
 
@@ -1312,7 +1312,7 @@ export function ExploreYearEndArcadeHero({
                       className={styles.arcadeIdeaChip}
                       data-hero-idea={idea.id}
                       onClick={() => {
-                        reportYearEndStarterIdea(idea.id, ideaIdx, entryId);
+                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
                         handleSelectStarterIdea(t(idea.promptKey));
                       }}
                     >

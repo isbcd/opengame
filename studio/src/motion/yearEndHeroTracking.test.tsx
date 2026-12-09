@@ -75,20 +75,22 @@ it('reports each hero interaction once with the campaign entry, and every report
   act(() => crt.click());
   act(() => crt.click());
   await flush();
-  const switches = byElement('slide_select');
+  const switches = byElement('section_select');
   expect(switches.length).toBeGreaterThanOrEqual(1);
   expect(switches.at(-1)).toMatchObject({ event: 'ui_click', page_name: 'explore', area: 'campaign_banner', hook_id: 'explore_bf_hero', campaign_id: 'black_friday_2026', entry_id: entryId, interaction_method: 'pointer' });
   expect(switches.at(-1)!.slide_id).toMatch(/^(year-end-60|nano-banana-happywan|play-remix-studio|plans-from-7)$/);
+  // Positions are 1-based like the v2 dictionary: the channel after the switch, never 0.
+  for (const call of switches) expect(call.position).toBeGreaterThanOrEqual(1);
 
   // Empty submit opens the starter ideas: one view, even when submitted twice.
   submitPrompt(hero, '  ');
   submitPrompt(hero, '');
   await flush();
-  expect(calls().filter(call => call.event === 'surface_view' && call.element === 'guide')).toHaveLength(1);
+  expect(calls().filter(call => call.event === 'surface_view' && call.element === 'prompt')).toHaveLength(1);
 
   act(() => hero.querySelector<HTMLElement>('[data-hero-idea="neon-racer"]')!.click());
   await flush();
-  expect(byElement('try_prompt')).toEqual([expect.objectContaining({ slide_id: 'neon-racer', position: 1, entry_id: entryId })]);
+  expect(byElement('try_prompt')).toEqual([expect.objectContaining({ slide_id: 'neon-racer', position: 2, entry_id: entryId })]);
   expect(onStartGame).toHaveBeenCalledTimes(1);
 
   submitPrompt(hero, '');
@@ -97,13 +99,13 @@ it('reports each hero interaction once with the campaign entry, and every report
   act(() => hero.querySelector<HTMLElement>('[data-hero-ideas-studio]')!.click());
   await flush();
   expect(byElement('surprise_me')).toHaveLength(1);
-  expect(byElement('open_game_studio')).toHaveLength(1);
+  expect(byElement('nav_item')).toHaveLength(1);
   expect(onOpenGameStudio).toHaveBeenCalledTimes(1);
 
   // A typed prompt is reported without its text.
   submitPrompt(hero, 'my secret game idea');
   await flush();
-  expect(byElement('submit_game')).toHaveLength(1);
+  expect(byElement('create')).toHaveLength(1);
   expect(JSON.stringify(calls())).not.toContain('secret');
 
   for (const call of calls()) {
@@ -124,18 +126,18 @@ it('reports the Neon Chomp easter egg opening once, its exit and its remix', asy
   expect(byElement('play')).toEqual([expect.objectContaining({ slide_id: 'neon-chomp', interaction_method: 'keyboard', area: 'campaign_banner' })]);
 
   // Enter on a control inside the game screen belongs to that control, not to the CRT channel switch.
-  const switchesBefore = byElement('slide_select').length;
+  const switchesBefore = byElement('section_select').length;
   act(() => { hero.querySelector<HTMLButtonElement>('[data-test-chomp-remix]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   await flush();
-  expect(byElement('slide_select')).toHaveLength(switchesBefore);
+  expect(byElement('section_select')).toHaveLength(switchesBefore);
   // Enter on the CRT itself while the game is open restarts the game, not the channel.
   act(() => { crt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   await flush();
-  expect(byElement('slide_select')).toHaveLength(switchesBefore);
+  expect(byElement('section_select')).toHaveLength(switchesBefore);
 
   act(() => hero.querySelector<HTMLButtonElement>('[data-test-chomp-remix]')!.click());
   await flush();
-  expect(byElement('remix_game')).toHaveLength(1);
+  expect(byElement('remix')).toHaveLength(1);
   expect(onStartGame).toHaveBeenCalledTimes(1);
 
   act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); });
@@ -143,10 +145,10 @@ it('reports the Neon Chomp easter egg opening once, its exit and its remix', asy
   expect(byElement('play')).toHaveLength(2);
   act(() => hero.querySelector<HTMLButtonElement>('[data-test-chomp-exit]')!.click());
   await flush();
-  expect(byElement('close_modal')).toEqual([expect.objectContaining({ slide_id: 'neon-chomp' })]);
+  expect(byElement('dismiss')).toEqual([expect.objectContaining({ slide_id: 'neon-chomp' })]);
 });
 
-it('reports the Hot Games rail view once and its arrow browsing', async () => {
+it('reports the Hot Games rail view once and leaves arrow browsing unreported', async () => {
   // happy-dom never intersects; report the rail as fully visible on observe, twice, to prove the view is sent once.
   class VisibleObserver {
     constructor(private readonly callback: IntersectionObserverCallback) {}
@@ -169,9 +171,10 @@ it('reports the Hot Games rail view once and its arrow browsing', async () => {
   const views = calls().filter(call => call.event === 'surface_view' && call.area === 'explore_spotlight');
   expect(views).toEqual([expect.objectContaining({ page_name: 'explore', element: 'banner' })]);
 
+  // Arrow browsing is a high-frequency micro interaction and is not reported; opening a card keeps its existing report.
   act(() => container.querySelector<HTMLButtonElement>('.om-editorial-rail-nav-next')!.click());
   await flush();
-  expect(byElement('slide_select')).toEqual([expect.objectContaining({ area: 'explore_spotlight', browse_method: 'arrow', direction: 'next' })]);
+  expect(calls().filter(call => call.event === 'ui_click')).toHaveLength(0);
   for (const call of calls()) {
     const { event, ...props } = call;
     expect(validProperties(studioEvents, event, props)).toBe(true);

@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
-import { reportHotGamesRailBrowse, reportHotGamesRailView } from './yearEndHeroTracking';
+import { reportHotGamesRailView } from './yearEndHeroTracking';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
 import type { GameGenre } from '../../../shared/game-contract';
 
@@ -468,10 +468,7 @@ export function ExploreBlackFridaySpotlight({
             type="button"
             className="om-editorial-rail-nav om-editorial-rail-nav-prev"
             aria-label={t('Previous')}
-            onClick={() => {
-              reportHotGamesRailBrowse('previous');
-              scrollByStep(-1);
-            }}
+            onClick={() => scrollByStep(-1)}
           >
             <RemixIcon name="arrow-left-s-line" size={20} />
           </Button>
@@ -487,10 +484,7 @@ export function ExploreBlackFridaySpotlight({
           type="button"
           className="om-editorial-rail-nav om-editorial-rail-nav-next"
           aria-label={t('Next')}
-          onClick={() => {
-            reportHotGamesRailBrowse('next');
-            scrollByStep(1);
-          }}
+          onClick={() => scrollByStep(1)}
         >
           <RemixIcon name="arrow-right-s-line" size={20} />
         </Button>
