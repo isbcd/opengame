@@ -21,6 +21,7 @@
  * turn's grant (OPEND-6432), and a refresh token Pilot can still exchange for new ones. OpenGame accepts them only
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, InputStatus, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
@@ -149,6 +150,10 @@ export type PilotTurnDeps = {
   turnToken?: PilotTurnTokenAccess;
   appOrigin?: string;
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
+  /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
+  resolveMediaPolicy?: () => Promise<PilotMediaPolicy>;
+  /** Rebinds the active turn and its grant before the replacement ID can be sent. False if the user stopped. */
+  replaceInputRequestId?: (previous: string, next: string) => Promise<boolean>;
   sendDeadlineMs?: number;
   queueDeadlineMs?: number;
   streamSettleMs?: number;
@@ -186,6 +191,7 @@ export type PilotInputSettlement =
   | { kind: 'unreachable' };
 
 export const PILOT_MESSAGES = {
+  mediaPolicyChanged: 'Paid media settings changed while retrying. The previous cloud request could not be safely replayed. No new request was sent. Send a new message once it has stopped.',
   previousTurnRunning: 'The previous message is still running on the cloud Agent. Try again in a moment.',
   sendUncertain: 'Could not reach the cloud Agent. Try again.',
   sessionLost: 'The cloud Agent session could not be restored. Try again.',
@@ -374,6 +380,7 @@ export async function settlePilotInput(
 }
 
 type SendResult =
+  | { kind: 'policy-tightened'; policy: PilotMediaPolicy }
   | { kind: 'accepted' }
   | { kind: 'session-missing' }
   /** Pilot may hold the input; keep the send record. */
@@ -691,17 +698,70 @@ async function followToEnd(input: {
   };
 }
 
+function validMediaPolicy(policy: PilotMediaPolicy | undefined): PilotMediaPolicy {
+  return {
+    version: 1,
+    mode: policy?.version === 1 && isPaidGenerationPolicy(policy.mode) ? policy.mode : 'forbid',
+  };
+}
+const MEDIA_POLICY_RANK = { auto: 0, ask: 1, forbid: 2 } as const;
+
 export async function runPilotTurn(
   turn: PilotTurn,
   input: PilotTurnInput,
   deps: PilotTurnDeps,
+  replacementRequestId?: string,
 ): Promise<PilotTurnOutcome> {
   const { chat } = turn;
   const { signal, sessions } = deps;
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
-  const requestId = pilotInputRequestId(chat.id, input.requestId);
+  const originalRequestId = pilotInputRequestId(chat.id, input.requestId);
+  let requestId = replacementRequestId ?? originalRequestId;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
+
+  const stricterPolicy = async (snapshot: PilotMediaPolicy): Promise<PilotMediaPolicy | undefined> => {
+    const admitted = validMediaPolicy(input.mediaPolicy);
+    const latest = validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy);
+    const current = MEDIA_POLICY_RANK[admitted.mode] > MEDIA_POLICY_RANK[latest.mode] ? admitted : latest;
+    checkStopped();
+    return MEDIA_POLICY_RANK[current.mode] > MEDIA_POLICY_RANK[snapshot.mode] ? current : undefined;
+  };
+
+  /**
+   * Different policy means a different Pilot input. Never mutate the old ID's payload:
+   * settle/cancel it before any replacement and keep the stop record if its outcome is unknown.
+   */
+  const replaceAndRetry = async (
+    client: PilotInputClient,
+    record: SuperAgentPilotInput,
+    policy: PilotMediaPolicy,
+  ): Promise<PilotTurnOutcome> => {
+    const alreadyStopping = record.stopRequested;
+    record.stopRequested = true;
+    await deps.persist();
+    const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+    const settled = await settlePilotInput(client, record, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(waitMs)]), waitMs,
+    });
+    checkStopped();
+    if (settled.kind === 'running' || settled.kind === 'unreachable') {
+      return { state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged };
+    }
+    await clearActiveInput(record.requestId);
+    checkStopped();
+    if (alreadyStopping) return { state: 'cancelled' };
+    // A completed/failed input may have changed the project; do not automatically repeat it.
+    if (settled.kind !== 'absent' && settled.kind !== 'cancelled') {
+      return { state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged };
+    }
+    const next = pilotInputRequestId(chat.id, randomUUID());
+    if (deps.replaceInputRequestId && !await deps.replaceInputRequestId(record.requestId, next)) {
+      return { state: 'cancelled' };
+    }
+    checkStopped();
+    return runPilotTurn(turn, { ...input, mediaPolicy: policy }, deps, next);
+  };
 
   /** One send attempt; a deadline overrun counts as an uncertain result. */
   const attempt = async (
@@ -754,17 +814,28 @@ export async function runPilotTurn(
   ): Promise<SendResult> => {
     const { sessionId } = session;
     const tokens = await mcpTokens();
+    let restrictedByTransport: PilotMediaPolicy | undefined;
     const options: PilotSendInputOptions = {
       mediaPolicy,
+      beforeSendAttempt: async () => {
+        restrictedByTransport ??= await stricterPolicy(mediaPolicy);
+        return !restrictedByTransport;
+      },
       ...(attachments.length ? { attachments } : {}),
       ...(tokens
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
     };
     const command = client.sendInput(sessionId, text, requestId, options);
-    let result = await attempt(command);
+    const guardedAttempt = async (): Promise<SendResult> => {
+      const policy = await stricterPolicy(mediaPolicy);
+      if (policy) return { kind: 'policy-tightened', policy };
+      const result = await attempt(command);
+      return restrictedByTransport ? { kind: 'policy-tightened', policy: restrictedByTransport } : result;
+    };
+    let result = await guardedAttempt();
     if (result.kind !== 'uncertain') return result;
-    result = await attempt(command);
+    result = await guardedAttempt();
     if (result.kind !== 'uncertain') return result;
     checkStopped();
     try {
@@ -776,7 +847,7 @@ export async function runPilotTurn(
       checkStopped();
       if (errorCode(error) !== 'not_found') return { kind: 'uncertain' };
     }
-    return attempt(command);
+    return guardedAttempt();
   };
 
   const fail = async (error: string, clear: boolean): Promise<PilotTurnOutcome> => {
@@ -798,7 +869,9 @@ export async function runPilotTurn(
     // An earlier input is still recorded: its turn was shown as stopped or failed, so it must not keep
     // running. Cancel it and wait for Pilot's answer before sending the next one.
     const earlier = chat.remote?.activeInput;
-    if (earlier && earlier.requestId !== requestId) {
+    const sameInput = earlier && (earlier.requestId === requestId || earlier.originalRequestId === originalRequestId);
+    if (sameInput) requestId = earlier.requestId;
+    if (earlier && !sameInput) {
       earlier.stopRequested = true;
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
@@ -808,13 +881,15 @@ export async function runPilotTurn(
       await clearActiveInput(earlier.requestId);
     }
 
-    // Preserve the same authorization if this request is retried. Legacy or invalid
-    // snapshots must not acquire permission from a later preference change.
-    const proposed = earlier?.requestId === requestId ? earlier.mediaPolicy : input.mediaPolicy;
-    const mediaPolicy: PilotMediaPolicy = {
-      version: 1,
-      mode: proposed?.version === 1 && isPaidGenerationPolicy(proposed.mode) ? proposed.mode : 'forbid',
-    };
+    // Reuse the stored policy for the same input; never loosen it. A stricter policy
+    // replaces the input after cancellation rather than mutating its idempotent payload.
+    let mediaPolicy = validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy);
+    if (sameInput && earlier.stopRequested) return await replaceAndRetry(client, earlier, mediaPolicy);
+    const restricted = await stricterPolicy(mediaPolicy);
+    if (restricted) {
+      if (sameInput) return await replaceAndRetry(client, earlier, restricted);
+      mediaPolicy = restricted;
+    }
 
     // Step 1: the session and the conversation's game.
     let session: PilotSession;
@@ -927,7 +1002,10 @@ export async function runPilotTurn(
     checkStopped();
 
     // Step 3: record the send ID and where the turn's events start, then send.
-    const record: SuperAgentPilotInput = { requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy };
+    const record: SuperAgentPilotInput = {
+      requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy,
+      ...(requestId !== originalRequestId ? { originalRequestId } : {}),
+    };
     chat.remote = {
       ...chat.remote,
       activeInput: record,
@@ -936,7 +1014,10 @@ export async function runPilotTurn(
     await deps.persist();
 
     let result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
+    if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
     if (result.kind === 'session-missing') {
+      const policy = await stricterPolicy(mediaPolicy);
+      if (policy) return await replaceAndRetry(client, record, policy);
       log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
       try {
         session = await sessions.rebuildSession(turn);
@@ -956,11 +1037,14 @@ export async function runPilotTurn(
       }
       checkStopped();
       result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
+      if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
     switch (result.kind) {
-      case 'uncertain':
-        return fail(PILOT_MESSAGES.sendUncertain, false);
+      case 'uncertain': {
+        const policy = await stricterPolicy(mediaPolicy);
+        return policy ? await replaceAndRetry(client, record, policy) : fail(PILOT_MESSAGES.sendUncertain, false);
+      }
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(PILOT_MESSAGES.rejected, false);
@@ -976,6 +1060,8 @@ export async function runPilotTurn(
     // and reconnecting does not restart that budget.
     record.acceptedAt = Date.now();
     await deps.persist();
+    const policyAfterSend = await stricterPolicy(mediaPolicy);
+    if (policyAfterSend) return await replaceAndRetry(client, record, policyAfterSend);
 
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
     if (record.stopRequested) await cancelPilotInput(client, record, signal);

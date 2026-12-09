@@ -264,6 +264,69 @@ test('pilot turn: a stuck queued input fails with recovery guidance, not a fabri
   assert.deepEqual(pilot.sent, [sendId]);
 });
 
+for (const mode of ['auto', 'ask'] as const) {
+  test(`pilot retry: ${mode} to forbid cancels the prior input before using a new ID`, async () => {
+    const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode } };
+    const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original } }));
+    pilot.inputs.set(sendId, { state: 'queued', reason: null, finalCursor: null });
+    const rebound: string[] = [];
+    deps.replaceInputRequestId = async (previous, next) => {
+      assert.equal(previous, sendId);
+      assert.equal(pilot.inputs.get(previous)?.state, 'cancelled');
+      rebound.push(next);
+      return true;
+    };
+    const pending = runPilotTurn({ chat }, { ...input, mediaPolicy: { version: 1, mode: 'forbid' } }, deps);
+    await until(() => pilot.sent.length === 1, 'replacement input sent');
+    const next = pilot.sent[0];
+    assert.notEqual(next, sendId);
+    assert.deepEqual(rebound, [next]);
+    assert.equal(pilot.cancels, 1);
+    assert.deepEqual(pilot.mediaPolicies, [{ version: 1, mode: 'forbid' }]);
+    assert.equal(chat.remote?.activeInput?.requestId, next);
+    assert.equal(chat.remote?.activeInput?.originalRequestId, sendId);
+    assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'forbid' });
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(next, 'completed');
+    assert.deepEqual(await pending, { state: 'idle' });
+  });
+}
+
+test('pilot retry: tightening cannot replay when cancellation of the prior input is unconfirmed', async () => {
+  const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original } }));
+  pilot.inputs.set(sendId, { state: 'processing', reason: null, finalCursor: null });
+  pilot.obeysCancel = false;
+  assert.deepEqual(await runPilotTurn({ chat }, { ...input, mediaPolicy: { version: 1, mode: 'forbid' } }, deps), {
+    state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged,
+  });
+  assert.equal(pilot.cancels, 1);
+  assert.deepEqual(pilot.sent, []);
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'auto' });
+});
+
+test('pilot retry: previously completed or stopped inputs are not automatically replayed', async () => {
+  for (const stopRequested of [false, true]) {
+    const original = {
+      requestId: sendId, sessionId: 's-1', startedAt: 1, acceptedAt: 2,
+      mediaPolicy: { version: 1 as const, mode: 'auto' as const }, stopRequested,
+    };
+    const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original } }));
+    pilot.inputs.set(sendId, {
+      state: stopRequested ? 'processing' : 'completed', reason: null, finalCursor: null,
+    });
+    const result = await runPilotTurn({ chat }, {
+      ...input, mediaPolicy: { version: 1, mode: stopRequested ? 'auto' : 'forbid' },
+    }, deps);
+    assert.deepEqual(result, stopRequested ? { state: 'cancelled' } : {
+      state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged,
+    });
+    assert.deepEqual(pilot.sent, []);
+    assert.equal(chat.remote?.activeInput, undefined);
+  }
+});
+
 test('pilot resumed turn: the startup deadline is measured from the recorded input, not from reconnect', async () => {
   const record = earlierRecord();
   const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
@@ -897,6 +960,50 @@ test('cloud turn: a restart leaves the turn running and the next request picks i
       ['Building the runner.', 'The runner is ready.'],
     );
     assert.deepEqual(pilot.streamsFrom.slice(0, 2), [null, '1'], 'the picked-up turn reads on from the recorded cursor');
+  });
+}));
+
+test('cloud retry: policy tightened after uncertain acceptance rebinds the grant and survives gateway restart', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, restart, runtime, grants }) => {
+    const chat = await service().create({ permissionMode: 'auto' });
+    const first = pilotInputRequestId(chat.id, 'retry');
+    const send = pilot.sendInput.bind(pilot);
+    let uncertain = true;
+    pilot.sendInput = (...args) => {
+      const command = send(...args);
+      return {
+        ...command,
+        execute: async () => {
+          const result = await command.execute();
+          if (uncertain) {
+            uncertain = false;
+            await service().updatePreferences({ paidGenerationPolicy: 'forbid' });
+            throw sdkError('result_uncertain');
+          }
+          return result;
+        },
+      };
+    };
+    await service().start(chat.id, { requestId: 'retry', text: 'Create an icon' }, runtime);
+    await until(() => pilot.sent.length === 2, 'restricted replacement runs');
+    const next = pilot.sent[1];
+    assert.equal(pilot.sent[0], first);
+    assert.notEqual(next, first);
+    assert.equal(pilot.inputs.get(first)?.state, 'cancelled');
+    assert.deepEqual(pilot.mediaPolicies, [{ version: 1, mode: 'auto' }, { version: 1, mode: 'forbid' }]);
+    assert.equal(service().active.get(chat.id)?.pilotRequestId, next);
+    const saved = await onDisk(service(), chat.id);
+    assert.equal(saved.remote?.activeInput?.requestId, next);
+    assert.equal(saved.remote?.activeInput?.originalRequestId, first);
+    assert.equal((await readGrantFile(store, chat.id))?.requestId, next);
+    await restart();
+    await service().resumePilot(chat.id, runtime);
+    await until(() => grants.adopted.length === 1, 'the replacement grant is adopted');
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(next, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    assert.deepEqual(pilot.sent, [first, next]);
   });
 }));
 

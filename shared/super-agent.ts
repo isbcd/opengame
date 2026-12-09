@@ -808,6 +808,8 @@ export type SuperAgentPilotSession = {
 export type SuperAgentPilotInput = {
   /** The Pilot input request ID, `og-turn:<chat ID>:<turn request ID>`. */
   requestId: string;
+  /** The initial Pilot request ID when a restricted policy required a new input for the same user turn. */
+  originalRequestId?: string;
   sessionId: string;
   startedAt: number;
   /** The immutable policy sent with this input. Absent on records created before policy forwarding. */

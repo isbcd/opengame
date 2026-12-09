@@ -132,6 +132,7 @@ import {
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
+  type PilotMediaPolicy,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -6529,20 +6530,43 @@ export class SuperAgentConversations {
     active.turnId = (await submitted).turn.id;
   }
 
+  /** Resolve the current paid-media permission using the same hard forbid as local turns. */
+  private async resolvePilotMediaPolicy(active: ActiveSuperAgentChat): Promise<PilotMediaPolicy> {
+    const prefs = await this.getPreferences();
+    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+    const mode = paidPolicy === 'forbid' ? 'forbid'
+      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : 'ask';
+    return { version: 1, mode };
+  }
+
   /**
    * Runs a cloud turn on Pilot (OPEND-5966). Pilot gets the user's message and the game's facts; the
    * prompt built for local Agents (local paths, hidden instructions, local tool names) is not sent.
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
-    const prefs = await this.getPreferences();
-    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
-    const mode = paidPolicy === 'forbid' ? 'forbid'
-      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
-      : 'ask';
     await this.endPilotTurn(active, await runPilotTurn(active, {
-      ...input, mediaPolicy: { version: 1, mode },
-    }, this.pilotTurnDeps(active, runtime)));
+      ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+    }, {
+      ...this.pilotTurnDeps(active, runtime),
+      resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
+      replaceInputRequestId: async (previous, next) => {
+        if (active.stopped || active.pilotStop) return false;
+        if (active.pilotGrant) {
+          const stored = await this.readGrantHere(active.chat.id);
+          if (!stored || stored.requestId !== previous || stored.grant.id !== active.pilotGrant.grant.id) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+          if (!(await this.turns.saveGrant(active.chat.id, { ...stored, requestId: next, savedAt: Date.now() }, active.holdToken))) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+        }
+        if (active.stopped || active.pilotStop) return false;
+        active.pilotRequestId = next;
+        return true;
+      },
+    }));
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
@@ -6867,7 +6891,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
-      active.v2TurnId = canonicalV2TurnId(record.requestId);
+      active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
       if (

@@ -596,10 +596,13 @@ test('pilot turn: a missing session is rebuilt and the same ID is sent to it wit
 
 test('pilot media policy snapshot survives session rebuild and uncertain retry', async () => {
   const { record, pilot, turn, deps } = setup();
-  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'ask' as const } };
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'forbid' as const } };
+  let current: PilotMediaPolicy = input.mediaPolicy;
+  deps.resolveMediaPolicy = async () => current;
   pilot.steps = ['not_found', 'uncertain', 'ok'];
   const rebuild = deps.sessions.rebuildSession;
   deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'auto' };
     turn.chat.permissionMode = 'auto';
     turn.chat.generationAutoApproved = true;
     return rebuild(turn);
@@ -607,7 +610,8 @@ test('pilot media policy snapshot survives session rebuild and uncertain retry',
   assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
   assert.equal(pilot.sends.length, 3);
   for (const send of pilot.sends) {
-    assert.deepEqual(send.mediaPolicy, { version: 1, mode: 'ask' });
+    assert.equal(send.requestId, sendId);
+    assert.deepEqual(send.mediaPolicy, { version: 1, mode: 'forbid' });
     assert.deepEqual((send.persisted as any).activeInput.mediaPolicy, send.mediaPolicy);
   }
   assert.equal(record.remote?.activeInput, undefined);
@@ -616,6 +620,7 @@ test('pilot media policy snapshot survives session rebuild and uncertain retry',
 test('pilot media policy: same-request retries keep their persisted policy and legacy records fail closed', async () => {
   for (const snapshot of [
     { version: 1, mode: 'ask' } as const,
+    { version: 1, mode: 'forbid' } as const,
     undefined,
     { version: 2, mode: 'auto' } as unknown as PilotMediaPolicy,
     { version: 1, mode: 'unknown' } as unknown as PilotMediaPolicy,
@@ -623,9 +628,41 @@ test('pilot media policy: same-request retries keep their persisted policy and l
     const { record, pilot, turn, deps } = setup();
     record.remote = { activeInput: { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: snapshot } };
     assert.equal((await runPilotTurn(turn, { ...turnInput, mediaPolicy: { version: 1, mode: 'auto' } }, deps)).state, 'idle');
+    assert.equal(pilot.sends[0].requestId, sendId);
     assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: snapshot?.mode === 'ask' ? 'ask' : 'forbid' });
     assert.deepEqual((pilot.sends[0].persisted as any).activeInput.mediaPolicy, pilot.sends[0].mediaPolicy);
   }
+});
+
+test('pilot media policy: a tighter policy during session rebuild uses a new ID and a restricted snapshot', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const tokens = tokenIssuer();
+  deps.turnToken = tokens.turnToken;
+  let current: PilotMediaPolicy = { version: 1, mode: 'auto' };
+  deps.resolveMediaPolicy = async () => current;
+  pilot.sessions.delete('s-1');
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'forbid' };
+    const session = await rebuild(turn);
+    deps.sessions.ensureSession = async () => session;
+    return session;
+  };
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 2);
+  const [old, next] = pilot.sends;
+  assert.equal(old.requestId, sendId);
+  assert.notEqual(next.requestId, old.requestId);
+  assert.deepEqual(old.mediaPolicy, { version: 1, mode: 'auto' });
+  assert.deepEqual(next.mediaPolicy, { version: 1, mode: 'forbid' });
+  assert.deepEqual((next.persisted as any).activeInput.mediaPolicy, next.mediaPolicy);
+  assert.equal((next.persisted as any).activeInput.originalRequestId, sendId);
+  assert.deepEqual(tokens.issued.map(claim => claim.turnId), [old.requestId, next.requestId]);
+  assert.deepEqual(tokens.revoked, [old.requestId, next.requestId]);
+  assert.equal(verifyPilotTurnToken(next.mcpToken, SECRET)?.turnId, next.requestId);
+  assert.notEqual(next.mcpToken, old.mcpToken);
+  assert.equal(record.remote?.activeInput, undefined);
 });
 
 test('pilot turn: a session missing twice fails the turn and clears the send record', async () => {

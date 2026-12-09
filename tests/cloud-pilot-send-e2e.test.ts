@@ -266,6 +266,24 @@ test('pilot SDK compatibility preserves existing send options and the media poli
   assert.deepEqual(wire, { ...options, text: 'Text', requestId: 'fixture-request' });
 });
 
+test('pilot SDK: a policy tightening fences transport retries before another HTTP attempt', async t => {
+  const bodies: unknown[] = [];
+  let allowed = true;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    allowed = false;
+    return Response.json({ error: { code: 'unavailable' } }, { status: 503 });
+  });
+  const client = createPilotClient({}, {
+    getTicket: async () => 'fixture-ticket', maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 5,
+  }, ['https://pilot.invalid'])!;
+  const options: PilotSendInputOptions = {
+    mediaPolicy: { version: 1, mode: 'auto' }, beforeSendAttempt: async () => allowed,
+  };
+  await assert.rejects(client.sendInput('fixture-session', 'Text', 'fixture-request', options).execute());
+  assert.deepEqual(bodies, [{ mediaPolicy: options.mediaPolicy, text: 'Text', requestId: 'fixture-request' }]);
+});
+
 test('cloud paid media policy reaches the real SDK HTTP body and policy denials are persisted as blocked tools', () => fixture(async store => {
   const env = { ...process.env };
   let service = new SuperAgentConversations(store);
