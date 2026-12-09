@@ -27,12 +27,13 @@ export function resetBlackFridayImpression() { impressionReported = false; }
 
 /** `onClose` is the visitor's dismissal; `onExpire` hides the banner when the campaign window ends while the page is open. */
 // Touchpoint 03 shows only inside the campaign window; the shell does not read the account here, so the plan stays `unknown`.
-const yearEnd = yearEndFields('ye_03', { campaign: true });
 
 export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  // Touchpoint 03: the exposure may fire before the account is read (plan `unknown`); clicks carry the plan.
+  const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
 

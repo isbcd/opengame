@@ -30,6 +30,24 @@ describe('formatBuildElapsed', () => {
 });
 
 describe('GameBuildWaitStage', () => {
+  it('hands the Year-End strip click entry to the parent that arms the checkout return', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+    try {
+      const onCheckout = vi.fn();
+      const { container, unmount } = mount(<GameBuildWaitStage startedAt={Date.now()} onCheckout={onCheckout} />);
+      const strip = container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend')!;
+      const entry = new URL(strip.href).searchParams.get('od_entry_id');
+      strip.addEventListener('click', event => event.preventDefault());
+      act(() => strip.click());
+      expect(onCheckout).toHaveBeenCalledTimes(1);
+      expect(entry).toContain(onCheckout.mock.calls[0]![0]);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers community games while building, renders the progress bar, and promotes the Year-End speed-up CTA during campaign', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);

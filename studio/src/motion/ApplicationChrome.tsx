@@ -84,7 +84,7 @@ export function ApplicationAccountMenu({
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
-    { studioId: 'account_menu', modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem });
+    { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
   const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 

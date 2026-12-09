@@ -531,7 +531,7 @@ it('arms the checkout return for the Year-End account row in the chrome, with th
     accountMock.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
     mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
     await settle();
-    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { studioId: 'account_menu', modality: 'all' }, { enabled: true });
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: true });
     await click(document.querySelector('[aria-label="Account menu"]'));
     const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
     row.addEventListener('click', event => event.preventDefault());

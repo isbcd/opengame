@@ -191,9 +191,9 @@ export function AgentModelPicker({
   const { account } = useAccountSummary({ eager: open });
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
-  // Touchpoint 05 (Agent model picker): the Year-End upgrade bar. The picker does not read the account plan.
-  const yearEndAgent = yearEndFields('ye_05', { campaign });
-  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign });
+  // Touchpoint 05 (Agent model picker): the Year-End upgrade bar.
+  const yearEndAgent = yearEndFields('ye_05', { account, campaign });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign && !isUltra });
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
     const method = interactionMethod(event);

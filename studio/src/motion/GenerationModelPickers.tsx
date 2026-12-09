@@ -17,7 +17,6 @@ import { useAccountSummary } from './AccountSettings';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
-import { newTrackingId } from './reporting';
 import { openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
@@ -344,7 +343,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const yearEndPricingHref = campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'model_picker', modality: pickerModality });
   // Touchpoint 05 (media pickers): the Year-End footer and the locked Plus / Pro tier badges.
   const yearEnd = yearEndFields('ye_05', { account, campaign });
-  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'model_picker', modality: pickerModality }, { enabled: campaign });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign });
+  // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
+  const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
+  const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign });
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
     const method = interactionMethod(event);
@@ -451,7 +453,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
             onClick={() => {
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
-                const entryId = newTrackingId();
+                const entryId = tierEntryId;
+                markTierCheckoutReturn(entryId);
+                window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
                 reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
                   ...yearEnd, plan_tier_target: tierState.kind, hook_id: 'studio_generate', entry_id: entryId,
                   ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
@@ -478,8 +482,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           </Button>;
         })}
       </div>
-      {visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, 'tier_badge')} report={() =>
-        reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', modality: pickerModality })} />}
+      {visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `tier_badge|${tierEntryId}`)} report={() =>
+        reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', entry_id: tierEntryId, modality: pickerModality })} />}
       {yearEndFooter}
     </>
   );
