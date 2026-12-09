@@ -5681,11 +5681,15 @@ server.listen(port, '127.0.0.1', () => {
     const bridge = getCloudTrackingBridge(this.root);
     if (bridge && Array.isArray(result.clients) && result.clients.length > 0) {
       if (didPlaytestClientsPass(result.clients)) {
+        const shelfRev = current.shelfProjectId
+          ? (current.deliveredShelfRevision ?? current.shelfRevision)
+          : undefined;
+        const dedupKey = shelfRev ? `shelf:${shelfRev}`.slice(0, 200) : `playtest:${current.updatedAt || current.id}`;
         void Promise.resolve(bridge.hooks.onWorkUsableReached(bridge.actor, {
           workId: id,
           workType: 'game',
           studio: 'game',
-          dedupKey: current.shelfRev ? `shelf:${current.shelfRev}` : `playtest:${current.updatedAt || current.id}`,
+          dedupKey,
           verification: 'playtest_passed',
           ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
           ...(bridge.actor.turnId ? { turnId: bridge.actor.turnId } : {}),

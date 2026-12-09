@@ -964,7 +964,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     return onTrackingV2Activated(() => {
       emitArrival();
     });
-  }, [v2RouteArrival?.arrivalKey, hostChrome]);
+  }, [v2RouteArrival?.arrivalKey, v2RouteArrival?.page, v2RouteArrival?.scene, hostChrome]);
   // Where the top navigation is shown, so its clicks segment by the page the user was on.
   const navTrackingPage = resolveNavTrackingPage(page, { templatesPage, standaloneMcp });
   // Keep listening for checkout returns after the sidebar drawer closes.

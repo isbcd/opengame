@@ -1449,12 +1449,32 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         { studio: 'motion', workType: 'motion', viewKey: 'detail:scene_b:filter_2' },
       ),
     ).toBe('queued');
-    // Clearing active page context (e.g. navigating to a 404 route) prevents stale scene carryover.
+    // Clearing active page context (e.g. navigating to a 404 route) prevents stale scene carryover
+    // AND resets arrival dedup so returning to the prior route restores activePageScene.
     clearV2ActivePageContext();
     expect(
       trackV2ElementClicked(
         { page: 'home', area: 'top_nav', element: 'nav_item' },
         { studio: 'none', workType: 'none' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2PageViewed(
+        { page: 'chat', scene: 'game' },
+        { studio: 'super_agent', workType: 'game', arrivalKey: 'chat:chat-7' },
+      ),
+    ).toBe('queued');
+    // Changing scene under the same chat arrivalKey stays deduped for page_viewed while refreshing activePageScene.
+    expect(
+      trackV2PageViewed(
+        { page: 'chat', scene: 'design' },
+        { studio: 'super_agent', workType: 'design', arrivalKey: 'chat:chat-7' },
+      ),
+    ).toBe('duplicate');
+    expect(
+      trackV2ElementClicked(
+        { page: 'chat', area: 'prompt_starters', element: 'starter_prompt' },
+        { studio: 'super_agent', workType: 'design' },
       ),
     ).toBe('queued');
     // Explicit scene overrides activePageScene.
@@ -1479,6 +1499,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       { page: 'home', scene: 'image', area: 'prompt_starters', element: 'starter_prompt' },
       { page: 'studio', area: 'command_palette', element: 'open_palette' },
       { page: 'home', area: 'top_nav', element: 'nav_item' },
+      { page: 'chat', scene: 'design', area: 'prompt_starters', element: 'starter_prompt' },
       { page: 'studio', scene: 'video', area: 'cinema_hero', element: 'create', position: 2 },
     ]);
   });

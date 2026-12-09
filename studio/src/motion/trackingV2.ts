@@ -908,6 +908,7 @@ function enqueueV2Event(
 }
 
 export function clearV2ActivePageContext(): void {
+  lastPageArrivalKey = null;
   activePage = undefined;
   activePageScene = undefined;
 }
@@ -917,12 +918,12 @@ export function trackV2PageViewed(
   ctx?: V2ClientEventContext & { arrivalKey?: string },
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
+  activePage = props.page;
+  activePageScene = props.scene;
   if (ctx?.arrivalKey) {
     if (lastPageArrivalKey === ctx.arrivalKey) return 'duplicate';
     lastPageArrivalKey = ctx.arrivalKey;
   }
-  activePage = props.page;
-  activePageScene = props.scene;
   const clean: Record<string, unknown> = { page: props.page };
   if (props.scene) clean.scene = props.scene;
   const validWorkId = sanitizeV2EntityId(props.work_id);
