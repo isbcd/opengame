@@ -61,6 +61,7 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
+  bundledGames,
   communityRemixPrompt,
   composeBrief,
   coverUrl,
@@ -894,10 +895,64 @@ export function ConversationStream({
     if (sending || scaffoldingGame || submittingRef.current) return;
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
+    if (starter.gameTemplateId) {
+      const matched = bundledGames.find(game => game.id === starter.gameTemplateId);
+      if (matched && !matched.multiplayer) {
+        const templateWithCover = starter.coverUrl ? { ...matched, cover: starter.coverUrl } : matched;
+        if (activeMode?.id !== 'game') {
+          setActiveModeId('game');
+        }
+        updateModeOptions({
+          gameTemplate: templateWithCover,
+          gameGenre: matched.genre,
+          gameOrientation: matched.orientation ?? 'portrait',
+        });
+        setGameExampleDraft(starter.prompt);
+        triggerRemixAttention();
+        requestAnimationFrame(focusModeComposer);
+        return;
+      }
+    }
+    if (starter.motionTemplateId) {
+      enterMode('motion');
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.motionTemplateId,
+        kind: 'motion-template',
+        title: starter.label,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
+    if (starter.designTemplate) {
+      enterMode('design', starter.designTemplate.scenario);
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.designTemplate.id,
+        kind: 'design-template',
+        title: starter.label,
+        subtitle: starter.designTemplate.scenario,
+        scenario: starter.designTemplate.scenario,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
     setText(starter.prompt);
     composerRef.current?.setPlainText(starter.prompt);
     composerRef.current?.focus();
-  }, [sending, scaffoldingGame]);
+  }, [activeMode?.id, enterMode, focusModeComposer, onAttachmentsChange, sending, scaffoldingGame, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
