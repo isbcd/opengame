@@ -8,9 +8,9 @@
  * - images the turn's model can see are also passed as `shelf://` attachment references (Pilot SDK 0.3.0),
  *   within Pilot's limits; the others stay readable as files;
  * - a file or folder of the game's project gives its path in the project the sandbox already mounts;
- * - a Motion project, or a file or folder of one, is named by the project's ID (and the file's path), because Motion
- *   projects live in the cloud workspace, not in the sandbox: the Agent opens them with the `studio="motion"` tools,
- *   which only reach projects of the turn's workspace (OPEND-6673);
+ * - a Motion project, and a Motion editor annotation, name the project by its ID, because Motion projects live in the
+ *   cloud workspace, not in the sandbox: the Agent opens them with the `studio="motion"` tools, which only reach
+ *   projects of the turn's workspace (OPEND-6673);
  * - a preview annotation or runtime errors are written out, because they are text;
  * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
  *   read, so the Agent opens it with `openmotion_get_skill` or `openmotion_get_template` (OPEND-6350).
@@ -20,6 +20,7 @@
  */
 import type { AttachmentRef } from '@powerformer-internal/pilot-sdk';
 import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
+import { isUuid } from '../../../shared/project-validation.ts';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -126,10 +127,16 @@ function projectPath(value: string | undefined): string {
   return cleaned;
 }
 
-/** The game or Motion project a file or folder lies in, from its `game:<id>` or `motion:<id>` root. */
-function projectOf(attachment: SuperAgentResourceAttachment): { studio: 'game' | 'motion'; projectId: string } | undefined {
-  const match = /^(game|motion):(.+)$/.exec(attachment.rootKey ?? '');
-  return match ? { studio: match[1] as 'game' | 'motion', projectId: match[2] } : undefined;
+/** The game ID of a file or folder that lies in a game's project, from its `game:<id>` root. */
+function projectGameId(attachment: SuperAgentResourceAttachment): string | undefined {
+  const match = /^game:(.+)$/.exec(attachment.rootKey ?? '');
+  return match?.[1];
+}
+
+/** A Motion project ID the attachment names; Motion projects are UUIDs, so anything else is refused. */
+function motionProjectId(value: string | undefined): string {
+  if (!isUuid(value)) throw unsupported();
+  return value;
 }
 
 type Entry = Record<string, unknown>;
@@ -140,13 +147,19 @@ function clip(value: string | undefined, max: number): string | undefined {
 }
 
 /** The annotation's facts, with long texts cut to `max` characters. */
-function annotationEntry(attachment: SuperAgentResourceAttachment, max: number, screenshot: Entry | null, gameId?: string): Entry {
+function annotationEntry(
+  attachment: SuperAgentResourceAttachment,
+  max: number,
+  screenshot: Entry | null,
+  project: { gameId?: string; motionProjectId?: string },
+): Entry {
   const annotation = sanitizeBrowserAnnotation(attachment.annotation!, process.env.PREVIEW_PUBLIC_ORIGIN);
   const element = annotation.element;
   return {
     type: annotation.mode === 'console' ? 'runtime-errors' : 'preview-annotation',
     mode: annotation.mode,
-    ...(gameId ? { gameId } : {}),
+    ...(project.gameId ? { gameId: project.gameId } : {}),
+    ...(project.motionProjectId ? { studio: 'motion', projectId: project.motionProjectId } : {}),
     ...(annotation.artifactId ? { artifactId: annotation.artifactId } : {}),
     ...(annotation.revision ? { revision: annotation.revision } : {}),
     ...(annotation.comment ? { comment: clip(annotation.comment, Math.max(max, 2000)) } : {}),
@@ -203,9 +216,9 @@ function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKin
 type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
-  | { kind: 'project'; type: 'project-file' | 'project-folder'; studio: 'game' | 'motion'; projectId: string; path: string }
+  | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string }
-  | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string }
+  | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
@@ -222,14 +235,15 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       continue;
     }
     if (attachment.kind === 'motion-project') {
-      if (!attachment.id) throw unsupported();
-      resolved.push({ kind: 'motion-project', projectId: attachment.id, ...(attachment.title ? { title: attachment.title } : {}) });
+      resolved.push({ kind: 'motion-project', projectId: motionProjectId(attachment.id), ...(attachment.title ? { title: attachment.title } : {}) });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
       const annotation = attachment.annotation;
       if (!annotation) throw unsupported();
       const gameId = annotation.artifactKind === 'game-project' ? annotation.projectId : undefined;
+      // Motion annotations were accepted before they carried the project; one without a valid project ID still goes.
+      const motion = annotation.artifactKind === 'motion-project' && isUuid(annotation.projectId) ? annotation.projectId : undefined;
       if (gameId && !(await sources.hasGame(gameId))) {
         throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
       }
@@ -240,7 +254,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
         if (!found) throw missing();
         screenshot = { shelf: found.shelf, mimeType: 'image/png', ...(found.sizeBytes !== undefined ? { sizeBytes: found.sizeBytes } : {}) };
       }
-      resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}) });
+      resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}), ...(motion ? { motionProjectId: motion } : {}) });
       continue;
     }
     if (attachment.kind === 'brand-kit' && !attachment.id?.startsWith(CATALOG_BRAND_KIT)) {
@@ -291,12 +305,12 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       resolved.push({ kind: 'upload', name: file.relativePath, file });
       continue;
     }
-    const project = projectOf(attachment);
-    if (!project) throw unsupported();
+    const gameId = projectGameId(attachment);
+    if (!gameId) throw unsupported();
     resolved.push({
       kind: 'project',
       type: attachment.kind === 'folder' ? 'project-folder' : 'project-file',
-      ...project,
+      gameId,
       path: projectPath(attachment.filePath),
     });
   }
@@ -334,11 +348,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
         ...placedFields(item.file, placed),
       };
     }
-    if (item.kind === 'project') {
-      return item.studio === 'game'
-        ? { type: item.type, gameId: item.projectId, path: item.path }
-        : { type: item.type, studio: item.studio, projectId: item.projectId, path: item.path };
-    }
+    if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
     if (item.kind === 'motion-project') {
       return { type: 'motion-project', studio: 'motion', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
     }
@@ -358,7 +368,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
             : { type: item.type, templateId: item.id, title: item.title };
     }
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
-    return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, item.gameId);
+    return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, { gameId: item.gameId, motionProjectId: item.motionProjectId });
   });
   return `<${ATTACHMENTS_TAG}>\n${JSON.stringify(entries, null, 2)}\n</${ATTACHMENTS_TAG}>`;
 }

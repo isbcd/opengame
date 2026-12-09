@@ -582,31 +582,47 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
 });
 
-test('a Motion project and its files are named by project ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
-  const project: SuperAgentResourceAttachment = { id: 'motion-1', kind: 'motion-project', title: 'Promo cut' };
-  const file: SuperAgentResourceAttachment = { id: 'motion:motion-1:index.html', kind: 'file', title: 'index.html', rootKey: 'motion:motion-1', filePath: 'index.html' };
-  const folder: SuperAgentResourceAttachment = { id: 'motion:motion-1:assets', kind: 'folder', title: 'assets', rootKey: 'motion:motion-1', filePath: './assets' };
-  const expected = [
-    { type: 'motion-project', studio: 'motion', projectId: 'motion-1', title: 'Promo cut' },
-    { type: 'project-file', studio: 'motion', projectId: 'motion-1', path: 'index.html' },
-    { type: 'project-folder', studio: 'motion', projectId: 'motion-1', path: 'assets' },
-  ];
+test('a Motion project and a Motion editor annotation name the project by ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
+  const MOTION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const project: SuperAgentResourceAttachment = { id: MOTION_ID, kind: 'motion-project', title: 'Promo cut' };
+  const selection = annotation({
+    mode: 'motion-selection',
+    pageUrl: `/motion-api/editor/${MOTION_ID}`,
+    region: undefined,
+    viewport: undefined,
+    screenshotUrl: undefined,
+    comment: 'Shorten the intro',
+    filePath: 'index.html',
+    artifactId: `motion:${MOTION_ID}`,
+    artifactKind: 'motion-project',
+    projectId: MOTION_ID,
+    revision: undefined,
+  });
   for (const projectId of ['game-p', undefined]) {
     copied.length = 0;
-    const { text, attachments } = await handOver([project, file, folder], { projectId });
-    assert.deepEqual(parse(text), expected);
+    const { text, attachments } = await handOver([project, selection], { projectId });
+    const [projectEntry, selectionEntry] = parse(text);
+    assert.deepEqual(projectEntry, { type: 'motion-project', studio: 'motion', projectId: MOTION_ID, title: 'Promo cut' });
+    assert.equal(selectionEntry.type, 'preview-annotation');
+    assert.equal(selectionEntry.studio, 'motion');
+    assert.equal(selectionEntry.projectId, MOTION_ID);
+    assert.equal(selectionEntry.gameId, undefined);
+    assert.equal(selectionEntry.comment, 'Shorten the intro');
     assert.deepEqual(attachments, []);
     assert.deepEqual(copied, [], 'nothing is copied into the game');
   }
-  const untitled = await handOver([{ id: 'motion-2', kind: 'motion-project', title: '' }]);
-  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: 'motion-2' }]);
+  const untitled = await handOver([{ ...project, title: '' }]);
+  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: MOTION_ID }]);
   const refused = (attachment: SuperAgentResourceAttachment) => assert.rejects(
     preparePilotAttachments([attachment], sources()),
     (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.message === PILOT_ATTACHMENT_MESSAGES.unsupported,
   );
   await refused({ ...project, id: '' });
-  await refused({ ...file, filePath: '../motion-2/index.html' });
-  await refused({ ...file, rootKey: 'motion:' });
+  await refused({ ...project, id: `${MOTION_ID}${'x'.repeat(20000)}` });
+  const legacy = await handOver([annotation({ artifactKind: 'motion-project', projectId: 'not-a-project-id', screenshotUrl: undefined })]);
+  const [legacyEntry] = parse(legacy.text);
+  assert.equal(legacyEntry.type, 'preview-annotation', 'an annotation without a valid project ID is still handed over');
+  assert.equal(legacyEntry.projectId, undefined);
 });
 
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
