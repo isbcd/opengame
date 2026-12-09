@@ -28,7 +28,7 @@ export function reportYearEndChannelSelect(channelId: string, position: number, 
   heroClick('slide_select', entryId, { ...slugField('slide_id', channelId), position, interaction_method: method });
 }
 
-/** v2: element_clicked { area: hero, element: play } — the Neon Chomp easter egg started (joystick or arrow keys). */
+/** v2: element_clicked { area: hero, element: play } — the Neon Chomp easter egg was opened (joystick or arrow keys); once per opening, restarts inside it are not counted. */
 export function reportYearEndEasterEggStart(entryId: string, method: InteractionMethod) {
   heroClick('play', entryId, { ...slugField('slide_id', 'neon-chomp'), interaction_method: method });
 }

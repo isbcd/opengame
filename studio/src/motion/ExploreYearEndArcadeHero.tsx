@@ -540,6 +540,10 @@ export function ExploreYearEndArcadeHero({
 
   const playing = active && visible && !magi2ModalOpen;
 
+  const [easterEggActive, setEasterEggActive] = useState(false);
+  const easterEggActiveRef = useRef(false);
+  useEffect(() => { easterEggActiveRef.current = easterEggActive; }, [easterEggActive]);
+
   const selectChannel = useCallback((nextIdx: number) => {
     const normalized = ((nextIdx % ARCADE_CHANNELS.length) + ARCADE_CHANNELS.length) % ARCADE_CHANNELS.length;
     setChannelIdx(normalized);
@@ -554,6 +558,8 @@ export function ExploreYearEndArcadeHero({
   }, [clearIntroTimers, triggerWipeBeam, wiped]);
 
   const handleCrtActivate = useCallback((method: 'pointer' | 'keyboard' = 'pointer') => {
+    // While Neon Chomp owns the screen, Enter / Space restart the game; they must not switch the hidden channel.
+    if (easterEggActiveRef.current) return;
     if (!wiped) {
       clearIntroTimers();
       triggerWipeBeam();
@@ -576,9 +582,6 @@ export function ExploreYearEndArcadeHero({
     }
   }, [handleCrtActivate]);
 
-  const [easterEggActive, setEasterEggActive] = useState(false);
-  const easterEggActiveRef = useRef(false);
-  useEffect(() => { easterEggActiveRef.current = easterEggActive; }, [easterEggActive]);
 
   // Auto-rotate Year-End perk channels inside the CRT + lower benefit headline once revealed.
   // Pauses cleanly during Neon Chomp easter egg, CRT hover, prompt typing, open idea picker, or reduced-motion.

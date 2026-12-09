@@ -112,7 +112,7 @@ it('reports each hero interaction once with the campaign entry, and every report
   }
 });
 
-it('reports the Neon Chomp easter egg start once per round, its exit and its remix', async () => {
+it('reports the Neon Chomp easter egg opening once, its exit and its remix', async () => {
   const { hero, onStartGame } = renderHero();
   const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
   act(() => crt.click());
@@ -126,6 +126,10 @@ it('reports the Neon Chomp easter egg start once per round, its exit and its rem
   // Enter on a control inside the game screen belongs to that control, not to the CRT channel switch.
   const switchesBefore = byElement('slide_select').length;
   act(() => { hero.querySelector<HTMLButtonElement>('[data-test-chomp-remix]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  await flush();
+  expect(byElement('slide_select')).toHaveLength(switchesBefore);
+  // Enter on the CRT itself while the game is open restarts the game, not the channel.
+  act(() => { crt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   await flush();
   expect(byElement('slide_select')).toHaveLength(switchesBefore);
 
