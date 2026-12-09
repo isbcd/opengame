@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+/**
+ * Multi-format builder for `@opendesignai/media-sdk`:
+ * - Runtime-agnostic core (`dist/index.{mjs,cjs}`) & registry (`dist/registry.{mjs,cjs}`): platform=neutral, ZERO node:* imports
+ * - Node / Desktop / Backend helpers (`dist/node.{mjs,cjs}`): platform=node, external node:* built-ins
+ * - TypeScript declarations (`dist/**\/*.d.ts`) via `tsc -p tsconfig.build.json`
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { build } from 'esbuild';
+
+const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = path.resolve(pkgDir, '..', '..');
+const distDir = path.join(pkgDir, 'dist');
+
+const NEUTRAL_ENTRIES = {
+  index: path.join(pkgDir, 'src/index.ts'),
+  registry: path.join(pkgDir, 'src/registry/index.ts'),
+};
+
+const NODE_ENTRIES = {
+  node: path.join(pkgDir, 'src/node/index.ts'),
+};
+
+await fs.rm(distDir, { recursive: true, force: true });
+await fs.mkdir(distDir, { recursive: true });
+
+// 1. Neutral bundles (Cloud / Edge / Browser / Node)
+await Promise.all([
+  build({
+    entryPoints: NEUTRAL_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    mainFields: ['module', 'main'],
+    outExtension: { '.js': '.mjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: NEUTRAL_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'cjs',
+    target: 'es2022',
+    platform: 'neutral',
+    mainFields: ['main', 'module'],
+    outExtension: { '.js': '.cjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+]);
+
+// 2. Node bundles (Desktop / CLI / Node cloud backends)
+await Promise.all([
+  build({
+    entryPoints: NODE_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'esm',
+    target: 'node20',
+    platform: 'node',
+    outExtension: { '.js': '.mjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: NODE_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'cjs',
+    target: 'node20',
+    platform: 'node',
+    outExtension: { '.js': '.cjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+]);
+
+// 3. Emit .d.ts declarations & rewrite relative `.ts` specifiers to `.js` so external TS consumers
+//    without `allowImportingTsExtensions` compile cleanly under NodeNext / Bundler / Node16.
+const tscBin = path.join(repoRoot, 'node_modules', '.bin', 'tsc');
+execFileSync(tscBin, ['-p', path.join(pkgDir, 'tsconfig.build.json')], {
+  cwd: pkgDir,
+  stdio: 'inherit',
+});
+
+async function rewriteDeclarationExtensions(dir) {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await rewriteDeclarationExtensions(full);
+    } else if (entry.name.endsWith('.d.ts')) {
+      const content = await fs.readFile(full, 'utf8');
+      const rewritten = content.replace(/((?:from|import)\s+['"]\.{1,2}\/[^'"]+?)\.ts(['"])/g, '$1.js$2');
+      if (rewritten !== content) {
+        await fs.writeFile(full, rewritten, 'utf8');
+      }
+    }
+  }
+}
+await rewriteDeclarationExtensions(distDir);
+
+// 4. Verify neutral bundles contain zero node:* specifiers
+for (const file of ['index.mjs', 'index.cjs', 'registry.mjs', 'registry.cjs']) {
+  const code = await fs.readFile(path.join(distDir, file), 'utf8');
+  if (/from\s+["']node:|require\(["']node:/.test(code)) {
+    throw new Error(`Neutral bundle ${file} must not import node:* built-ins`);
+  }
+}
+
+// 5. Measure minified gzip sizes
+const [coreProbe, registryProbe] = await Promise.all([
+  build({
+    entryPoints: [NEUTRAL_ENTRIES.index],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: [NEUTRAL_ENTRIES.registry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
+]);
+
+const coreGzipKb = (gzipSync(coreProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const registryGzipKb = (gzipSync(registryProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+console.log('[@opendesignai/media-sdk build] Done.');
+console.log(`  - Core (neutral, minified + gzip):     ${coreGzipKb} KB`);
+console.log(`  - Registry (neutral, minified + gzip): ${registryGzipKb} KB`);

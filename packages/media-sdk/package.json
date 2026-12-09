@@ -1,0 +1,56 @@
+{
+  "name": "@opendesignai/media-sdk",
+  "version": "0.1.0",
+  "private": false,
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexu-io/opengame.git",
+    "directory": "packages/media-sdk"
+  },
+  "homepage": "https://github.com/nexu-io/opengame/tree/main/packages/media-sdk",
+  "type": "module",
+  "sideEffects": false,
+  "description": "Runtime-agnostic multimodal media SDK for OpenDesign / AMR (Image, Video, Audio, 3D, World) supporting Cloud, Edge, OpenGame Local, and Node runtimes.",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.mjs"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "import": "./dist/node.mjs",
+      "require": "./dist/node.cjs",
+      "default": "./dist/node.mjs"
+    },
+    "./registry": {
+      "types": "./dist/registry/index.d.ts",
+      "import": "./dist/registry.mjs",
+      "require": "./dist/registry.cjs",
+      "default": "./dist/registry.mjs"
+    }
+  }
+}
