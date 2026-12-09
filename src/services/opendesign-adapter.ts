@@ -174,6 +174,19 @@ function normalizePlanTier(
   return { plan: tier, mediaEntitlement: 'unknown' };
 }
 
+function isTimeoutAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as {
+    name?: unknown;
+    code?: unknown;
+    cause?: { name?: unknown; cause?: { name?: unknown } };
+  };
+  return (
+    (err.name === 'AbortError' || err.code === 'ABORT_ERR') &&
+    (err.cause?.name === 'TimeoutError' || err.cause?.cause?.name === 'TimeoutError')
+  );
+}
+
 function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
@@ -289,17 +302,33 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     init: RequestInit,
     timeoutMs = 30_000,
   ): Promise<Record<string, unknown>> {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal;
 
-    const response = await this.fetcher(url, {
-      ...init,
-      redirect: 'error',
-      signal,
-    });
-
-    const rawText = await readCappedText(response, MAX_JSON_BYTES);
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(url, {
+        ...init,
+        redirect: 'error',
+        signal,
+      });
+      rawText = await readCappedText(response, MAX_JSON_BYTES);
+    } catch (error) {
+      if (!init.signal?.aborted && (timeoutSignal.aborted || isTimeoutAbortError(error))) {
+        const cause = (error as { cause?: unknown })?.cause;
+        if (cause instanceof Error && cause.name === 'TimeoutError') {
+          throw cause;
+        }
+        const reason = timeoutSignal.reason;
+        throw reason instanceof Error && reason.name === 'TimeoutError'
+          ? reason
+          : new DOMException('The operation timed out', 'TimeoutError');
+      }
+      throw error;
+    }
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
       const code =
@@ -335,7 +364,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
   async listMediaModels(
     ctx: GatewayCallContext,
-    options: { refresh?: boolean } = {},
+    options: { refresh?: boolean; onCacheHit?: () => void } = {},
   ): Promise<Model[]> {
     const cacheKey = modelCatalogCacheKey(ctx);
     if (this.cache && !options.refresh) {
@@ -344,6 +373,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         try {
           const parsed = JSON.parse(cached) as Model[];
           if (Array.isArray(parsed) && parsed.length > 0) {
+            options.onCacheHit?.();
             return parsed;
           }
         } catch {
@@ -561,7 +591,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
   private async loadMediaModelsForValidation(
     ctx: GatewayCallContext,
-    options?: { refresh?: boolean },
+    options?: { refresh?: boolean; onCacheHit?: () => void },
   ): Promise<Model[]> {
     try {
       return await this.listMediaModels(ctx, options);
@@ -608,16 +638,25 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     input: GatewaySubmitInput,
   ): Promise<Model> {
-    const models = await this.loadMediaModelsForValidation(ctx);
+    let fromCache = false;
+    const models = await this.loadMediaModelsForValidation(ctx, {
+      onCacheHit: () => {
+        fromCache = true;
+      },
+    });
     const cachedMatch = this.findExactModel(models, input.modelId, input.modality);
     if (cachedMatch) {
       return cachedMatch;
     }
 
-    const refreshedModels = await this.loadMediaModelsForValidation(ctx, { refresh: true });
-    const refreshedMatch = this.findExactModel(refreshedModels, input.modelId, input.modality);
-    if (refreshedMatch) {
-      return refreshedMatch;
+    // Only refresh once when the first read came from a cached snapshot; if it was already
+    // a live fetch (uncached gateway or cold cache), skip a redundant second live GET.
+    if (fromCache) {
+      const refreshedModels = await this.loadMediaModelsForValidation(ctx, { refresh: true });
+      const refreshedMatch = this.findExactModel(refreshedModels, input.modelId, input.modality);
+      if (refreshedMatch) {
+        return refreshedMatch;
+      }
     }
 
     throw new GatewayError(

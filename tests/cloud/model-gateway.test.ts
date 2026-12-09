@@ -1765,4 +1765,195 @@ describe('OpenDesignModelGateway Image Model Metadata Backfill (OPEND-6733)', ()
     assert.equal(submitted[1].background, 'transparent');
     assert.equal(submitted[1].output, undefined);
   });
+
+  it('retries Node https.request AbortError(TimeoutError) catalog timeouts across bounded read attempts without retrying caller cancellation', async () => {
+    const makeHttpsTimeoutAbort = () =>
+      Object.assign(new Error('The operation was aborted'), {
+        name: 'AbortError',
+        code: 'ABORT_ERR',
+        cause: new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      });
+
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-timeout-retry' };
+
+    // 1. Attempt 1 rejects with Node's https.request AbortError(TimeoutError), attempt 2 succeeds.
+    let recoveryAttempts = 0;
+    const gwRecover = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          recoveryAttempts += 1;
+          if (recoveryAttempts === 1) {
+            throw makeHttpsTimeoutAbort();
+          }
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        return Response.json({ task_id: 'task_after_timeout_retry' }, { status: 202 });
+      },
+    });
+    const recovered = await gwRecover.submitTask(ctx, {
+      jobId: 'job-timeout-recover',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'red mug',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(recovered.remoteTaskId, 'task_after_timeout_retry');
+    assert.equal(recoveryAttempts, 2, 'should retry once after Node https.request timeout AbortError');
+
+    // 2. All 3 attempts time out -> exhausts all 3 bounded read attempts and surfaces retryable 503.
+    let exhaustedAttempts = 0;
+    let postCalls = 0;
+    const gwExhausted = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          exhaustedAttempts += 1;
+          throw makeHttpsTimeoutAbort();
+        }
+        postCalls += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwExhausted.submitTask(ctx, {
+          jobId: 'job-timeout-exhausted',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'red mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.outcomeUnknown === false,
+    );
+    assert.equal(exhaustedAttempts, 3, 'should exhaust all 3 bounded catalog read attempts');
+    assert.equal(postCalls, 0);
+
+    // 3. Caller abort is NOT retried and propagates cancellation rather than 503.
+    const abortController = new AbortController();
+    let cancelAttempts = 0;
+    const gwCancel = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          cancelAttempts += 1;
+          abortController.abort(new DOMException('Caller cancelled', 'AbortError'));
+          throw makeHttpsTimeoutAbort();
+        }
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwCancel.submitTask(
+          { ...ctx, signal: abortController.signal },
+          {
+            jobId: 'job-caller-cancel',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'red mug',
+            parameters: { aspect_ratio: '1:1', resolution: '1K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) => !(err instanceof GatewayError),
+    );
+    assert.equal(cancelAttempts, 1, 'caller cancellation must not retry catalog reads');
+  });
+
+  it('skips redundant second catalog GET when the initial fetch was already live (uncached or cold cache)', async () => {
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-no-cache-miss' };
+
+    // 1. Uncached gateway (production worker-media default): absent model triggers exactly 1 live GET.
+    let uncachedGets = 0;
+    let uncachedPosts = 0;
+    const uncachedGw = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          uncachedGets += 1;
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        uncachedPosts += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        uncachedGw.submitTask(ctx, {
+          jobId: 'job-uncached-missing',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'absent-model',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'model_unavailable' &&
+        err.status === 400 &&
+        err.retryable === false,
+    );
+    assert.equal(uncachedGets, 1, 'uncached live catalog miss must not issue a redundant second GET');
+    assert.equal(uncachedPosts, 0);
+
+    // 2. Cold cache (empty store): initial live GET already refreshed the catalog -> single GET only.
+    const { cache } = createMemoryCache();
+    let coldCacheGets = 0;
+    const coldCacheGw = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache,
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          coldCacheGets += 1;
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        coldCacheGw.submitTask(ctx, {
+          jobId: 'job-cold-cache-missing',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'absent-model',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'model_unavailable' &&
+        err.status === 400 &&
+        err.retryable === false,
+    );
+    assert.equal(coldCacheGets, 1, 'cold cache live fetch miss must not issue a redundant second GET');
+  });
 });
