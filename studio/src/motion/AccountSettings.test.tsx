@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
@@ -486,6 +486,40 @@ it('coalesces only overlapping automatic hosted billing refreshes', async () => 
   expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
   expect(hooks.request).toHaveBeenCalledTimes(3);
   resetAccountSummaryCacheForTest();
+});
+
+it('does not publish an automatic billing read from before an account-change event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  let model!: ReturnType<typeof useAccountSummary>;
+  const Subscriber = () => { model = useAccountSummary({ eager: false }); return null; };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    await act(async () => root!.render(<Subscriber />));
+    const previous = { authenticated: true, user: { id: 'previous' }, billing: { plan: 'free' } };
+    const next = { authenticated: true, user: { id: 'next' }, billing: { plan: 'go' } };
+    let complete!: (value: typeof previous) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = model.refresh(true, true); });
+    hooks.request.mockResolvedValue(next);
+    await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+    expect(model.account?.userId).toBe('next');
+    const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length;
+    const before = billingReads();
+    const fresh = await readHostedAccountSummary(true, true);
+    expect(fresh.userId).toBe('next');
+    expect(billingReads()).toBe(before + 1);
+    await act(async () => { complete(previous); await pending; });
+    expect(model.account?.userId).toBe('next');
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
 });
 
 it('clears remembered template attribution on sign-out and cross-account identity switches while preserving guest-to-sign-in attribution', async () => {

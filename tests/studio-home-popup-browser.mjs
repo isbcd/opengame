@@ -5,8 +5,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
-import { AUTH_POPUP_MESSAGE_TYPE } from '../shared/auth-popup.ts';
+import { AUTH_POPUP_ATTEMPT_ID_RE, AUTH_POPUP_MESSAGE_TYPE } from '../shared/auth-popup.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
+import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
 const origin = 'http://localhost:33411';
@@ -31,6 +32,7 @@ test('Home guest Send uses a popup, preserves the document and resumes the exact
   try {
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en-US', serviceWorkers: 'block' });
     let signedIn = false;
+    let invalidLogin = false;
     const writes = [];
     await context.route('**/*', async route => {
       const req = route.request();
@@ -47,8 +49,12 @@ test('Home guest Send uses a popup, preserves the document and resumes the exact
       // An offline OIDC provider fixture: a verified callback is emitted only
       // after the fixture sets its session. No production auth or paid APIs are used.
       if (pathname === '/auth/login') {
-        assert.equal(url.searchParams.get('popup'), '1');
-        const attemptId = JSON.stringify(url.searchParams.get('popup_id'));
+        const id = url.searchParams.get('popup_id');
+        if (url.searchParams.get('popup') !== '1' || !id || !AUTH_POPUP_ATTEMPT_ID_RE.test(id)) {
+          invalidLogin = true;
+          return route.fulfill({ status: 400, body: 'Expected a correlated popup login' });
+        }
+        const attemptId = JSON.stringify(id);
         return route.fulfill({ contentType: 'text/html', body: '<button id="login">Complete test login</button><script>document.querySelector("#login").onclick=async()=>{await fetch("/auth/test-session",{method:"POST"});opener.postMessage({type:' + JSON.stringify(AUTH_POPUP_MESSAGE_TYPE) + ',status:"success",attemptId:' + attemptId + ',ts:Date.now()},location.origin);window.close();}</script>' });
       }
       if (pathname === '/auth/test-session') { signedIn = true; return json({ ok: true }); }
@@ -83,27 +89,40 @@ test('Home guest Send uses a popup, preserves the document and resumes the exact
     await cdp.send('Page.enable');
     cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) fullNavigations++; });
     let recording = true;
-    const whiteFrames = [];
+    let phase = 'gate';
+    let captureError;
+    const frames = [];
     const samples = (async () => {
       while (recording) {
+        const samplePhase = phase;
         const image = await page.screenshot({ timeout: 15_000 });
-        const pixels = await sharp(image).removeAlpha().resize(32, 18).raw().toBuffer();
+        const pixels = await sharp(image).removeAlpha().resize(64, 36).raw().toBuffer();
         let white = 0;
+        const darkColors = new Map();
         for (let i = 0; i < pixels.length; i += 3) {
           if (pixels[i] >= 245 && pixels[i + 1] >= 245 && pixels[i + 2] >= 245) white++;
+          if (pixels[i] < 48 && pixels[i + 1] < 48 && pixels[i + 2] < 48) {
+            const key = [pixels[i], pixels[i + 1], pixels[i + 2]].map(v => Math.round(v / 8)).join(',');
+            darkColors.set(key, (darkColors.get(key) ?? 0) + 1);
+          }
         }
-        whiteFrames.push(white / (pixels.length / 3));
+        const pixelCount = pixels.length / 3;
+        frames.push({ phase: samplePhase, blank: white / pixelCount >= 0.995 || Math.max(0, ...darkColors.values()) / pixelCount >= 0.995 });
         await new Promise(resolve => setTimeout(resolve, 100));
       }
-    })();
+    })().catch(error => { captureError = error; });
     try {
       await page.getByRole('button', { name: 'Send', exact: true }).first().click();
-      const popupPromise = page.waitForEvent('popup');
-      await page.getByRole('button', { name: 'Sign in now', exact: true }).click();
-      const popup = await popupPromise;
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 10_000 }),
+        page.getByRole('button', { name: 'Sign in now', exact: true }).click(),
+      ]);
+      phase = 'popup';
       assert.equal(await input.inputValue(), prompt);
       assert.equal(writes.length, 0);
       assert.equal(await page.evaluate(() => sessionStorage.getItem('openmotion.auth.pending-draft.v1')), null);
+      await page.waitForTimeout(250);
+      phase = 'return';
       await popup.getByRole('button', { name: 'Complete test login' }).click();
       await page.waitForURL(url => url.pathname === '/agent/' + chatId);
       await page.waitForFunction(() => !document.querySelector('dialog[open]'));
@@ -112,14 +131,21 @@ test('Home guest Send uses a popup, preserves the document and resumes the exact
       assert.equal(await page.evaluate(() => window.__documentMarker), documentMarker);
       assert.equal(fullNavigations, 0);
       assert.equal(writes.length, 2);
+      assert.equal(writes[0].pathname, SUPER_AGENT_API + '/chats');
+      assert.equal(writes[0].body.intent, 'game');
+      assert.equal(writes[1].pathname, SUPER_AGENT_API + '/chats/' + chatId + '/turn');
+      assert.equal(writes[1].body.mode, 'game');
       assert.equal(writes[1].body.text, prompt);
       assert.equal(writes[1].body.requestId, writes[0].body.requestId);
     } finally {
       recording = false;
       await samples;
     }
-    assert.ok(whiteFrames.length >= 2, 'capture at least two frames');
-    assert.ok(whiteFrames.every(ratio => ratio < 0.995), 'no sampled full-window white frame');
+    assert.ifError(captureError);
+    assert.equal(invalidLogin, false);
+    assert.ok(frames.some(frame => frame.phase === 'popup'), 'capture the visible popup interval');
+    assert.ok(frames.some(frame => frame.phase === 'return'), 'capture the callback and Agent transition');
+    assert.ok(frames.every(frame => !frame.blank), 'no sampled full-window white or uniform dark frame');
     await context.close();
   } finally {
     await browser.close();

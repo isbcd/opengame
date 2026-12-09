@@ -245,7 +245,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(readAuthPendingDraft()).toBeNull();
 });
 
-it.each(['success', 'dismissed', 'edited'])('keeps the Home document and resumes only the current popup intent (%s)', async outcome => {
+it.each(['success', 'dismissed', 'edited', 'unverified', 'left'])('keeps the Home document and resumes only the current popup intent (%s)', async outcome => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   setCloudAuthHint('guest');
@@ -278,13 +278,25 @@ it.each(['success', 'dismissed', 'edited'])('keeps the Home document and resumes
     await act(async () => document.querySelector<HTMLButtonElement>('.om-epm-close')!.click());
   } else if (outcome === 'edited') {
     await act(async () => changeDraft('An edited brief'));
+  } else if (outcome === 'left') {
+    await act(async () => {
+      history.pushState(null, '', '/motion');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+    await act(async () => {
+      history.pushState(null, '', '/explore');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
   }
-  const writes = stubGameApi();
+  const writes = outcome === 'unverified' ? [] : stubGameApi();
   // The shared helper still verifies the session by reading the real account API.
-  await act(async () => window.dispatchEvent(new MessageEvent('message', {
-    origin: location.origin,
-    data: { type: AUTH_POPUP_MESSAGE_TYPE, status: 'success', attemptId: login.searchParams.get('popup_id'), ts: Date.now() },
-  })));
+  await act(async () => {
+    const data = { type: AUTH_POPUP_MESSAGE_TYPE, status: 'success', attemptId: login.searchParams.get('popup_id'), ts: Date.now() };
+    // A callback can arrive on multiple completion channels; only one brief is sent.
+    for (let i = 0; i < 2; i++) window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data }));
+  });
   if (outcome === 'success') {
     await settle(() => writes.length >= 2, 3_000);
     expect(writes.map(write => write.path)).toEqual([SUPER_AGENT_API + '/chats', SUPER_AGENT_API + '/chats/' + SAMPLE_SESSION + '/turn']);
@@ -294,6 +306,9 @@ it.each(['success', 'dismissed', 'edited'])('keeps the Home document and resumes
   } else {
     await settle();
     expect(writes).toEqual([]);
+    if (outcome === 'unverified') {
+      expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && /\/(games|chats|turn)$/.test(String(url)))).toEqual([]);
+    }
     expect(location.pathname).toBe('/explore');
     expect(input.value).toBe(outcome === 'edited' ? 'An edited brief' : prompt);
   }

@@ -362,9 +362,14 @@ function subscribeHostedAccount(listener: () => void) {
 }
 let pendingCloudAccountSummary: Promise<CloudSummaryApiResponse> | null = null;
 let pendingCloudBillingSummary: Promise<CloudSummaryApiResponse> | null = null;
+let cloudBillingEpoch = 0;
+function invalidateCloudBillingSummary(): void {
+  pendingCloudBillingSummary = null;
+  cloudBillingEpoch++;
+}
 export function resetAccountSummaryCacheForTest() {
   pendingCloudAccountSummary = null;
-  pendingCloudBillingSummary = null;
+  invalidateCloudBillingSummary();
   setCloudAuthHint(null);
   publishHostedAccount(null);
 }
@@ -385,7 +390,7 @@ function fetchCloudAccountSummary(options?: { billing?: boolean; coalesce?: bool
   if (options?.billing) {
     pendingCloudAccountSummary = null;
     if (!options.coalesce) {
-      pendingCloudBillingSummary = null;
+      invalidateCloudBillingSummary();
       return gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true');
     }
     // Background chrome refreshes (focus and route transitions) can overlap.
@@ -455,7 +460,7 @@ export function markHostedAccountSignedOut(): void {
   hostedAccountChange++;
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
   pendingCloudAccountSummary = null;
-  pendingCloudBillingSummary = null;
+  invalidateCloudBillingSummary();
   if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
   setMotionSignedIn(false);
   setPrivateSwrIdentity(null);
@@ -486,7 +491,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
  */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange;
-  pendingCloudBillingSummary = null;
+  invalidateCloudBillingSummary();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
       'account/summary?refresh=true',
@@ -500,6 +505,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
     }
     clearPrivateSwrCache();
     pendingCloudAccountSummary = null;
+    invalidateCloudBillingSummary();
     setCloudAuthHint('authenticated');
     setMotionSignedIn(true);
     markAuthenticatedSession(true);
@@ -562,19 +568,24 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
     const current = ++request.current;
     const change = hostedAccountChange;
+    const billingEpoch = cloudBillingEpoch;
+    const superseded = () => current !== request.current || (cloud && (
+      change !== hostedAccountChange || (billing && coalesce && billingEpoch !== cloudBillingEpoch)
+    ));
     try {
       const value: CloudAccountSummary = cloud
         ? await readHostedAccountSummary(billing, coalesce, knownGuest)
         : await fetchAccountSummary({ billing, coalesce });
-      if (current !== request.current || (cloud && change !== hostedAccountChange)) return;
+      if (superseded()) return;
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
       if (cloud) {
         if (value.state === 'signed-in') {
           setCloudAuthHint('authenticated');
           markAuthenticatedSession(true);
-        } else if (hasDocumentCloudAuthMeta()) {
-          setCloudAuthHint('guest');
+        } else {
+          invalidateCloudBillingSummary();
+          if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
         const changed = setPrivateSwrIdentity(value.state === 'signed-in' ? {
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
@@ -584,8 +595,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       updateAccount(value); setError(false);
       return value;
     } catch (error) {
-      if (current !== request.current || (cloud && change !== hostedAccountChange)) return;
+      if (superseded()) return;
       if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
+        invalidateCloudBillingSummary();
         if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         setPrivateSwrIdentity(null);
         setAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
@@ -601,9 +613,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     }
     const update = () => {
       if (cloud && isCloudSignOutDispatch()) return;
+      // Identity/workspace and checkout events must never reuse an older
+      // background billing read, even when the new account is signed in.
+      if (cloud) invalidateCloudBillingSummary();
       if (cloud && isKnownCloudGuest()) {
         pendingCloudAccountSummary = null;
-        pendingCloudBillingSummary = null;
         setCloudAuthHint('unknown');
       }
       void refresh(false, true);
