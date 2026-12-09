@@ -392,6 +392,11 @@ export async function createSuperAgentChat(body: {
   permissionMode?: SuperAgentPermissionMode;
   /** Creating again with the same ID returns the same conversation. */
   requestId?: string;
+  /**
+   * The first message, started in the same request. If it cannot start, the conversation is not kept and the
+   * request fails with the turn's error (OPEND-6641).
+   */
+  turn?: SuperAgentTurnInput;
 } = {}) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>('/chats', 'POST', body);
