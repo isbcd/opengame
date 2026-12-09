@@ -85,9 +85,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     };
   }, [attemptVersion, props.open]);
 
-  const preserveDraft = () => {
+  const preserveDraft = (saveRedirectIntent = true) => {
     clearGuestStudioAutoSubmit();
-    if (props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
+    if (saveRedirectIntent && props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
     props.onBeforeAuthRedirect?.();
     const draft = readAuthPendingDraft();
     if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
@@ -109,16 +109,24 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     window.location.assign(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId }));
   };
   const authenticated = async () => {
-    if (closed.current) return;
-    preserveDraft();
+    if (closed.current || committed.current) return;
+    const action = props.pendingRedirectDraft?.action;
+    const resumeInteraction = (action === 'game_reaction' || action === 'game_favorite') && props.onAuthSuccess;
+    // Same-page game interactions use their live callback, not the redirect recovery store.
+    preserveDraft(!resumeInteraction);
     const confirmed = await probeHostedAccountAfterSignIn();
-    if (closed.current) return;
+    if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
     void completeGoogleAttempt('finish', googleChallenge.current);
     window.dispatchEvent(new Event('motion:account-changed'));
-    // Restore the draft in its authoring surface without triggering any saved send callback.
+    // Only replay explicit reaction/favorite clicks after account-scoped consumers advance.
+    // Creation, remixing, and other authoring callbacks must remain user-initiated.
+    if (resumeInteraction) {
+      try { await resumeInteraction(); } catch { /* The interaction owns its error feedback. */ }
+    }
+    if (closed.current) return;
     (props.onCompleted ?? props.onClose)();
   };
   const transport: EmbeddedAuthTransport = {

@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
-import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit } from './authRecoveryStore';
+import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
 vi.mock('./AccountSettings', () => ({
@@ -35,6 +35,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  clearAuthPendingDraft();
 });
 
 async function render(props: Partial<ComponentProps<typeof EmbeddedLoginModal>> = {}) {
@@ -56,7 +57,7 @@ it('confirms the server session, restores the draft, and never invokes a saved s
   const onAuthSuccess = vi.fn();
   const onBeforeAuthRedirect = vi.fn();
   armGuestStudioAutoSubmit('image/fixture');
-  await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect });
+  await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect, pendingRedirectDraft: { action: 'create_game', instruction: 'Draft game' } });
   expect(hasPendingGuestStudioAutoSubmit('image/fixture')).toBe(false);
   expect(host.textContent).toContain('GitHub · Opens provider page');
   expect(host.textContent).toContain('Apple · Opens provider page');
@@ -68,6 +69,34 @@ it('confirms the server session, restores the draft, and never invokes a saved s
   expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
   expect(onAuthSuccess).not.toHaveBeenCalled();
   expect(onCompleted).toHaveBeenCalledTimes(1);
+  expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'Draft game' });
+  expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+});
+
+it.each([
+  { action: 'game_reaction', gameId: 'fixture-game', reactionValue: 1 },
+  { action: 'game_favorite', gameId: 'fixture-game', favoriteValue: true },
+] as const)('resumes the explicit $action click once, after account sync, without replacing an authoring draft', async pendingRedirectDraft => {
+  saveAuthPendingDraft({ action: 'start_session', instruction: 'Keep my draft', autoResume: true });
+  const order: string[] = [];
+  const accountChanged = () => order.push('account');
+  window.addEventListener('motion:account-changed', accountChanged);
+  const onAuthSuccess = vi.fn(async () => { order.push('interaction'); });
+  const onCompleted = vi.fn(() => { order.push('completed'); });
+  try {
+    await render({ pendingRedirectDraft, onAuthSuccess, onCompleted });
+    await fill('email', 'fixture@example.test');
+    await submit();
+    await fill('password', 'fixture-password');
+    await submit();
+    expect(confirmed).toHaveBeenCalledTimes(1);
+    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['account', 'interaction', 'completed']);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'start_session', instruction: 'Keep my draft' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+  } finally {
+    window.removeEventListener('motion:account-changed', accountChanged);
+  }
 });
 
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {
