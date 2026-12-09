@@ -81,6 +81,7 @@ import {
   computeSpriteTileDimensions,
   computeVideoProxyBitratePlan,
   computeVideoProxyDimensions,
+  handleExtractAssetReadJob,
   handleExtractWaveformPeaksJob,
   handleFreezeFrameJob,
   handleGeneratePreviewProxyJob,
@@ -3220,5 +3221,47 @@ describe('worker-media: modality poll timeout policy', () => {
     assert.equal(resolveCloudMediaPollTimeoutMs('audio'), 15 * 60_000);
     assert.equal(resolveCloudMediaPollTimeoutMs('video'), 30 * 60_000);
     assert.equal(CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS.video, 30 * 60_000);
+  });
+});
+
+describe('worker-media: extract_asset_read (OPEND-6565)', () => {
+  it('decodes the requested frames of the pinned version into derived storage and returns only their keys', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    try {
+      const storage = new InMemoryStorage();
+      const source = Buffer.from('old red video revision');
+      const sha256 = createHash('sha256').update(source).digest('hex');
+      await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'video/mp4');
+      const assetId = randomUUID(), versionId = randomUUID();
+      const db = createFakeDb({ selectQueue: [[{
+        modality: 'video',
+        version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+      }]] });
+      const seeks: string[] = [];
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          const seek = args[args.indexOf('-ss') + 1];
+          seeks.push(seek);
+          await writeFile(args[args.length - 1], `frame-${seek}`);
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: 1, width: 64, height: 36 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, timestamps: [0.6, 3.2] });
+
+      assert.deepEqual(seeks, ['0.6', '3.2']);
+      assert.equal(result.previews.length, 2);
+      assert.deepEqual(result.previews.map(preview => preview.timestamp), [0.6, 3.2]);
+      assert.equal(new Set(result.previews.map(preview => preview.key)).size, 2);
+      for (const [index, preview] of result.previews.entries()) {
+        assert.ok(preview.key.startsWith(derivedAssetKey(WID_A, sha256, 'read-').slice(0, -'read-'.length)));
+        assert.equal((await storage.getObjectBuffer(preview.key)).toString(), `frame-${[0.6, 3.2][index]}`);
+        assert.equal(preview.mimeType, 'image/png');
+        assert.ok(!('data' in preview));
+      }
+      assert.deepEqual(await readdir(tmpRoot), []);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
