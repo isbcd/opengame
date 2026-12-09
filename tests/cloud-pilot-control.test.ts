@@ -347,6 +347,24 @@ test('pilot retry: the restricted replacement skips events left by the cancelled
   assert.deepEqual(chat.messages.map(message => message.text), ['New answer.']);
 });
 
+test('pilot retry: no restricted replacement is sent if its policy record cannot be saved (OPEND-6664)', async () => {
+  const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: original } }));
+  pilot.inputs.set(sendId, { state: 'processing', reason: null, finalCursor: null });
+  const saveFailed = new Error('Could not save the replacement input.');
+  let writes = 0;
+  deps.record = async () => {
+    writes += 1;
+    assert.notEqual(chat.remote?.activeInput?.requestId, sendId);
+    assert.deepEqual(chat.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'forbid' });
+    throw saveFailed;
+  };
+  await assert.rejects(runPilotTurn({ chat }, { ...input, mediaPolicy: { version: 1, mode: 'forbid' } }, deps), saveFailed);
+  assert.equal(writes, 1);
+  assert.equal(pilot.inputs.get(sendId)?.state, 'cancelled');
+  assert.deepEqual(pilot.sent, [], 'the unrecorded replacement does not reach Pilot');
+});
+
 test('pilot retry: Stop during an uncertain send prevents a policy-tightened replay', async t => {
   const { chat, pilot, deps } = turnSetup();
   let mode: 'auto' | 'forbid' = 'auto';
@@ -1263,6 +1281,60 @@ test('queued media policy: current restrictions win over saved auto without over
     pilot.emit(reply('4', 'Done.'));
     pilot.finish(forbidId, 'completed');
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
+test('cloud turn: a turn whose end could not be saved is picked up by the next request, which stores its result (OPEND-6664)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    const internals = service() as unknown as {
+      options: { turnSaveRetryMs?: number };
+      stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      broadcast: (id: string, snapshot: SuperAgentChat) => void;
+    };
+    internals.options.turnSaveRetryMs = 1;
+    const shown: SuperAgentChat[] = [];
+    const realBroadcast = internals.broadcast.bind(internals);
+    internals.broadcast = (id, snapshot) => { shown.push(structuredClone(snapshot)); realBroadcast(id, snapshot); };
+    const chats = internals.stores.chats;
+    const realSave = chats.save.bind(chats);
+    let storeDown = false;
+    chats.save = (...args) => storeDown ? Promise.reject(new Error('connection terminated')) : realSave(...args);
+
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    await until(() => pilot.inputs.has(first), 'Pilot holds the input');
+    pilot.emit(reply('1', 'Building the runner.'));
+    await until(async () => (await onDisk(service(), chat.id)).remote?.cursor?.value === '1', 'the first reply is stored');
+
+    storeDown = true;
+    pilot.emit(reply('2', 'The runner is ready.'));
+    pilot.finish(first, 'completed');
+    await service().waitForChat(chat.id);
+    const failed = shown.at(-1);
+    assert.equal(failed?.state, 'failed', 'the turn is shown as failed, not finished');
+    assert.match(failed?.error ?? '', /could not be saved/);
+    assert.equal(grants.revoked, 1, 'the ended turn revokes its grant');
+
+    // The stored conversation still says the turn is running; a read does not turn it into an interruption.
+    storeDown = false;
+    const stored = await service().get(chat.id);
+    assert.equal(stored.state, 'running');
+    assert.equal(stored.remote?.activeInput?.requestId, first);
+
+    // The next request picks the turn up with a new grant, and Pilot's answer gives it the result that was lost.
+    await service().resumePilot(chat.id, runtime);
+    assert.equal(grants.opened, 2, 'a new grant is issued for the turn whose grant was revoked');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    const saved = await onDisk(service(), chat.id);
+    assert.equal(saved.state, 'idle');
+    assert.deepEqual(
+      saved.messages.filter(message => message.role === 'assistant').map(message => message.text),
+      ['Building the runner.', 'The runner is ready.'],
+      'the last reply is stored',
+    );
   });
 }));
 
