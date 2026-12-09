@@ -12,7 +12,13 @@ import { assetRequest } from '../motion/assetClient';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
-import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentedAssetIds } from './assetPresentation';
+import {
+  assetKindForModality,
+  collapseSupersededProjectArtifacts,
+  isMediaArtifact,
+  mediaArtifactAttachment,
+  presentedAssetIds,
+} from './assetPresentation';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -316,7 +322,8 @@ function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentInten
 }
 
 function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
-  const motionExports = artifacts.filter((item): item is SuperAgentArtifact & { projectId: string } =>
+  const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
+  const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
     item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
   const latestByProject = new Map<string, SuperAgentArtifact>();
   for (const item of motionExports) {
@@ -325,7 +332,6 @@ function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
       latestByProject.set(item.projectId, item);
     }
   }
-  const replaced = new Map<string, string>();
   for (const item of motionExports) {
     const latest = latestByProject.get(item.projectId);
     if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
