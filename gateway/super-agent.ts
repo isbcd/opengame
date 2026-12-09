@@ -4719,6 +4719,12 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
+      // (OPEND-6671): a follow-up waits for it rather than cancelling it.
+      if (pilotTurnResumable(chat)) {
+        if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
@@ -4891,18 +4897,19 @@ export class SuperAgentConversations {
       }
 
       startingPilot?.abort.signal.throwIfAborted();
-      if (internalOptions?.consumeQueuedId) {
-        this.queuedPilot.delete(internalOptions.consumeQueuedId);
-        const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
-        chat.queuedMessages = remaining.length ? remaining : undefined;
-      }
 
       // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
       // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
       if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
       await this.claimUnboundUploads(id, unboundUploads);
-      // A Stop that arrived while waiting above has revoked the turn's grant: the turn must not start with it (OPEND-6671).
+      // A Stop that arrived while waiting above has revoked the turn's grant: the turn must not start with it, and a
+      // queued message it would have sent stays queued (OPEND-6671).
       startingPilot?.abort.signal.throwIfAborted();
+      if (internalOptions?.consumeQueuedId) {
+        this.queuedPilot.delete(internalOptions.consumeQueuedId);
+        const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
+        chat.queuedMessages = remaining.length ? remaining : undefined;
+      }
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
       const active = this.newActiveTurn(chat, {

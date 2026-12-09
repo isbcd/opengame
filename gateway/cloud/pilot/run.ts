@@ -15,7 +15,7 @@
  * turn ends on Pilot's answer. A turn whose process went away, or that could not learn whether Pilot holds its
  * input, is picked up from the recorded input and the recorded event cursor (`resumePilotTurn`). An input the
  * conversation no longer follows is cancelled before the next one is sent. Once an input ends, the recorded cursor
- * moves past its events, so the next turn does not show them again (OPEND-6671).
+ * moves to its last event, so the next turn does not show its remaining events (OPEND-6671).
  *
  * Each send carries tokens for OpenGame's cloud MCP (OPEND-6188), issued for the conversation's owner, the conversation and
  * this input's request ID; which games they reach is decided by the conversation's project table (OPEND-6489): an access token Pilot hands to the Agent's MCP connection, which lasts as long as the
@@ -414,21 +414,53 @@ async function startCursor(
 ): Promise<string | null | undefined> {
   if (session.fresh) return null;
   if (recorded?.sessionId === session.sessionId) return recorded.value;
+  // Progress is optional; completion does not depend on it.
+  return lastSettledCursor(client, session.sessionId, null, signal);
+}
+
+/**
+ * The cursor of the session's last settled event after `from`, or `from` itself when there is none, read from the
+ * session history. `undefined` when the history cannot be read or is longer than the page limit.
+ */
+async function lastSettledCursor(
+  client: PilotInputClient,
+  sessionId: string,
+  from: string | null,
+  signal: AbortSignal,
+): Promise<string | null | undefined> {
   try {
-    let after: string | null = null;
-    let last: string | null = null;
+    let after = from;
+    let last = from;
     for (let page = 0; page < HISTORY_PAGES; page += 1) {
       const result = await observePilotRequest('read_history', () =>
-        client.readHistory(session.sessionId, { after, limit: HISTORY_PAGE, signal }),
+        client.readHistory(sessionId, { after, limit: HISTORY_PAGE, signal }),
       );
       if (result.items.length) last = result.items[result.items.length - 1].cursor;
       if (!result.next) return last;
       after = result.next;
     }
   } catch {
-    // Progress is optional; completion does not depend on it.
+    // The caller keeps what it had.
   }
   return undefined;
+}
+
+/**
+ * Where the events of an input that has ended stop (OPEND-6671): the final cursor Pilot reports for a completed input,
+ * otherwise the session's last settled event after the recorded cursor, since a failed or cancelled input reports
+ * none. `undefined` when that cannot be read; the recorded cursor then stays.
+ */
+async function endCursor(
+  client: PilotInputClient,
+  chat: SuperAgentChat,
+  record: SuperAgentPilotInput,
+  finalCursor: string | null,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (finalCursor) return finalCursor;
+  const recorded = chat.remote?.cursor;
+  const from = recorded?.sessionId === record.sessionId ? recorded.value : null;
+  return (await lastSettledCursor(client, record.sessionId, from, signal)) ?? undefined;
 }
 
 /**
@@ -596,18 +628,15 @@ function turnGuards(chat: SuperAgentChat, deps: Pick<PilotTurnDeps, 'signal' | '
       if (deps.signal.aborted) throw new TurnStopped();
     },
     /**
-     * Ends the recorded input, and with it the OpenGame MCP tokens of its turn. `finalCursor` is how the input ended
-     * on Pilot: its last event, which the next turn's events start after; `null` for an input that ended without one
-     * (failed or cancelled), so the next turn starts after the session's last settled event instead of showing this
-     * input's remaining events; absent when the input did not run or its session is gone, leaving the cursor as is.
+     * Ends the recorded input, and with it the OpenGame MCP tokens of its turn. `endCursor` is the input's last event
+     * (see `endCursor()`): the next turn's events start after it, so that turn does not show this input's events.
      */
-    async clearActiveInput(requestId: string, finalCursor?: string | null) {
+    async clearActiveInput(requestId: string, endCursor?: string) {
       const remote = chat.remote;
       const record = remote?.activeInput;
       if (!remote || !record || record.requestId !== requestId) return;
       delete remote.activeInput;
-      if (typeof finalCursor === 'string') remote.cursor = { sessionId: record.sessionId, value: finalCursor };
-      else if (finalCursor === null) delete remote.cursor;
+      if (endCursor) remote.cursor = { sessionId: record.sessionId, value: endCursor };
       await deps.persist();
       try {
         await deps.turnToken?.issuer.revoke(requestId);
@@ -691,7 +720,7 @@ async function followToEnd(input: {
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
-  await clearActiveInput(record.requestId, final.finalCursor);
+  await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
@@ -818,10 +847,10 @@ export async function runPilotTurn(
       checkStopped();
       if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
-      await clearActiveInput(
-        earlier.requestId,
-        settled.kind === 'completed' ? settled.finalCursor : settled.kind === 'absent' ? undefined : null,
-      );
+      // An input Pilot does not hold has no events to step over.
+      await clearActiveInput(earlier.requestId, settled.kind === 'absent'
+        ? undefined
+        : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal));
     }
 
     // Step 1: the session and the conversation's game.

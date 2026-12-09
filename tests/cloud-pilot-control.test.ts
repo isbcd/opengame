@@ -472,6 +472,23 @@ for (const ended of ['completed', 'cancelled'] as const) {
   });
 }
 
+test('pilot turn: when the history cannot be read after an earlier input was cancelled, the recorded cursor stays (OPEND-6671)', async t => {
+  const earlier = earlierRecord();
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: earlier, cursor: { sessionId: 's-1', value: '1' } } }));
+  deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: false, projects: [] });
+  pilot.events_ = [reply('1', 'Shown earlier.')];
+  pilot.inputs.set(earlier.requestId, { state: 'processing', reason: null, finalCursor: null });
+  t.mock.method(pilot, 'readHistory', async () => { throw sdkError('network'); });
+  const pending = runPilotTurn({ chat }, input, deps);
+  await settle();
+  assert.deepEqual(chat.remote?.cursor, { sessionId: 's-1', value: '1' }, 'the cursor is never dropped');
+  assert.deepEqual(pilot.streamsFrom, ['1']);
+  pilot.emit(reply('2', 'Boss wave added.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await pending, { state: 'idle' });
+  assert.deepEqual(chat.messages.map(message => message.text), ['Boss wave added.']);
+});
+
 test('pilot turn: a stop requested before the send sends nothing and ends the turn as cancelled (OPEND-6671)', async () => {
   const { chat, pilot, deps } = turnSetup();
   // Stop arrives while the send record is being saved.
@@ -972,6 +989,16 @@ test('cloud turn: a send that stays uncertain keeps the turn running with its gr
     assert.equal(grants.revoked, 0, 'the grant Pilot may be using is not revoked');
     assert.equal((await readGrantFile(store, chat.id))?.requestId, first, 'the grant stays kept for the scan');
 
+    // Until the turn is picked up again, a follow-up waits for it instead of cancelling it.
+    const second = pilotInputRequestId(chat.id, 'req-2');
+    await assert.rejects(service().start(chat.id, { requestId: 'req-2', text: 'Add a boss wave' }, runtime),
+      new RegExp(PILOT_MESSAGES.previousTurnRunning.replace(/[.]/g, '\\.')));
+    const queued = await service().start(chat.id, { requestId: 'req-2', text: 'Add a boss wave', followUpBehavior: 'queue' }, runtime);
+    assert.deepEqual(queued.queuedMessages?.map(item => item.requestId), ['req-2']);
+    assert.equal(queued.state, 'running');
+    assert.equal(pilot.cancels, 0, 'the turn Pilot may be running is not cancelled');
+    assert.equal(grants.revoked, 0);
+
     answering = true;
     (service() as any).pilotResumeRetryAt.clear();
     await service().resumeDetachedPilotTurns(() => runtime);
@@ -979,10 +1006,13 @@ test('cloud turn: a send that stays uncertain keeps the turn running with its gr
     assert.deepEqual(grants.adopted, ['grant-1']);
     pilot.emit(reply('1', 'The runner is ready.'));
     pilot.finish(first, 'completed');
+    await until(() => pilot.sent.includes(second), 'the queued message goes out once the turn has ended');
+    assert.deepEqual(pilot.sent, [first, first, second], 'the first input is never sent as a new one');
+    pilot.emit(reply('2', 'Boss wave added.'));
+    pilot.finish(second, 'completed');
     const done = await service().waitForChat(chat.id);
     assert.equal(done.state, 'idle', done.error);
-    assert.deepEqual(done.messages.filter(message => message.role === 'assistant').map(message => message.text), ['The runner is ready.']);
-    assert.deepEqual(pilot.sent, [first, first], 'the input is never sent as a new one');
+    assert.deepEqual(done.messages.filter(message => message.role === 'assistant').map(message => message.text), ['The runner is ready.', 'Boss wave added.']);
   });
 }));
 
@@ -1634,7 +1664,11 @@ test('cloud turn: a Stop that arrives while the hold is confirmed keeps the turn
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
     stopNow = chatId => { void service().stop(chatId).catch(() => {}); };
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
-    await assert.rejects(service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime));
+    // The send is a queued message going out; it stays queued with its credential when the turn does not start.
+    const queuedPilot = (service() as any).queuedPilot as Map<string, unknown>;
+    queuedPilot.set('queued-1', runtime.pilotAccess);
+    await assert.rejects((service() as any).start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime, { consumeQueuedId: 'queued-1' }));
+    assert.equal(queuedPilot.has('queued-1'), true, 'the queued message can still be sent');
     await settle();
     assert.equal(holds >= 2, true);
     assert.deepEqual(pilot.sent, [], 'nothing is sent');
