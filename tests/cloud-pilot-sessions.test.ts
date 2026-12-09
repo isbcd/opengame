@@ -324,6 +324,10 @@ describe('Pilot session management', () => {
 
     pilot.mountFailures.push('unavailable');
     await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm2', ''), session, 'shelf-chat'), 'pilot_unavailable');
+
+    // Pilot no longer has the session: the caller is told so, to start a new one.
+    pilot.mountFailures.push('not_found');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'session_missing');
   });
 
   it('mounts every project read-only for a person who can no longer write, keeping the table as recorded (OPEND-6489)', async () => {

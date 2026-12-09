@@ -23,6 +23,7 @@ import {
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
+import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
@@ -794,7 +795,8 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   assert.deepEqual(bound.pilot.sends[0].attachments, [image]);
   assert.match(bound.pilot.sends[0].text, /<opendesign_turn_attachments>/);
 
-  // A game the person may only read is mounted under refs, and so are its attachments.
+  // A game the person may only read is mounted read-only as it was when mounted, so files copied into it would not
+  // show: its turns use the conversation's attachments project instead.
   const viewer = setup({ session: {
     game: { gameId: 'g-1', shelfProjectId: 'game-project-1' },
     projects: [{ studio: 'game', projectId: 'g-1', shelfProjectId: 'game-project-1', access: 'ro', addedAt: 1 }],
@@ -802,11 +804,12 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   const viewerTargets: unknown[] = [];
   viewer.deps.attachments = {
     hasFiles: true,
-    conversationProject: async () => 'unused',
+    conversationProject: async () => 'chat-project-1',
     handOver: async target => { viewerTargets.push(target); return { text: '', attachments: [] }; },
   };
   assert.equal((await runPilotTurn(viewer.turn, turnInput, viewer.deps)).state, 'idle');
-  assert.deepEqual(viewerTargets, [{ shelfProjectId: 'game-project-1', mountDir: '/workspace/refs/g-1/' }]);
+  assert.deepEqual(viewerTargets, [{ shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' }]);
+  assert.ok(viewer.calls.includes('mount-attachments:s-1:chat-project-1'));
 
   // Without images to show, the input carries no attachment option.
   const plain = setup();
@@ -824,7 +827,7 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
 
 test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
   const unbound = setup({ session: { game: undefined } });
-  const order: string[] = [];
+  const order = unbound.calls;
   const image: AttachmentRef = { kind: 'image', uri: 'shelf://refs/_attachments/.openmotion/attachments/u-1/a.png', mimeType: 'image/png', name: 'a.png' };
   unbound.deps.attachments = {
     hasFiles: true,
@@ -836,10 +839,40 @@ test('pilot turn: without a game, the files go to the conversation\'s attachment
     },
   };
   assert.equal((await runPilotTurn(unbound.turn, turnInput, unbound.deps)).state, 'idle');
-  assert.deepEqual(order, ['project', 'copy']);
-  const mountAt = unbound.calls.indexOf('mount-attachments:s-1:chat-project-1');
-  assert.ok(mountAt >= 0, 'the attachments project is mounted');
+  assert.deepEqual(order.filter(call => ['project', 'copy'].includes(call) || call.startsWith('mount-attachments')),
+    ['project', 'copy', 'mount-attachments:s-1:chat-project-1'], 'mounted after the files are in the project');
   assert.deepEqual(unbound.pilot.sends[0].attachments, [image]);
+
+  // Pilot no longer has the session the files were to be mounted into: the turn starts a new one, as a send would.
+  const lost = setup({ session: { game: undefined } });
+  const base = lost.deps.sessions;
+  let refused = false;
+  lost.deps.sessions = {
+    ...base,
+    async mountAttachments(turn, session, shelfProjectId) {
+      if (!refused) {
+        refused = true;
+        throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.');
+      }
+      return base.mountAttachments(turn, session, shelfProjectId);
+    },
+  };
+  lost.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [image] }) };
+  assert.equal((await runPilotTurn(lost.turn, turnInput, lost.deps)).state, 'idle');
+  assert.ok(lost.calls.includes('rebuild'));
+  assert.ok(lost.calls.includes('mount-attachments:s-2:chat-project-1'));
+  assert.equal(lost.pilot.sends.length, 1);
+  assert.deepEqual(lost.pilot.sends[0].attachments, [image]);
+
+  // A mount Pilot refuses names the cloud Agent, not the uploads.
+  const refusing = setup({ session: { game: undefined } });
+  refusing.deps.sessions = {
+    ...refusing.deps.sessions,
+    mountAttachments: async () => { throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.'); },
+  };
+  refusing.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [] }) };
+  assert.deepEqual(await runPilotTurn(refusing.turn, turnInput, refusing.deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(refusing.pilot.sends.length, 0);
 
   // A turn without files creates and mounts nothing.
   const empty = setup({ session: { game: undefined } });

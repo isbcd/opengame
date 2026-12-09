@@ -351,7 +351,7 @@ function startPilot() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://pilot.test');
     if (req.method === 'GET' && url.pathname === '/v1/models') {
-      return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true }] });
+      return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true, inputModalities: ['text', 'image'] }] });
     }
     if (req.method === 'POST' && url.pathname === '/v1/sessions') {
       created.add((await readBody(req)).requestId);
@@ -424,6 +424,18 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
     await assert.rejects(service.start(chat.id, { requestId: 'req-2', text: 'And this one', attachments: [missing] }, runtime),
       (error: unknown) => error instanceof CloudTurnError && error.status === 400);
     assert.equal(pilot.received.length, 1, 'Pilot did not get the refused message');
+
+    // A pasted PNG on a later turn is copied, the read-only mount is refreshed, and the model is shown the image.
+    const star = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const png = await service.saveUploadedFile('star.png', star, 'image/png');
+    await service.start(chat.id, { requestId: 'req-3', text: 'What colour is this star?', attachments: [png] }, runtime);
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+    assert.equal(pilot.received.length, 2);
+    assert.ok(shelf.has(chatProject, `.openmotion/attachments/${png.id}/star.png`));
+    assert.deepEqual(pilot.mounts[1], { name: '_attachments', shelfProjectId: chatProject, access: 'ro', remount: true });
+    assert.deepEqual(pilot.received[1].attachments, [{
+      kind: 'image', uri: `shelf://refs/_attachments/.openmotion/attachments/${png.id}/star.png`, mimeType: 'image/png', name: 'star.png', sizeBytes: star.byteLength,
+    }]);
 
     // Another workspace cannot read this workspace's upload.
     await fixture(async other => {

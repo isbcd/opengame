@@ -51,7 +51,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import { ATTACHMENTS_MOUNT, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -250,6 +250,7 @@ function sessionErrorMessage(error: unknown): string {
     case 'no_workspace_access': return PILOT_MESSAGES.noWorkspaceAccess;
     case 'pilot_unavailable': return PILOT_MESSAGES.unavailable;
     case 'not_configured': return PILOT_MESSAGES.notConfigured;
+    case 'session_missing': return PILOT_MESSAGES.sessionLost;
     default: return error instanceof Error && error.message ? error.message : PILOT_MESSAGES.unavailable;
   }
 }
@@ -319,7 +320,10 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
 
 /** The message for attachments that could not be put into the game's project. */
 function handOverErrorMessage(error: unknown): string {
-  return error instanceof CloudTurnError ? error.message : ATTACHMENT_MESSAGES.unavailable;
+  if (error instanceof CloudTurnError) return error.message;
+  // The files could not be mounted into the session: that is the cloud Agent, not the uploads.
+  if (error instanceof PilotSessionError) return sessionErrorMessage(error);
+  return ATTACHMENT_MESSAGES.unavailable;
 }
 
 class TurnStopped extends Error {}
@@ -974,13 +978,14 @@ export async function runPilotTurn(
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
-    // game's project, or for a conversation without a game its own attachments project, mounted read-only once the
-    // files are in it (OPEND-6562).
+    // game's project when the session may write it, otherwise the conversation's own attachments project, mounted
+    // read-only once the files are in it (OPEND-6562). A read-only mount shows a project as it was when mounted, so
+    // files copied into a game the person may only read would not show.
     const handOver = async (attachments: NonNullable<PilotTurnDeps['attachments']>, current: PilotSession): Promise<PilotHandover> => {
       const bound = current.game;
-      if (bound?.shelfProjectId) {
-        const access = current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw';
-        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, access) });
+      const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
+      if (bound?.shelfProjectId && writable) {
+        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
       }
       if (!attachments.hasFiles) return attachments.handOver(undefined);
       const shelfProjectId = await attachments.conversationProject();
@@ -1006,7 +1011,22 @@ export async function runPilotTurn(
       built = await buildInput(session);
     } catch (error) {
       checkStopped();
-      return { state: 'failed', error: handOverErrorMessage(error) };
+      if (errorCode(error) !== 'session_missing') return { state: 'failed', error: handOverErrorMessage(error) };
+      // Pilot no longer has the session the turn's files were to be mounted into: start a new one, as a send would.
+      log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
+      try {
+        session = await sessions.rebuildSession(turn);
+      } catch (rebuildError) {
+        checkStopped();
+        return { state: 'failed', error: sessionErrorMessage(rebuildError) };
+      }
+      checkStopped();
+      try {
+        built = await buildInput(session);
+      } catch (retryError) {
+        checkStopped();
+        return { state: 'failed', error: handOverErrorMessage(retryError) };
+      }
     }
     checkStopped();
 

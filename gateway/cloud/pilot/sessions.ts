@@ -161,7 +161,9 @@ export type PilotSessionErrorCode =
   | 'pilot_unavailable'
   | 'skills_unavailable'
   | 'not_configured'
-  | 'project_binding_unverified';
+  | 'project_binding_unverified'
+  /** Pilot no longer has the conversation's session; a new one must be started (OPEND-6562). */
+  | 'session_missing';
 
 export class PilotSessionError extends Error {
   readonly code: PilotSessionErrorCode;
@@ -651,6 +653,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       } catch (error) {
         signal?.throwIfAborted();
         if (error instanceof PilotSessionError) throw error;
+        if (errorCode(error) === 'not_found') {
+          throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
+        }
         throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
       }
       if (current && !current.mounts?.some(item => sameMount(item, mount))) {
