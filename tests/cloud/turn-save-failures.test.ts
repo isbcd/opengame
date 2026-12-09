@@ -10,7 +10,7 @@ type Internals = {
   broadcast: (id: string, snapshot: SuperAgentChat) => void;
   newActiveTurn: (chat: SuperAgentChat, init: Record<string, unknown>) => { chat: SuperAgentChat };
   changeChat: (id: string, change: (chat: SuperAgentChat) => boolean | void) => Promise<SuperAgentChat>;
-  pilotTurnDeps: (active: unknown, runtime: unknown) => { persist(): Promise<unknown> };
+  pilotTurnDeps: (active: unknown, runtime: unknown) => unknown;
 };
 
 /** A conversation with a running turn held by this process, whose saves go through `save`. */
@@ -54,38 +54,65 @@ describe('saving a running turn when the conversation store fails (OPEND-6664)',
   it('stores a turn end that a transient store failure delayed, and shows it after', () => fixture(async store => {
     const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
     let attempts = 0;
-    const { id, events } = await runningTurn(service, async real => {
+    const { id, active, events } = await runningTurn(service, async real => {
       attempts += 1;
       events.push('save');
       if (attempts === 1) throw new Error('connection terminated');
       return real();
     });
+    active.chat.messages.push({ id: 'reply-1', role: 'assistant', text: 'Your game is ready.', createdAt: Date.now(), status: 'completed' });
 
     const ended = await service.stop(id, undefined, 'idle');
 
     assert.equal(ended.state, 'idle');
     assert.deepEqual(events, ['save', 'save', 'broadcast:idle']);
-    assert.equal((await service.get(id)).state, 'idle', 'the stored conversation has the end');
+    const stored = await service.get(id);
+    assert.equal(stored.state, 'idle');
+    assert.ok(stored.messages.some(message => message.id === 'reply-1'), 'the last reply is stored');
   }));
 
-  it('reports a change to a running turn that could not be saved instead of answering as if it were', () => fixture(async store => {
+  it('keeps a change to a running turn that could not be saved yet, and stores it with the turn end', () => fixture(async store => {
     const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
-    const { id, internals } = await runningTurn(service, async () => { throw new Error('connection terminated'); });
+    let storeDown = true;
+    const { id, internals } = await runningTurn(service, async real => {
+      if (storeDown) throw new Error('connection terminated');
+      return real();
+    });
 
-    await assert.rejects(
-      internals.changeChat(id, chat => { chat.title = 'Renamed'; }),
-      (error: Error & { status?: number; code?: string }) => error.status === 503 && error.code === 'CONVERSATION_SAVE_FAILED',
-    );
-    await service.stop(id, undefined, 'cancelled');
+    const changed = await internals.changeChat(id, chat => { chat.title = 'Renamed'; });
+    assert.equal(changed.title, 'Renamed');
+
+    storeDown = false;
+    await service.stop(id, undefined, 'idle');
+    assert.equal((await service.get(id)).title, 'Renamed');
   }));
 
-  it('stops a cloud turn before Pilot is called when what it records cannot be saved', () => fixture(async store => {
+  it('keeps renewing the turn hold while a slow store saves the turn end', () => fixture(async store => {
+    const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
+    let release = () => {};
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const { id, internals } = await runningTurn(service, async real => { await blocked; return real(); });
+    const renewed: string[] = [];
+    const hooks = internals as unknown as { renewHold: (id: string) => Promise<void>; renewHolds: () => Promise<void> };
+    hooks.renewHold = async chatId => { renewed.push(chatId); };
+
+    const ending = service.stop(id, undefined, 'idle');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await hooks.renewHolds();
+    release();
+    await ending;
+
+    assert.deepEqual(renewed, [id]);
+  }));
+
+  it('makes a cloud turn stop before Pilot only when what Pilot needs could not be stored', () => fixture(async store => {
     const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
     const { id, active, internals } = await runningTurn(service, async () => { throw new Error('connection terminated'); });
     (active as { abortController?: AbortController }).abortController ??= new AbortController();
-    const deps = internals.pilotTurnDeps(active, { origin: 'http://127.0.0.1:4173' });
+    const deps = internals.pilotTurnDeps(active, { origin: 'http://127.0.0.1:4173' }) as { persist(): Promise<unknown>; record(): Promise<void> };
 
-    await assert.rejects(deps.persist(), { code: 'CONVERSATION_SAVE_FAILED' });
+    await assert.rejects(deps.record(), { code: 'CONVERSATION_SAVE_FAILED' });
+    assert.equal(await deps.persist(), 'failed', 'other saves report the failure without ending the turn');
     await service.stop(id, undefined, 'cancelled');
   }));
 });

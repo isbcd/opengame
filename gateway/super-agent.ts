@@ -349,6 +349,8 @@ interface ActiveSuperAgentChat {
   deleted?: boolean;
   timer: NodeJS.Timeout;
   writes: Promise<unknown>;
+  /** Set while stop() saves how the turn ended; the turn's hold is still renewed. */
+  savingEnd?: boolean;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
   inFlightTools: Set<Promise<unknown>>;
@@ -2842,7 +2844,7 @@ export class SuperAgentConversations {
   private async renewHolds(): Promise<void> {
     const renewals: Promise<unknown>[] = [];
     for (const [id, active] of this.active) {
-      if (!active.stopped && !active.deleted) renewals.push(this.renewHold(id, active));
+      if ((!active.stopped || active.savingEnd) && !active.deleted) renewals.push(this.renewHold(id, active));
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {
@@ -3208,9 +3210,9 @@ export class SuperAgentConversations {
       }
       if (changed === false) return live ? structuredClone(live.chat) : chat;
       if (live) {
-        const saved = await this.persist(live, true);
-        if (saved === 'failed') throw conversationSaveFailed();
-        if (saved === 'saved' && !live.deleted) return structuredClone(live.chat);
+        // A change the running turn could not save yet stays with the turn, whose next save stores it; the turn is
+        // not shown as finished before its end is stored.
+        if ((await this.persist(live, true)) !== 'released' && !live.deleted) return structuredClone(live.chat);
         fromStore = true;
         continue;
       }
@@ -4441,7 +4443,8 @@ export class SuperAgentConversations {
         return (await this.saveTurnChat(active, structuredClone(active.chat))) ? 'released' : 'saved';
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (attempt >= TURN_SAVE_ATTEMPTS) {
+        // Conflicts are retried by saveTurnChat; only a failing store is retried here.
+        if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
           console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
           return 'failed';
         }
@@ -4461,8 +4464,21 @@ export class SuperAgentConversations {
    * finished: the stored conversation still says it is running, and reads turn that into an interruption.
    */
   private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
+    const id = active.chat.id;
+    clearTimeout(this.emitTimers.get(id));
+    this.emitTimers.delete(id);
     active.chat.updatedAt = Date.now();
-    if ((await this.enqueuePersistWrite(active)) === 'failed') {
+    // The hold is renewed while the end is saved, so a slow store does not let another process pick the turn up.
+    active.savingEnd = true;
+    let saved: TurnSaveResult;
+    try {
+      saved = await this.enqueuePersistWrite(active);
+    } finally {
+      active.savingEnd = false;
+    }
+    // Another process holds the turn now, or the conversation was deleted: what it shows is not this process's to say.
+    if (saved === 'released') return;
+    if (saved === 'failed') {
       active.chat.state = 'failed';
       active.chat.error = TURN_END_NOT_SAVED;
       active.chat.errorCode = undefined;
@@ -6645,7 +6661,8 @@ export class SuperAgentConversations {
   private pilotSessionsFor(active: ActiveSuperAgentChat): PilotSessions {
     const makeSessions = (grant?: PilotGrantLease) => createPilotSessions({
       workspaceDir: this.store.directory,
-      persist: turn => this.persistOrThrow(turn as ActiveSuperAgentChat),
+      persist: turn => this.persist(turn as ActiveSuperAgentChat, true),
+      record: turn => this.persistOrThrow(turn as ActiveSuperAgentChat),
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
@@ -6662,7 +6679,8 @@ export class SuperAgentConversations {
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
       sessions: this.pilotSessionsFor(active),
       readGame: gameId => gameProjectsFor(this.store.directory).get(gameId),
-      persist: () => this.persistOrThrow(active),
+      persist: () => this.persist(active, true),
+      record: () => this.persistOrThrow(active),
       signal: active.abortController!.signal,
       onEvent: this.runEventHandler(active, runtime).handle,
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
