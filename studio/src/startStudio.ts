@@ -5,7 +5,8 @@ import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
 
-const unbindPreloadErrorReload = bindVitePreloadErrorReload();
+let reloadInitiated = false;
+const unbindPreloadErrorReload = bindVitePreloadErrorReload(window, undefined, () => { reloadInitiated = true; });
 import.meta.hot?.dispose(unbindPreloadErrorReload);
 
 // Discover the shell, selected dictionary and confirmed landing route together.
@@ -15,8 +16,13 @@ const initialShell = typeof document === 'undefined' ? null : document.querySele
 void import('./main').catch(error => {
   // Vite already attempts a bounded reload for stale chunks. If the required
   // import still rejects, expose recovery instead of leaving the static spinner.
-  showStartupFailure(initialShell, locale);
-  console.error('[Studio] Startup failed:', error);
+  // A speculative warm import defers Vite's required-chunk retry to the next
+  // task. Let that decision finish before replacing the loading surface.
+  setTimeout(() => {
+    if (reloadInitiated) return;
+    showStartupFailure(initialShell, locale);
+    console.error('[Studio] Startup failed:', error);
+  }, 0);
 });
 if (locale !== 'en') void importLocaleChunk(locale).catch(() => {});
 const landing = initialLandingPage(location);

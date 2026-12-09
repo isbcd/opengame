@@ -1,7 +1,20 @@
-import messages from '../i18n/editor-loading-ui.json';
 import type { Locale } from '../i18n/manifest';
 
-const failureMessage = 'Failed to load · Click to reload';
+// Keep the pre-React entry independent of locale dictionary chunks. The unit
+// test checks these emergency labels against the maintained translations.
+const failureMessages: Record<Locale, string> = {
+  en: "Failed to load · Click to reload",
+  "zh-CN": "加载失败 · 点击重新加载",
+  "ja": "読み込み失敗 · クリックして再読み込み",
+  "ko": "불러오기 실패 · 클릭하여 다시 로드",
+  "de": "Laden fehlgeschlagen · Zum Neu laden klicken",
+  "fr": "Échec du chargement · Cliquer pour recharger",
+  "ru": "Ошибка загрузки · Нажмите для повтора",
+  "es": "Error al cargar · Haz clic para recargar",
+  "pt-BR": "Falha ao carregar · Clique para recarregar",
+  "it": "Caricamento non riuscito · Clicca per ricaricare",
+  "tr": "Yüklenemedi · Yeniden yüklemek için tıklayın",
+};
 
 /** The first document's loading shell must remain recoverable even if React never loads. */
 export function showStartupFailure(
@@ -11,14 +24,15 @@ export function showStartupFailure(
 ): void {
   // Do not replace a newer React loading boundary or a mounted application.
   if (!shell?.isConnected || shell.parentElement?.id !== 'root') return;
-  const retry = document.createElement('a');
+  const retry = document.createElement('button');
+  retry.type = 'button';
   retry.className = 'motion-loading-label';
-  retry.href = window.location.href;
-  retry.textContent = locale === 'en' ? failureMessage : messages[locale][failureMessage];
-  retry.addEventListener('click', event => {
-    event.preventDefault();
-    reload();
+  retry.textContent = failureMessages[locale] ?? failureMessages.en;
+  retry.addEventListener('click', () => {
+    retry.disabled = true;
+    try { reload(); } catch { retry.disabled = false; }
   });
+  shell.lang = locale;
   shell.setAttribute('role', 'alert');
   // Removing the animation mark also releases its WebGL resources via bootLoading's observer.
   shell.replaceChildren(retry);

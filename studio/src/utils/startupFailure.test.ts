@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import editorMessages from '../i18n/editor-loading-ui.json';
+import type { Locale } from '../i18n/manifest';
 import { showStartupFailure } from './startupFailure';
 
 function bootShell() {
@@ -10,16 +12,19 @@ function bootShell() {
 afterEach(() => document.body.replaceChildren());
 
 describe('startup failure recovery', () => {
-  it('ends the static loading state and exposes a localized, keyboard-operable reload action', () => {
+  it('ends the static loading state and exposes a localized reload action', () => {
     const shell = bootShell();
     const reload = vi.fn();
     showStartupFailure(shell, 'zh-CN', reload);
 
     expect(shell.getAttribute('role')).toBe('alert');
+    expect(shell.lang).toBe('zh-CN');
     expect(shell.querySelector('.motion-loading-mark')).toBeNull();
-    const retry = shell.querySelector('a')!;
+    const retry = shell.querySelector('button')!;
+    expect(retry.type).toBe('button');
     expect(retry.textContent).toBe('加载失败 · 点击重新加载');
-    expect(retry.href).toBe(window.location.href);
+    retry.click();
+    expect(retry.disabled).toBe(true);
     retry.click();
     expect(reload).toHaveBeenCalledOnce();
   });
@@ -31,5 +36,13 @@ describe('startup failure recovery', () => {
     showStartupFailure(original, 'en', vi.fn());
     expect(replacement.getAttribute('role')).toBe('status');
     expect(replacement.querySelector('.motion-loading-mark')).not.toBeNull();
+  });
+
+  it('keeps all emergency labels synchronized with the maintained dictionaries', () => {
+    for (const [locale, labels] of Object.entries(editorMessages)) {
+      const shell = bootShell();
+      showStartupFailure(shell, locale as Locale, vi.fn());
+      expect(shell.querySelector('button')?.textContent).toBe(labels['Failed to load · Click to reload']);
+    }
   });
 });
