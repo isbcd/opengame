@@ -27,8 +27,8 @@ import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateSwrIdentity, subscribePrivateSwrIdentity } from '../motion/swrCache';
 
 const MAX_CACHED_CHATS = 24;
 const CHAT_CACHE_TTL_MS = 30_000;
@@ -42,6 +42,15 @@ let cacheOwner: string | undefined;
 
 export function superAgentCacheOwner(): string {
   return getCachedCloudDisklessMode() ? `cloud:${getPrivateSwrIdentity() ?? ''}` : 'local';
+}
+
+export function subscribeSuperAgentCacheOwner(listener: () => void): () => void {
+  const unsubscribeIdentity = subscribePrivateSwrIdentity(listener);
+  const unsubscribeMode = subscribeCloudDisklessMode(listener);
+  return () => {
+    unsubscribeIdentity();
+    unsubscribeMode();
+  };
 }
 
 function synchronizeCacheOwner(): string {
@@ -109,9 +118,26 @@ export function peekCachedSuperAgentChat(id: string): SuperAgentChat | undefined
   return chatCache.get(id)?.value;
 }
 
+/**
+ * Returns true when an incoming snapshot for the same conversation is older than the
+ * currently held snapshot (e.g. a delayed Stop HTTP receipt resolving after a newer turn
+ * has already started).
+ */
+export function isStaleSuperAgentSnapshot(
+  current: SuperAgentChat | null | undefined,
+  incoming: SuperAgentChat,
+): boolean {
+  if (!current || current.id !== incoming.id) return false;
+  if (incoming.updatedAt < current.updatedAt) return true;
+  if (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length) return true;
+  return false;
+}
+
 export function seedCachedSuperAgentChat(chat: SuperAgentChat): void {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return;
+  const existing = chatCache.get(chat.id)?.value;
+  if (isStaleSuperAgentSnapshot(existing, chat)) return;
   chatCache.delete(chat.id);
   chatCache.set(chat.id, { value: chat, expiresAt: Date.now() + CHAT_CACHE_TTL_MS });
   while (chatCache.size > MAX_CACHED_CHATS) {
@@ -500,11 +526,19 @@ export function subscribeSuperAgentChat(
   onError?: () => void,
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
+  const owner = synchronizeCacheOwner();
   let source: EventSource;
   let current: SuperAgentChat | null = null;
   /** The SSE ID of the event `current` came from; a patch applies only to that state. */
   let currentEventId = '';
   let closed = false;
+  const isCurrent = () => {
+    if (closed) return false;
+    if (owner === superAgentCacheOwner()) return true;
+    closed = true;
+    source.close();
+    return false;
+  };
   const show = (next: SuperAgentChat) => {
     current = next;
     seedCachedSuperAgentChat(next);
@@ -515,6 +549,7 @@ export function subscribeSuperAgentChat(
     currentEventId = '';
     source = new EventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
     source.addEventListener('chat', event => {
+      if (!isCurrent()) return;
       try {
         show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
         currentEventId = (event as MessageEvent).lastEventId;
@@ -524,6 +559,7 @@ export function subscribeSuperAgentChat(
     });
     // While a turn runs the server sends only what changed since its previous event.
     source.addEventListener('chat-patch', event => {
+      if (!isCurrent()) return;
       let next: SuperAgentChat | null = null;
       try {
         const patch = JSON.parse((event as MessageEvent).data) as SuperAgentChatPatch;
@@ -541,7 +577,7 @@ export function subscribeSuperAgentChat(
       if (!closed) open();
     });
     source.onerror = () => {
-      onError?.();
+      if (isCurrent()) onError?.();
     };
   };
   open();
@@ -633,7 +669,11 @@ function uploadPath(file: File): string {
  * general Super Agent uploads. In the cloud every file goes to the conversation's uploads, where the cloud
  * Agent can read it (OPEND-6095).
  */
-export async function uploadSuperAgentFile(file: File, relativePath?: string): Promise<SuperAgentResourceAttachment> {
+export async function uploadSuperAgentFile(
+  file: File,
+  relativePath?: string,
+  options?: { chatId?: string; signal?: AbortSignal },
+): Promise<SuperAgentResourceAttachment> {
   if (!getCachedCloudDisklessMode() && isMediaLibraryCandidate(file)) {
     try {
       const asset = await uploadLibraryAsset(file);
@@ -658,14 +698,17 @@ export async function uploadSuperAgentFile(file: File, relativePath?: string): P
   if (!file.size) {
     throw new Error('Uploaded file cannot be empty');
   }
+  const chatId = options?.chatId?.trim();
   const response = await fetch(`${SUPER_AGENT_API}/uploads`, {
     method: 'POST',
     headers: {
       'Content-Type': file.type || 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name || 'uploaded-file.txt'),
       'X-File-Path': encodeURIComponent(relativePath || uploadPath(file)),
+      ...(chatId ? { 'X-Super-Agent-Chat-Id': chatId } : {}),
     },
     body: file,
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   const value = await response.json().catch(() => null);
   if (!response.ok || !value?.attachment) {

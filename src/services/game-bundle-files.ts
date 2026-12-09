@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listShelfFiles, verifyShelfRevision, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
-import { cloudDataDir } from '../../shared/cloud-data-dir.ts';
+import { cloudDataDir, cloudDataKey } from '../../shared/cloud-data-dir.ts';
+import { shelfGameMediaStores } from '../../gateway/cloud/shelf/game-media.ts';
 import type { GamePublishBundleMode } from '../../gateway/game-publish-bundler.ts';
 import { allocatePublishAssetPath, publishAssetExtension, REWRITABLE_TEXT_FILE, rewritePublishAssetRefs, runtimeUrlBase } from '../../gateway/publish-asset-refs.ts';
 import { OPENPAAS_IGNORED_ENTRY_RE, OPENPAAS_PORT_PREFIX_RE } from '../../shared/game-sdk/openpaas-port.ts';
@@ -70,10 +71,12 @@ export class GameBundleFiles {
   readonly dataDir: string;
   readonly shelf: ShelfClient | null;
   private readonly media?: GameExportMedia;
+  private readonly gameMedia?: ReturnType<typeof shelfGameMediaStores>;
   constructor(dataDir: string, shelf: ShelfClient | null, media?: GameExportMedia) {
     this.dataDir = dataDir;
     this.shelf = shelf;
     this.media = media;
+    if (shelf) this.gameMedia = shelfGameMediaStores(shelf);
   }
 
   private root(game: GameFileLocation, revision?: string) {
@@ -115,6 +118,62 @@ export class GameBundleFiles {
     return Buffer.concat(chunks, size);
   }
 
+  /** Read an allowlisted private game metadata file (never exposed to HTTP play routes). */
+  async readPrivateMetadataFile(
+    game: GameFileLocation,
+    relativePath: 'game.json' | 'publish/ads-config.json',
+    revision?: string,
+    maxBytes = 256 * 1024,
+  ): Promise<Buffer> {
+    if (relativePath !== 'game.json' && relativePath !== 'publish/ads-config.json') {
+      throw new CloudError('INVALID_PATH', 'Unsupported private metadata file.');
+    }
+    if (game.shelfProjectId && this.shelf) {
+      const file = await this.shelf.read({ projectId: game.shelfProjectId, path: relativePath, revision });
+      if (file.status !== 'ok') throw missing();
+      verifyShelfRevision(revision, file.revision);
+      if (file.body.byteLength > maxBytes) throw new CloudError('INVALID_ARGUMENT', 'Metadata file exceeds size limit.', { status: 413 });
+      return Buffer.from(file.body);
+    }
+    const safe = await resolveSafeDiskFile(this.root(game, revision), relativePath);
+    if (!safe) throw missing();
+    const data = await readFile(safe);
+    if (data.byteLength > maxBytes) throw new CloudError('INVALID_ARGUMENT', 'Metadata file exceeds size limit.', { status: 413 });
+    return data;
+  }
+
+  /** Persist an allowlisted publish-side metadata file (publish/ads-config.json) on Shelf or disk. */
+  async writePublishFile(game: GameFileLocation, relativePath: 'publish/ads-config.json', content: string, baseRevision?: string): Promise<void> {
+    if (relativePath !== 'publish/ads-config.json') {
+      throw new CloudError('INVALID_PATH', 'Unsupported publish metadata file.');
+    }
+    if (game.shelfProjectId && this.shelf) {
+      const revision = baseRevision ?? (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      await this.shelf.commit({
+        projectId: game.shelfProjectId,
+        puts: [{ path: relativePath, body: content }],
+        baseRevision: revision,
+        requestId: `og-publish:${randomUUID()}`,
+      });
+      return;
+    }
+    const root = this.root(game);
+    const target = path.join(root, relativePath);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content, 'utf8');
+  }
+
+  /**
+   * One playtest screenshot of a game, or null. With Shelf the cloud bridge copies every game's screenshots to the
+   * game's media project as they are made (OPEND-6399); without it they are beside the working directory.
+   */
+  async playtestImage(game: GameFileLocation, filename: string): Promise<Buffer | null> {
+    const owner = { workspaceId: game.workspaceId, userId: game.ownerUserId };
+    if (this.gameMedia) return this.gameMedia(cloudDataKey(owner)).read(game.id, `playtests/${filename}`);
+    const file = await resolveSafeDiskFile(path.join(cloudDataDir(this.dataDir, owner), '.diagnostics', 'playtests', game.id), filename);
+    return file ? readFile(file) : null;
+  }
+
   private async releaseFiles(game: GameFileLocation, revision: string | undefined, scope: GameReleaseFiles) {
     const files = await this.list(game, revision, undefined, scope === 'web' || scope === 'playgama');
     if (scope !== 'openpaas') return files;
@@ -127,11 +186,11 @@ export class GameBundleFiles {
   }
 
   /** Hash the exact bytes copied into a staging directory, then atomically expose it by digest. */
-  async inspect(game: GameFileLocation, freeze: boolean, scope: GameReleaseFiles = 'web', exportLimit?: number) {
+  async inspect(game: GameFileLocation, freeze: boolean, scope: GameReleaseFiles = 'web', exportLimit?: number, pinnedRevision?: string) {
     let revision: string;
     let files: GameFile[];
     if (this.shelf && game.shelfProjectId) {
-      revision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      revision = pinnedRevision || (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
       files = await this.releaseFiles(game, revision, scope);
       if (freeze) requireGameEntry(files, scope);
     } else {

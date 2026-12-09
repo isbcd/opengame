@@ -36,6 +36,7 @@ import {
   shouldSkipExploreHeroIntro,
 } from './magi2LaunchModalConfig';
 import { trackMotion } from './tracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 
 const RING_COUNT = 6;
@@ -712,17 +713,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
   }, [stageSize]);
 
   const cloud = useCloudDisklessMode();
-  const [cloudArtworks, setCloudArtworks] = useState<readonly string[]>();
-  useEffect(() => {
-    if (!cloud || !active || cloudArtworks) return;
-    let mounted = true;
-    void import('./model-hubs/curatedCases').then(module => {
-      if (mounted) setCloudArtworks(module.buildCorridorArtworks());
-    }).catch(() => {});
-    return () => { mounted = false; };
-  }, [cloud, active, cloudArtworks]);
-  const artworks = cloud && cloudArtworks ? cloudArtworks : BLACK_FRIDAY_CORRIDOR_ARTWORKS;
-  const rings = useMemo(() => buildCorridorRings(geometry.topCols, artworks), [geometry.topCols, artworks]);
+  const rings = useMemo(() => buildCorridorRings(geometry.topCols, BLACK_FRIDAY_CORRIDOR_ARTWORKS), [geometry.topCols]);
 
   // 60fps infinite ring-recycling + signature opening camera choreography + mouse parallax + wheel inertia
   useEffect(() => {
@@ -929,6 +920,13 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       campaign_id: BLACK_FRIDAY_CAMPAIGN,
       entry_id: entryId,
     });
+    trackV2ElementViewed({
+      page: 'explore',
+      area: 'hero',
+      element: 'banner',
+      hook_id: 'campaign_cta',
+      entry_id: entryId,
+    });
   }, [active, entryId]);
 
   const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
@@ -936,7 +934,16 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'hero',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedId,
+    });
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+      persistAuthContext: true,
+    });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore',
       area: 'campaign_banner',

@@ -287,6 +287,7 @@ test('a resent first-send conversation create returns the same conversation', ()
 
 test('play reads a Shelf game for its creator only and finds it without sign-in on the preview origin', t => fixture(async store => {
   const { ShelfGameSource } = await import('../src/services/shelf-game-source.ts');
+  const { diskGameRecords } = await import('../src/services/disk-game-records.ts');
   const owner = { workspaceId: WS_A, userId: USER_1 };
   const dataDir = path.join(store.directory, 'data');
   const games = gameProjectsFor(cloudDataDir(dataDir, owner));
@@ -303,7 +304,7 @@ test('play reads a Shelf game for its creator only and finds it without sign-in 
       return { status: 'ok' as const, body: new TextEncoder().encode('<canvas></canvas>'), revision: '7', etag: '"e1"', contentType: 'application/octet-stream' };
     },
   };
-  const source = new ShelfGameSource({ dataDir, shelf, getShelfBinding: (owner, gameId) =>
+  const source = new ShelfGameSource({ games: diskGameRecords(dataDir), shelf, getShelfBinding: (owner, gameId) =>
     gameProjectsFor(cloudDataDir(dataDir, owner)).getShelfBinding(gameId) });
   const auth = owner as never;
   const teammate = { workspaceId: WS_A, userId: USER_2 } as never;
@@ -433,3 +434,161 @@ test('a conversation lists and opens its game files from Shelf, and the game API
     setGameShelfForTesting(undefined);
   }
 }));
+
+test('diskless cloud pods resolve Shelf game and design roots even when no local project directory exists (CTX-05)', () => fixture(async store => {
+  const { listTaskWorkspaceEntries, openTaskWorkspaceFile, resolveBrowsableRoots } =
+    await import('../gateway/super-agent-workspace.ts');
+  const { designProjectsFor } = await import('../design-projects.ts');
+  const gameId = 'cloud-game-ctx05';
+  const designId = '11111111-1111-4111-8111-111111111111';
+  const shelfByProject = new Map<string, Map<string, Buffer>>([
+    ['shelf-game-ctx05', new Map<string, Buffer>([
+      ['index.html', Buffer.from('<!doctype html><html><body>Game</body></html>')],
+      ['a/x.json', Buffer.from('{"branch":"a"}')],
+      ['b/x.json', Buffer.from('{"branch":"b"}')],
+    ])],
+    ['shelf-design-ctx05', new Map<string, Buffer>([
+      ['index.html', Buffer.from('<!doctype html><html><body>Design</body></html>')],
+    ])],
+  ]);
+  const shelf = fakeShelf();
+  Object.assign(shelf.client, {
+    async list(input: { projectId: string }) {
+      const files = shelfByProject.get(input.projectId) ?? new Map<string, Buffer>();
+      return {
+        revision: '42',
+        entries: [...files].map(([file, body]) => ({ kind: 'file', path: file, size: body.length, etag: `"${file}"` })),
+      };
+    },
+    async stat(input: { projectId: string; path: string }) {
+      const body = shelfByProject.get(input.projectId)?.get(input.path);
+      return body ? { path: input.path, size: body.length, etag: `"${input.path}"` } : null;
+    },
+    async read(input: { projectId: string; path: string; range?: string }) {
+      const body = shelfByProject.get(input.projectId)?.get(input.path);
+      if (!body) throw Object.assign(new Error('missing'), { code: 'not_found' });
+      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(input.range ?? '') ?? [];
+      return { status: 'ok' as const, body: start ? body.subarray(Number(start), Number(end) + 1) : body, revision: '42', etag: '"e"' };
+    },
+  });
+  const games = gameProjectsFor(store.directory);
+  const designs = designProjectsFor(store.directory);
+  const originalGameShelfProject = games.shelfProject.bind(games);
+  const originalDesignShelfProject = designs.shelfProject.bind(designs);
+  games.shelfProject = async (id: string) =>
+    id === gameId ? { projectId: 'shelf-game-ctx05' } : originalGameShelfProject(id);
+  designs.shelfProject = async (id: string) =>
+    id === designId ? 'shelf-design-ctx05' : originalDesignShelfProject(id);
+  setGameShelfForTesting(shelf.client);
+
+  try {
+    await assert.rejects(fs.stat(path.join(store.directory, 'games', gameId)), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.join(store.directory, 'design', 'projects', designId)), { code: 'ENOENT' });
+
+    const chat = {
+      id: 'chat-diskless-ctx05',
+      artifacts: [
+        {
+          id: `game:${gameId}@42`,
+          kind: 'game-project' as const,
+          title: 'Diskless Game',
+          projectId: gameId,
+          url: `/motion-api/games/${gameId}/play/index.html?revision=42`,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        {
+          id: `design:${designId}`,
+          kind: 'design-project' as const,
+          title: 'Diskless Design',
+          projectId: designId,
+          url: `/motion-api/design/raw/${designId}/index.html`,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+    };
+
+    const roots = await resolveBrowsableRoots(store.directory, chat, undefined, undefined, { allowCustomRoots: false });
+    assert.deepEqual(
+      roots.map(r => [r.key, r.shelfProjectId]),
+      [[`game:${gameId}`, 'shelf-game-ctx05'], [`design:${designId}`, 'shelf-design-ctx05']],
+    );
+
+    const entries = await listTaskWorkspaceEntries(roots, { storeDir: store.directory });
+    const gameFiles = entries.filter(item => item.rootKey === `game:${gameId}` && item.kind === 'file');
+    assert.deepEqual(gameFiles.map(item => item.filePath).sort(), ['a/x.json', 'b/x.json', 'index.html']);
+
+    const xFiles = gameFiles.filter(item => item.title === 'x.json');
+    assert.equal(xFiles.length, 2);
+    assert.notEqual(xFiles[0]?.id, xFiles[1]?.id);
+    assert.deepEqual(xFiles.map(item => item.filePath).sort(), ['a/x.json', 'b/x.json']);
+
+    const designFiles = entries.filter(item => item.rootKey === `design:${designId}` && item.kind === 'file');
+    assert.deepEqual(designFiles.map(item => item.filePath), ['index.html']);
+
+    const openedA = await openTaskWorkspaceFile(roots, `game:${gameId}`, 'a/x.json', { storeDir: store.directory });
+    const openedB = await openTaskWorkspaceFile(roots, `game:${gameId}`, 'b/x.json', { storeDir: store.directory });
+    try {
+      assert.equal((await openedA.handle.readFile()).toString('utf8'), '{"branch":"a"}');
+      assert.equal((await openedB.handle.readFile()).toString('utf8'), '{"branch":"b"}');
+    } finally {
+      await openedA.handle.close();
+      await openedB.handle.close();
+    }
+  } finally {
+    games.shelfProject = originalGameShelfProject;
+    designs.shelfProject = originalDesignShelfProject;
+    setGameShelfForTesting(undefined);
+  }
+}));
+
+test('with PostgreSQL, two replicas with separate disks serve the same Shelf games and creation receipts',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { randomUUID } = await import('node:crypto');
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { createDbHandle } = await import('../src/db/client.ts');
+    const { runMigrations } = await import('../src/db/migrate.ts');
+    const { createPgGameStores } = await import('../src/services/game-stores.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const disks = [await mkdtemp(path.join(tmpdir(), 'og-replica-a-')), await mkdtemp(path.join(tmpdir(), 'og-replica-b-'))];
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const shelf = fakeShelf();
+      const [a, b] = await Promise.all(disks.map(async dataDir => {
+        const workspace = cloudDataDir(dataDir, owner);
+        await mkdir(workspace, { recursive: true });
+        const games = new GameProjects(workspace);
+        games.setShelfClient(shelf.client, dataDir);
+        games.setGameStore(createPgGameStores(handle.db).forOwner(owner));
+        return games;
+      }));
+
+      const { game } = await a.create({ ...brief, requestId: 'og-first:replicas' });
+      const again = await b.create({ ...brief, requestId: 'og-first:replicas' });
+      assert.equal(again.game.id, game.id, 'a resend to another replica finds the game');
+      assert.equal(shelf.calls.length, 1, 'and creates no second Shelf project');
+      await assert.rejects(b.create({ ...brief, prompt: 'Another game', requestId: 'og-first:replicas' }), { status: 409 });
+      assert.equal(await b.getShelfBinding(game.id), 'p-1');
+      assert.deepEqual((await b.gallery(new URLSearchParams({ category: 'mine' }))).games.map(card => card.id), [game.id]);
+      await assert.rejects(readdir(path.join(b.root, game.id)), { code: 'ENOENT' }, 'no game folder is needed on the other disk');
+
+      await b.rename(game.id, 'Renamed on B');
+      assert.equal((await a.get(game.id)).title, 'Renamed on B');
+      const delivered = await a.recordShelfDelivery(game.id, 'digest-1', true, '2');
+      assert.equal(delivered?.deliveredShelfRevision, '2');
+      assert.equal((await b.get(game.id)).status, 'ready');
+
+      await b.delete(game.id);
+      await assert.rejects(a.get(game.id), { status: 404 });
+      await assert.rejects(a.create({ ...brief, requestId: 'og-first:replicas' }), { status: 410 }, 'a deleted game is not created again');
+    } finally {
+      await handle.close();
+      for (const disk of disks) await rm(disk, { recursive: true, force: true });
+    }
+  });

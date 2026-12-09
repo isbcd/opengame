@@ -23,7 +23,7 @@ import { getCachedCloudDisklessMode, isKnownCloudGuest, useIsKnownCloudGuest } f
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
-export type SavedProject = { id: string; title: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
+export type SavedProject = { id: string; title: string; persistedTitle?: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
 export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; sessionId?: string;
   historyRestoreError?: { requestId: string; message: string } | null };
@@ -35,7 +35,15 @@ export type MotionApiError = Error & {
   status?: number;
   code?: string;
   errorCode?: string;
+  details?: Record<string, unknown>;
   sessionExpired?: boolean;
+};
+
+export type RenameConflictInfo = {
+  projectId: string;
+  localTitle: string;
+  cloudTitle: string | null;
+  expectedTitle?: string;
 };
 
 export type MotionApiRequestInit = RequestInit & {
@@ -61,6 +69,12 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     error.status = response.status;
     if (typeof data.code === 'string') error.code = data.code;
     if (typeof data.errorCode === 'string') error.errorCode = data.errorCode;
+    if (data.details && typeof data.details === 'object') {
+      error.details = { ...(data.details as Record<string, unknown>) };
+    }
+    if (typeof data.currentTitle === 'string') {
+      error.details = { ...(error.details ?? {}), currentTitle: data.currentTitle };
+    }
     if (typeof data.sessionExpired === 'boolean') error.sessionExpired = data.sessionExpired;
     const authRecovery = classifyAuthHttpError(response.status, data, message);
     if (authRecovery) error.authRecovery = authRecovery;
@@ -112,9 +126,11 @@ export function useWorkspace(
     initialCachedCatalog.current = cached && Array.isArray(cached.projects) ? cached : null;
   }
   const [projects, setProjects] = useState<SavedProject[]>(() => initialCachedCatalog.current?.projects ?? []);
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => initialCachedCatalog.current?.activeId ?? null);
   const displayedProjects = useMemo(() => projects.map(project => project.id === 'project' && project.titleKey === 'OpenMotion Sample Video'
-    ? { ...project, title: t(project.titleKey) } : project), [projects, t]);
+    ? { ...project, title: t(project.titleKey), persistedTitle: project.title } : project), [projects, t]);
   const [sessions, setSessions] = useState<CreativeSession[]>(() =>
     [...(initialCachedCatalog.current?.sessions ?? [])].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0)),
   );
@@ -474,16 +490,58 @@ export function useWorkspace(
     if (requestId) payload.requestId = requestId;
     return transition(`/sessions/${encodeURIComponent(id)}/artifacts`, Object.keys(payload).length > 0 ? payload : undefined, { session: true });
   }, [transition]);
-  const renameItem = useCallback(async (id: string, title: string, kind: 'projects' | 'sessions') => {
+  const renameItem = useCallback(async (
+    id: string,
+    title: string,
+    kind: 'projects' | 'sessions',
+    options?: {
+      expectedTitle?: string;
+      onConflict?: (conflict: RenameConflictInfo) => void;
+      suppressConflictError?: boolean;
+    },
+  ) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const expectedTitle = kind === 'projects'
+      ? options?.expectedTitle ?? projectsRef.current.find(item => item.id === id)?.title
+      : undefined;
     try {
-      updateCatalog(await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody({ title }) }));
+      const body = expectedTitle !== undefined ? { title, expectedTitle } : { title };
+      updateCatalog(await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) }));
       return true;
-    } catch (err) { setError((err as Error).message); return false; }
+    } catch (err) {
+      const apiErr = err as MotionApiError;
+      const isTitleConflict = kind === 'projects' && (
+        apiErr.status === 409
+        || apiErr.code === 'PROJECT_NAME_CONFLICT'
+        || apiErr.code === 'VERSION_CONFLICT'
+        || apiErr.message.startsWith('PROJECT_NAME_CONFLICT')
+      );
+      if (isTitleConflict) {
+        const cloudTitle = typeof apiErr.details?.currentTitle === 'string' && apiErr.details.currentTitle.trim()
+          ? apiErr.details.currentTitle
+          : null;
+        if (!options?.suppressConflictError) {
+          setError('The project name changed. Reload it before renaming.');
+        }
+        options?.onConflict?.({ projectId: id, localTitle: title, cloudTitle, expectedTitle });
+        refreshWorkspaceCatalog.current?.(0);
+      } else {
+        setError((err as Error).message);
+      }
+      return false;
+    }
     finally { acting.current = false; setBusy(false); }
   }, [updateCatalog]);
-  const rename = useCallback((id: string, title: string) => renameItem(id, title, 'projects'), [renameItem]);
+  const rename = useCallback((
+    id: string,
+    title: string,
+    options?: {
+      expectedTitle?: string;
+      onConflict?: (conflict: RenameConflictInfo) => void;
+      suppressConflictError?: boolean;
+    },
+  ) => renameItem(id, title, 'projects', options), [renameItem]);
   const renameSession = useCallback((id: string, title: string) => renameItem(id, title, 'sessions'), [renameItem]);
   const clearError = useCallback(() => { setError(''); }, []);
   const activeProjects = useMemo(() => displayedProjects.filter(project => !project.trashedAt), [displayedProjects]);

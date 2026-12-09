@@ -6,6 +6,7 @@ import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
 import { gameApi } from '../motion/game/gameCatalog';
+import * as gameTracking from '../motion/game/gameTracking';
 import { ArtifactBrowserPane, NEW_VIEWER_TAB_ID } from './ArtifactBrowserPane';
 
 // Keep the real module surface so newly added cloud-runtime exports (such as
@@ -112,6 +113,7 @@ function ownedGamePane(status: GameCard['status'] = 'ready', deliveredShelfRevis
 describe('owned cloud game deliveries in the open preview', () => {
   it('loads a new committed revision automatically and waits for Refresh once the player interacts', async () => {
     const pane = ownedGamePane('ready', 'shelf-a');
+    const refreshSpy = vi.spyOn(gameTracking, 'reportGamePreviewRefresh');
     const card = vi.spyOn(gameApi, 'cloudCard').mockResolvedValue({ ...pane.game, updatedAt: 'new title timestamp' });
     try {
       await pane.render();
@@ -121,6 +123,7 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(card).toHaveBeenCalledTimes(2);
       expect(pane.frame()).toBe(first);
       expect(pane.signedRevisions).toEqual(['shelf-a']);
+      expect(refreshSpy).not.toHaveBeenCalled();
 
       card.mockResolvedValue({ ...pane.game, deliveredShelfRevision: 'shelf-b' });
       await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -128,6 +131,8 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(second).not.toBe(first);
       expect(second?.src).toContain('/signed/shelf-b/index.html');
       expect(pane.refresh()).toBeNull();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenNthCalledWith(1, 'preview_auto_refresh', expect.objectContaining({ id: 'owned-runner' }), 'owned-runner');
 
       await act(async () => second!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
       card.mockResolvedValue({ ...pane.game, deliveredShelfRevision: 'shelf-c' });
@@ -136,9 +141,12 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(pane.frame()?.src).toContain('/signed/shelf-b/index.html');
       expect(pane.signedRevisions).toEqual(['shelf-a', 'shelf-b']);
       expect(pane.refresh()).toBeTruthy();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
       await act(async () => pane.refresh()!.click());
       expect(pane.frame()?.src).toContain('/signed/shelf-c/index.html');
       expect(pane.refresh()).toBeNull();
+      expect(refreshSpy).toHaveBeenCalledTimes(2);
+      expect(refreshSpy).toHaveBeenNthCalledWith(2, 'preview_manual_refresh', expect.objectContaining({ id: 'owned-runner' }), 'owned-runner');
     } finally {
       await act(async () => pane.root.unmount());
     }
@@ -181,6 +189,52 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(card).toHaveBeenCalledTimes(historicalReads);
       expect(pane.frame()).toBe(frame);
       expect(pane.refresh()).toBeNull();
+    } finally {
+      await act(async () => pane.root.unmount());
+    }
+  });
+
+  it('switches cleanly between V1 and V2 per-revision delivery tabs and scopes Share status to each revision (SA-09)', async () => {
+    const pane = ownedGamePane('ready', '19');
+    const v1: SuperAgentArtifact = {
+      ...pane.artifact,
+      id: `game:${pane.game.id}@18`,
+      url: `${pane.game.playUrl}?revision=18`,
+      playableRevision: '18',
+    };
+    const v2: SuperAgentArtifact = {
+      ...pane.artifact,
+      id: `game:${pane.game.id}@19`,
+      url: `${pane.game.playUrl}?revision=19`,
+      playableRevision: '19',
+    };
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    const shareUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        const revision = url.searchParams.get('revision');
+        pane.signedRevisions.push(revision);
+        return Response.json({ url: `/signed/${revision ?? 'current'}/index.html`, revision });
+      }
+      if (url.pathname.includes('/web-publish/game/')) {
+        shareUrls.push(url.pathname + url.search);
+        return Response.json({ active: null, publications: [], accountSignedIn: true, freshness: 'unknown' });
+      }
+      return Response.json({});
+    });
+    try {
+      await pane.render({ artifacts: [v1, v2], openTabIds: [v1.id, v2.id], activeTabId: v1.id });
+      expect(pane.frame()?.src).toContain('/signed/18/index.html');
+      const shareV1 = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]')!;
+      await act(async () => shareV1.click());
+      expect(shareUrls.some(url => url.includes('revision=18'))).toBe(true);
+
+      await pane.render({ artifacts: [v1, v2], openTabIds: [v1.id, v2.id], activeTabId: v2.id });
+      expect(pane.frame()?.src).toContain('/signed/19/index.html');
+      const shareV2 = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]')!;
+      await act(async () => shareV2.click());
+      expect(shareUrls.some(url => url.includes('revision=19'))).toBe(true);
     } finally {
       await act(async () => pane.root.unmount());
     }

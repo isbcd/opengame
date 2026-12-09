@@ -9,6 +9,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeRes
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
@@ -27,6 +28,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
 }) {
   const { locale, t } = useI18n();
   const cloud = useCloudWebMode();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const {
     state, alreadySignedIn, signedInForPlans, entryId, hookId, beginAttempt, start, retry, cancel, refresh, openPlans,
@@ -58,9 +60,19 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
   const reopenPlans = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (cloud) return;
-    const stored = new URL(event.currentTarget.href).searchParams.get('od_entry_id')?.replace(/^[a-z]+-(?=[0-9a-f]{8}-)/, '');
+    const parsed = new URL(event.currentTarget.href);
+    const stored =
+      parsed.searchParams.get('entry_id') ??
+      parsed.searchParams.get('od_entry_id')?.replace(/^[a-z]+-(?=[0-9a-f]{8}-)/, '');
     if (!stored) return;
+    if (cloud) {
+      event.currentTarget.href = campaignPricingUrl(locale, 'opengame_agent_upgrade', stored, {
+        studioId: 'game',
+        modality: 'all',
+        persistAuthContext: true,
+      });
+      return;
+    }
     routeUpgradeClick(event, 'opengame_agent_upgrade', stored, {
       context: { studioId: 'game', modality: 'all' },
       signedIn: true,
@@ -71,8 +83,14 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const openPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!pricingUrl) return;
     if (cloud) {
+      const clickPricingUrl = campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, {
+        studioId: 'game',
+        modality: 'all',
+        persistAuthContext: true,
+      });
+      event.currentTarget.href = clickPricingUrl;
       track('open_pricing', entryId);
-      openPlans(pricingUrl);
+      openPlans(clickPricingUrl);
       return;
     }
     routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
@@ -126,7 +144,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     case 'idle':
       if (alreadySignedIn) { title = t("You're signed in"); description = ''; label = t(publish ? 'Publish again' : 'Continue'); action = () => { beginAttempt(); void start(card); }; }
       else if (!signIn) {
-        secondary = 'settings';
+        if (modelProvidersEnabled) secondary = 'settings';
         // Already signed in on Free/Go: open the pricing page directly; otherwise sign in locally first.
         if (signedInForPlans) { plansAnchor = upgradeLabel; label = ''; }
       }

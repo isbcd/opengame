@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import type { ServerResponse } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import {
   ModelGateway,
   resolveModalityTimeoutMs,
 } from '../gateway/service.ts';
+import { OpenDesignAccount } from '../gateway/account.ts';
 import {
   WAIT_ALL_DEFAULT_MS,
   WAIT_ALL_MAX_JOB_IDS,
@@ -60,6 +62,25 @@ const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64',
 );
+
+// Minimal valid 48-byte PCM WAV buffer (>= 24 bytes so audioTaskResult uses resumableDownload).
+const TINY_WAV = (() => {
+  const buf = Buffer.alloc(48);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(40, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(8000, 24);
+  buf.writeUInt32LE(16000, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(4, 40);
+  return buf;
+})();
 
 const makePhase1 = (store: Parameters<typeof gatewayFor>[0]) =>
   new Phase1Service(store, pluginRoot, {
@@ -130,22 +151,22 @@ async function subscribeChatSnapshots(
 }
 
 test('resolveModalityTimeoutMs enforces modality-specific defaults and honors env/config overrides', () => {
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.image, 3 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.audio, 150_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS['3d'], 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.mesh, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.model3d, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.world, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.video, 20 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.image, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.audio, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS['3d'], 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.mesh, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.model3d, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.world, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.video, 30 * 60_000);
 
   // Clean env defaults
-  assert.equal(resolveModalityTimeoutMs('image', {}, {}), 180_000);
-  assert.equal(resolveModalityTimeoutMs('audio', {}, {}), 150_000);
-  assert.equal(resolveModalityTimeoutMs('3d', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('mesh', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('model3d', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('world', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('video', {}, {}), 1_200_000);
+  assert.equal(resolveModalityTimeoutMs('image', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('audio', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('3d', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('mesh', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('model3d', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('world', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('video', {}, {}), 1_800_000);
 
   // Env overrides (specific modality, 3D family alias, and global fallback)
   assert.equal(
@@ -229,6 +250,363 @@ test('ModelGateway marks timed-out jobs without a live remote handle non-resumab
     /cannot be resumed|Only an existing Cloud or account media task can be resumed/i,
   );
   assert.equal(providerAttempts, 1);
+}));
+
+test('ModelGateway resets the timeout budget before resumableDownload resolve for account image/audio and reports Download timed out on stall', t => fixture(async store => {
+  const imageReads: Record<string, number> = {};
+  const audioReads: Record<string, number> = {};
+  let stallDownload = false;
+
+  const account = new OpenDesignAccount(store.directory, {
+    pollMs: 15,
+    fetcher: async (url, init = {}) => {
+      const target = new URL(String(url));
+      const method = init.method ?? 'GET';
+      const signal = init.signal ?? undefined;
+      if (method === 'POST' && target.pathname === '/api/v1/media/images/generations') {
+        return Response.json({ task_id: stallDownload ? 'img-task-stall' : 'img-task-ok' }, { status: 202 });
+      }
+      if (method === 'POST' && target.pathname === '/api/v1/media/audio/music') {
+        return Response.json({ task_id: 'aud-task-ok' }, { status: 202 });
+      }
+      if (method === 'GET' && target.pathname.startsWith('/api/v1/media/images/tasks/')) {
+        const taskId = target.pathname.split('/').pop()!;
+        imageReads[taskId] = (imageReads[taskId] ?? 0) + 1;
+        // Read #1 (poll): consume ~520ms of the 800ms generation budget, then succeed.
+        // Read #2 (inside resumableDownload's resolve()): consume another ~360ms so cumulative
+        // runtime (~880ms) exceeds the initial 800ms budget — this only succeeds if progress('downloading')
+        // fired BEFORE resumableDownload called resolve().
+        await delay(imageReads[taskId] === 1 ? 520 : 360, undefined, { signal });
+        return Response.json({
+          task_id: taskId,
+          model: 'slow-download-image',
+          status: 'succeeded',
+          assets: [{
+            asset_id: `${taskId}-asset`,
+            status: 'ready',
+            url: `https://cdn.example/${taskId}.png`,
+            mime_type: 'image/png',
+            size_bytes: TINY_PNG.length,
+          }],
+        });
+      }
+      if (method === 'GET' && target.pathname.startsWith('/api/v1/media/audio/tasks/')) {
+        const taskId = target.pathname.split('/').pop()!;
+        audioReads[taskId] = (audioReads[taskId] ?? 0) + 1;
+        // Leave enough post-download headroom inside the 800ms audio budget for ffprobe on slow CI runners,
+        // while still pushing poll (~520ms) + resolve (~360ms) past the initial 800ms generation budget.
+        await delay(audioReads[taskId] === 1 ? 520 : 360, undefined, { signal });
+        return Response.json({
+          task_id: taskId,
+          model: 'slow-download-audio',
+          status: 'succeeded',
+          result: { duration_sec: 1.5 },
+          assets: [{
+            asset_id: `${taskId}-asset`,
+            url: `https://cdn.example/${taskId}.wav`,
+            mime_type: 'audio/wav',
+            size_bytes: TINY_WAV.length,
+          }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+    download: async (url, init = {}) => {
+      const signal = init.signal;
+      if (String(url).includes('img-task-stall')) {
+        // Trickle tiny chunks across >800ms so download exceeds its single download budget.
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              for (let i = 0; i < 12; i++) {
+                await delay(90, undefined, { signal });
+                controller.enqueue(TINY_PNG.subarray(i, i + 1));
+              }
+              controller.enqueue(TINY_PNG.subarray(12));
+              controller.close();
+            } catch (error) {
+              controller.error(error);
+            }
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: {
+            'content-type': 'image/png',
+            'content-length': String(TINY_PNG.length),
+            etag: '"stall-etag"',
+          },
+        });
+      }
+      await delay(35, undefined, { signal });
+      const payload = String(url).endsWith('.wav') ? TINY_WAV : TINY_PNG;
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          'content-type': String(url).endsWith('.wav') ? 'audio/wav' : 'image/png',
+          'content-length': String(payload.length),
+          etag: '"ok-etag"',
+        },
+      });
+    },
+  });
+
+  const gateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 800, audio: 800 },
+    detect: async () => [],
+  });
+  (gateway as unknown as { account: OpenDesignAccount }).account = account;
+  t.after(() => gateway.close());
+
+  const imageModel: Model = {
+    id: 'account:slow-download-image',
+    provider: 'account',
+    modelId: 'slow-download-image',
+    label: 'Slow Download Test Image',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const audioModel: Model = {
+    id: 'account:slow-download-audio',
+    provider: 'account',
+    modelId: 'slow-download-audio',
+    label: 'Slow Download Test Audio',
+    modality: 'audio',
+    mode: 'music',
+    source: 'live',
+  };
+  t.mock.method(account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-dl-1' }));
+  t.mock.method(account, 'identity', async () => 'acct-dl-1');
+  t.mock.method(account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(account, 'mediaAccess', async () => ({ baseUrl: 'https://account.example', key: 'acct-token', keyId: 'key-1' }));
+  t.mock.method(account, 'mediaModels', async () => [imageModel, audioModel]);
+
+  // 1) Real account imageResult -> resumableDownload path survives resolve() past initial 800ms budget.
+  const okImageSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-image',
+    modality: 'image',
+    prompt: 'Slow image download after remote generation',
+    idempotencyKey: 'dl-reset-img-ok-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const completedImage = await gateway.getJob(okImageSubmitted.id);
+  assert.equal(completedImage.state, 'completed', completedImage.error);
+  assert.equal(imageReads['img-task-ok'], 2, 'Expected poll read + resumableDownload resolve read');
+
+  // 2) Real account audioTaskResult -> resumableDownload path survives resolve() past initial 800ms budget.
+  const okAudioSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-audio',
+    modality: 'audio',
+    prompt: 'Slow audio download after remote generation',
+    idempotencyKey: 'dl-reset-aud-ok-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const completedAudio = await gateway.getJob(okAudioSubmitted.id);
+  assert.equal(completedAudio.state, 'completed', completedAudio.error);
+  assert.equal(audioReads['aud-task-ok'], 2, 'Expected poll read + resumableDownload resolve read');
+
+  // 3) Truly stalled download fails with GENERATION_TIMED_OUT and accurate "Download timed out" message.
+  stallDownload = true;
+  const stalledSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-image',
+    modality: 'image',
+    prompt: 'Truly stalled download still times out',
+    idempotencyKey: 'dl-reset-stall-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const stalled = await gateway.getJob(stalledSubmitted.id);
+  assert.equal(stalled.state, 'failed');
+  assert.equal(stalled.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(stalled.lastErrorCode, 'TIMEOUT');
+  assert.equal(stalled.lastFailurePhase, 'downloading');
+  assert.match(stalled.error ?? '', /^Download timed out after /i);
+}));
+
+test('ModelGateway preserves GENERATION_TIMED_OUT and retryable=false when Codex internal timeout fires before worker deadline', t => fixture(async store => {
+  const gateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 15 * 60_000 },
+    detect: async () => [
+      { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+    ],
+    codex: async () => {
+      throw Object.assign(
+        new Error('Codex image generation timed out; no automatic retry was made'),
+        { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', errorSource: 'local', retryable: false },
+      );
+    },
+  });
+  t.after(() => gateway.close());
+
+  const submitted = await gateway.submit({
+    model: 'codex:image-generation',
+    modality: 'image',
+    prompt: 'Codex internal 10m timeout',
+    requestId: 'codex-internal-timeout-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const failed = await gateway.getJob(submitted.id);
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(failed.lastErrorCode, 'TIMEOUT');
+  assert.equal(failed.retryable, false);
+  assert.match(failed.error ?? '', /Codex image generation timed out/i);
+}));
+
+test('ModelGateway enforces single-use download reset, labels saving timeouts accurately, and hands off compatible speech downloads', t => fixture(async store => {
+  // 1) Repeated progress('downloading') calls must NOT extend the download budget more than once.
+  const repeatGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 180 },
+    detect: async () => [],
+  });
+  t.after(() => repeatGateway.close());
+  const repeatModel: Model = {
+    id: 'account:repeat-dl-image',
+    provider: 'account',
+    modelId: 'repeat-dl-image',
+    label: 'Repeat DL Test',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  t.mock.method(repeatGateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-repeat-1' }));
+  t.mock.method(repeatGateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(repeatGateway.account, 'mediaModels', async () => [repeatModel]);
+  t.mock.method(repeatGateway.account, 'generate', async (_job: any, _dir: string, signal: AbortSignal, progress: (phase: string, id?: string) => Promise<void>) => {
+    await progress('submitted', 'repeat-task-1');
+    await progress('downloading', 'repeat-task-1');
+    for (let i = 0; i < 6; i++) {
+      await delay(60, undefined, { signal });
+      await progress('downloading', 'repeat-task-1');
+    }
+    return [TINY_PNG];
+  });
+
+  const repeatSubmitted = await repeatGateway.submit({
+    library: {},
+    model: 'account:repeat-dl-image',
+    modality: 'image',
+    prompt: 'Repeated downloading progress must still time out',
+    idempotencyKey: 'repeat-dl-reset-1',
+  });
+  await repeatGateway.tick();
+  await Promise.all([...repeatGateway.active.values()].map(task => task.done));
+  const repeatFailed = await repeatGateway.getJob(repeatSubmitted.id);
+  assert.equal(repeatFailed.state, 'failed');
+  assert.equal(repeatFailed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(repeatFailed.lastFailurePhase, 'downloading');
+  assert.match(repeatFailed.error ?? '', /^Download timed out after /i);
+
+  // 2) Timeout occurring during saving after retained output reports "Saving timed out" with savePending=true.
+  const saveGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 180 },
+    detect: async () => [],
+  });
+  t.after(() => saveGateway.close());
+  t.mock.method(saveGateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-save-1' }));
+  t.mock.method(saveGateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(saveGateway.account, 'mediaModels', async () => [repeatModel]);
+  t.mock.method(saveGateway.account, 'generate', async (_job: any, _dir: string, _signal: AbortSignal, progress: (phase: string, id?: string) => Promise<void>) => {
+    await progress('downloading', 'save-task-1');
+    return [TINY_PNG];
+  });
+  t.mock.method(saveGateway as unknown as { prepareOutput: (...args: unknown[]) => Promise<unknown> }, 'prepareOutput', async () => {
+    await delay(300);
+    throw new Error('should have timed out in saving');
+  });
+
+  const saveSubmitted = await saveGateway.submit({
+    library: {},
+    model: 'account:repeat-dl-image',
+    modality: 'image',
+    prompt: 'Timeout while saving retained output',
+    idempotencyKey: 'save-timeout-1',
+  });
+  await saveGateway.tick();
+  await Promise.all([...saveGateway.active.values()].map(task => task.done));
+  const saveFailed = await saveGateway.getJob(saveSubmitted.id);
+  assert.equal(saveFailed.state, 'failed');
+  assert.equal(saveFailed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(saveFailed.lastFailurePhase, 'saving');
+  assert.equal(saveFailed.savePending, true);
+  assert.equal(saveFailed.retryable, true);
+  assert.match(saveFailed.error ?? '', /^Saving timed out after /i);
+
+  // 3) Compatible speech on the default publicProviderFetch transport emits downloading on HTTP 200
+  // headers (before body buffering completes) and survives a slow body past the initial generation budget.
+  t.mock.method(https, 'request', ((_url: unknown, opts: { signal?: AbortSignal }, cb: (res: EventEmitter) => void) => {
+    const req = Object.assign(new EventEmitter(), {
+      setTimeout() { return req; },
+      write() { return true; },
+      end() {
+        const signal = opts.signal;
+        const onAbort = () => req.emit('error', signal?.reason ?? new Error('aborted'));
+        signal?.addEventListener('abort', onAbort, { once: true });
+        void (async () => {
+          try {
+            // Headers arrive after ~520ms of the 800ms generation budget.
+            await delay(520, undefined, { signal });
+            const res = Object.assign(new EventEmitter(), {
+              statusCode: 200,
+              headers: { 'content-type': 'audio/wav' },
+              destroy(err?: Error) { if (err) res.emit('error', err); },
+            });
+            cb(res);
+            // Body chunks arrive ~360ms later (~880ms total > 800ms), proving the download budget
+            // reset happened on HTTP 200 headers before publicProviderFetch finished buffering.
+            await delay(360, undefined, { signal });
+            res.emit('data', TINY_WAV);
+            res.emit('end');
+          } catch (error) {
+            if (!signal?.aborted) req.emit('error', error);
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+          }
+        })();
+        return req;
+      },
+      destroy(err?: Error) { if (err) req.emit('error', err); return req; },
+    });
+    return req;
+  }) as unknown as typeof https.request);
+
+  const speechGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { audio: 800 },
+    detect: async () => [],
+  });
+  t.after(() => speechGateway.close());
+  const customProviderId = await speechGateway.connections.configure(null, {
+    label: 'Compatible Speech',
+    protocol: 'openai',
+    apiKey: 'compat-key',
+    baseUrl: 'https://93.184.216.34/v1',
+  });
+  await speechGateway.connections.saveModel(customProviderId, {
+    modelId: 'tts-1',
+    label: 'Compatible Speech',
+    kind: 'audio',
+  });
+
+  const speechSubmitted = await speechGateway.submit({
+    library: {},
+    model: `${customProviderId}:tts-1`,
+    modality: 'audio',
+    prompt: 'Hello slow streaming speech on default transport',
+    parameters: { voice: 'alloy' },
+    idempotencyKey: 'compat-speech-dl-reset-1',
+  });
+  await speechGateway.tick();
+  await Promise.all([...speechGateway.active.values()].map(task => task.done));
+  const speechCompleted = await speechGateway.getJob(speechSubmitted.id);
+  assert.equal(speechCompleted.state, 'completed', speechCompleted.error);
 }));
 
 test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {
@@ -978,6 +1356,303 @@ test('MCP model & capability discovery stays compact (<3K tokens / <12 KB) even 
   assert.equal(mcpCapDescribe.capability.hasMoreModels, true);
   const mcpCapDescribeBytes = Buffer.byteLength(JSON.stringify(mcpCapDescribe), 'utf8');
   assert.ok(mcpCapDescribeBytes < 12_000, `Expected compact MCP capability describe < 12KB, got ${mcpCapDescribeBytes} bytes`);
+}));
+
+test('MCP capability_discover surfaces structured supportedParameters hints on MCP only (never GUI) for models like seedream-5.0-flash', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  t.after(() => gateway.close());
+  gateway.options.detect = async () => [];
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(gateway.account, 'mediaModels', async () => [{
+    id: 'account:seedream-5.0-flash',
+    provider: 'account',
+    modelId: 'seedream-5.0-flash',
+    label: 'Seedream 5.0 Flash',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+  } as Model]);
+
+  const mcpCapList = await capabilityDiscover(store, { action: 'list', modality: 'image' }, undefined, 'mcp') as any;
+  const t2iCap = mcpCapList.capabilities.find((c: any) => c.id === 'text-to-image');
+  assert.equal(t2iCap?.recommendedModel, 'account:seedream-5.0-flash');
+  assert.equal(t2iCap?.recommendedModelParameters?.operation, 'generate');
+  assert.deepEqual(t2iCap?.recommendedModelParameters?.fields?.[0]?.choices, ['1K', '1.5K', '2K']);
+
+  const guiCapList = await capabilityDiscover(store, { action: 'list', modality: 'image' }, undefined, 'gui') as any;
+  const guiT2i = guiCapList.capabilities.find((c: any) => c.id === 'text-to-image');
+  assert.equal('recommendedModelParameters' in guiT2i, false);
+
+  const mcpCapDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const seedream = mcpCapDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:seedream-5.0-flash');
+  assert.equal(seedream?.supportedParameters?.operation, 'generate');
+  assert.deepEqual(seedream?.supportedParameters?.fields?.[0]?.choices, ['1K', '1.5K', '2K']);
+  assert.ok(Buffer.byteLength(JSON.stringify(mcpCapDescribe), 'utf8') < 12_000);
+}));
+
+test('MCP discovery is operation-aware (referenceCount), canonicalizes asymmetric resolutionGroups, and stays <12KB on worst-case profiled catalogs', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  t.after(() => gateway.close());
+  gateway.options.detect = async () => [];
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  const asymmetricModel = {
+    id: 'account:gpt-image-2',
+    provider: 'account',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    maxInputImages: 4,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            // Deliberately unsorted resolution order to verify canonical grouping
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '4:3', resolution: '1K' },
+            { aspect_ratio: '4:3', resolution: '2K' },
+            { aspect_ratio: '16:9', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+        edits: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '1K' },
+          ],
+        },
+      },
+    },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [asymmetricModel]);
+
+  // Raw media_use models exposes generate resolutionGroups AND editResolutionGroups when edits differ
+  const mcpModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const modelEntry = mcpModels.catalogs[0].models.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(modelEntry?.generationOptions?.operation, 'generate');
+  assert.deepEqual(modelEntry?.generationOptions?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1', '4:3'] },
+    { resolutions: ['2K'], aspectRatios: ['16:9', '9:16'] },
+  ]);
+  assert.deepEqual(modelEntry?.generationOptions?.editResolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1'] },
+    { resolutions: ['1K'], aspectRatios: ['9:16'] },
+  ]);
+
+  // capability_discover describe with referenceCount=0 uses generations profiles
+  const genDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const genModel = genDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(genModel?.supportedParameters?.operation, 'generate');
+  assert.deepEqual(genModel?.supportedParameters?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1', '4:3'] },
+    { resolutions: ['2K'], aspectRatios: ['16:9', '9:16'] },
+  ]);
+
+  // capability_discover describe with referenceCount=1 switches to edit profiles
+  const editDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image', referenceCount: 1 }, undefined, 'mcp') as any;
+  const editModel = editDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(editModel?.supportedParameters?.operation, 'edit');
+  assert.deepEqual(editModel?.supportedParameters?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1'] },
+    { resolutions: ['1K'], aspectRatios: ['9:16'] },
+  ]);
+
+  // Worst-case asymmetric catalog: 20 models x 32 ratios x varying resolutions stays strictly < 12 KB on BOTH surfaces
+  const worstCaseModels: Model[] = Array.from({ length: 20 }, (_, mIdx) => {
+    const profiles = Array.from({ length: 32 }, (__, rIdx) => {
+      const ratio = `${rIdx + 1}:10`;
+      const resList = rIdx % 3 === 0 ? ['1K', '2K', '4K'] : rIdx % 3 === 1 ? ['2K', '4K'] : ['2K'];
+      return resList.map(resolution => ({ aspect_ratio: ratio, resolution }));
+    }).flat();
+    return {
+      id: `account:wide-profile-model-${mIdx}`,
+      provider: 'account',
+      modelId: `wide-profile-model-${mIdx}`,
+      label: `Wide Profile Model ${mIdx}`,
+      modality: 'image',
+      mode: 'text-to-image',
+      description: 'High-resolution profiled image generator with many aspect ratio combinations.',
+      available: true,
+      source: 'live',
+      nativeOptions: {
+        profiles: { generations: { default: { aspect_ratio: '1:10', resolution: '2K' }, profiles } },
+      },
+    } as unknown as Model;
+  });
+  t.mock.method(gateway.account, 'mediaModels', async () => worstCaseModels);
+
+  const bigModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const bigModelsBytes = Buffer.byteLength(JSON.stringify(bigModels), 'utf8');
+  assert.ok(bigModelsBytes < 12_000, `Expected worst-case profiled MCP models < 12KB, got ${bigModelsBytes} bytes`);
+  assert.equal(bigModels.catalogs[0].hasMore, true);
+
+  const bigDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const bigDescribeBytes = Buffer.byteLength(JSON.stringify(bigDescribe), 'utf8');
+  assert.ok(bigDescribeBytes < 12_000, `Expected worst-case profiled MCP describe < 12KB, got ${bigDescribeBytes} bytes`);
+  assert.equal(bigDescribe.capability.hasMoreModels, true);
+
+  // Multi-page pagination on trimmed 40-model catalog advances monotonically through every unique model without looping
+  const fortyModels: Model[] = Array.from({ length: 40 }, (_, mIdx) => ({
+    ...worstCaseModels[mIdx % worstCaseModels.length],
+    id: `account:paged-profile-${mIdx}`,
+    modelId: `paged-profile-${mIdx}`,
+    label: `Paged Profile ${mIdx}`,
+  }));
+  t.mock.method(gateway.account, 'mediaModels', async () => fortyModels);
+  const seenIds = new Set<string>();
+  let cursor: number | null = 0;
+  let pagesWalked = 0;
+  while (cursor !== null && pagesWalked < 20) {
+    pagesWalked++;
+    const pageResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image', offset: cursor }, undefined, undefined, { channel: 'mcp' }) as any;
+    assert.ok(Buffer.byteLength(JSON.stringify(pageResp), 'utf8') < 12_000);
+    const cat = pageResp.catalogs[0];
+    for (const m of cat.models) seenIds.add(m.id);
+    if (cat.nextOffset !== null && cat.nextOffset !== undefined) {
+      assert.ok(cat.nextOffset > cursor, `Expected nextOffset (${cat.nextOffset}) > cursor (${cursor})`);
+      cursor = cat.nextOffset;
+    } else {
+      cursor = null;
+    }
+  }
+  assert.equal(cursor, null, 'Expected pagination to terminate cleanly');
+  assert.equal(seenIds.size, 40, `Expected all 40 unique models across trimmed pages, got ${seenIds.size}`);
+
+  // Reference-count recommendation consistency + symmetric edit diff + Kernel v2 schema acceptance
+  const noRefModel = {
+    id: 'account:noref',
+    provider: 'account',
+    modelId: 'noref',
+    label: 'No Ref Model',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: false,
+    available: true,
+    source: 'live',
+  } as unknown as Model;
+  const symmetricDiffModel = {
+    id: 'account:withref',
+    provider: 'account',
+    modelId: 'withref',
+    label: 'With Ref Model',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    maxInputImages: 4,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: { default: { aspect_ratio: '1:1', resolution: '1K' }, profiles: [{ aspect_ratio: '1:1', resolution: '1K' }] },
+        edits: { default: { aspect_ratio: '9:16', resolution: '2K' }, profiles: [{ aspect_ratio: '9:16', resolution: '2K' }] },
+      },
+    },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [noRefModel, symmetricDiffModel]);
+
+  const refDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image', referenceCount: 2 }, undefined, 'mcp') as any;
+  assert.equal(refDescribe.capability.recommendedModel, 'account:withref');
+  assert.equal(refDescribe.capability.compatibleModelCount, 1);
+  assert.equal(refDescribe.capability.recommendedModelParameters?.operation, 'edit');
+  assert.deepEqual(refDescribe.capability.compatibleModels.map((m: any) => m.id), ['account:withref']);
+
+  const symModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const withRefEntry = symModels.catalogs[0].models.find((m: any) => m.id === 'account:withref');
+  assert.ok(Array.isArray(withRefEntry?.generationOptions?.editFields), 'Expected editFields on symmetric edit diff');
+  const editRatio = withRefEntry.generationOptions.editFields.find((f: any) => f.key === 'aspect_ratio');
+  assert.deepEqual(editRatio?.choices, ['9:16']);
+
+  // Verify Kernel v2 opendesign_discover schema accepts referenceCount
+  const { OPENDESIGN_KERNEL_TOOLS } = await import('../shared/opendesign-kernel-tools.ts');
+  const discoverTool = OPENDESIGN_KERNEL_TOOLS.find(tool => tool.name === 'opendesign_discover') as any;
+  assert.ok(discoverTool?.inputSchema?.properties?.referenceCount, 'Expected opendesign_discover inputSchema to include referenceCount');
+
+  // describe rejects out-of-range referenceCount (e.g., referenceCount=0 on image-edit which requires >=1)
+  await assert.rejects(
+    () => capabilityDiscover(store, { action: 'describe', capabilityId: 'image-edit', referenceCount: 0 }, undefined, 'mcp'),
+    /referenceCount must be an integer between/,
+  );
+
+  // Asymmetric generate + symmetric edit emits explicit empty editResolutionGroups: []
+  const editUnrestrictedModel = {
+    id: 'account:unrestricted-edit',
+    provider: 'account',
+    modelId: 'unrestricted-edit',
+    label: 'Unrestricted Edit',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+        edits: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '1K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+      },
+    },
+  } as unknown as Model;
+  // Single pathological model with 13,000-char defaults stays < 12 KB
+  const hugeDefaultsModel = {
+    id: 'account:huge-defaults',
+    provider: 'account',
+    modelId: 'huge-defaults',
+    label: 'Huge Defaults',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+    defaults: { negative_prompt: 'x'.repeat(13_000) },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [editUnrestrictedModel]);
+  const unresResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const unresEntry = unresResp.catalogs[0].models.find((m: any) => m.id === 'account:unrestricted-edit');
+  assert.deepEqual(unresEntry?.generationOptions?.editResolutionGroups, []);
+
+  t.mock.method(gateway.account, 'mediaModels', async () => [hugeDefaultsModel]);
+  const hugeResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB defaults to stay <= 11.5KB');
+
+  // Single pathological model with 13KB limits and oversized recommendedCapabilities still respects hard MCP byte cap in both media_use and capability_discover
+  const hugeLimitsModel = {
+    id: 'account:huge-limits',
+    provider: 'account',
+    modelId: 'huge-limits',
+    label: 'Huge Limits',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+    limits: { note: 'z'.repeat(13_000) },
+    recommendedCapabilities: Array.from({ length: 400 }, (_, i) => `cap-tag-${i}-${'y'.repeat(25)}`),
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [hugeLimitsModel]);
+  const hugeLimitsResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeLimitsResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB limits to stay <= 11.5KB in media_use');
+  const hugeDescribeResp = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeDescribeResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB limits to stay <= 11.5KB in capability_discover describe');
 }));
 
 test('Single-owner prompt slimming removes cross-layer contradictions and keeps key reference docs below truncation budgets', async () => {

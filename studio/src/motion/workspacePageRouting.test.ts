@@ -362,14 +362,19 @@ it.each([
 });
 
 it('keeps a Cinema template on the unified video editor and on legacy Cinema links', () => {
-  const create = workspacePageHref('http://localhost/?page=cinema', { studio: mediaEditorDestination('text-to-video'), cinemaTemplate: 'drink-splash-slow-motion' });
-  expect(create).toBe('/create/text-to-video?cinemaTemplate=drink-splash-slow-motion');
+  const create = workspacePageHref('http://localhost/?page=cinema', { studio: mediaEditorDestination('text-to-video'), cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon' });
+  expect(create).toBe('/create/text-to-video?cinemaTemplate=sd-4k-interstellar-planetary-rings-horizon');
   const parsedCreate = new URL(create, 'http://localhost');
-  expect(readWorkspacePage(parsedCreate.search, parsedCreate.hash, parsedCreate.pathname)).toMatchObject({ cinemaTemplate: 'drink-splash-slow-motion', studio: { landing: true, scene: { id: 'text-to-video' } } });
-  expect(readWorkspacePage('?page=cinema&scene=text-to-video&cinemaTemplate=drink-splash-slow-motion'))
-    .toMatchObject({ cinemaTemplate: 'drink-splash-slow-motion', studio: { studio: { id: 'cinema' }, scene: { id: 'text-to-video' } } });
-  expect(readWorkspacePage('?page=create&scene=image-to-video&cinemaTemplate=drink-splash-slow-motion').cinemaTemplate).toBeUndefined();
-  expect(workspacePageHref('http://localhost/', { studio: mediaEditorDestination('image-to-video'), cinemaTemplate: 'drink-splash-slow-motion' })).toBe('/create/image-to-video');
+  expect(readWorkspacePage(parsedCreate.search, parsedCreate.hash, parsedCreate.pathname)).toMatchObject({ cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon', studio: { landing: true, scene: { id: 'text-to-video' } } });
+  expect(readWorkspacePage('?page=cinema&scene=text-to-video&cinemaTemplate=sd-4k-interstellar-planetary-rings-horizon'))
+    .toMatchObject({ cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon', studio: { studio: { id: 'cinema' }, scene: { id: 'text-to-video' } } });
+  expect(readWorkspacePage('?page=create&scene=image-to-video&cinemaTemplate=sd-4k-interstellar-planetary-rings-horizon').cinemaTemplate).toBeUndefined();
+  expect(workspacePageHref('http://localhost/', { studio: mediaEditorDestination('image-to-video'), cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon' })).toBe('/create/image-to-video');
+  // Legacy Cinema bookmarks remain resolvable even after those templates leave the gallery grid.
+  expect(readWorkspacePage('?cinemaTemplate=lunar-tracking-shot', '', '/create/text-to-video'))
+    .toMatchObject({ cinemaTemplate: 'lunar-tracking-shot', studio: { landing: true, scene: { id: 'text-to-video' } } });
+  expect(readWorkspacePage('?cinemaTemplate=interior-first-frame', '', '/create/image-to-video'))
+    .toMatchObject({ cinemaTemplate: 'interior-first-frame', studio: { landing: true, scene: { id: 'image-to-video' } } });
 });
 
 it.each(['text-to-image', 'image-edit', 'remove-background', 'image-blend', 'relight'] as const)('opens a bookmarked Design Studio %s link in the unified Image editor', scene => {
@@ -529,4 +534,17 @@ it('round-trips ?mode=design and ?scene=<module> on /agent, preserves legacy mod
     designScene: 'prototype',
     superAgent: false,
   });
+});
+
+it.each(['/studios/game', '/agent?mode=game'])('round-trips News with overlays and clears the view when leaving %s', base => {
+  const url = new URL(base, 'http://localhost');
+  url.searchParams.set('view', 'news');
+  const parsed = readWorkspacePage(url.search, '', url.pathname);
+  expect(parsed.gameNews).toBe(true);
+  expect(parsed.gameTemplates).toBeUndefined();
+  expect(workspacePageHref(url.href, { templates: true })).toBe(`${url.pathname}${url.search}&templates=1`);
+  expect(workspacePageHref(url.href, { explore: true })).toBe('/explore');
+  expect(workspacePageHref(url.href, { gameId: 'game-123' })).not.toContain('view=news');
+  url.searchParams.set('game', 'game-123');
+  expect(readWorkspacePage(url.search, '', url.pathname).gameNews).toBeUndefined();
 });

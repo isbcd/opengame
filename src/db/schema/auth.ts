@@ -39,6 +39,7 @@ export const workspaces = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     slug: varchar('slug', { length: 100 }).notNull().unique(),
     externalWorkspaceId: varchar('external_workspace_id', { length: 128 }).unique(),
+    workspaceType: varchar('workspace_type', { length: 16 }).notNull().default('personal'),
     name: varchar('name', { length: 120 }).notNull(),
     ownerUserId: uuid('owner_user_id')
       .notNull()
@@ -217,7 +218,8 @@ export const pilotTurnGrants = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    gameId: varchar('game_id', { length: 200 }).notNull(),
+    /** No longer written (OPEND-6489): a turn may work on several projects. Drop once no replica writes it. */
+    gameId: varchar('game_id', { length: 200 }),
     chatId: varchar('chat_id', { length: 200 }).notNull(),
     refreshNonceHash: char('refresh_nonce_hash', { length: 64 }).notNull(),
     generation: integer('generation').notNull().default(0),

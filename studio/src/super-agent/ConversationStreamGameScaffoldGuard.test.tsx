@@ -13,7 +13,8 @@ import type { SuperAgentChat, SuperAgentDesignModuleId, SuperAgentResourceAttach
 import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
-import { canPreScaffoldForEngine, ConversationStream } from './ConversationStream';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
 
 const trackedEvents: { event: string; properties: Record<string, unknown> }[] = [];
@@ -79,6 +80,7 @@ function renderForSubmit(options: {
   gameTemplateSeed?: { id: number; game: GameCard };
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
+  const errors: string[] = [];
   const draftSeedId = nextDraftSeedId++;
   act(() => {
     root!.render(
@@ -120,12 +122,12 @@ function renderForSubmit(options: {
           onCopyText={vi.fn()}
           onOpenAgentSettings={vi.fn()}
           onOpenMcp={vi.fn()}
-          onError={vi.fn()}
+          onError={(msg: string) => { errors.push(msg); }}
         />
       </I18nProvider>,
     );
   });
-  return { sends };
+  return { sends, errors };
 }
 
 async function clickSend() {
@@ -611,4 +613,130 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
   expect(fetchCalls.some(call => call.method === 'DELETE')).toBe(false);
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
+});
+
+it('in the cloud, sends briefs, community remixes and Motion templates to the Agent without creating a project first', async () => {
+  const posts: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(url);
+    if (url === '/motion-api/project/status') {
+      return new Response(JSON.stringify({ revision: 'b'.repeat(64), projectId: 'project' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ games: [], items: [], counts: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  setCachedCloudDisklessMode(true);
+  try {
+    const brief = renderForSubmit({ agents, engine: 'codex', onSendResult: true, promptText: 'A canyon glider race' });
+    await clickSend();
+    expect(brief.sends).toHaveLength(1);
+    expect(brief.sends[0].text).toBe('A canyon glider race');
+    expect(brief.sends[0].meta).toMatchObject({ mode: 'game', requestId: expect.stringMatching(/^og-first:/) });
+    expect(brief.sends[0].meta?.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
+
+    const remix = renderForSubmit({
+      agents, engine: 'codex', onSendResult: true,
+      gameTemplateSeed: { id: 20, game: externalCommunityTemplate },
+    });
+    await clickSend();
+    expect(remix.sends).toHaveLength(1);
+    // The seeded composer text stays the user's message; the remix brief follows it.
+    expect(remix.sends[0].text).toMatch(/^Make a game based on Orb Dash\.\n\nMake an original game in the spirit of "Orb Dash"/);
+
+    const motion = renderForSubmit({
+      requestedMode: 'motion', agents, engine: 'codex', onSendResult: true, promptText: 'Use this template for our launch video',
+      attachments: [{ kind: 'motion-template', id: 'kinetic-launch', title: 'Kinetic Launch' }],
+    });
+    await clickSend();
+    expect(motion.sends).toHaveLength(1);
+    expect(motion.sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id: 'kinetic-launch' })]);
+    expect(posts.filter(url => /\/(games|projects)\/?$/.test(url))).toEqual([]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('isExplicitNoCreateAdvisoryPrompt detects explicit no-create/advice-only prompts in Chinese and English without blocking normal game briefs', () => {
+  expect(isExplicitNoCreateAdvisoryPrompt('只给建议，不要创建或修改工程。请列出可用来做 2D 跳跃游戏的模板或引擎选项。')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建或修改工程。')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建新项目，先说明架构')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('先别建项目，帮我对比几个引擎')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要新建或编辑任何新游戏文件')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('Do not create or modify a project.')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt("Don't create or edit a new game yet.")).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('Advice only, do not create a project. What 2D platformer engines work best?')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt("Please don't modify any game files, just give suggestions.")).toBe(true);
+
+  expect(isExplicitNoCreateAdvisoryPrompt('')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('做一个像素风 2D 跳跃游戏')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('创建一个打砖块小游戏')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('Build a neon arcade platformer with double jump')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('Remix Lantern Hop with cyber neon art')).toBe(false);
+});
+
+it('in the cloud, never pre-creates a game draft or template copy on explicit advice-only / no-create prompts (guard_qa_001)', async () => {
+  const posts: string[] = [];
+  const localTemplate: GameCard = {
+    id: 'lantern-hop',
+    title: 'Lantern Hop',
+    description: 'Hop across lanterns',
+    genre: 'platformer',
+    style: 'pixel',
+    setting: null,
+    multiplayer: false,
+    maxPlayers: 1,
+    orientation: 'landscape',
+    status: 'published',
+    cover: null,
+    playUrl: '/api/games/lantern-hop/play/index.html',
+    plays: 10,
+    likes: 2,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    source: 'template',
+    remixOf: null,
+    controls: 'Arrow keys',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(url);
+    return new Response(JSON.stringify({ games: [localTemplate], items: [], counts: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const qaPrompt = '只给建议，不要创建或修改工程。请列出可用来做 2D 跳跃游戏的模板或引擎选项。';
+  setCachedCloudDisklessMode(true);
+  try {
+    // 1) Bare /studios/game pure Q&A prompt -> no POST /games
+    const bare = renderForSubmit({ agents, engine: 'codex', onSendResult: true, promptText: qaPrompt });
+    await clickSend();
+    expect(bare.sends).toHaveLength(1);
+    expect(bare.sends[0].text).toBe(qaPrompt);
+    expect(bare.sends[0].meta?.initialArtifact).toBeUndefined();
+
+    // 2) Even when a built-in template is seeded alongside an explicit no-create advisory prompt,
+    //    Studio must NOT call /remix or /games
+    const withTemplate = renderForSubmit({
+      agents,
+      engine: 'codex',
+      onSendResult: true,
+      promptText: qaPrompt,
+      gameTemplateSeed: { id: 30, game: localTemplate },
+    });
+    await clickSend();
+    expect(withTemplate.errors).toEqual([]);
+    expect(posts.filter(url => /\/games(?:\/[^/]+\/remix)?\/?$/.test(url))).toEqual([]);
+    expect(withTemplate.sends).toHaveLength(1);
+    expect(withTemplate.sends[0].text).toContain(qaPrompt);
+    expect(withTemplate.sends[0].meta?.initialArtifact).toBeUndefined();
+    expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });

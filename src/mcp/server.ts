@@ -1,7 +1,9 @@
+import { publicToolName } from '../../shared/public-names.mjs';
+import { publishApprovalMcpResult, publishApprovalRetry } from '../../shared/mcp-publish-approval.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { assetUseTool } from '../../shared/cloud-asset-tools.ts';
-import { Server } from '@modelcontextprotocol/server';
+import { CLIENT_CAPABILITIES_META_KEY, Server, inputRequired } from '@modelcontextprotocol/server';
 import { createToolRegistry } from '../../shared/mcp-registry.ts';
 import {
   cloudMcpLocalMigrationInstructions,
@@ -18,9 +20,11 @@ import {
   type McpTemplatePresentation,
 } from './resources.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
 import { canDiscoverExternalGameTool, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { formatErrorResult, type McpToolDispatcher } from './tool-dispatcher.ts';
-import { pilotTurnGameTools } from './pilot-game-kernel.ts';
+import { pilotTurnTools } from './pilot-turn-tools.ts';
+import type { PilotShelfRevisions } from '../auth/pilot-turn-token.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 
 export interface McpSessionState {
@@ -46,8 +50,8 @@ export interface CreatePerRequestMcpServerOptions {
   publicOrigin: string;
   templatePresentation?: McpTemplatePresentation | null;
   onBindSelection?: (selection: { projectId: string; sessionId: string }) => Promise<void> | void;
-  /** The validated `X-Shelf-Revision` of this request (Pilot turns only). */
-  shelfRevision?: string;
+  /** The validated Shelf revision headers of this request (Pilot turns only). */
+  shelfRevisions?: PilotShelfRevisions;
 }
 
 let cachedTemplatePresentation: McpTemplatePresentation | null | undefined;
@@ -150,15 +154,19 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     ...(options.dispatcher.supportsGameCustomize ? [gameCustomizeTool] : []),
     ...extensions,
   ]);
-  // A cloud Pilot turn gets only the workspace game tools for its one game (OPEND-6188). Pilot generates game
-  // assets itself and writes them into the game project, so media and asset-library tools are not offered.
+  // A cloud Pilot turn gets the Motion Skill, template, project and export tools (OPEND-6350), plus the workspace
+  // game tools (OPEND-6188). The conversation's project table decides which games those tools may touch
+  // (OPEND-6489). Pilot generates media itself, so media and asset-library tools are not offered.
   const pilotTurn = options.auth.authMethod === 'pilot_turn' ? options.auth.pilotTurn : undefined;
-  const tools = options.hostedOpenGame ? discoverExternalTools(options.auth) : pilotTurn ? pilotTurnGameTools : registry.tools;
+  const tools = options.hostedOpenGame
+    ? discoverExternalTools(options.auth)
+    : pilotTurn ? pilotTurnTools(registry.tools) : registry.tools;
   const envLine = `Connected cloud server origin: ${options.publicOrigin.replace(/\/+$/, '')} (workspace: ${options.auth.workspaceId}, auth: ${options.auth.authMode}).`;
   const instructions = (pilotTurn
     ? [
         envLine,
-        `Game tools act only on game ${pilotTurn.gameId} and read the Shelf revision named by the X-Shelf-Revision header.`,
+        'Motion tools read Skills and templates and create, edit, preview and export Motion video projects in this workspace.',
+        'Game tools act only on games mounted in this conversation, read-only for referenced games, and read the Shelf revisions named by the X-Shelf-Revisions header.',
       ]
     : options.hostedOpenGame ? [envLine, ...tools.map(tool => tool.description)] : [
         registry.instructions,
@@ -195,36 +203,76 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     };
   });
 
-  server.setRequestHandler('tools/call', async (request) => {
+  server.setRequestHandler('tools/call', async (request, { mcpReq }) => {
+    const startedNs = process.hrtime.bigint();
+    let args = request.params.arguments ?? {};
+    const name = publicToolName(request.params.name);
+    const retry = publishApprovalRetry({
+      requestState: mcpReq.requestState(), inputResponses: mcpReq.inputResponses,
+      droppedInputResponseKeys: mcpReq.droppedInputResponseKeys,
+    });
+    const legacyPublish = (name === 'openmotion_assets_use' || name === 'openmotion_assets') && args.action === 'web_publish';
+    const hostedPublish = options.hostedOpenGame && name === 'opendesign_present' && args.target === 'share';
+    if ((legacyPublish || hostedPublish) && retry?.cancelled) {
+      recordMcpToolCall({
+        tool: name,
+        outcome: 'error',
+        durationSeconds: elapsedSecondsSince(startedNs),
+      });
+      return { isError: true, content: [{ type: 'text', text: 'Publication approval was cancelled.' }] };
+    }
+    if (retry?.approvalId) {
+      if (hostedPublish) args = { ...args, approvalId: retry.approvalId };
+      if (legacyPublish && args.webPublish && typeof args.webPublish === 'object' && !Array.isArray(args.webPublish)) {
+        args = { ...args, webPublish: { ...args.webPublish, approvalId: retry.approvalId } };
+      }
+    }
     const gameTool = options.hostedOpenGame && externalGameTools.find(tool => tool.name === request.params.name);
     if (options.hostedOpenGame) {
-      const name = request.params.name;
-      const mediaTool = mediaToolDefinitions.find(entry => entry.name === name);
+      const hostedToolName = request.params.name;
+      const mediaTool = mediaToolDefinitions.find(entry => entry.name === hostedToolName);
       if (mediaTool) {
         try {
           validateInput(mediaTool.inputSchema, request.params.arguments ?? {});
         } catch (error) {
+          recordMcpToolCall({
+            tool: name,
+            outcome: 'error',
+            durationSeconds: elapsedSecondsSince(startedNs),
+          });
           return formatErrorResult(error);
         }
       } else if (!gameTool) {
+        recordMcpToolCall({
+          tool: name,
+          outcome: 'error',
+          durationSeconds: elapsedSecondsSince(startedNs),
+        });
         return formatErrorResult(new CloudError('NOT_FOUND', 'Unknown hosted OpenGame tool.', { applied: false }));
       }
     }
     const result = await options.dispatcher.dispatch(
       request.params.name,
-      request.params.arguments ?? {},
+      args,
       {
         auth: options.auth,
+        clientName: options.sessionState?.clientInfo?.name,
         boundSessionId: options.sessionState?.boundSessionId,
         boundProjectId: options.sessionState?.boundProjectId,
+        ...(options.sessionState?.clientInfo ? { clientInfo: options.sessionState.clientInfo } : {}),
         supportsMcpAppsUi: supportsUi,
         templatePresentation,
         renderTemplateRecommendations: cachedShowTemplateRecommendations ?? undefined,
         onBindSelection: options.onBindSelection,
         ...(gameTool ? { externalGame: { definition: gameTool, call: options.externalGameTool } } : {}),
-        ...(options.shelfRevision ? { shelfRevision: options.shelfRevision } : {}),
+        ...(options.shelfRevisions ? { shelfRevisions: options.shelfRevisions } : {}),
       },
     );
+    const approval = publishApprovalMcpResult(result.structuredContent, (mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]);
+    if (approval?.resultType === 'input_required') {
+      const { message, url } = approval.inputRequests.publish_approval.params;
+      return inputRequired({ requestState: approval.requestState, inputRequests: { publish_approval: inputRequired.elicitUrl({ message, url }) } });
+    }
     return result;
   });
 

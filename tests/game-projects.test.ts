@@ -12,8 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import vm from 'node:vm';
-import { BoundedExternalCoverCache, EXTERNAL_COVER_CACHE_TTL_MS, EXTERNAL_COVER_MAX_BYTES, EXTERNAL_COVER_MAX_ENTRIES, GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableCover, loadExternalPlayableFeed, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml, inspectPublishPortability, TERMINAL_GAME_PHASES, isTerminalGameState } from '../game-projects.ts';
+import { diskGameStore, BoundedExternalCoverCache, EXTERNAL_COVER_CACHE_TTL_MS, EXTERNAL_COVER_MAX_BYTES, EXTERNAL_COVER_MAX_ENTRIES, GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableCover, loadExternalPlayableFeed, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml, inspectPublishPortability, TERMINAL_GAME_PHASES, isTerminalGameState } from '../game-projects.ts';
 import { readCachedWebPublishShareStats } from '../gateway/web-publish.ts';
+import { installCloudTrackingBridgeHooks, runWithCloudTrackingActor } from '../gateway/cloud-tracking-context.ts';
+import type { CloudBridgeWorkCreatedEvent, CloudTrackingBridgeHooks } from '../shared/cloud-tracking-bridge.ts';
 import type { ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { readProjectZip } from '../shared/project-zip.ts';
 import { gameTools } from '../shared/game-tools.ts';
@@ -69,6 +71,31 @@ test('renaming a game updates the entry title and preserves it across Agent edit
   assert.equal(regeneratedIndex.replace(managedTitleScript, ''), '<!doctype html><title>Nova &amp; &lt;Stars&gt;</title><svg><title>Icon</title></svg>');
 }));
 
+test('forwards sanitized share referrals on game creation and remix without affecting request replay', () =>
+  fixture(async (service, workspace) => {
+    const events: CloudBridgeWorkCreatedEvent[] = [];
+    installCloudTrackingBridgeHooks({
+      onWorkCreated(_actor, event) { events.push(event); },
+    } as CloudTrackingBridgeHooks);
+    try {
+      await runWithCloudTrackingActor({ accountId: 'creator', externalWorkspaceId: null, workspaceType: 'personal' }, workspace, async () => {
+        const created = await service.create({ ...brief, requestId: 'referral-create', refShareId: 'share_1' });
+        const replay = await service.create({ ...brief, requestId: 'referral-create', refShareId: 'share_2' });
+        assert.equal(replay.game.id, created.game.id);
+        const remixed = await service.remix(created.game.id, { requestId: 'referral-remix', refShareId: ' share_3 ' });
+        const replayedRemix = await service.remix(created.game.id, { requestId: 'referral-remix' });
+        assert.equal(replayedRemix.game.id, remixed.game.id);
+        const privateRemix = await service.remix(created.game.id, { refShareId: 'https://private.example/path' });
+
+        assert.deepEqual(events.map(event => [event.workId, event.sourceWorkId, event.refShareId]), [
+          [created.game.id, undefined, 'share_1'],
+          [remixed.game.id, created.game.id, 'share_3'],
+          [privateRemix.game.id, created.game.id, undefined],
+        ]);
+      });
+    } finally { installCloudTrackingBridgeHooks(null); }
+  }));
+
 test('draft lifecycle, remix, persisted local viewer and concurrent counters',()=>fixture(async(service,workspace)=>{
   assert.deepEqual(await service.catalog(),{games:[]});
   const { game, agentInstruction }=await service.create(brief);
@@ -101,6 +128,22 @@ test('draft lifecycle, remix, persisted local viewer and concurrent counters',()
   assert.equal((await service.get(remix.game.id)).status,'building');
   await service.delete(game.id); await assert.rejects(service.get(game.id),/not found/);
   assert.equal((await service.get(remix.game.id)).remixOf,game.id);
+}));
+
+test('a save that finds its game deleted by another replica reports it missing and restores the source', () => fixture(async service => {
+  const created = await service.create(brief);
+  const id = created.game.id;
+  const before = (await service.read(id, 'index.html')).content;
+  // Another replica deletes the game after this one read it: the store refuses the save and writes nothing.
+  const disk = diskGameStore(service.root);
+  service.setGameStore({ ...disk, save: async () => { throw Object.assign(new Error(`Game ${id} does not exist`), { code: 'ENOENT' }); } });
+  await assert.rejects(service.rename(id, 'Renamed'), { status: 404, code: 'GAME_NOT_FOUND' });
+  await assert.rejects(
+    service.write(id, [{ path: 'index.html', content: '<!doctype html><title>Edited</title>' }]),
+    { status: 404, code: 'GAME_NOT_FOUND' },
+    'the source write is rolled back without trying to save the metadata again',
+  );
+  assert.equal((await service.read(id, 'index.html')).content, before);
 }));
 
 test('local remix request IDs converge across workers and recover a staged result', () => fixture(async (service, workspace) => {
@@ -184,9 +227,14 @@ test('a one-click remix copies the template project files and briefs an in-place
   assert.equal((await service.read(copy.game.id,'assets/goose.txt')).content,'honk');
   const handoff=await service.handoff(copy.game.id);
   assert.match(handoff.agentInstruction,/copied from a complete, playable built-in template/);
-  assert.match(handoff.agentInstruction,/keep it playable while you work: do NOT set its status to "building"/);
+  assert.match(handoff.agentInstruction,/keep it playable while you work\./);
+  assert.match(handoff.agentInstruction,/Do NOT set its status to "building"/);
+  assert.match(handoff.agentInstruction,/open your reply with one short sentence in the user's language telling them they can keep playing the copy/);
+  assert.match(handoff.agentInstruction,/if they were already playing, they can click Refresh above the preview to load it/);
+  assert.doesNotMatch(handoff.agentInstruction,/refreshes once the changes are done|change is live in the preview/);
+  assert.equal(handoff.agentInstruction.match(/Do NOT set its status to "building"/gi)?.length,1);
   assert.match(handoff.agentInstruction,/smallest in-place edits/);
-  assert.match(handoff.agentInstruction,/Verify once: opendesign_verify\(studio="game", projectId="[^"]+", verifier="validate"\), then a single opendesign_verify\(studio="game", projectId="[^"]+", verifier="playtest"\)/);
+  assert.match(handoff.agentInstruction,/Verify once: opendesign_verify\(studio="game", projectId="[^"]+", verifier="validate"\), then a single opendesign_verify\(studio="game", projectId="[^"]+", verifier="playtest", params=\{requireSelfTests:true\}\)/);
   // A game built from a brief has no template files to copy and keeps the full build workflow.
   const scratch=await service.handoff(game.id);
   assert.doesNotMatch(scratch.agentInstruction,/keep it playable while you work/);
@@ -1097,8 +1145,9 @@ test('continuous zero-motion/no-fire input remains an idle loss rather than an a
 }));
 
 import { inspectProject, pluginRoot as trailerRuntimeRoot } from '../hyperframes.ts';
-import { gameTrailerComposition, trailerTransition } from '../game-projects.ts';
+import { copyGameRevision, gameTrailerComposition, trailerTransition } from '../game-projects.ts';
 import type { GameCard, GameTrailer } from '../shared/game-contract.ts';
+import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../src/contracts/game-media.ts';
 
 async function waitTrailer(service:GameProjects,id:string) {
   const deadline=Date.now()+5000;
@@ -1171,6 +1220,152 @@ test('live trailer owners in another service process are coalesced and private o
   await writeFile(path.join(service.root,game.id,'trailer/job.json'),JSON.stringify(stored));
   const result=await service.startTrailer(game.id);assert.equal(result.status,'recording');assert.equal((result as any).ownerPid,undefined);assert.equal((result as any).runId,undefined);assert.deepEqual(service.stages,[]);
   assert.equal(JSON.parse(await readFile(path.join(service.root,game.id,'trailer/job.json'),'utf8')).runId,'another-service');
+}));
+
+/** Trailer and media stores shared by two servers, as PostgreSQL and Shelf are in the cloud (OPEND-6399). */
+function sharedTrailerStores(){
+  const trailers=new Map<string,StoredGameTrailer>(),media=new Map<string,Buffer>(),alive=new Set<string>();
+  const trailerStore:GameTrailerStore={
+    read:async gameId=>trailers.get(gameId)??null,
+    begin:async(gameId,trailer)=>{const current=trailers.get(gameId);if(current&&['recording','composing','rendering'].includes(current.status)&&alive.has(current.runId))return current;trailers.set(gameId,trailer);return trailer;},
+    save:async(gameId,trailer)=>{trailers.set(gameId,trailer);},
+    ownerAlive:async(_gameId,trailer)=>alive.has(trailer.runId),
+    keepAlive:(_gameId,runId)=>{alive.add(runId);return()=>alive.delete(runId);},
+    remove:async gameId=>{trailers.delete(gameId);},
+  };
+  const mediaStore:GameMediaStore={
+    keep:async(gameId,name,file)=>{media.set(`${gameId}/${name}`,await readFile(file));},
+    read:async(gameId,name)=>media.get(`${gameId}/${name}`)??null,
+    remove:async(gameId,which)=>{for(const key of [...media.keys()])if(key.startsWith(`${gameId}/`)&&(!which||which(key.slice(gameId.length+1))))media.delete(key);},
+  };
+  return {trailers,media,alive,trailerStore,mediaStore};
+}
+
+test('cloud trailers are recorded in the trailer store and their files kept in the media store, so another server serves them',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  let release!:()=>void;service.hold=new Promise(resolve=>release=resolve);
+  await service.startTrailer(game.id);assert.equal(shared.alive.size,1,'the running server marks its run alive');
+  release();service.hold=undefined;const finished=await waitTrailer(service,game.id);assert.equal(finished.status,'ready');
+  assert.equal(shared.alive.size,0,'a finished run is no longer marked');
+  assert.equal(shared.trailers.get(game.id)?.status,'ready');
+  await assert.rejects(readFile(path.join(service.root,game.id,'trailer/job.json')),{code:'ENOENT'},'no job file is written beside the game');
+  assert.deepEqual([...shared.media.keys()].sort(),[...finished.clips!.map(url=>`${game.id}/${url.slice(`/api/games/${game.id}/play/`.length)}`),`${game.id}/trailer/trailer.mp4`].sort());
+  // A second run replaces the first run's clips.
+  const firstClips=[...shared.media.keys()].filter(key=>key.includes('/trailer/clips/'));
+  await service.startTrailer(game.id);const again=await waitTrailer(service,game.id);assert.equal(again.status,'ready');
+  const clips=[...shared.media.keys()].filter(key=>key.includes('/trailer/clips/'));
+  assert.equal(clips.length,3);assert(clips.every(key=>!firstClips.includes(key)),'earlier clips are removed');
+  // Another server whose disk never held the trailer serves the same state and video.
+  await rm(path.join(service.root,game.id,'trailer'),{recursive:true,force:true});
+  const other=new GameProjects(workspace);other.setTrailerStore(shared.trailerStore);other.setMediaStore(shared.mediaStore);
+  assert.equal((await other.trailer(game.id)).status,'ready');
+  assert.equal((await other.staticFile(game.id,'trailer/trailer.mp4')).data.toString(),'test-only rendered bytes');
+  await assert.rejects(other.staticFile(game.id,'trailer/missing.mp4'),/not found/);
+  // A run whose server stopped is reported as interrupted by the next reader.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,runId:'stopped-server',status:'rendering'});
+  const recovered=await other.trailer(game.id);assert.equal(recovered.status,'failed');assert.match(recovered.error!,/service restart/);
+  await other.delete(game.id);assert.equal(shared.trailers.has(game.id),false);assert.equal(shared.media.size,0,'deleting the game removes its kept files');
+}));
+
+test('a Shelf-bound game records a trailer on a server whose disk never held its files (OPEND-6399)',()=>fixture(async(_,workspace)=>{
+  const projectId='trailer-shelf-project';
+  // Records where the cover would be read from, and what that copy holds at that moment.
+  class CopyAwareTrailerProjects extends StubTrailerProjects {
+    composed:{gameDir?:string;entry?:Buffer}[]=[];
+    protected override async composeTrailer(game:GameCard,root:string,clips:string[],onProject:(id:string)=>Promise<void>,options:{gameDir?:string}={}) {
+      this.composed.push({gameDir:options.gameDir,entry:options.gameDir?await readFile(path.join(options.gameDir,'index.html')):undefined});
+      return super.composeTrailer(game,root,clips,onProject);
+    }
+  }
+  const service=new CopyAwareTrailerProjects(workspace,path.join(workspace,'templates'),legacyKits);
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const shared=sharedTrailerStores();service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create({...brief,requestId:'trailer-shelf'});await service.status(game.id,'ready');
+  const dir=path.join(service.root,game.id);
+  // The delivered files: those of the same brief built on a local disk.
+  const plain=new GameProjects(path.join(workspace,'plain'),path.join(workspace,'templates'),legacyKits);
+  const local=path.join(plain.root,(await plain.create(brief)).game.id);
+  const committed=new Map<string,Buffer>();
+  for(const relative of (await readdir(local,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.relative(local,path.join(entry.parentPath,entry.name)).split(path.sep).join('/')))
+    if(relative!=='game.json'&&!relative.startsWith('.'))committed.set(relative,await readFile(path.join(local,relative)));
+  assert(committed.has('index.html'),'the fixture game has an entry page');
+  const reads:(string|undefined)[]=[];
+  service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    const bytes=committed.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
+    async id=>{assert.equal(id,projectId);return {revision:'delivered',files:[...committed].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
+  // This server holds none of the game's files, only its metadata (kept in PostgreSQL in the cloud).
+  const serverFiles=async()=>(await readdir(dir).catch(()=>[] as string[])).filter(name=>name!=='game.json'&&!name.startsWith('.')).sort();
+  assert.deepEqual(await serverFiles(),[]);
+  await service.startTrailer(game.id);let job=await waitTrailer(service,game.id);
+  assert.equal(job.status,'ready',job.error);
+  assert(reads.length>0&&reads.every(revision=>revision==='delivered'),'every file is read at the listed revision');
+  const [first]=service.composed;
+  assert(first.gameDir&&!first.gameDir.startsWith(dir),'the cover is read from the revision copy');
+  assert.deepEqual(first.entry,committed.get('index.html'));
+  await assert.rejects(readdir(first.gameDir!),{code:'ENOENT'},'the revision copy is removed after the run');
+  assert.deepEqual(await serverFiles(),['trailer'],'the game files are not kept in the server folder');
+  // A file left in the server folder by an earlier revision does not take part in validation.
+  await writeFile(path.join(dir,'stale.js'),'fetch("https://tracker.invalid/collect")');
+  await service.startTrailer(game.id);job=await waitTrailer(service,game.id);
+  assert.equal(job.status,'ready',job.error);
+}));
+
+test('a revision copy that fails to read a file leaves nothing behind and stops reading (OPEND-6399)',async()=>{
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-copy-failure-'));
+  try{
+    const files=Array.from({length:40},(_,i)=>({path:`assets/part-${i}.bin`}));
+    let reads=0;
+    await assert.rejects(copyGameRevision({gameId:'copy-failure',metadata:{id:'copy-failure'},files,tmpDir:tmp,read:async relative=>{
+      reads++;await new Promise(resolve=>setTimeout(resolve,relative.endsWith('-0.bin')?0:5));
+      if(relative.endsWith('-0.bin'))throw new Error('Shelf is unavailable');return Buffer.from(relative);
+    }}),/Shelf is unavailable/);
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.deepEqual(await readdir(tmp),[],'the copy is removed and nothing writes into it afterwards');
+    assert(reads<=8,`reading stops after the failure (${reads} reads)`);
+  }finally{await rm(tmp,{recursive:true,force:true});}
+});
+
+test('playtest screenshots are served from the media store',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores(),service=new GameProjects(workspace);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);
+  shared.media.set(`${game.id}/playtests/shot-1.png`,Buffer.from('png bytes'));
+  const file=await service.playtestDiagnosticFile(game.id,'shot-1.png');assert.equal(file.data.toString(),'png bytes');assert.equal(file.mime,'image/png');
+  assert.equal((await service.staticFile(game.id,'assets/playtests/shot-1.png')).data.toString(),'png bytes');
+  await assert.rejects(service.playtestDiagnosticFile(game.id,'missing.png'),/not found/);
+  await assert.rejects(service.playtestDiagnosticFile(game.id,'../escape.png'),/Unsafe game file path/);
+}));
+
+test('a playtest keeps the screenshots it wrote in the media store, and a failed copy does not fail the playtest',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores(),service=new GameProjects(workspace);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);
+  const dir=service.playtestDiagnosticsDir(game.id);await mkdir(path.join(dir,'burst'),{recursive:true});
+  for(const name of ['shot.png','burst/frame-1.webp','sheet.jpg'])await writeFile(path.join(dir,name),name);
+  const outside=path.join(workspace,'outside.png');await writeFile(outside,'outside');
+  const keep=(clients:unknown[])=>(service as unknown as {keepPlaytestFiles(id:string,clients:unknown[]):Promise<void>}).keepPlaytestFiles(game.id,clients);
+  await keep([{screenshotPath:path.join(dir,'shot.png'),screenshots:[{path:path.join(dir,'burst/frame-1.webp')},{path:outside}],contactSheetPath:path.join(dir,'sheet.jpg')},{}]);
+  assert.deepEqual([...shared.media.keys()].sort(),[`${game.id}/playtests/burst/frame-1.webp`,`${game.id}/playtests/sheet.jpg`,`${game.id}/playtests/shot.png`],'files outside the playtest folder are not kept');
+  shared.mediaStore.keep=async()=>{throw new Error('Shelf project is full');};
+  await writeFile(path.join(dir,'late.png'),'late');
+  await keep([{screenshotPath:path.join(dir,'late.png')}]);
+  assert.equal((await service.playtestDiagnosticFile(game.id,'late.png')).data.toString(),'late','this server still serves a screenshot it could not keep');
+}));
+
+test('a trailer run another server replaced keeps none of its files',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  let release!:()=>void;service.hold=new Promise(resolve=>release=resolve);
+  await service.startTrailer(game.id);
+  // Another server took over the game's trailer while this run was stalled.
+  const replaced={...shared.trailers.get(game.id)!,runId:'other-server'};shared.trailers.set(game.id,replaced);
+  shared.media.set(`${game.id}/trailer/clips/other-server-1.mp4`,Buffer.from('their clip'));
+  release();service.hold=undefined;
+  for(let i=0;i<200&&shared.alive.size;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(shared.alive.size,0,'the replaced run ended');
+  assert.deepEqual([...shared.media.keys()],[`${game.id}/trailer/clips/other-server-1.mp4`],'it neither kept files nor removed the other run\'s clips');
+  assert.equal(shared.trailers.get(game.id)?.runId,'other-server');
 }));
 
 test('template trailer jobs use a writable workspace overlay without modifying the bundled game',()=>fixture(async(_,workspace)=>{

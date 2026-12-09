@@ -125,6 +125,7 @@ export interface WorkspaceRecord {
   id: string;
   slug: string;
   externalWorkspaceId: string | null;
+  workspaceType?: string;
   name: string;
   ownerUserId: string;
   defaultModels: WorkspaceDefaultModels;
@@ -136,6 +137,7 @@ export interface UserWorkspaceSummary {
   name: string;
   role: WorkspaceRole;
   externalWorkspaceId: string | null;
+  workspaceType?: 'personal' | 'team';
 }
 
 export interface MembershipResolution {
@@ -218,7 +220,6 @@ export interface PilotTurnGrantRecord {
   turnId: string;
   workspaceId: string;
   userId: string;
-  gameId: string;
   chatId: string;
   refreshNonceHash: string;
   generation: number;
@@ -268,6 +269,7 @@ export interface AuthStore {
     avatarUrl?: string | null;
     externalWorkspaceId: string;
     workspaceName: string;
+    workspaceType?: 'personal' | 'team';
     role: WorkspaceRole;
   }): Promise<MembershipResolution>;
   findWorkspaceByExternalId(externalWorkspaceId: string): Promise<WorkspaceRecord | null>;
@@ -368,17 +370,17 @@ export interface AuthStore {
   // Pilot turn MCP token grants (OPEND-6188)
   /**
    * Starts the turn's grant at generation 0, or moves a live one to the next generation; returns the
-   * generation the new refresh token belongs to, or null when the turn's grant was revoked.
+   * generation the new refresh token belongs to and when the grant expires (a re-issued grant keeps its
+   * original expiry), or null when the turn's grant was revoked.
    */
   issuePilotTurnGrant(input: {
     turnId: string;
     workspaceId: string;
     userId: string;
-    gameId: string;
     chatId: string;
     refreshNonceHash: string;
     expiresAt: Date;
-  }): Promise<number | null>;
+  }): Promise<{ generation: number; expiresAt: Date } | null>;
   findPilotTurnGrant(turnId: string): Promise<PilotTurnGrantRecord | null>;
   /** Moves a live, unexpired grant from `from` to the next generation; false when it is no longer there. */
   rotatePilotTurnGrant(
@@ -582,6 +584,7 @@ export class InMemoryAuthStore implements AuthStore {
     avatarUrl?: string | null;
     externalWorkspaceId: string;
     workspaceName: string;
+    workspaceType?: 'personal' | 'team';
     role: WorkspaceRole;
   }): Promise<MembershipResolution> {
     let user = await this.findUserByOidcSub(input.oidcSub);
@@ -614,13 +617,21 @@ export class InMemoryAuthStore implements AuthStore {
         id: wsId,
         slug: slugFromIdentifier(input.workspaceName || input.externalWorkspaceId),
         externalWorkspaceId: input.externalWorkspaceId,
+        workspaceType: input.workspaceType ?? 'personal',
         name: input.workspaceName.slice(0, 120),
         ownerUserId: user.id,
         defaultModels: {},
       };
       this.workspaces.set(wsId, workspace);
-    } else if (workspace.name !== input.workspaceName.slice(0, 120)) {
-      workspace = { ...workspace, name: input.workspaceName.slice(0, 120) };
+    } else if (
+      workspace.name !== input.workspaceName.slice(0, 120) ||
+      (input.workspaceType && workspace.workspaceType !== input.workspaceType)
+    ) {
+      workspace = {
+        ...workspace,
+        name: input.workspaceName.slice(0, 120),
+        workspaceType: input.workspaceType ?? workspace.workspaceType ?? 'personal',
+      };
       this.workspaces.set(workspace.id, workspace);
     }
 
@@ -661,6 +672,7 @@ export class InMemoryAuthStore implements AuthStore {
           name: ws.name,
           role,
           externalWorkspaceId: ws.externalWorkspaceId,
+          workspaceType: ws.workspaceType === 'team' ? 'team' : 'personal',
         });
       }
     }
@@ -1017,18 +1029,17 @@ export class InMemoryAuthStore implements AuthStore {
     turnId: string;
     workspaceId: string;
     userId: string;
-    gameId: string;
     chatId: string;
     refreshNonceHash: string;
     expiresAt: Date;
-  }): Promise<number | null> {
+  }): Promise<{ generation: number; expiresAt: Date } | null> {
     const existing = this.pilotTurnGrants.get(input.turnId);
     if (existing) {
       if (existing.revokedAt) return null;
       existing.generation += 1;
       existing.refreshNonceHash = input.refreshNonceHash;
       existing.rotatedAt = new Date();
-      return existing.generation;
+      return { generation: existing.generation, expiresAt: existing.expiresAt };
     }
     this.pilotTurnGrants.set(input.turnId, {
       ...input,
@@ -1037,7 +1048,7 @@ export class InMemoryAuthStore implements AuthStore {
       revokedAt: null,
       createdAt: new Date(),
     });
-    return 0;
+    return { generation: 0, expiresAt: input.expiresAt };
   }
 
   async findPilotTurnGrant(turnId: string): Promise<PilotTurnGrantRecord | null> {
@@ -1323,6 +1334,7 @@ export function createPgAuthStore(db: Database): AuthStore {
             asInsert(workspaces, {
               slug: slugFromIdentifier(wsName || input.externalWorkspaceId),
               externalWorkspaceId: input.externalWorkspaceId,
+              workspaceType: input.workspaceType === 'team' ? 'team' : 'personal',
               name: wsName,
               ownerUserId: user.id,
               defaultModels: {},
@@ -1332,6 +1344,7 @@ export function createPgAuthStore(db: Database): AuthStore {
             target: workspaces.externalWorkspaceId,
             set: asUpdate(workspaces, {
               name: wsName,
+              ...(input.workspaceType ? { workspaceType: input.workspaceType } : {}),
               updatedAt: sql`now()`,
             }),
           })
@@ -1435,11 +1448,15 @@ export function createPgAuthStore(db: Database): AuthStore {
           name: workspaces.name,
           role: workspaceMembers.role,
           externalWorkspaceId: workspaces.externalWorkspaceId,
+          workspaceType: workspaces.workspaceType,
         })
         .from(workspaceMembers)
         .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
         .where(eq(workspaceMembers.userId, userId));
-      return rows;
+      return rows.map((row) => ({
+        ...row,
+        workspaceType: row.workspaceType === 'team' ? ('team' as const) : ('personal' as const),
+      }));
     },
 
     async findMembership(workspaceId, userId) {
@@ -1902,7 +1919,6 @@ export function createPgAuthStore(db: Database): AuthStore {
             turnId: input.turnId,
             workspaceId: input.workspaceId,
             userId: input.userId,
-            gameId: input.gameId,
             chatId: input.chatId,
             refreshNonceHash: input.refreshNonceHash,
             expiresAt: input.expiresAt,
@@ -1917,8 +1933,8 @@ export function createPgAuthStore(db: Database): AuthStore {
           }),
           setWhere: isNull(pilotTurnGrants.revokedAt),
         })
-        .returning({ generation: pilotTurnGrants.generation });
-      return rows[0]?.generation ?? null;
+        .returning({ generation: pilotTurnGrants.generation, expiresAt: pilotTurnGrants.expiresAt });
+      return rows[0] ?? null;
     },
 
     async findPilotTurnGrant(turnId) {

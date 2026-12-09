@@ -30,6 +30,7 @@ export const ENV = {
   disableLocalDirect: 'APP_DISABLE_LOCAL_DIRECT',
   mcpRequireAuth: 'APP_MCP_REQUIRE_AUTH',
   mcpManagementTokenFile: 'APP_MCP_MANAGEMENT_TOKEN_FILE',
+  publishApprovalTokenFile: 'APP_PUBLISH_APPROVAL_TOKEN_FILE',
   headless: 'APP_HEADLESS',
   openBrowser: 'APP_OPEN_BROWSER',
   browserPath: 'APP_BROWSER_PATH',
@@ -56,6 +57,7 @@ export const ENV = {
 
   // Prism game catalog
   prismEnv: 'APP_PRISM_ENV',
+  prismAssetsEnv: 'APP_PRISM_ASSETS_ENV',
   prismTemplateDir: 'APP_PRISM_TEMPLATE_DIR',
   prismCacheDir: 'APP_PRISM_CACHE_DIR',
   prismBundleIndex: 'APP_PRISM_BUNDLE_INDEX',
@@ -106,6 +108,7 @@ export const ENV = {
   llmTraceSampleRate: 'APP_LLM_TRACE_SAMPLE_RATE',
 
   // 3D generation providers
+  budgetCap3dUnits: 'APP_3D_BUDGET_CAP_UNITS',
   tripoEnabled: 'APP_TRIPO_ENABLED',
   tripoApiKey: 'APP_TRIPO_API_KEY',
   tripoKeyFile: 'APP_TRIPO_KEY_FILE',

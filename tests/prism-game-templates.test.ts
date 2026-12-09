@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, get as httpGet } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { mediaDigest } from '../shared/repository-media.ts';
+import { slimGameCardsForLocale } from '../shared/game-gallery.ts';
 import { prismCatalogUrl, prismPublicOrigin } from '../shared/prism-publication.ts';
 import { GameProjects, gameHttp, gameProjectsFor } from '../game-projects.ts';
-import { getPrismGameRelease, syncPrismGameTemplates, withPinnedPrismGame } from '../shared/prism-game-templates.ts';
+import { getPrismGameRelease, prismGameCover, setPrismPublicationIndex, syncPrismGameTemplates, withPinnedPrismGame } from '../shared/prism-game-templates.ts';
 import { zip } from '../scripts/zip.mjs';
 import { readProjectZip } from '../shared/project-zip.ts';
 import { Phase1Service } from '../phase1.ts';
+import { PRISM_PUBLICATION_INDEX_TTL_SEC, RedisPrismPublicationIndex } from '../src/services/prism-publication-index.ts';
 import { WorkspaceStore } from '../workspace.ts';
 
 test('a Prism refresh pins internal source bytes and atomically replaces visible cards by publication', async t => {
@@ -997,4 +1000,240 @@ test('single-file game packages require a published, matching public raster cove
   assert.match(metadata.cover, /^cover-[a-f0-9]{64}\.png$/);
   assert.deepEqual(await readFile(path.join(dir, metadata.cover)), png);
   assert.deepEqual(await readFile(path.join(dir, 'index.html')), html);
+});
+
+test('a replica restores a publication pinned by a peer from the shared version index', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pinned-peer-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = 'https://files.example.test';
+  t.mock.property(process, 'env', { ...process.env, APP_DEPLOYMENT_MODE: 'cloud', APP_PRISM_ENV: 'dev', APP_PRISM_INTERNAL_ORIGIN: origin });
+  const resourceId = 'b298833a-6acd-4353-8244-1b9353648f67';
+  const channel = new URL('.', prismCatalogUrl('dev', resourceId));
+  const publicationId = (version: number) => `00000000-0000-4000-8000-00000000010${version}`;
+  const archive = (id: string, v: number) => zip([
+    { name: 'game.json', data: Buffer.from(JSON.stringify({ id, genre: 'racing', cover: 'assets/cover.png', status: 'published' })) },
+    { name: 'index.html', data: Buffer.from(`<title>${id} ${v}</title>`) },
+    { name: 'assets/cover.png', data: Buffer.from('archived cover') },
+  ]);
+  const archives = new Map<string, Buffer>();
+  for (const v of [1, 2, 3, 4]) for (const id of ['demo', 'other']) archives.set(`${id}:${v}`, archive(id, v));
+  const cover = (v: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, v]);
+  const coverUrl = (v: number) => 'https://r.open-design.ai/files/' + mediaDigest(cover(v));
+  // Prism keeps serving each version file at its address; only the channel manifest moves.
+  const versions = new Map<string, { publication: number; games: Record<string, boolean> }>([
+    ['0.1', { publication: 1, games: { demo: true, other: true } }],
+    ['0.2', { publication: 2, games: { demo: true } }],
+    ['0.3', { publication: 3, games: { demo: false } }],
+  ]);
+  const mainPath = (version: string) => `${channel.pathname}versions/${version}/main.json`;
+  let current = '0.1';
+  const downloads: string[] = [];
+  // Publications whose card points at a cover outside the allowed origins, so card materialization fails.
+  const brokenCovers = new Set<number>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === new URL('manifest.json', channel).href) {
+      const id = publicationId(versions.get(current)!.publication);
+      return Response.json({ resourceId, environment: 'dev', channel: 'default', publicationId: id, mainUrl: mainPath(current) });
+    }
+    downloads.push(url);
+    const version = [...versions.keys()].find(v => url === new URL(mainPath(v), channel).href);
+    if (version === 'gone') return new Response('missing', { status: 404 });
+    if (version) {
+      const { publication, games } = versions.get(version)!;
+      return Response.json({ resourceId, environment: 'dev', channel: 'default', publicationId: publicationId(publication), defaultLocale: 'en',
+        content: { en: { pageId: 'templates.game', games: Object.entries(games).map(([id, visible]) => ({
+          id, name: `${id} ${publication}`, controls: 'Click', summary: 'Drive', isVisible: visible,
+          source: origin + '/files/' + mediaDigest(archives.get(`${id}:${publication}`)!),
+          coverImageUrl: brokenCovers.has(publication) ? 'https://untrusted.example.test/files/' + mediaDigest(cover(publication)) : coverUrl(publication),
+        })) } } });
+    }
+    const coverVersion = [1, 2, 3].find(v => url === coverUrl(v));
+    if (coverVersion) return new Response(new Uint8Array(cover(coverVersion)));
+    const bytes = [...archives.values()].find(candidate => url === origin + '/files/' + mediaDigest(candidate));
+    if (bytes) return new Response(new Uint8Array(bytes));
+    return new Response('missing', { status: 404 });
+  });
+  const records = new Map<string, string>();
+  let lookupError: Error | undefined;
+  setPrismPublicationIndex({
+    remember: async (environment, id, mainUrl) => { records.set(`${environment}:${id}`, mainUrl); },
+    lookup: async (environment, id) => {
+      if (lookupError) throw lookupError;
+      return records.get(`${environment}:${id}`);
+    },
+  });
+  t.after(() => setPrismPublicationIndex(undefined));
+  const replica = (name: string) => path.join(root, name);
+  const html = (dir: string) => readFile(path.join(dir, 'index.html'), 'utf8');
+  const releases = async (cache: string) => (await readdir(path.join(cache, 'dev'), { withFileTypes: true }).catch(() => []))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name).sort();
+
+  assert.equal((await getPrismGameRelease('dev', replica('a'), true)).publicationId, publicationId(1));
+  assert.equal(records.get(`dev:${publicationId(1)}`), new URL(mainPath('0.1'), channel).href);
+  current = '0.2';
+  const b = replica('b');
+  assert.equal((await getPrismGameRelease('dev', b, true)).publicationId, publicationId(2));
+  const active = await readFile(path.join(b, 'dev', 'active-games.json'), 'utf8');
+  assert.deepEqual(JSON.parse(active), ['demo']);
+
+  await t.test('play restores only the card rows and the requested game', async () => {
+    downloads.length = 0;
+    assert.equal(await withPinnedPrismGame('dev', b, 'demo', publicationId(1), html, false, true), '<title>demo 1</title>');
+    assert.deepEqual(downloads, [new URL(mainPath('0.1'), channel).href, origin + '/files/' + mediaDigest(archives.get('demo:1')!), coverUrl(1)]);
+    assert.equal(await withPinnedPrismGame('dev', b, 'demo', publicationId(1), html, false, true), '<title>demo 1</title>');
+    assert.equal(downloads.length, 3, 'a restored publication is reused');
+    assert.equal(await readFile(path.join(b, 'dev', 'active-games.json'), 'utf8'), active, 'the current catalog is unchanged');
+    assert.equal(await withPinnedPrismGame('dev', b, 'other', publicationId(1), html, false, true), undefined, 'a game missing from the current catalog stays withdrawn');
+    assert.equal(await withPinnedPrismGame('dev', b, 'demo', publicationId(2), html, false, true), '<title>demo 2</title>');
+  });
+
+  await t.test('an Agent remix restores without card mode and keeps the cover available', async () => {
+    const c = replica('c');
+    await getPrismGameRelease('dev', c, true);
+    downloads.length = 0;
+    // GameProjects.readRemixSource omits cardsOnly and holds the copy lock.
+    assert.equal(await withPinnedPrismGame('dev', c, 'demo', publicationId(1), html, true), '<title>demo 1</title>');
+    assert.equal(downloads.filter(url => url.startsWith(origin)).length, 1, 'only the requested game archive is downloaded');
+    assert.deepEqual((await prismGameCover('dev', c, 'demo', publicationId(1)))?.data, cover(1));
+  });
+
+  await t.test('pins that cannot be restored stay unavailable without writing a release', async () => {
+    const d = replica('d');
+    await getPrismGameRelease('dev', d, true);
+    assert.equal(await withPinnedPrismGame('dev', d, 'demo', '00000000-0000-4000-8000-000000000199', html, false, true), undefined, 'an unrecorded pin');
+    records.set(`dev:${publicationId(9)}`, new URL(mainPath('0.1'), channel).href);
+    downloads.length = 0;
+    assert.equal(await withPinnedPrismGame('dev', d, 'demo', publicationId(9), html, false, true), undefined, 'a version address now carrying another publication');
+    assert.equal(await withPinnedPrismGame('dev', d, 'demo', publicationId(9), html, false, true), undefined);
+    assert.equal(downloads.length, 1, 'an unavailable pin is not downloaded again on every request');
+    versions.set('gone', { publication: 8, games: {} });
+    records.set(`dev:${publicationId(8)}`, new URL(mainPath('gone'), channel).href);
+    assert.equal(await withPinnedPrismGame('dev', d, 'demo', publicationId(8), html, false, true), undefined, 'a version file removed from Prism');
+    assert.deepEqual(await releases(d), [publicationId(2)]);
+  });
+
+  await t.test('a recorded publication whose cards all fail to materialize is not downloaded on every request', async () => {
+    const g = replica('g');
+    await getPrismGameRelease('dev', g, true);
+    versions.set('0.4', { publication: 4, games: { demo: true } });
+    brokenCovers.add(4);
+    records.set(`dev:${publicationId(4)}`, new URL(mainPath('0.4'), channel).href);
+    downloads.length = 0;
+    assert.equal(await withPinnedPrismGame('dev', g, 'demo', publicationId(4), html, false, true), undefined);
+    assert.equal(await withPinnedPrismGame('dev', g, 'demo', publicationId(4), html, false, true), undefined);
+    assert.equal(await prismGameCover('dev', g, 'demo', publicationId(4)), undefined);
+    assert.deepEqual(downloads, [new URL(mainPath('0.4'), channel).href], 'the version file is fetched once per recheck window');
+    await assert.rejects(stat(path.join(g, 'dev', publicationId(4), 'listed-games.json')), { code: 'ENOENT' });
+  });
+
+  await t.test('index failures are temporary errors', async t => {
+    lookupError = new Error('index unavailable');
+    t.after(() => { lookupError = undefined; });
+    await assert.rejects(withPinnedPrismGame('dev', replica('e'), 'demo', publicationId(1), html, false, true), /index unavailable/);
+  });
+
+  await t.test('a game withdrawn from the current catalog stays withdrawn through an old pin', async () => {
+    current = '0.3';
+    assert.equal(await withPinnedPrismGame('dev', replica('f'), 'demo', publicationId(1), html, false, true), undefined);
+  });
+});
+
+test('the Redis publication index expires records and separates Prism environments', async () => {
+  const values = new Map<string, string>();
+  const calls: unknown[][] = [];
+  const redis = {
+    set: async (...args: unknown[]) => { calls.push(args); values.set(args[0] as string, args[1] as string); return 'OK'; },
+    get: async (key: string) => values.get(key) ?? null,
+  };
+  const index = new RedisPrismPublicationIndex(redis as never);
+  const id = '00000000-0000-4000-8000-000000000201';
+  await index.remember('dev', id, 'https://r.example.test/versions/v1/main.json');
+  assert.deepEqual(calls, [[`om:prism-game:publication:dev:${id}`, 'https://r.example.test/versions/v1/main.json', 'EX', PRISM_PUBLICATION_INDEX_TTL_SEC]]);
+  assert.equal(await index.lookup('dev', id), 'https://r.example.test/versions/v1/main.json');
+  assert.equal(await index.lookup('prod', id), undefined);
+});
+
+test('slimGameCardsForLocale trims i18n to the active locale and GET /games?locale= serves gzipped slim cards', async t => {
+  const sample = [
+    {
+      id: 'sample-a',
+      i18n: {
+        'zh-CN': { title: '中文标题', description: '中文简介' },
+        zh: { title: '中文', description: '简介' },
+        ja: { title: '日本語', description: '説明' },
+        fr: { title: 'Français', description: 'Description' },
+      },
+    },
+    {
+      id: 'sample-b',
+      i18n: {
+        ja: { title: '日本語のみ', description: '説明' },
+      },
+    },
+  ];
+  const slimmed = slimGameCardsForLocale(sample, 'zh-CN');
+  assert.deepEqual(Object.keys(slimmed[0].i18n ?? {}).sort(), ['zh', 'zh-CN']);
+  assert.equal('i18n' in slimmed[1], false);
+  assert.equal(Object.keys(slimGameCardsForLocale(sample)[0].i18n ?? {}).length, 4);
+
+  const workspace = await mkdtemp(path.join(tmpdir(), 'games-locale-slim-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const service = gameProjectsFor(workspace);
+  service.templates = path.join(workspace, 'templates');
+  await mkdir(path.join(service.templates, 'demo-locale'), { recursive: true });
+  await writeFile(path.join(service.templates, 'demo-locale', 'index.html'), '<canvas></canvas>');
+  await writeFile(path.join(service.templates, 'demo-locale', 'game.json'), JSON.stringify({
+    id: 'demo-locale',
+    title: 'Locale Demo',
+    description: 'English desc',
+    genre: 'casual',
+    status: 'published',
+    i18n: {
+      'zh-CN': { title: '本地化示例', description: '中文描述' },
+      ja: { title: 'ロケールデモ', description: '日本語説明' },
+      ko: { title: '로케일 데모', description: '한국어 설명' },
+    },
+  }));
+
+  const server = createServer((req, res) => {
+    void gameHttp(req, res, new URL(req.url!, 'http://localhost'), workspace, async () => ({})).then(handled => {
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const { port } = server.address() as AddressInfo;
+
+  const request = (urlPath: string, encoding: string) => new Promise<{ status: number; encoding?: string; body: Buffer }>((resolve, reject) => {
+    const req = httpGet({ host: '127.0.0.1', port, path: urlPath, headers: { 'Accept-Encoding': encoding } }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({
+        status: res.statusCode ?? 0,
+        encoding: typeof res.headers['content-encoding'] === 'string' ? res.headers['content-encoding'] : undefined,
+        body: Buffer.concat(chunks),
+      }));
+    });
+    req.on('error', reject);
+  });
+
+  const slimRes = await request('/motion-api/games?locale=zh-CN', 'gzip');
+  assert.equal(slimRes.status, 200);
+  assert.equal(slimRes.encoding, 'gzip');
+  const slimBody = JSON.parse(gunzipSync(slimRes.body).toString('utf8'));
+  const slimDemo = slimBody.games.find((game: { id: string }) => game.id === 'demo-locale');
+  assert.ok(slimDemo);
+  assert.deepEqual(Object.keys(slimDemo.i18n), ['zh-CN']);
+
+  const fullRes = await request('/motion-api/games', 'identity');
+  assert.equal(fullRes.status, 200);
+  assert.equal(fullRes.encoding, undefined);
+  const fullBody = JSON.parse(fullRes.body.toString('utf8'));
+  const fullDemo = fullBody.games.find((game: { id: string }) => game.id === 'demo-locale');
+  assert.ok(fullDemo);
+  assert.deepEqual(Object.keys(fullDemo.i18n).sort(), ['ja', 'ko', 'zh-CN']);
 });

@@ -24,14 +24,26 @@ const testPilotAccess = (client: unknown) => {
 };
 
 type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any };
-type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; project?: { shelfProjectId: string } };
+type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
+type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
+type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
+
+/** Where Pilot mounts a session's projects (OPEND-6526). */
+function mountsOf(session: Created): Mount[] {
+  return (session.projects ?? []).map(project => ({
+    name: project.name,
+    shelfProjectId: project.shelfProjectId,
+    path: `${project.access === 'rw' ? '/workspace/projects' : '/workspace/refs'}/${project.name}/`,
+    writable: project.access === 'rw',
+  }));
+}
 
 /** What Pilot streams for an input before its final reply: draft frames, or settled events without a cursor. */
 type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string, unknown>;
 
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
-  readProject: (session: Created) => Created['project'] = session => session.project,
+  readMounts: (session: Created) => Mount[] | undefined = mountsOf,
   turnItems: (requestId: string) => TurnItem[] = () => []) {
   const requests: Array<{ path: string; method: string; authorization?: string }> = [];
   const sessions = new Map<string, Map<string, string>>();
@@ -89,7 +101,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
       const sessionId = decodeURIComponent(lookup[1]);
       const session = [...created.values()].find(entry => entry.sessionId === sessionId);
       if (!session || !sessions.has(sessionId)) return reply(res, 404, { error: { code: 'not_found' } });
-      return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, project: readProject(session) });
+      return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, mounts: readMounts(session) });
     }
     const match = /^\/v1\/sessions\/([^/]+)\/(inputs|events|history)$/.exec(url.pathname);
     const inputs = match ? sessions.get(decodeURIComponent(match[1])) : undefined;
@@ -124,7 +136,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   return { server, sessions, created, received, requests };
 }
 
-test('cloud turn: the message reaches Pilot once, with game facts, after the send ID is on disk', () => fixture(async store => {
+test('cloud turn: the message reaches Pilot once, with the turn context, after the send ID is on disk', () => fixture(async store => {
   const saved = { ...process.env };
   let chatFile = '';
   const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')));
@@ -156,7 +168,7 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
 
     assert.equal(done.runtimeId, PILOT_RUNTIME_ID);
     assert.equal(pilot.created.size, 1, 'one Pilot session for the conversation');
-    assert.equal('project' in [...pilot.created.values()][0], false);
+    assert.deepEqual([...pilot.created.values()][0].projects, undefined);
     assert.equal(done.threadId, 's-1');
     assert.equal(done.remote?.session?.gameId, gameId);
     assert.equal(done.state, 'idle', done.error);
@@ -166,8 +178,8 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
     assert.equal(sent.requestId, `og-turn:${chat.id}:req-1`);
     assert.equal(sent.sessionId, 's-1');
     assert.equal(sent.recordOnDisk.remote?.activeInput?.requestId, sent.requestId, 'the send ID was on disk before Pilot got the input');
-    assert.ok(sent.text.startsWith('Make the ship faster\n\n<openmotion-game-context>'));
-    assert.match(sent.text, /"title": "A space runner through an asteroid field"/);
+    assert.ok(sent.text.startsWith('Make the ship faster\n\n<opendesign_turn_context>'));
+    assert.match(sent.text, /<title>A space runner through an asteroid field<\/title>/);
     assert.doesNotMatch(sent.text, /openmotion_game_get|openmotion-task-instructions|Task project directory/);
 
     // The browser resending the same request does not reach Pilot again.
@@ -185,8 +197,8 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
       ['s-1', `og-turn:${chat.id}:req-1`],
       ['s-1', `og-turn:${chat.id}:req-2`],
     ]);
-    assert.ok(pilot.received[1].text.startsWith('Add a boss wave\n\n<openmotion-game-context>'));
-    assert.doesNotMatch(pilot.received[1].text, /openmotion-compacted-history/);
+    assert.ok(pilot.received[1].text.startsWith('Add a boss wave\n\n<opendesign_turn_context>'));
+    assert.doesNotMatch(pilot.received[1].text, /opendesign_compacted_history|openmotion-compacted-history/);
     assert.deepEqual(second.remote?.cursor, { sessionId: 's-1', value: '2' });
     assert.deepEqual(second.messages.filter(item => item.role === 'assistant' && item.text.startsWith('Pilot finished ')).map(item => item.text),
       pilot.received.map(item => `Pilot finished ${item.requestId}`));
@@ -200,7 +212,7 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
   const saved = { ...process.env };
   const service = new SuperAgentConversations(store);
   const presented = { artifact: { id: 'art-1', kind: 'web', title: 'Space Run', url: 'https://example.com/space-run' } };
-  const pilot = startPilot(async () => ({}), () => true, session => session.project, () => [
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
     // Pilot shows the call in a draft before the model's reply with its arguments settles.
     { progress: { text: '', tools: [{ callId: 'c1', name: 'opendesign_present', status: 'running', text: 'Presenting the game' }] } },
     { type: 'assistant', text: '', calls: [{ id: 'c1', name: 'opendesign_present', arguments: { studio: 'game', projectId: 'p-1' } }],
@@ -234,6 +246,51 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
 }));
+
+// The fake supplies Pilot's documented native media result at the fixed-price boundary.
+// Link, not OpenGame, owns the actual admission decision and ledger.
+for (const balance of [0, 50, 500]) {
+  test(`cloud image task: Pilot media result for a fixture balance of ${balance} against a 100-credit price`, () => fixture(async store => {
+    const saved = { ...process.env };
+    const service = new SuperAgentConversations(store);
+    const insufficient = balance < 100;
+    const prompt = 'Generate one original geometric image.';
+    const pilot = startPilot(async () => ({}), () => true, session => session.project, () => [
+      { type: 'assistant', text: '', calls: [{ id: 'image-1', name: 'generate_media', arguments: { kind: 'image', model: 'gpt-image-2', prompt, filename: 'image.png' } }],
+        usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'toolUse' },
+      { type: 'tool', callId: 'image-1', name: 'generate_media', outcome: insufficient ? 'failed' : 'ok',
+        text: insufficient
+          ? '[media_error:insufficient_quota] Insufficient credits or balance for media generation.\nUser credits/balance are insufficient for media generation. Do not retry automatically; use procedural/code-drawn visuals or synthesized audio instead and inform the user.'
+          : JSON.stringify({ path: 'assets/image.png', kind: 'image', model: 'gpt-image-2' }) },
+    ]);
+    await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+    try {
+      process.env.APP_DEPLOYMENT_MODE = 'cloud';
+      process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+      process.env.PILOT_TICKET = 'test-ticket';
+      const runtime = {
+        origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); },
+        pilotAccess: testPilotAccess(createPilotClient()!),
+      };
+      const chat = await service.create({});
+      await service.start(chat.id, { requestId: 'req-image', text: prompt }, runtime);
+      await service.waitForChat(chat.id);
+      const persisted = await service.get(chat.id);
+      assert.equal(persisted.state, 'idle', persisted.error);
+      assert.equal(persisted.remote?.activeInput, undefined);
+      assert.equal(persisted.messages.find(message => message.role === 'user')?.text, prompt);
+      const card = persisted.messages.find(message => message.id === 'tool:image-1')?.toolEvent;
+      assert.ok(card);
+      assert.equal(card.status, insufficient ? 'failed' : 'completed');
+      assert.equal(card.actionCard?.kind, insufficient ? 'top_up' : undefined);
+      assert.equal(pilot.received.length, 1);
+    } finally {
+      await service.close();
+      process.env = saved;
+      await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+    }
+  }));
+}
 
 test('a Pilot turn on a migrated conversation ignores changes in its former local working directory', () => fixture(async store => {
   const saved = { ...process.env };
@@ -274,7 +331,8 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
   let readback: 'stored' | 'missing' | 'wrong' = 'missing';
   const pilot = startPilot(async () => null, () => true, session => {
     if (readback === 'missing') return undefined;
-    return readback === 'wrong' ? { shelfProjectId: 'another-project' } : session.project;
+    const mounts = mountsOf(session);
+    return readback === 'wrong' ? mounts.map(mount => ({ ...mount, shelfProjectId: 'another-project' })) : mounts;
   });
   await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
   try {
@@ -310,7 +368,7 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
       readback = mode;
       const failed = await turn(mode);
       assert.equal(failed.state, 'failed');
-      assert.match(failed.error ?? '', /could not confirm the Shelf project/);
+      assert.match(failed.error ?? '', /could not confirm the projects mounted/);
       assert.equal(failed.threadId, undefined);
       assert.equal(failed.remote?.session?.pendingRequestId, undefined);
       assert.equal(pilot.received.length, 0);
@@ -330,7 +388,7 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
     const rebuilt = await turn('rebuild');
     assert.equal(rebuilt.state, 'idle', rebuilt.error);
     assert.equal(pilot.created.size, 5);
-    for (const session of pilot.created.values()) assert.deepEqual(session.project, { shelfProjectId: 'owned-project' });
+    for (const session of pilot.created.values()) assert.deepEqual(session.projects, [{ shelfProjectId: 'owned-project', name: game.id, access: 'rw' }]);
     assert.deepEqual(pilot.received.map(sent => sent.sessionId), ['s-3', 's-3', 's-4', 's-5']);
     const writes = pilot.requests.filter(call => call.method === 'POST' && call.path.endsWith('/inputs'));
     for (const write of writes) {
@@ -422,9 +480,10 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     }
   };
   try {
-    // Public model catalog is readable without an AMR session or grant, and never sends PILOT_TICKET.
-    const guestDir = await expectOk(await request('agent-runtimes'));
-    assert.equal(guestDir.runtimes[0]?.status, 'online');
+    // Signed-out request hitting the bridge directly degrades the read-only directory cleanly to offline
+    // without minting a grant or sending PILOT_TICKET (guests on the HTTP API use the public route instead).
+    const signedOutDir = await expectOk(await request('agent-runtimes'));
+    assert.equal(signedOutDir.runtimes[0]?.status, 'offline');
     assert.equal(grants, 0);
 
     // Starting a turn without an AMR session still rejects with 401 and issues zero grants.
@@ -433,8 +492,10 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     assert.equal(grants, 0);
     signedIn = true;
 
-    await expectOk(await request('agent-runtimes'));
-    assert.equal(grants, 0, 'directory read uses public /v1/models without minting an AMR grant');
+    // Signed-in directory read mints a scoped AMR grant so Pilot filters models by user entitlement.
+    const signedInDir = await expectOk(await request('agent-runtimes'));
+    assert.equal(signedInDir.runtimes[0]?.status, 'online');
+    assert.equal(grants, 1);
     const createChat = async () => {
       const { conversation } = await expectOk(await request('super-agent/chats', {}));
       return `super-agent/chats/${conversation.id}`;
@@ -445,40 +506,37 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
 
     await turn(path, 'finish');
     await waitFor(async () => (await expectOk(await request(path))).conversation.state === 'idle');
-    await waitFor(() => authorizations.some(call => call.path.endsWith('/grant-1')));
+    await waitFor(() => authorizations.some(call => call.path.endsWith('/grant-2')));
 
     complete = false;
     await turn(path, 'stop');
-    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(2)}`));
+    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(3)}`));
     assert.equal((await expectOk(await request(`${path}/stop`, {}))).conversation.state, 'cancelled');
 
     const logoutPath = await createChat();
     await turn(logoutPath, 'logout');
-    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(3)}`));
+    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(4)}`));
     signedIn = false;
     await bridge.stopPilotSession('test-session');
     assert.equal((await expectOk(await request(logoutPath))).conversation.state, 'cancelled');
 
     const authorizationPath = '/api/internal/pilot/authorizations';
-    assert.deepEqual(authorizations, [1, 2, 3].flatMap(number => [
+    assert.deepEqual(authorizations, [1, 2, 3, 4].flatMap(number => [
       { path: authorizationPath, method: 'POST', body: identity },
       { path: `${authorizationPath}/grant-${number}`, method: 'DELETE', body: { actor: identity.actor } },
     ]));
-    const firstTurnGrant = pilot.requests.filter(call => call.authorization === `Bearer ${ticket(1)}`).map(({ method, path }) => [method, path]);
+    const secondGrant = pilot.requests.filter(call => call.authorization === `Bearer ${ticket(2)}`).map(({ method, path }) => [method, path]);
     // Reading the turn's events (OPEND-6092) runs beside the input-state check, so it is compared separately.
     const isEventRead = ([, path]: string[]) => path.endsWith('/events') || path.endsWith('/history');
-    assert.deepEqual(firstTurnGrant.filter(call => !isEventRead(call)), [
+    assert.deepEqual(secondGrant.filter(call => !isEventRead(call)), [
       ['GET', '/v1/models'],
       ['POST', '/v1/sessions'],
       ['POST', '/v1/sessions/s-1/inputs'],
       ['GET', '/v1/sessions/s-1/inputs'],
     ]);
-    assert.ok(firstTurnGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
-    // Session and input traffic always carries an AMR grant; PILOT_TICKET is never sent anywhere.
-    const nonModelRequests = pilot.requests.filter(call => call.path !== '/v1/models');
-    assert.ok(nonModelRequests.length > 0);
-    assert.ok(nonModelRequests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
-    assert.ok(pilot.requests.every(call => call.authorization !== 'Bearer dummy-fallback-must-not-be-used'));
+    assert.ok(secondGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
+    assert.equal(pilot.requests[0].authorization, `Bearer ${ticket(1)}`);
+    assert.ok(pilot.requests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
   } finally {
     await bridge.close();
     await new Promise<void>(resolve => app.close(() => resolve()));

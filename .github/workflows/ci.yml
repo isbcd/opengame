@@ -3,7 +3,7 @@ name: OpenGame checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, cloud/main]
   workflow_dispatch:
   workflow_call:
 
@@ -57,6 +57,7 @@ jobs:
         run: |
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then unset BASE_SHA; fi
           node scripts/game-template-publication.ts --check-edits
+          node --experimental-strip-types scripts/check-skills-v2.ts
           npm run templates:check -- --final-tree
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
@@ -104,9 +105,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository cloud PRs may read the SDK archives during CI.
+    # Same-repository PRs into cloud/main or the OpenDesign 2.0 integration branch, plus cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main' && github.event.pull_request.head.repo.full_name == github.repository && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -120,7 +121,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main' && github.event.pull_request.head.repo.full_name == github.repository
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: /usr/bin/python3 -I {0}
         working-directory: ${{ runner.temp }}
@@ -182,7 +183,7 @@ jobs:
           OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}
         run: &ci-install |
           if [[ "$WARP_FETCHED" == true ]]; then
-            node .github/scripts/warp-npm-ci.mjs
+            node scripts/warp-npm-ci.mjs
           else
             sh scripts/cloud-npm-ci.sh
           fi
@@ -390,6 +391,20 @@ jobs:
             fi
             du -sh "$RUNNER_TEMP/motion-rendering-apt/"*.deb
           fi
+      - name: Build standalone Chromium test image
+        if: matrix.suite == 'runtime' && (github.event_name != 'pull_request' || steps.warp.outcome == 'success')
+        timeout-minutes: 12
+        env:
+          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
+          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
+        run: |
+          if [[ "$WARP_FETCHED" == true ]]; then
+            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
+            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
+          else
+            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
+          fi
+          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env
@@ -402,7 +417,9 @@ jobs:
         if: matrix.suite == 'runtime'
         run: |
           node --test tests/design-system.test.ts
+          node --test tests/studio-boot-loading-browser.ts
           node --experimental-strip-types --test tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts
+          node --experimental-strip-types --test tests/cloud/cloud-tracking.test.ts
       - name: OpenGame runtime regression
         if: matrix.suite == 'runtime'
         run: |
@@ -412,27 +429,27 @@ jobs:
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \
             tests/onboarding-workspace.test.ts tests/source-marketplace.test.ts \
             tests/byok.test.ts tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts tests/asset-library.test.ts \
-            tests/gateway.test.ts tests/capability-center.test.ts tests/media-wait-timeout-policy.test.ts tests/mcp-onboarding.test.ts tests/media-use.test.ts tests/product-identity.test.ts \
+            tests/gateway.test.ts tests/capability-center.test.ts tests/3d-dynamic-routing-and-budget-guard.test.ts tests/media-wait-timeout-policy.test.ts tests/mcp-onboarding.test.ts tests/media-use.test.ts tests/product-identity.test.ts \
             tests/provider-settings.test.ts tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts \
-            tests/web-publish.test.ts tests/game-publish-bundler.test.ts tests/content-batch.test.ts tests/design-deploy.test.ts tests/e2e-deploy-game-chain.test.ts tests/mcp-http.test.ts tests/mcp-http-authorization.test.ts \
-            tests/wechat-minigame.test.ts tests/original-remake.test.ts tests/game-community.test.ts tests/game-community-mcp.test.ts tests/local-game-preview.test.ts tests/preview-bridge.test.ts tests/game-playtest-reliability.test.ts tests/game-tuning.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-compiled-template-and-gates.test.ts tests/workspace-json-preview.test.ts \
+            tests/web-publish.test.ts tests/publish-approval.test.ts tests/game-publish-bundler.test.ts tests/content-batch.test.ts tests/design-deploy.test.ts tests/e2e-deploy-game-chain.test.ts tests/mcp-http.test.ts tests/mcp-http-authorization.test.ts \
+            tests/wechat-minigame.test.ts tests/original-remake.test.ts tests/game-community.test.ts tests/game-community-mcp.test.ts tests/local-game-preview.test.ts tests/preview-bridge.test.ts tests/game-playtest-reliability.test.ts tests/visual-self-verification.test.ts tests/game-tuning.test.ts tests/game-mechanics.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-compiled-template-and-gates.test.ts tests/game-asset-manifest-and-preservation.test.ts tests/workspace-json-preview.test.ts \
             tests/model-catalog.test.ts tests/model-catalog-pagination.test.ts tests/catalog-download-guide.test.ts tests/prop-kit-skill.test.ts \
             tests/performance-lifecycle.test.ts tests/triggers.test.ts tests/mcp-registry.test.ts tests/public-names.test.ts tests/mcp-runtime.test.ts \
             tests/mcp-upgrade.test.ts tests/preview.test.ts tests/editor-urls.test.ts tests/workspace-studio.test.ts tests/preview-fonts.test.ts \
             tests/studio-render-attempts.test.ts tests/sync.test.ts tests/phase1.test.ts tests/project-archive.test.ts tests/project-management.test.ts \
-            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-edit-concurrency.test.ts tests/design-import-asset.test.ts tests/design-verify-and-export.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts \
+            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-edit-concurrency.test.ts tests/design-import-asset.test.ts tests/design-verify-and-export.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts \
             tests/scenario-bundle.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
             tests/webmcp.test.ts tests/preview-handoff.test.ts tests/adapters.test.ts tests/template-delivery.test.ts tests/library-install.test.mjs \
             tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
-            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-remix-roundtrip.test.ts tests/game-remix-persist.test.ts \
-            tests/cloud-game-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
-            tests/cloud-game-tools.test.ts tests/external-game-projects.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts \
+            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
+            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
+            tests/cloud-game-tools.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
             tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
-            tests/cloud/prism-pinned-cache.test.ts \
+            tests/cloud/prism-pinned-cache.test.ts tests/cloud/metrics.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
             tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts \
             tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/opendesign-kernel-e2e.test.ts tests/kernel-v2-game-parity.test.ts \
-            tests/opengame-sdk.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts
+            tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts
       - name: Game model sourcing adapter regression
         if: matrix.suite == 'runtime'
         run: |
@@ -447,7 +464,7 @@ jobs:
         if: matrix.suite == 'runtime'
         run: |
           node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts
-          node --test tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts
+          node --test tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts
       - name: Application diagnostics
         if: matrix.suite == 'runtime'
         run: node --test --test-skip-pattern="^CLI works without a running app" tests/diagnostics.test.ts
@@ -468,6 +485,13 @@ jobs:
       - name: Built-in template playback and export regression
         if: matrix.suite == 'runtime'
         run: node --experimental-strip-types --test tests/decision-tree.test.ts
+      - name: Verify sandboxed Chromium in Docker Compose
+        if: matrix.suite == 'runtime' && (github.event_name != 'pull_request' || steps.warp.outcome == 'success')
+        timeout-minutes: 10
+        env:
+          OPENMOTION_IMAGE: opengame-chromium-smoke:ci
+          SANDBOX_SMOKE_SKIP_BUILD: '1'
+        run: bash tests/compose-chromium-sandbox.sh
       - name: Validate Design Studio projects and comment previews
         if: matrix.suite == 'rendering'
         # Keep Chrome startup separate from the parallel installation and packaging tests.
@@ -496,26 +520,111 @@ jobs:
           node --test tests/platform-export.test.ts tests/caption-export.test.ts
           node tests/platform-export-browser.mjs "$RUNNER_TEMP/platform-export"
 
+  cloud:
+    name: Cloud backend & migrations
+    needs: policy
+    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
+    environment: *ci-environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: opengame_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d opengame_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *warp-tarballs
+      - name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          # Keep internal npm tarballs on the ephemeral runner.
+          package-manager-cache: false
+      - name: Install locked dependencies
+        shell: bash
+        env: *ci-install-env
+        run: *ci-install
+      - name: Build regression inputs
+        run: |
+          npm run build:studio
+          npm run build:tracking
+      - name: Cache apt archives for FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cloud-ffmpeg-apt
+          key: ${{ runner.os }}-cloud-ffmpeg-apt-v1
+      - name: Install FFmpeg for media worker tests
+        run: |
+          if dpkg-query -W -f='${Status}\n' ffmpeg 2>/dev/null | grep -qx 'install ok installed'; then
+            ffmpeg -version | head -n 1
+            ffprobe -version | head -n 1
+            exit 0
+          fi
+          APT_CACHE_DIR="$RUNNER_TEMP/cloud-ffmpeg-apt"
+          mkdir -p "$APT_CACHE_DIR/partial"
+          if compgen -G "$APT_CACHE_DIR/*.deb" > /dev/null; then
+            sudo dpkg -i "$APT_CACHE_DIR"/*.deb || sudo apt-get install -f -y --no-install-recommends
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              -o Dir::Cache::archives="$APT_CACHE_DIR" \
+              ffmpeg
+            sudo rm -f "$APT_CACHE_DIR"/lock "$APT_CACHE_DIR"/partial/* 2>/dev/null || true
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - name: Run PostgreSQL migrations & cloud suite
+        env:
+          APP_TELEMETRY: '0'
+          HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
+          HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+          OPENMOTION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+        run: |
+          npm run db:migrate
+          npm run test:cloud
+
   # Keep the existing required check while every independent lane runs in parallel.
   standalone:
     if: ${{ always() }}
-    needs: [policy, checks, platform-reliability, studio, distribution]
+    needs: [policy, checks, cloud, platform-reliability, studio, distribution]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every validation lane
         env:
           VALIDATION_RESULTS: ${{ toJSON(needs) }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           node --input-type=module <<'NODE'
           const results = JSON.parse(process.env.VALIDATION_RESULTS);
           const { full, game_rules: gameRules } = results.policy?.outputs ?? {};
           if (full !== 'true' && full !== 'false') throw new Error('Missing or invalid full scope from policy');
           if (gameRules !== 'true' && gameRules !== 'false') throw new Error('Missing or invalid game rules scope from policy');
-          for (const job of ['policy', 'checks', 'platform-reliability', 'studio', 'distribution']) {
+          const cloudTarget =
+            (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/cloud/main') ||
+            (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'cloud/main');
+          for (const job of ['policy', 'checks', 'cloud', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const prPlatform = job === 'platform-reliability' && process.env.GITHUB_EVENT_NAME === 'pull_request';
-            const required = job === 'policy' || (job === 'checks' && gameRules === 'true') || (full === 'true' && !prPlatform);
+            const required =
+              job === 'policy' ||
+              (job === 'checks' && gameRules === 'true') ||
+              (job === 'cloud' ? full === 'true' && cloudTarget : full === 'true' && !prPlatform);
             const expected = required ? 'success' : 'skipped';
             if (result !== expected) {
               console.error(`${job}: expected ${expected}, received ${result ?? 'missing'}`);

@@ -1,7 +1,9 @@
 import { listShelfFilesAt, verifyShelfRevision, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { requestDigest } from '../../gateway/request-uuid.ts';
 import { cloudDataKey, isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
 import type { ExternalGameToolName } from '../../shared/external-game-mcp.ts';
+import { appendLocalAgentUtm, normalizeClientApp } from '../../tracking/v2/contract.ts';
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
@@ -9,8 +11,20 @@ import { normalizeGameId } from './game-play-service.ts';
 import type { GameWebPublishService } from './game-web-publish.ts';
 
 type Args = Record<string, unknown>;
-export type ExternalGameProjectTool = (auth: AuthContext, name: ExternalGameToolName, args: Args) => Promise<Args>;
-export type CreateOwnedGame = (owner: CloudDataOwner, title: string, requestId: string) => Promise<{ projectId: string; versionId: string }>;
+export type ExternalGameToolMeta = { readonly clientName?: string; readonly traceId?: string };
+export type ExternalGameProjectTool = (
+  auth: AuthContext,
+  name: ExternalGameToolName,
+  args: Args,
+  expectedPublication?: string,
+  meta?: ExternalGameToolMeta,
+) => Promise<Args>;
+export type CreateOwnedGame = (
+  owner: CloudDataOwner,
+  title: string,
+  requestId: string,
+  trackingActor?: CloudTrackingBridgeActor,
+) => Promise<{ projectId: string; versionId: string }>;
 
 type Options = {
   projects: GameProjectReadPort;
@@ -91,10 +105,14 @@ async function readSourceFile(shelf: Options['shelf'], shelfProjectId: string, a
   } catch { throw new CloudError('INVALID_ARGUMENT', 'The selected game file is not UTF-8.'); }
 }
 
-function studioUrl(origin: string, projectId: string) {
+function studioUrl(origin: string, projectId: string, clientName?: string | null) {
   const url = new URL('/studios/game', origin);
   url.searchParams.set('game', projectId);
-  return url.href;
+  return appendLocalAgentUtm(url.href, {
+    clientName,
+    medium: 'mcp',
+    content: 'game_studio',
+  });
 }
 
 function hasExternalGameOwner(auth: AuthContext): boolean {
@@ -128,7 +146,7 @@ export function requireExternalGameAccess(auth: AuthContext, name: ExternalGameT
   if (write && !canWriteExternalGame(auth)) throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { applied: false });
 }
 
-async function shareGame(publication: Options['publication'], auth: AuthContext, projectId: string, args: Args) {
+async function shareGame(publication: Options['publication'], auth: AuthContext, projectId: string, args: Args, expectedPublication?: string) {
   const { action, target, versionId } = args;
   if (target !== 'share' || (action !== 'status' && action !== 'publish' && action !== 'stop' && action !== 'resume')) {
     throw new CloudError('INVALID_ARGUMENT', 'Select target="share" and a share action.');
@@ -136,7 +154,7 @@ async function shareGame(publication: Options['publication'], auth: AuthContext,
   if (action !== 'publish' && versionId !== undefined) throw new CloudError('INVALID_ARGUMENT', 'Only publish accepts a versionId.');
   const record = action === 'status'
     ? (await publication.status(auth, projectId)).active
-    : (await publication.change(auth, projectId, action, action === 'publish' ? version(versionId) : undefined)).publication;
+    : (await publication.change(auth, projectId, action, action === 'publish' ? version(versionId) : undefined, expectedPublication)).publication;
   return { projectId, status: record?.status ?? 'unshared', versionId: record?.versionId ?? null, url: record?.url ?? null };
 }
 
@@ -158,15 +176,25 @@ function externalFailure(error: unknown, name: ExternalGameToolName): never {
 
 export function createExternalGameTool(options: Options): ExternalGameProjectTool {
   const { shelf, projects } = options;
-  return async (auth, name, args) => {
+  return async (auth, name, args, expectedPublication, meta) => {
     requireExternalGameAccess(auth, name, args);
     if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select the game studio.');
     try {
+      const clientName = meta?.clientName ?? auth.clientId;
       if (name === 'opendesign_project_write' && args.action === 'create') {
         const title = typeof args.title === 'string' && args.title.trim();
         if (!title || title.length > 200) throw new CloudError('INVALID_ARGUMENT', 'Supply a game title of 1–200 characters.');
-        const created = await options.createOwnedGame(auth, title, requestKey(args.requestId, cloudDataKey(auth)));
-        return { studio: 'game', ...created, title, studioUrl: studioUrl(options.appOrigin, created.projectId) };
+        const trackingActor: CloudTrackingBridgeActor = {
+          accountId: auth.appUserId ?? auth.userId,
+          externalWorkspaceId: auth.externalWorkspaceId ?? null,
+          workspaceType: auth.workspaceType ?? 'personal',
+          email: auth.email ?? null,
+          traceId: meta?.traceId ?? null,
+          caller: 'external_client',
+          clientApp: normalizeClientApp(clientName).clientApp,
+        };
+        const created = await options.createOwnedGame(auth, title, requestKey(args.requestId, cloudDataKey(auth)), trackingActor);
+        return { studio: 'game', ...created, title, studioUrl: studioUrl(options.appOrigin, created.projectId, clientName) };
       }
       if (name === 'opendesign_project_read' && args.action === 'list') {
         const owned = await projects.searchProjects(auth, '', Number.MAX_SAFE_INTEGER);
@@ -179,7 +207,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
       }
       const location = { projectId: project.shelfProjectId };
       if (name === 'opendesign_project_read' && args.action === 'get') {
-        return { studio: 'game', ...projectSummary(project), versionId: (await shelf.getRevision(location)).revision, studioUrl: studioUrl(options.appOrigin, projectId) };
+        return { studio: 'game', ...projectSummary(project), versionId: (await shelf.getRevision(location)).revision, studioUrl: studioUrl(options.appOrigin, projectId, clientName) };
       }
       if (name === 'opendesign_file_write' && args.action === 'write') {
         const puts = fileBatch(args.files);
@@ -194,7 +222,16 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
             applied: true, details: { projectId, versionId: saved.revision }, cause,
           });
         }
-        return { studio: 'game', projectId, versionId: saved.revision, files: puts.map(file => file.path), studioUrl: studioUrl(options.appOrigin, projectId) };
+        const refreshed = await projects.getProject(auth, projectId).catch(() => null);
+        const status = refreshed?.status ?? project.status;
+        return {
+          studio: 'game',
+          projectId,
+          versionId: saved.revision,
+          ...(status ? { status } : {}),
+          files: puts.map(file => file.path),
+          studioUrl: studioUrl(options.appOrigin, projectId, clientName),
+        };
       }
       if (name === 'opendesign_file_read' && args.action === 'list') {
         const { revision, files } = await listShelfFilesAt(shelf, location.projectId, undefined, args.versionId === undefined ? undefined : version(args.versionId));
@@ -204,7 +241,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
         return { studio: 'game', projectId, ...await readSourceFile(shelf, location.projectId, args) };
       }
       if (name === 'opendesign_present') {
-        return await shareGame(options.publication, auth, projectId, args);
+        return await shareGame(options.publication, auth, projectId, args, expectedPublication);
       }
       throw new CloudError('INVALID_ARGUMENT', 'Unknown game operation.');
     } catch (error) { return externalFailure(error, name); }

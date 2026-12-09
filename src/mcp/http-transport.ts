@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import {
   WebStandardStreamableHTTPServerTransport,
+  createMcpHandler,
   isInitializeRequest,
   isJsonContentType,
   readRequestBody,
@@ -22,8 +23,9 @@ import {
   isAllowedNativeAppScheme,
   parseAllowedHttpsHosts,
 } from '../auth/oauth21.ts';
-import { PILOT_SHELF_REVISION_HEADER } from '../auth/pilot-turn-token.ts';
+import { readPilotShelfRevisions, type PilotShelfRevisions } from '../auth/pilot-turn-token.ts';
 import type { AuthContext } from '../contracts/auth.ts';
+import { hasMcpEnvelope, modernMcpVersion } from '../../shared/mcp-modern.ts';
 import type { AppConfig } from '../infra/config.ts';
 import {
   mcpEventsChannel,
@@ -220,18 +222,13 @@ function toSdkAuthInfo(auth: AuthContext): AuthInfo {
   };
 }
 
-const SHELF_REVISION_RE = /^\S{1,200}$/;
-
 /**
- * Reads the Shelf revision Pilot committed before this MCP call. Only Pilot turns carry it. Returns undefined when
- * the header is absent and null when it is malformed.
+ * Reads the Shelf revisions Pilot committed before this MCP call. Only Pilot turns carry them. Returns undefined when
+ * no revision header is sent and null when one is malformed.
  */
-function readShelfRevision(request: Request, auth: AuthContext): string | null | undefined {
+function readShelfRevisions(request: Request, auth: AuthContext): PilotShelfRevisions | null | undefined {
   if (auth.authMethod !== 'pilot_turn') return undefined;
-  const raw = request.headers.get(PILOT_SHELF_REVISION_HEADER);
-  if (raw === null) return undefined;
-  const value = raw.trim();
-  return SHELF_REVISION_RE.test(value) ? value : null;
+  return readPilotShelfRevisions(request.headers);
 }
 
 function jsonRpcErrorResponse(status: number, code: number, message: string): Response {
@@ -412,10 +409,12 @@ export class McpStreamableHttpHandler {
   }
 
   private async handlePost(request: Request, auth: AuthContext, parsedBody: unknown): Promise<Response> {
-    const shelfRevision = readShelfRevision(request, auth);
-    if (shelfRevision === null) {
-      return jsonRpcErrorResponse(400, -32602, 'Invalid X-Shelf-Revision header');
+    const shelfRevisions = readShelfRevisions(request, auth);
+    if (shelfRevisions === null) {
+      return jsonRpcErrorResponse(400, -32602, 'Invalid X-Shelf-Revision or X-Shelf-Revisions header');
     }
+    const protocolVersion = request.headers.get('mcp-protocol-version');
+    const modern = hasMcpEnvelope(parsedBody) || Boolean(protocolVersion && protocolVersion >= modernMcpVersion);
     const incomingSessionId = request.headers.get('mcp-session-id')?.trim() || null;
     const isInit = isInitializeRequest(parsedBody);
     let sessionState: McpSessionState | null = null;
@@ -477,9 +476,17 @@ export class McpStreamableHttpHandler {
       publicOrigin: this.deps.config.APP_PUBLIC_ORIGIN,
       templatePresentation,
       onBindSelection,
-      ...(shelfRevision ? { shelfRevision } : {}),
+      ...(shelfRevisions ? { shelfRevisions } : {}),
     });
 
+    if (modern) {
+      const handler = createMcpHandler(() => server, { legacy: 'reject', responseMode: 'json', maxSubscriptions: 0 });
+      try {
+        return await handler.fetch(request, { parsedBody, authInfo: toSdkAuthInfo(auth) });
+      } finally {
+        await handler.close();
+      }
+    }
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

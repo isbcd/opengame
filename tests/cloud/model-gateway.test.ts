@@ -212,7 +212,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         body: typeof init.body === 'string' ? init.body : undefined,
       });
 
-      if (url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema') {
+      if (url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true') {
         return new Response(
           JSON.stringify({
             models: [
@@ -435,7 +435,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(result.remoteTaskId, 'custom-task');
   });
 
-  it('reads published speech voices and preserves actor scope when a legacy catalog rejects schema expansion', async () => {
+  it('fetches the media catalog without expand=schema, preserves actor scope, and surfaces HTTP errors', async () => {
     const calls: string[] = [];
     let status = 200;
     const gateway = new OpenDesignModelGateway({
@@ -448,25 +448,15 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         const headers = new Headers(init?.headers);
         assert.equal(headers.get('x-internal-token'), 'test-token');
         assert.equal(headers.get('x-workspace-member-id'), 'member-a');
-        const expanded = url.searchParams.has('expand');
-        if (expanded && status !== 200) return new Response(null, { status });
-        return Response.json({ models: [{
-          model: 'test-speech', kind: 'audio_speech',
-          ...(expanded ? { input_schema: { properties: { voice: { enum: ['river', 'cloud'] } } } } : {}),
-        }] });
+        if (status !== 200) return new Response(null, { status });
+        return Response.json({ models: [{ model: 'elevenlabs-v3', kind: 'audio_speech' }] });
       },
     });
     const ctx = { workspaceId: randomUUID(), amrWorkspaceMemberId: 'member-a' };
     const [speech] = await gateway.listMediaModels(ctx);
-    assert.deepEqual(speech.schemaVoices, ['river', 'cloud']);
-    assert.deepEqual(speech.generationOptions?.fields.find(field => field.key === 'voice')?.choices?.map(choice => choice.value), ['river', 'cloud']);
-    for (status of [400, 422]) {
-      calls.length = 0;
-      const [legacy] = await gateway.listMediaModels(ctx);
-      assert.equal(legacy.modelId, speech.modelId);
-      assert.equal(legacy.schemaVoices, undefined);
-      assert.deepEqual(calls, ['?include_audio=true&expand=schema', '?include_audio=true']);
-    }
+    assert.deepEqual(calls, ['?include_audio=true']);
+    assert.equal(speech.modelId, 'elevenlabs-v3');
+    assert.ok((speech.generationOptions?.fields.find(field => field.key === 'voice')?.choices?.length ?? 0) > 0);
     calls.length = 0;
     status = 403;
     await assert.rejects(gateway.listMediaModels(ctx), (error: unknown) => error instanceof GatewayError && error.status === 403);
@@ -495,7 +485,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
 
     const mockFetcher: typeof fetch = async (input, init = {}) => {
       const url = String(input);
-      assert.equal(url, 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema');
+      assert.equal(url, 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true');
       const hdrs = new Headers(init.headers);
       const memberId = hdrs.get('x-workspace-member-id');
       if (memberId === 'mem-a') {
@@ -833,5 +823,220 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.equal(plusCatalogRes.status, 200);
     const plusCatalogBody = (await plusCatalogRes.json()) as { models: unknown[] };
     assert.equal(plusCatalogBody.models.length, 0);
+  });
+
+  it('coalesces concurrent listMediaModels and getBillingSummary fetches without letting one caller abort its peer', async () => {
+    let modelFetches = 0;
+    let billingFetches = 0;
+    const modelGate = Promise.withResolvers<void>();
+    const billingGate = Promise.withResolvers<void>();
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        const href = String(url);
+        if (href.includes('/media/models')) {
+          modelFetches++;
+          await modelGate.promise;
+          return new Response(
+            JSON.stringify({
+              models: [{ model: 'flux-2', kind: 'image', label: 'Flux 2', enabled: true }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (href.includes('/billing/')) {
+          billingFetches++;
+          await billingGate.promise;
+          return new Response(
+            JSON.stringify({ membershipTier: 'plus', balanceUsd: '12.50' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const abortedModels = new AbortController();
+    const abortedBilling = new AbortController();
+    const baseCtx = { workspaceId: 'ws-coalesce', appUserId: 'usr-coalesce' };
+
+    const pModelA = gateway.listMediaModels({ ...baseCtx, signal: abortedModels.signal });
+    const pModelB = gateway.listMediaModels({ ...baseCtx });
+    abortedModels.abort();
+    await assert.rejects(pModelA, /Abort/);
+    modelGate.resolve();
+    const modelsB = await pModelB;
+    assert.equal(modelFetches, 1, 'concurrent listMediaModels should share one upstream request');
+    assert.equal(modelsB.length, 1);
+    assert.equal(modelsB[0]?.modelId, 'flux-2');
+
+    const pBillA = gateway.getBillingSummary({ ...baseCtx, signal: abortedBilling.signal });
+    const pBillB = gateway.getBillingSummary({ ...baseCtx });
+    abortedBilling.abort();
+    const billA = await pBillA;
+    assert.equal(billA.unavailable, true);
+    billingGate.resolve();
+    const billB = await pBillB;
+    assert.equal(billingFetches, 1, 'concurrent getBillingSummary should share one upstream request');
+    assert.equal(billB.plan, 'plus');
+    assert.equal(billB.mediaEntitlement, 'included');
+  });
+
+  it('caches valid getBillingSummary responses for 30s, bypasses on refresh, and never caches unavailable errors', async () => {
+    const store = new Map<string, { value: string; ttlSec: number }>();
+    let billingRequests = 0;
+    let mode: 'unavailable' | 'free' | 'plus' = 'unavailable';
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      cache: {
+        async get(key) {
+          return store.get(key)?.value ?? null;
+        },
+        async set(key, value, ttlSec) {
+          store.set(key, { value, ttlSec });
+        },
+        async del(key) {
+          store.delete(key);
+        },
+      },
+      fetcher: async () => {
+        billingRequests++;
+        if (mode === 'unavailable') {
+          return new Response(JSON.stringify({ error: 'upstream_down' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            membershipTier: mode,
+            balanceUsd: mode === 'plus' ? '20.00' : '0',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const ctx = { workspaceId: 'ws-bill-cache', appUserId: 'usr-bill-cache' };
+
+    // 1. Unavailable responses are never cached.
+    const first = await gateway.getBillingSummary(ctx);
+    assert.equal(first.unavailable, true);
+    assert.equal(billingRequests, 1);
+    assert.equal(store.size, 0);
+
+    // 2. Valid responses are cached for 30s and reused on subsequent reads.
+    mode = 'free';
+    const second = await gateway.getBillingSummary(ctx);
+    assert.equal(second.plan, 'free');
+    assert.equal(second.mediaEntitlement, 'not-included');
+    assert.equal(billingRequests, 2);
+    assert.equal(store.size, 1);
+    assert.equal([...store.values()][0]?.ttlSec, 30);
+
+    const third = await gateway.getBillingSummary(ctx);
+    assert.equal(third.plan, 'free');
+    assert.equal(billingRequests, 2);
+
+    // 3. Explicit refresh bypasses cache and updates it with the upgraded tier.
+    mode = 'plus';
+    const refreshed = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(refreshed.plan, 'plus');
+    assert.equal(refreshed.mediaEntitlement, 'included');
+    assert.equal(billingRequests, 3);
+
+    const fourth = await gateway.getBillingSummary(ctx);
+    assert.equal(fourth.plan, 'plus');
+    assert.equal(billingRequests, 3);
+  });
+
+  it('keeps the paid tier until AMR paid coverage ends, including canceled and past_due subscriptions (OPEND-6571)', async () => {
+    let body: Record<string, unknown> = {};
+    const requestedUrls: string[] = [];
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        requestedUrls.push(String(url));
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+    const userCtx = { workspaceId: 'ws-6571', appUserId: 'usr-6571' };
+    const periodEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const summaryFor = async (next: Record<string, unknown>, ctx: Parameters<typeof gateway.getBillingSummary>[0] = userCtx) => {
+      body = next;
+      return gateway.getBillingSummary(ctx, { refresh: true });
+    };
+
+    // 1. Active subscription.
+    const active = await summaryFor({
+      membershipTier: 'plus',
+      subscriptionEntitlementStatus: 'active',
+      subscriptionCancelAtPeriodEnd: false,
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '20.00',
+    });
+    assert.deepEqual([active.plan, active.mediaEntitlement], ['plus', 'included']);
+
+    // 2. Auto-renew turned off: canceled but still inside the paid period.
+    const canceled = await summaryFor({
+      membershipTier: 'max',
+      subscriptionEntitlementStatus: 'canceled',
+      subscriptionCancelAtPeriodEnd: true,
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '80.00',
+    });
+    assert.deepEqual([canceled.plan, canceled.mediaEntitlement], ['max', 'included']);
+
+    // 3. Payment retry grace period.
+    const pastDue = await summaryFor({
+      membershipTier: 'pro',
+      subscriptionEntitlementStatus: 'past_due',
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '5.00',
+    });
+    assert.deepEqual([pastDue.plan, pastDue.mediaEntitlement], ['pro', 'included']);
+
+    // 4. Paid coverage ended: AMR omits the tier and the entitlement status.
+    const expired = await summaryFor({
+      membershipTier: null,
+      subscriptionEntitlementStatus: null,
+      totalAvailableCreditsUsd: '0',
+    });
+    assert.deepEqual([expired.plan, expired.mediaEntitlement], ['free', 'not-included']);
+
+    // An inactive entitlement never grants the tier it still carries.
+    const inactive = await summaryFor({
+      membershipTier: 'plus',
+      subscriptionEntitlementStatus: 'inactive',
+      totalAvailableCreditsUsd: '0',
+    });
+    assert.deepEqual([inactive.plan, inactive.mediaEntitlement], ['free', 'not-included']);
+
+    // 5. Legacy Personal subscription not yet bound to a workspace (OPEND-6306),
+    // read through the shared workspace snapshot path.
+    const legacyUnbound = await summaryFor(
+      {
+        membershipTier: 'plus',
+        subscriptionEntitlementStatus: 'canceled',
+        subscriptionCancelAtPeriodEnd: true,
+        subscriptionCurrentPeriodEnd: periodEnd,
+        balanceUsd: '3.00',
+      },
+      { workspaceId: 'ws-6571-shared', externalWorkspaceId: 'amr-ws-6571' },
+    );
+    assert.deepEqual([legacyUnbound.plan, legacyUnbound.mediaEntitlement], ['plus', 'included']);
+    assert.match(requestedUrls.at(-1) ?? '', /\/api\/v1\/workspaces\/amr-ws-6571\/billing\/snapshot$/);
+    assert.ok(requestedUrls.slice(0, -1).every((url) => url.endsWith('/api/internal/billing/summary/usr-6571')));
   });
 });

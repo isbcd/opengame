@@ -1,6 +1,9 @@
+import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
+import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
@@ -10,6 +13,8 @@ import {
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
+import { resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
+import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -43,12 +48,22 @@ const renderCaptureWorkersEnv = z.preprocess((value) => {
   return value;
 }, z.union([z.literal('auto'), z.number().int().min(1).max(8)]));
 
+const pgStatementTimeoutEnv = z.preprocess((value) => {
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  return value;
+}, z.coerce.number().int().refine((value) => value === 0 || value >= 1000, {
+  message: 'PG_STATEMENT_TIMEOUT_MS must be 0 or an integer >= 1000',
+}).default(30_000));
+
 /** Default hard limit of one Pilot turn in minutes (OPEND-6261). */
 export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 60;
+
+const NON_PROD_CLOUD_TRACKING_ENVS = new Set(['test', 'staging', 'development', 'preview']);
 
 const rawConfigSchema = z.object({
   // Core service
   APP_PRODUCT: z.enum(['openmotion', 'opengame']),
+  APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
@@ -61,17 +76,25 @@ const rawConfigSchema = z.object({
   PREVIEW_TOKEN_TTL_SEC: z.coerce.number().int().positive().default(900),
   PORT: z.coerce.number().int().min(1).max(65535).default(4173),
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
+  METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  NODE_ENV: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.enum(['development', 'test', 'production']).default('development'),
+  ),
   WORKER_ROLE: z.enum(['api', 'media', 'render']).default('api'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 
   // Use at least 32 random bytes for the credential secret. All API replicas share it.
   WECHAT_CREDENTIAL_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
+  // At least 32 random bytes; seals the Pilot grants of running cloud turns in PostgreSQL. All API replicas share it.
+  PILOT_GRANT_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   WECHAT_EGRESS_IP: optionalNonEmptyString.pipe(z.union([z.ipv4(), z.ipv6()]).optional()),
 
   // Postgres
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   PG_POOL_MAX: z.coerce.number().int().min(1).max(200).default(20),
+  PG_STATEMENT_TIMEOUT_MS: pgStatementTimeoutEnv,
 
   // Redis
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
@@ -121,6 +144,7 @@ const rawConfigSchema = z.object({
 
   // Unified OpenDesign Model Gateway & AMR Identity
   MODEL_GATEWAY_MODE: z.enum(['opendesign', 'mock']).default('opendesign'),
+  PILOT_URLS: optionalNonEmptyString,
   AMR_API_INTERNAL_URL: optionalUrl,
   OPENGAME_INTERNAL_API_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Pilot's confidential OAuth client: it refreshes each turn's OpenGame MCP tokens at `POST /oauth/token` (OPEND-6188).
@@ -140,7 +164,8 @@ const rawConfigSchema = z.object({
   AMR_IDENTITY_CACHE_TTL_SEC: z.coerce.number().int().min(1).max(60).default(60),
   OPENDESIGN_ASR_URL: optionalUrl,
   OPENDESIGN_BILLING_SYNC_ENABLED: booleanEnv.default(true),
-  // Persistent data disk for workspace conversations and games; unset keeps those routes disabled (503).
+  // Working directory of workspace conversations and games. With Shelf it is a pod-local cache and may be left unset
+  // (a directory under the system temporary directory is used); without Shelf it holds the games and enables the routes.
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
@@ -163,9 +188,33 @@ const rawConfigSchema = z.object({
   // Cloud web analytics (Tracert spmA injected into Studio HTML at runtime; empty = disabled)
   APP_TRACERT_SPM_A: optionalNonEmptyString,
   APP_TRACERT_ENDPOINT: optionalNonEmptyString,
+
+  // OpenDesign Tracking v2 governance & environment leak gates
+  APP_TRACKING_ENV: optionalNonEmptyString,
+  APP_TRACKING_PROD_HOSTS: optionalNonEmptyString,
+  APP_TRACKING_TEST_RUN_ID: optionalNonEmptyString,
+  APP_TRACKING_COLD_ARCHIVE_ENABLED: booleanEnv.default(false),
+  APP_TRACKING_INTERNAL_ACCOUNTS: optionalNonEmptyString,
+  APP_TRACKING_INTERNAL_DEVICES: optionalNonEmptyString,
+  APP_TRACKING_INTERNAL_EMAIL_DOMAINS: optionalNonEmptyString,
+  APP_COMMIT: optionalNonEmptyString,
+  APP_TRACKING_PROD_API_KEY: optionalNonEmptyString,
+  APP_TRACKING_NONPROD_API_KEY: optionalNonEmptyString,
+
+  // Public game runtime analytics relay (same-origin /t/events proxy on share host; empty = disabled)
+  GAME_RUNTIME_TRACERT_SPM_A: optionalNonEmptyString,
+  GAME_RUNTIME_TRACERT_ENDPOINT: optionalNonEmptyString,
+  GAME_RUNTIME_TRACERT_ENVIRONMENT: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.enum(['prod', 'test']).optional(),
+  ),
 });
 
-export type AppConfig = z.infer<typeof rawConfigSchema> & { readonly objectStorageConfigured?: boolean };
+export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly objectStorageConfigured?: boolean;
+  /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
+  readonly gameShelfConfigured?: boolean;
+};
 
 /**
  * Settings that the cloud shares with the rest of the product are read through the runtime
@@ -180,6 +229,7 @@ function cloudInput(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...env,
     APP_PRODUCT: product,
+    APP_DEPLOYMENT_MODE: runtime.raw('deploymentMode')?.trim().toLowerCase() || undefined,
     PRISM_CONTENT_ENV: env.PRISM_CONTENT_ENV || inheritedEnv,
     PRISM_PUBLIC_ORIGIN: env.PRISM_PUBLIC_ORIGIN?.trim() || (inheritedEnv && prismPublicOrigin(inheritedEnv)),
     APP_PUBLIC_ORIGIN: runtime.raw('publicOrigin'),
@@ -213,6 +263,51 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   if (Boolean(config.PILOT_OAUTH_CLIENT_ID) !== Boolean(config.PILOT_OAUTH_CLIENT_SECRET)) {
     throw new Error('INVALID_CONFIG: PILOT_OAUTH_CLIENT_ID and PILOT_OAUTH_CLIENT_SECRET must be set together.');
+  }
+
+  // Fail-closed production cloud startup latch: forbid dev/eval/mock overrides and unencrypted/unauthenticated Pilot grants.
+  // In cloud mode, default to fail-closed production enforcement unless explicitly opted into a non-production
+  // environment via APP_TRACKING_ENV (test/staging/development/preview) or an explicit non-prod NODE_ENV (development/test).
+  const normalizedTrackingEnv = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
+  const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
+  const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
+  const isProductionCloud =
+    config.APP_DEPLOYMENT_MODE === 'cloud' &&
+    (
+      normalizedTrackingEnv === 'production' ||
+      normalizedTrackingEnv === 'prod' ||
+      (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
+    );
+  if (isProductionCloud) {
+    if (config.ALLOW_INSECURE_DEV_AUTH === true) {
+      throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
+    }
+    if (config.PAT_AUTH_ENABLED === true) {
+      throw new Error('INVALID_CONFIG: PAT_AUTH_ENABLED cannot be enabled in production cloud mode.');
+    }
+    if (config.AUTH_MODE !== 'oidc') {
+      throw new Error('INVALID_CONFIG: AUTH_MODE must be oidc in production cloud mode.');
+    }
+    if (config.MODEL_GATEWAY_MODE === 'mock') {
+      throw new Error('INVALID_CONFIG: MODEL_GATEWAY_MODE=mock cannot be used in production cloud mode.');
+    }
+    if (config.APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE === true) {
+      throw new Error('INVALID_CONFIG: APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE cannot be enabled in production cloud mode.');
+    }
+    if (config.APP_GAME_ARCHIVE_IMPORT_ENABLED === true) {
+      throw new Error('INVALID_CONFIG: APP_GAME_ARCHIVE_IMPORT_ENABLED cannot be enabled in production cloud mode.');
+    }
+    const hasPilotUrls = Boolean(config.PILOT_URLS?.split(',').some((entry) => entry.trim().length > 0));
+    if (hasPilotUrls && !config.PILOT_GRANT_ENCRYPTION_KEY) {
+      throw new Error(
+        'INVALID_CONFIG: PILOT_GRANT_ENCRYPTION_KEY is required in production cloud mode when PILOT_URLS is configured.',
+      );
+    }
+    if (hasPilotUrls && !config.PILOT_OAUTH_CLIENT_SECRET) {
+      throw new Error(
+        'INVALID_CONFIG: PILOT_OAUTH_CLIENT_SECRET is required in production cloud mode when PILOT_URLS is configured.',
+      );
+    }
   }
 
   // Hard production safety latch: never allow dev auth bypass in production unless explicitly overridden.
@@ -265,10 +360,63 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  // Tracking v2 Gate 1 & Gate 2: strict 3-state env, container fail-fast, key isolation.
+  const runtimeVars = new RuntimeEnv(env);
+  const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
+  const posthogToken = runtimeVars.get('posthogToken') || runtimeVars.get('posthogKey') || '';
+  const trackingLockedOff = cloudTrackingLockReason(env) !== null;
+  const hasTrackingSink =
+    !trackingLockedOff &&
+    (Boolean(config.APP_TRACERT_SPM_A) ||
+      ((trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken)));
+  const envGate = resolveTrackingEnvironmentGate({
+    rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
+    nodeEnv: config.NODE_ENV,
+    hasAnySinkConfigured: hasTrackingSink,
+    activeApiKey: posthogToken || undefined,
+    prodApiKey: config.APP_TRACKING_PROD_API_KEY,
+    nonProdApiKey: config.APP_TRACKING_NONPROD_API_KEY,
+  });
+  if (envGate.startupError) {
+    throw new Error(`INVALID_CONFIG: ${envGate.startupError}`);
+  }
+
+  if (config.GAME_RUNTIME_TRACERT_SPM_A) {
+    const parsedGameSpmA = Number(config.GAME_RUNTIME_TRACERT_SPM_A);
+    if (!/^[1-9]\d*$/.test(config.GAME_RUNTIME_TRACERT_SPM_A) || !Number.isSafeInteger(parsedGameSpmA)) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must be a positive safe integer.',
+      );
+    }
+  }
+
+  if (config.GAME_RUNTIME_TRACERT_ENDPOINT) {
+    const parsedEndpoint = parseTracertEndpoint(config.GAME_RUNTIME_TRACERT_ENDPOINT);
+    if (!parsedEndpoint || parsedEndpoint.startsWith('/')) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_ENDPOINT must be an absolute HTTPS URL (or loopback HTTP URL for local testing) without query/hash.',
+      );
+    }
+  }
+
   return Object.freeze({
     ...config,
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
+    gameShelfConfigured: Boolean(shelfAddress(env)),
   });
+}
+
+/**
+ * The bridge serves cloud games when Shelf keeps them, or when a data directory holds them. With Shelf the data
+ * directory is only a pod-local cache and may be left unset (OPEND-6399).
+ */
+export function isCloudBridgeEnabled(config: Pick<AppConfig, 'APP_DATA_DIR' | 'gameShelfConfigured'>): boolean {
+  return Boolean(config.APP_DATA_DIR || config.gameShelfConfigured);
+}
+
+/** The bridge's working directory: `APP_DATA_DIR`, or a pod-local directory under the system temporary directory. */
+export function cloudDataRoot(config: Pick<AppConfig, 'APP_DATA_DIR'>): string {
+  return config.APP_DATA_DIR ?? path.join(os.tmpdir(), 'opengame-cloud');
 }
 
 let cachedConfig: AppConfig | null = null;

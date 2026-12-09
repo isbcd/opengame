@@ -34,6 +34,94 @@ export const gameGenreLabels: Record<GameGenre, string> = {
 
 /** Lifecycle of a game project. Only `published` games appear in Explore. */
 export type GameStatus = 'draft' | 'building' | 'ready' | 'published' | 'failed';
+/**
+ * Whether the playable source of a game was actually played by the Agent (OPEND-6489).
+ * `verified`: played in the sandbox; `unverified_env`: the sandbox could not run it; `unverified_missing`: no report
+ * for the current source; `exempt`: built by an external client that cannot playtest.
+ */
+export type GameSelfTestOutcome = 'verified' | 'unverified_env' | 'unverified_missing' | 'exempt';
+
+/** What the Agent reports after playing the game in its sandbox. */
+export type GameSelfTestReport = {
+  outcome: Extract<GameSelfTestOutcome, 'verified' | 'unverified_env'>;
+  checks: { name: string; pass: boolean; detail?: string }[];
+  /** Up to 3 screenshots inside the project mount, e.g. `['assets/playtest-shot-1.png']`. */
+  screenshotPaths?: string[];
+  /** Single screenshot inside the project mount, kept for backward compatibility. */
+  screenshotPath?: string;
+  /** Required for `unverified_env`. */
+  reason?: string;
+};
+
+/** The stored self-test result, bound to the playable source it was taken on. */
+export type GameSelfTestVerification = {
+  playableSourceDigest: string;
+  shelfRevision: string;
+  outcome: GameSelfTestOutcome;
+  reason?: string;
+  updatedAt: string;
+};
+
+/** At most this many playtest screenshots are kept per game, as project-relative paths under `assets/`. */
+export const GAMEPLAY_SCREENSHOTS_MAX = 3;
+
+const GAMEPLAY_SCREENSHOT_EXT_RE = /\.(?:png|jpe?g|webp|avif|gif)$/i;
+
+/**
+ * Validates and normalizes a single project-relative screenshot path under `assets/` (browser-safe, no `..`,
+ * hidden segments, URL schemes, or `assets/playtests/` internal scratch files). Returns `null` when invalid.
+ */
+export function parseGameplayScreenshotPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned || cleaned.length > 240 || cleaned.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(cleaned)) return null;
+  if (/[?#\\:\x00-\x1f\x7f<>"|?*]/.test(cleaned) || !GAMEPLAY_SCREENSHOT_EXT_RE.test(cleaned)) return null;
+  const parts = cleaned.split('/');
+  if (parts.length < 2 || parts[0] !== 'assets') return null;
+  if (parts[1].toLowerCase() === 'playtests') return null;
+  if (parts.some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) return null;
+  return parts.join('/');
+}
+
+/**
+ * Normalizes, deduplicates, and caps gameplay screenshot paths to `GAMEPLAY_SCREENSHOTS_MAX` (3).
+ * Accepts an array (`screenshotPaths` / `gameplayScreenshots`) and/or a legacy singular `screenshotPath`.
+ * When `strict` is true, throws an Error if any supplied entry is not a safe `assets/...` image path.
+ */
+export function normalizeGameplayScreenshots(
+  rawPaths?: readonly unknown[] | null,
+  singlePath?: unknown,
+  options: { strict?: boolean } = {},
+): string[] {
+  const candidates: unknown[] = [];
+  if (rawPaths !== undefined && rawPaths !== null) {
+    if (!Array.isArray(rawPaths)) {
+      if (options.strict) throw new Error('gameplayScreenshots must be an array of project-relative assets/ image paths');
+    } else {
+      candidates.push(...rawPaths);
+    }
+  }
+  if (singlePath !== undefined && singlePath !== null && singlePath !== '') {
+    candidates.push(singlePath);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of candidates) {
+    const parsed = parseGameplayScreenshotPath(candidate);
+    if (!parsed) {
+      if (options.strict) {
+        throw new Error('Gameplay screenshots must be safe project-relative image paths under assets/ (e.g. assets/playtest-shot-1.png)');
+      }
+      continue;
+    }
+    if (seen.has(parsed)) continue;
+    seen.add(parsed);
+    out.push(parsed);
+    if (out.length >= GAMEPLAY_SCREENSHOTS_MAX) break;
+  }
+  return out;
+}
+
 /** Whether a game workspace contains directly editable source files or a pre-compiled engine bundle (e.g. Cocos Creator). */
 export type GameEditableKind = 'source' | 'compiled-bundle';
 
@@ -96,6 +184,10 @@ export type GameCard = {
   shelfRevision?: string;
   /** Immutable Shelf revision of the last verified playable delivery of this owned game. */
   deliveredShelfRevision?: string;
+  /** Up to 3 verified playtest screenshot paths inside the project (`assets/...`), persisted across turns. */
+  gameplayScreenshots?: string[];
+  /** Stored self-test verification bound to the playable source digest and Shelf revision. */
+  selfTestVerification?: GameSelfTestVerification;
   controls: string;
   /** Optional per-locale title, description and controls shipped with the game (e.g. { 'zh-CN': { title, description } }). */
   i18n?: Record<string, { title?: string; description?: string; controls?: string }>;
@@ -494,4 +586,4 @@ export const gameIntentPrecedenceInstructions = 'Treat UI composer selections (a
 
 export const gameSelfTestInstructions = 'Before marking any new or modified game ready, implement or update window.__omGame.runSelfTests(). Return named { pass: boolean, detail?: string } checks that execute the same production rules on isolated inputs and cover scoring, progression and win/loss as applicable. Run playtest with requireSelfTests: true. Fix the named failing rule or the missing/invalid hook and rerun verification before ready. When hasLogicModule=true, also simulate deterministic routes and verify score, progression and terminal outcomes against the game rules.';
 
-export const gameAssetInstructions = 'Follow media routing in opendesign://workflow/game/start for every Game Studio project unless the user explicitly requested pure-code / zero-asset output: even when the user does not mention AI assets, elevate quality with multimodal models (default packs unless minimalist/text-only styling is asked — for 2D games: 3–4 cohesive visuals sharing one pinned style prefix + looping BGM + crisp core action SFX; for interactive ad creatives: 1 illustrated backdrop + 1–2 full-body hero/prop sprites + upbeat looping BGM + action/reward SFX; and for 3D briefs: isolated concepts or orthographic 3-view turnaround images into Image-to-3D when live 3D is available — prioritizing 1–2 P0 actors/props with operation="rig_retarget" and multi-clip rigPreset "mixamo-combat"/"mixamo-locomotion", or 1-step operation="retarget" on existing rigTaskId, plus vendor/HumanoidRigController.js). Run read-only live capability discovery first in ONE parallel turn via opendesign_discover(target="providers", modality="image"|"audio") plus opendesign_discover(target="capabilities", modality="3d") on 3D briefs (never pass modality:"3d" to target="providers"); only call opendesign_discover(target="models", refresh=true) or opendesign_discover(target="capabilities", action="describe", id=...) when providers/capabilities lacks needed model IDs or schema — never stack redundant discovery calls. If discovery reports paidGenerationPolicy="forbid", skip paid generation upfront and fall back directly to procedural/CC0 art and WebAudio. Prefer usable signed-in OpenDesign models (mediaEntitlement "included" or signed-in "unknown", or listed in entitledModelIds) or BYOK. When no usable provider fits a planned modality: if signed out with no API key (agent_media_signed_out), you MUST call opendesign_present with the modality-scoped settingsHandoff; if signed in without multimodal access (Free/Go mediaEntitlement "not-included", agent_media_upgrade_free / agent_media_upgrade_go), you MUST call opendesign_present with that settingsHandoff (and share upgrade.url if returned) and state that multimodal generation requires subscribing to OpenDesign Plus (or adding an API key); if rejected (agent_media_key_rejected), call opendesign_present with settingsHandoff to replace it. Pause until the user replies (then re-run opendesign_discover(target="providers", modality=...) which refreshes account billing); do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation. Fall back to procedural/CC0 art and WebAudio BGM/SFX only when paidGenerationPolicy is "forbid" or the user explicitly declines generation or requests pure-code output (or for the 3D mesh step alone when no live 3D model is yet available, while still running image/audio discovery and onboarding normally). Never pre-block Plus+ on cached hasBalance; on real low-balance failure ("balance is too low" / insufficient_balance), stop without retrying, call opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume. When usable models are ready, obtain one batched spend consent when required (skip if already granted or managed by Studio/host generation consent settings; stop after plan + that consent question if waiting), submit concurrently via opendesign_capability_run, author core game code while jobs run, await parallel jobs in ONE call via opendesign_job_read(action="wait_all", jobIds=[...]) (fall back cleanly after 1 GENERATION_TIMED_OUT on non-blocking secondary assets), skip optional asset renaming, inspect completed images once via opendesign_asset_read (never re-read the same asset), embed whole literal /motion-api/assets/<assetId>/versions/<versionId>/media URLs (or import local .glb models), gate placeholders only with if (url) (never startsWith("/")), and load canvas sprites with offscreen new Image().';
+export const gameAssetInstructions = 'Follow media routing in opendesign://workflow/game/start for every Game Studio project unless the user explicitly requested pure-code / zero-asset output: even when the user does not mention AI assets, elevate quality with multimodal models (default packs unless minimalist/text-only styling is asked — for 2D games: 3–4 cohesive visuals sharing one pinned style prefix + looping BGM + crisp core action SFX; for interactive ad creatives: 1 illustrated backdrop + 1–2 full-body hero/prop sprites + upbeat looping BGM + action/reward SFX; and for 3D briefs: isolated concepts or orthographic 3-view turnaround images into Image-to-3D when live 3D is available, routing by live discovery + capability within the 3-unit 3D soft cap [rig_retarget=3, rig/retarget=1, static=1] — prioritizing 1–2 P0 actors/props with operation="rig_retarget" and multi-clip rigPreset "mixamo-combat"/"mixamo-locomotion", or 1-step operation="retarget" on existing rigTaskId, plus vendor/HumanoidRigController.js; for utility props, reuse & semantic-recolor the 42 built-in opengame-kits white-box GLBs via opendesign_catalog(kind="models_3d", action="search", query="opengame-kits") + opendesign_asset_write(action="acquire_catalog", catalogId="opengame-kits:<id>") in low-poly/arcade/sci-fi/tower-defense/racing styles, while preferring procedural textured PBR over untextured low-poly white-box props in photorealistic or hand-painted styles to preserve visual cohesion). Run read-only live capability discovery first in ONE parallel turn via opendesign_discover(target="providers", modality="image"|"audio") plus opendesign_discover(target="capabilities", modality="3d") on 3D briefs (never pass modality:"3d" to target="providers"); only call opendesign_discover(target="models", refresh=true) or opendesign_discover(target="capabilities", action="describe", id=...) when providers/capabilities lacks needed model IDs or schema — never stack redundant discovery calls. If discovery reports paidGenerationPolicy="forbid", skip paid generation upfront and fall back directly to procedural/CC0 art and WebAudio. Prefer usable signed-in OpenDesign models (mediaEntitlement "included" or signed-in "unknown", or listed in entitledModelIds) or BYOK. When no usable provider fits a planned modality: if signed out with no API key (agent_media_signed_out), you MUST call opendesign_present with the modality-scoped settingsHandoff; if signed in without multimodal access (Free/Go mediaEntitlement "not-included", agent_media_upgrade_free / agent_media_upgrade_go), you MUST call opendesign_present with that settingsHandoff (and share upgrade.url if returned) and state that multimodal generation requires subscribing to OpenDesign Plus (or adding an API key); if rejected (agent_media_key_rejected), call opendesign_present with settingsHandoff to replace it. Pause until the user replies (then re-run opendesign_discover(target="providers", modality=...) which refreshes account billing); do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation. Fall back to procedural/CC0 art and WebAudio BGM/SFX only when paidGenerationPolicy is "forbid" or the user explicitly declines generation or requests pure-code output (or for the 3D mesh step alone when no live 3D model is yet available, while still running image/audio discovery and onboarding normally). Never pre-block Plus+ on cached hasBalance; on real low-balance failure ("balance is too low" / insufficient_balance), stop without retrying, call opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume. When usable models are ready, obtain one batched spend consent when required (skip if already granted or managed by Studio/host generation consent settings; stop after plan + that consent question if waiting), submit concurrently via opendesign_capability_run, author core game code while jobs run, await parallel jobs in batch via opendesign_job_read(action="wait_all", jobIds=[...]) (re-call on pending IDs; fall back cleanly after 1 GENERATION_TIMED_OUT on non-blocking secondary assets), skip optional asset renaming, inspect completed images once via opendesign_asset_read (never re-read the same asset), embed whole literal /motion-api/assets/<assetId>/versions/<versionId>/media URLs (or import local .glb models), gate placeholders only with if (url) (never startsWith("/")), and load canvas sprites with offscreen new Image().';
