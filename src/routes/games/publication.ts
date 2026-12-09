@@ -409,6 +409,19 @@ export function tracertRelayRoutes(options: {
         headers: { ...headers, 'Content-Type': 'application/json' },
       });
     }
+    if (record.scope_id !== undefined) {
+      if (
+        typeof record.scope_id !== 'string'
+        || record.scope_id.trim().length === 0
+        || record.scope_id.length > 128
+        || /[\u0000-\u001f\u007f]/.test(record.scope_id)
+      ) {
+        return new Response(JSON.stringify({ code: 'INVALID_SCOPE_ID' }), {
+          status: 400,
+          headers: { ...headers, 'Content-Type': 'application/json' },
+        });
+      }
+    }
     if (record.batch.length === 0 || record.batch.length > MAX_RELAY_BATCH_EVENTS) {
       return new Response(JSON.stringify({ code: 'INVALID_BATCH_SIZE' }), {
         status: 400,
@@ -431,11 +444,18 @@ export function tracertRelayRoutes(options: {
       }
     }
 
+    const forwardPayload: Record<string, unknown> = {
+      schema_version: 1,
+      spmA: record.spmA,
+      ...(typeof record.scope_id === 'string' ? { scope_id: record.scope_id } : {}),
+      batch: record.batch,
+    };
+
     try {
       const upstreamRes = await fetchImpl(upstream, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(forwardPayload),
         signal: AbortSignal.timeout(RELAY_UPSTREAM_TIMEOUT_MS),
       });
       await upstreamRes.body?.cancel().catch(() => undefined);
