@@ -136,6 +136,12 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
           {t('Explore')}
         </Button>
+        {onOpenModelHub && (
+          <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onNanoBanana ? 'page' : undefined}
+            onClick={() => { click('nav_more', 'nano-banana-3'); onOpenModelHub('nano-banana-3'); }}>
+            Nano Banana 3
+          </Button>
+        )}
         <span className="om-home-topnav-divider" aria-hidden="true" />
         {primary.map(studio => (
           <Button
@@ -164,12 +170,6 @@ export function HomeTopNav({
         {audioStudio && (
           <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onAudio ? 'page' : undefined} onClick={() => { click('nav_media', 'audio'); onChooseStudio(audioStudio, 'audio'); }}>
             {t('Audio')}
-          </Button>
-        )}
-        {onOpenModelHub && (
-          <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onNanoBanana ? 'page' : undefined}
-            onClick={() => { click('nav_more', 'nano-banana-3'); onOpenModelHub('nano-banana-3'); }}>
-            Nano Banana 3
           </Button>
         )}
         <span className="om-home-topnav-divider" aria-hidden="true" />
