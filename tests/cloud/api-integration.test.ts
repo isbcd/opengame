@@ -765,6 +765,10 @@ function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: s
       enqueued.push({ queue: 'render-export', payload });
       return { id: randomUUID() } as never;
     },
+    // No worker runs here: a queued asset read finishes without previews.
+    async waitForMediaIngestJob() {
+      return { previews: [] };
+    },
   } as unknown as ApiQueuesPort;
   return { queues, enqueued };
 }

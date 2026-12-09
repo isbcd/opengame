@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Queue, QueueEvents, type JobsOptions } from 'bullmq';
+import { Queue, QueueEvents, type Job, type JobsOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
@@ -192,6 +192,7 @@ export class QueueService {
   readonly blobGc: Queue;
   private readonly redisUrl: string;
   private readonly connection: Redis;
+  private mediaIngestEvents?: { events: QueueEvents; close: () => Promise<void> };
 
   constructor(redisUrl: string) {
     this.redisUrl = redisUrl;
@@ -400,7 +401,18 @@ export class QueueService {
     };
   }
 
+  /**
+   * Waits for a media-ingest job this process just queued and returns its result. One QueueEvents
+   * subscription is shared by every waiter; `ttlMs` bounds the wait and removes its listeners.
+   */
+  async waitForMediaIngestJob<T>(job: Job, ttlMs: number): Promise<T> {
+    this.mediaIngestEvents ??= this.createQueueEvents(QUEUE_NAMES.mediaIngest);
+    await this.mediaIngestEvents.events.waitUntilReady();
+    return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
+  }
+
   async close(): Promise<void> {
+    await this.mediaIngestEvents?.close().catch(() => {});
     await Promise.allSettled([
       this.mediaIngest.close(),
       this.mediaGenerate.close(),
