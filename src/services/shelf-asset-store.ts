@@ -329,6 +329,66 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
 }
 
 /**
+ * Local dev-sandbox fallback `LibraryFileStore` backed by object storage (S3/MinIO) when Shelf is unconfigured.
+ * Strictly gated to `NODE_ENV=development` + `AUTH_MODE=dev` + `ALLOW_INSECURE_DEV_AUTH=true`.
+ */
+export class StorageLibraryFileStore implements LibraryFileStore {
+  private readonly storage: Pick<StoragePort, 'putObject' | 'getObjectStream' | 'deleteObject'>;
+
+  constructor(storage: Pick<StoragePort, 'putObject' | 'getObjectStream' | 'deleteObject'>) {
+    this.storage = storage;
+  }
+
+  private objectKey(projectId: string, filePath: string): string {
+    return `dev-library/${projectId}/${filePath}`;
+  }
+
+  async put(input: {
+    workspaceId: string;
+    assetId: string;
+    versionId: string;
+    filename: string;
+    body: Uint8Array;
+    contentType: string;
+  }): Promise<LibraryFileLocation> {
+    const projectId = `devlib-${input.workspaceId}`;
+    const filePath = libraryFilePath(input.assetId, input.versionId, input.filename);
+    const key = this.objectKey(projectId, filePath);
+    const etag = createHash('sha256').update(input.body).digest('hex');
+    await this.storage.putObject(key, input.body, input.contentType, input.body.byteLength);
+    return {
+      projectId,
+      path: filePath,
+      revision: input.versionId,
+      etag,
+      size: input.body.byteLength,
+    };
+  }
+
+  async *read(location: LibraryFileLocation, range?: LibraryByteRange): AsyncIterable<Uint8Array> {
+    const key = this.objectKey(location.projectId, location.path);
+    const rangeHeader = range ? `bytes=${range.start}-${range.end}` : undefined;
+    try {
+      const { stream } = await this.storage.getObjectStream(key, rangeHeader);
+      for await (const chunk of stream) {
+        yield chunk instanceof Uint8Array ? chunk : Buffer.from(chunk);
+      }
+    } catch (error) {
+      const errName = error instanceof Error ? error.name : '';
+      if (errName === 'NoSuchKey' || errName === 'NotFound') {
+        throw libraryFileGone();
+      }
+      throw new CloudError('STORAGE_ERROR', 'Local dev library file read failed', { status: 503, cause: error });
+    }
+  }
+
+  async remove(workspaceId: string, location: Pick<LibraryFileLocation, 'projectId' | 'path'>): Promise<void> {
+    if (location.projectId !== `devlib-${workspaceId}`) return;
+    await this.storage.deleteObject(this.objectKey(location.projectId, location.path)).catch(() => {});
+  }
+}
+
+/**
  * A stable UUID for `seed`, so a retried job names the same asset and version and its Shelf write (keyed by the
  * version) happens once.
  */

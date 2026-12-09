@@ -48,7 +48,7 @@ import {
 } from './media-generate.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
-import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
+import { ShelfLibraryFileStore, StorageLibraryFileStore } from '../services/shelf-asset-store.ts';
 import {
   processRenderExportQueueJob,
   startRenderHealthHeartbeat,
@@ -306,8 +306,15 @@ export interface MediaWorkerDeps {
 export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]> {
   const { config, db, storage, eventBus, queues, logger, workerId, modelGateway, cloudTracking, shutdown } = deps;
   const concurrency = config.MEDIA_CONCURRENCY;
-  // Library files live in Shelf (OPEND-6234); the media process needs SHELF_BASE_URL and its service token.
-  const library = new ShelfLibraryFileStore({ db, client: gameShelf });
+  // Library files live in Shelf (OPEND-6234); in dev sandbox without Shelf, fall back to S3/MinIO storage.
+  const useDevStorageLibrary =
+    config.NODE_ENV === 'development' &&
+    config.AUTH_MODE === 'dev' &&
+    config.ALLOW_INSECURE_DEV_AUTH === true &&
+    !gameShelf();
+  const library = useDevStorageLibrary
+    ? new StorageLibraryFileStore(storage)
+    : new ShelfLibraryFileStore({ db, client: gameShelf });
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');

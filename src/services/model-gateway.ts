@@ -1,3 +1,4 @@
+import type { MediaErrorCategory } from '../../packages/media-sdk/src/index.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
@@ -72,6 +73,7 @@ export interface GatewayTaskError {
   readonly message: string;
   readonly retryable?: boolean;
   readonly outcomeUnknown?: boolean;
+  readonly category?: MediaErrorCategory;
 }
 
 export interface GatewayTaskPollResult {
@@ -155,6 +157,18 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  concurrency_limit_exceeded:
+    'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  video_concurrency_limit_exceeded:
+    'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  provider_concurrency_exceeded:
+    'The model provider is temporarily at capacity. Wait a moment and try again.',
+  upstream_capacity_unavailable:
+    'The model provider is temporarily at capacity. Wait a moment and try again.',
+  upstream_rate_limited:
+    'The model provider is temporarily rate limited. Wait a moment and try again.',
+  server_busy:
+    'OpenDesign media service is busy. Wait a moment and try again.',
   rate_limited:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   invalid_request:
@@ -169,6 +183,10 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'OpenDesign could not confirm whether this request ran, so it was not resubmitted. Inspect the original task before retrying.',
   audio_outcome_unknown:
     'OpenDesign could not confirm the audio task outcome, so it was not resubmitted. Inspect the original task before retrying.',
+  content_policy_violation:
+    'The request was blocked by the model safety policy. Adjust your prompt or input media and try again.',
+  policy_blocked:
+    'The request was blocked by the model safety policy. Adjust your prompt or input media and try again.',
   provider_error:
     'The model provider could not complete this request. Try again later or choose another model.',
   asr_provider_unconfigured:
@@ -186,11 +204,17 @@ export class GatewayError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
   readonly outcomeUnknown: boolean;
+  readonly category?: MediaErrorCategory;
 
   constructor(
     code: string,
     message?: string,
-    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean } = {},
+    options: {
+      status?: number;
+      retryable?: boolean;
+      outcomeUnknown?: boolean;
+      category?: MediaErrorCategory;
+    } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
     this.name = 'GatewayError';
@@ -198,13 +222,22 @@ export class GatewayError extends Error {
     this.status = options.status;
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
+    this.category = options.category;
   }
 }
 
-export function normalizeGatewayErrorMessage(code?: string, status?: number): string {
+export function normalizeGatewayErrorMessage(
+  code?: string,
+  status?: number,
+  category?: MediaErrorCategory,
+): string {
   if (code && Object.hasOwn(GATEWAY_ERROR_MESSAGES, code)) {
     return GATEWAY_ERROR_MESSAGES[code];
   }
+  if (category === 'policy_blocked') return GATEWAY_ERROR_MESSAGES.policy_blocked;
+  if (category === 'tenant_concurrency') return GATEWAY_ERROR_MESSAGES.rate_limited;
+  if (category === 'provider_capacity') return GATEWAY_ERROR_MESSAGES.upstream_capacity_unavailable;
+  if (category === 'user_input') return GATEWAY_ERROR_MESSAGES.invalid_request;
   if (status === 401) return GATEWAY_ERROR_MESSAGES.unauthorized;
   if (status === 403) return GATEWAY_ERROR_MESSAGES.forbidden_api_key;
   if (status === 429) return GATEWAY_ERROR_MESSAGES.rate_limited;
@@ -230,14 +263,15 @@ export function createPlatformModelGateway(
     | 'OPENDESIGN_ASR_URL'
     | 'OPENDESIGN_BILLING_SYNC_ENABLED'
   > &
-    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN'>>,
+    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_DEV_BEARER_TOKEN'>>,
   options: CreateGatewayOptions = {},
 ): PlatformModelGateway {
   if (config.MODEL_GATEWAY_MODE === 'mock') {
     return new MockModelGateway(options.mock);
   }
   const internalToken = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
-  if (!internalToken) {
+  const bearerToken = !internalToken ? config.OPENDESIGN_DEV_BEARER_TOKEN : undefined;
+  if (!internalToken && !bearerToken) {
     throw new GatewayError(
       'unauthorized',
       'MODEL_GATEWAY_MODE=opendesign requires OPENDESIGN_INTERNAL_API_TOKEN (or OPENDESIGN_S2S_API_KEY)',
@@ -247,8 +281,8 @@ export function createPlatformModelGateway(
   return new OpenDesignModelGateway({
     apiUrl: config.OPENDESIGN_API_URL,
     linkUrl: config.OPENDESIGN_LINK_URL,
-    internalToken,
-    s2sApiKey: internalToken,
+    ...(internalToken ? { internalToken, s2sApiKey: internalToken } : {}),
+    ...(bearerToken ? { bearerToken } : {}),
     asrUrl: config.OPENDESIGN_ASR_URL,
     billingSyncEnabled: config.OPENDESIGN_BILLING_SYNC_ENABLED,
     ...options.opendesign,

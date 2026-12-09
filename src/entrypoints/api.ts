@@ -260,7 +260,7 @@ import {
   listPublicCloudModels,
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
-import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
+import { ShelfLibraryFileStore, StorageLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
 import { isAssetLease, renewAssetLease, resolveAssetWorkspace } from '../auth/preview-asset-lease.ts';
@@ -3413,7 +3413,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const assetNames = new AssetNamesService({ db, files });
   const workRounds = new WorkRoundsService(db, { cloudTracking, workUsableMilestones });
   const archives = new ProjectArchiveService({ db, storage, workspace, files, publicOrigin: config.APP_PUBLIC_ORIGIN });
-  const library = deps.library !== undefined ? deps.library : new ShelfLibraryFileStore({ db, client: gameShelf });
+  const useDevStorageLibrary =
+    config.NODE_ENV === 'development' &&
+    config.AUTH_MODE === 'dev' &&
+    config.ALLOW_INSECURE_DEV_AUTH === true &&
+    !gameShelf();
+  const library =
+    deps.library !== undefined
+      ? deps.library
+      : useDevStorageLibrary
+        ? new StorageLibraryFileStore(storage)
+        : new ShelfLibraryFileStore({ db, client: gameShelf });
   const assets = new AssetLibraryService({
     db,
     storage,
