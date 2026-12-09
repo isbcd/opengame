@@ -1052,30 +1052,6 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       { code: 'REVISION_CONFLICT', status: 409 },
     );
 
-    // Partial unique index violation maps cleanly to 409 EXPORT_BUSY.
-    const { db: busyDb } = createScriptedDb({
-      selectQueue: [[projectRow], liveProjectFiles],
-      insertImpl(table, values) {
-        if (table === jobs) {
-          throw Object.assign(new Error('duplicate key'), {
-            code: '23505',
-            constraint: 'uq_jobs_active_export_per_project',
-          });
-        }
-        return Array.isArray(values) ? values : [values];
-      },
-    });
-    const busyExportSvc = new ExportService({
-      db: busyDb,
-      storage,
-      eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
-    });
-    await assert.rejects(() => busyExportSvc.startExport(authFor(), PID_A), {
-      code: 'EXPORT_BUSY',
-      status: 409,
-    });
-
     // Export routes: direct HEAD from PG metadata, 302 download, cancel publishing om:cancel:{jobId}, and SSE progress.
     const completedExportRow = {
       id: JID_A,

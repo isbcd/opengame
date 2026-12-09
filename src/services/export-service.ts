@@ -539,13 +539,6 @@ export class ExportService {
     } catch (error) {
       const unique = isPgUniqueViolation(error);
       if (unique.isUnique) {
-        if (unique.constraint === 'uq_jobs_active_export_per_project') {
-          throw new CloudError(
-            'EXPORT_BUSY',
-            'An export render is already active for this project; wait for completion or cancel it first.',
-            { status: 409, applied: false },
-          );
-        }
         if (unique.constraint === 'uq_jobs_workspace_idempotency' && idempotencyKey) {
           const existingRows = await this.db
             .select()
