@@ -5,6 +5,7 @@ import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
 import { buildNanoBanana3ShowcaseCases } from './model-hubs/nanoBanana3Cases';
+import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
 export interface HubShowcaseCase {
@@ -93,6 +94,24 @@ export const modelHubs: ModelHub[] = [
     casesHeading: 'Featured Image Recipes',
 
     cases: buildNanoBanana3ShowcaseCases(designTextToImage),
+    videos: [],
+  },
+  {
+    ...modelHubCardById['happywan'],
+    modelName: 'Happywan',
+    eyebrow: 'New model',
+
+    summary: 'Expressive AI video generation with natural motion, cinematic lighting & reference-driven control.',
+
+    provider: 'opendesign',
+    modelPattern: /happy[\s._/-]*wan/i,
+    companionPattern: /wan|seedance|magi|kling|veo/i,
+    primaryDestination: cinemaTextToVideo,
+    primaryCta: 'Start Creating',
+
+    casesHeading: '1-Click Cinema Templates',
+
+    cases: buildHappywanShowcaseCases(cinemaTextToVideo),
     videos: [],
   },
   {
