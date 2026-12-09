@@ -183,6 +183,13 @@ async function rejectsWith(promise: Promise<unknown>, code: string) {
 }
 
 describe('Pilot session management', () => {
+  it('does not ask Pilot for a session when the request ID could not be stored (OPEND-6664)', async () => {
+    const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+    const { pilot, chat, sessions } = setup({ record: async () => { throw saveFailed; } });
+    await assert.rejects(sessions.ensureSession(userTurn(chat, 'm1', 'Make a snake game', 'game-a')), saveFailed);
+    assert.equal(pilot.calls.length, 0);
+  });
+
   it('creates a session on the first turn and reuses it on the next', async () => {
     const { pilot, chat, sessions, logs } = setup();
     const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Make a snake game', 'game-a'));
@@ -491,34 +498,31 @@ describe('Pilot session management', () => {
     assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId, item.access]), [['design', 'design-a', 'rw']]);
   });
 
+  it('records an attached Motion project and the project of a Motion annotation as writable, without mounting them (OPEND-6673)', async () => {
+    const { pilot, chat, sessions, projects } = setup();
+    const attached = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const annotated = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    chat.messages.push({
+      id: 'm1', role: 'user', text: 'Shorten the intro', createdAt: 1, attachments: [
+        { id: attached, kind: 'motion-project', title: 'Promo cut' },
+        { id: 'sel-1', kind: 'browser-annotation', title: 'Title card', annotation: { mode: 'motion-selection', pageUrl: '/editor', artifactKind: 'motion-project', projectId: annotated } },
+        { id: 'sel-2', kind: 'browser-annotation', title: 'Old', annotation: { mode: 'motion-selection', pageUrl: '/editor', artifactKind: 'motion-project', projectId: 'project' } },
+      ],
+    });
+    const session = await sessions.ensureSession({ chat, turnUserMessageId: 'm1' });
+    assert.deepEqual(plain(session).projects, [
+      { studio: 'motion', projectId: attached, access: 'rw' },
+      { studio: 'motion', projectId: annotated, access: 'rw' },
+    ]);
+    assert.deepEqual(pilot.calls[0].config.projects ?? [], [], 'Motion projects live in the cloud workspace, not in the sandbox');
+    assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId]), [['motion', attached], ['motion', annotated]]);
+  });
+
   it('refuses an attached design project that is not in the workspace without creating a session', async () => {
     const { pilot, chat, sessions } = setup({ locateDesign: async () => { throw new Error('Design project not found'); } });
     chat.messages.push({ id: 'm1', role: 'user', text: 'Edit', createdAt: 1, attachments: [{ id: 'gone', kind: 'design-project', title: 'Deck' }] });
     await rejectsWith(sessions.ensureSession({ chat, turnUserMessageId: 'm1' }), 'project_not_found');
     assert.equal(pilot.calls.length, 0);
-  });
-
-  it('records attached and artifact-bound motion projects without requesting a Shelf mount', async () => {
-    const { pilot, chat, sessions, projects } = setup();
-    chat.artifacts.push({
-      id: 'motion:motion-a',
-      kind: 'motion-project',
-      title: 'Config Reel',
-      projectId: 'motion-a',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    chat.messages.push({
-      id: 'm1',
-      role: 'user',
-      text: 'Change the title color to red',
-      createdAt: 1,
-      attachments: [{ id: 'motion-a', kind: 'motion-project', title: 'Config Reel' }],
-    });
-    const session = await sessions.ensureSession({ chat, turnUserMessageId: 'm1' });
-    assert.deepEqual(plain(session).projects, [{ studio: 'motion', projectId: 'motion-a', access: 'rw' }]);
-    assert.equal(pilot.calls[0].config.projects, undefined);
-    assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId, item.access]), [['motion', 'motion-a', 'rw']]);
   });
 
   it('falls back to the latest game the conversation produced and ignores one that is gone', async () => {

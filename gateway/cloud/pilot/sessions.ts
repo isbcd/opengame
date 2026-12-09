@@ -42,7 +42,7 @@ import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
-import { attachedGameId } from './attachments.ts';
+import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
@@ -69,8 +69,8 @@ export type PilotSkills = SessionSkillPackageConfig;
 /** The Prism resource of OpenGame's Skills package, unless `APP_PILOT_SKILLS_RESOURCE_ID` names another. */
 export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
 
-/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/server.ts` + `instructions.ts`). */
-export const CLOUD_PILOT_ENABLED_STUDIOS = ['game'] as const;
+/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/pilot-game-kernel.ts` + `instructions.ts`). */
+export const CLOUD_PILOT_ENABLED_STUDIOS = ['game', 'design', 'motion'] as const;
 
 export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
 
@@ -163,8 +163,13 @@ export class PilotSessionError extends Error {
 export type PilotSessionsDeps = {
   /** Workspace data directory; its game store decides which games belong to the caller. */
   workspaceDir: string;
-  /** Writes the conversation record and resolves once it is durable. */
+  /** Writes the conversation record. A failed write is retried with the record's next write. */
   persist(turn: PilotTurn): Promise<unknown>;
+  /**
+   * Writes what must be stored before Pilot is asked to create a session, and throws when it could not be stored, so a
+   * lost answer can still be retried with the same request ID. Defaults to `persist`.
+   */
+  record?(turn: PilotTurn): Promise<void>;
   /** The Pilot client, or null when Pilot is not configured. Defaults to the process-wide client. */
   client?: () => PilotSessionsClient | null;
   /** The conversation project table; the one bound to `workspaceDir` by default (OPEND-6489). */
@@ -394,25 +399,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }));
   }
 
-  /** Motion projects attached to the turn or already presented in the conversation. */
-  function motionProjectIds(turn: PilotTurn): string[] {
-    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
-    const fromAttachments = (message?.attachments ?? []).flatMap(item => {
-      if (item.kind === 'motion-project' && item.id) return [item.id];
-      if (item.kind === 'browser-annotation' && item.annotation?.artifactKind === 'motion-project' && item.annotation.projectId) {
-        return [item.annotation.projectId];
-      }
-      return [];
-    });
-    const fromArtifacts = turn.chat.artifacts.flatMap(item =>
-      item.kind === 'motion-project' && item.projectId ? [item.projectId] : [],
-    );
-    return [...new Set([...fromArtifacts, ...fromAttachments])];
-  }
-
   /**
-   * The conversation's projects, after recording the turn's game, attached design projects, and motion projects as
-   * ones the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
+   * The conversation's projects, after recording the turn's game and attached design and Motion projects as ones
+   * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
   async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<ChatProjectRecord[]> {
@@ -427,7 +416,10 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     for (const design of await attachedDesigns(turn)) {
       await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
     }
-    for (const projectId of motionProjectIds(turn)) {
+    // Attached Motion projects were checked when the turn started (OPEND-6673). They stay in the cloud workspace, so
+    // they are recorded without a Shelf project and never mounted; the turn context lists them for the Motion tools.
+    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
+    for (const projectId of attachedMotionProjectIds(message?.attachments)) {
       await projectStore.add(turn.chat.id, { studio: 'motion', projectId, access: 'rw' });
     }
     const projects = await projectStore.list(turn.chat.id);
@@ -482,7 +474,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       // Record the request before calling Pilot, so a lost answer is retried with the same ID.
       chat.threadId = undefined;
       chat.remote = { ...chat.remote, session: record };
-      await deps.persist(turn);
+      await (deps.record ? deps.record(turn) : deps.persist(turn));
       try {
         deadline.throwIfAborted();
         const { sessionId } = await observePilotRequest('create_session', () =>

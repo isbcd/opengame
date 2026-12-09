@@ -2,11 +2,14 @@
 // Shelf, and each cloud turn hands Pilot an attachment list built from what the server stored.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
   PILOT_ATTACHMENT_LIMITS,
@@ -14,6 +17,7 @@ import {
   attachedGameId,
   libraryAttachmentPath,
   preparePilotAttachments,
+  withMotionTitles,
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
@@ -22,7 +26,6 @@ import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
-import { collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
 import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
@@ -406,18 +409,80 @@ test('cloud uploads: the record is kept where every replica reads it, and withou
   }
 }));
 
-test('the cloud resource list offers only the workspace\'s own games', () => fixture(async store => {
+test('the cloud resource list offers workspace games, bundled Design catalog items, official brand kits, and PG+Shelf design projects', () => fixture(async store => {
   const saved = { ...process.env };
   setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
   try {
     process.env.APP_DEPLOYMENT_MODE = 'cloud';
     const { game } = await gameProjectsFor(store.directory).create({ prompt: 'A small space racer', multiplayer: false });
-    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 200 });
-    assert.deepEqual(all.items.map(item => [item.kind, item.id]), [['game-project', game.id]]);
-    assert.deepEqual((await collectWorkspaceResources(store, { kind: 'brand-kit' })).items, []);
+    await designProjectsFor(store.directory).create({ requestId: 'local-design-1', title: 'Local Only Design' });
+
+    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 600 });
+    const kinds = new Set(all.items.map(item => item.kind));
+    assert.deepEqual(
+      [...kinds].sort(),
+      ['brand-kit', 'design-skill', 'design-template', 'game-project'],
+      'cloud excludes local design projects, local saved kits, desktop assets, motion resources, skills, workflows, and models',
+    );
+    assert.deepEqual(
+      all.items.filter(item => item.kind === 'game-project').map(item => item.id),
+      [game.id],
+    );
+    assert.equal(all.counts.designTemplates, 156);
+    assert.equal(all.counts.designSkills, 72);
+    assert.equal(all.counts.officialBrandKits, 152);
+    assert.equal(all.counts.brandKits, 0);
+    assert.equal(all.counts.designProjects, 0, 'local disk design projects remain hidden in cloud mode');
+
+    const brands = await collectWorkspaceResources(store, { kind: 'brand-kit', limit: 300 });
+    assert.equal(brands.items.length, 152);
+    assert.ok(brands.items.every(item => item.id.startsWith('catalog:')));
+
+    const designTemplates = await collectWorkspaceResources(store, { kind: 'design-template', limit: 600 });
+    assert.equal(designTemplates.items.length, 156);
+
+    const designSkills = await collectWorkspaceResources(store, { kind: 'design-skill', limit: 600 });
+    assert.equal(designSkills.items.length, 72);
+
+    // When Design Studio is backed by PG+Shelf stores (`local: false`), cloud lists workspace design projects with signed preview URLs.
+    await fixture(async cloudStore => {
+      const records = diskDesignRecords(path.join(cloudStore.directory, 'design'));
+      const designService = designProjectsFor(cloudStore.directory);
+      designService.setStores({
+        records,
+        files: {
+          snapshot: async () => ({ revision: 'rev-1', files: [] }),
+          revision: async () => 'rev-1',
+          read: async () => Buffer.from('<!doctype html><h1>Hi</h1>'),
+          create: async () => ({ shelfProjectId: 'shelf-design-1' }),
+          commit: async () => ({ revision: 'rev-1', files: [] }),
+          retain: async () => ({}),
+          remove: async () => {},
+          directory: () => undefined,
+        },
+        exports: {
+          save: async () => ({}),
+          read: async () => null,
+          latest: async () => null,
+          removeProject: async () => {},
+        },
+        previewBase: projectId => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/tok/`,
+        local: false,
+      });
+      const created = await designService.create({ requestId: 'cloud-design-1', title: 'Cloud Hosted Design' });
+      const listed = await collectWorkspaceResources(cloudStore, { kind: 'design-project', limit: 50 });
+      assert.equal(listed.items.length, 1);
+      assert.equal(listed.items[0]!.id, created.id);
+      assert.equal(
+        listed.items[0]!.previewUrl,
+        `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
+      );
+    });
   } finally {
     process.env = saved;
     setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
   }
 }));
 
@@ -516,6 +581,77 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   await rejects({ id: 'design-gone', kind: 'design-project', title: 'Deck' }, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
   // A catalog this deployment does not have refuses the attachment rather than calling it missing.
   await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
+});
+
+test('a Motion project and a Motion editor annotation name the project by ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
+  const MOTION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const project: SuperAgentResourceAttachment = { id: MOTION_ID, kind: 'motion-project', title: 'Promo cut' };
+  const selection = annotation({
+    mode: 'motion-selection',
+    pageUrl: `/motion-api/editor/${MOTION_ID}`,
+    region: undefined,
+    viewport: undefined,
+    screenshotUrl: undefined,
+    comment: 'Shorten the intro',
+    filePath: 'index.html',
+    artifactId: `motion:${MOTION_ID}`,
+    artifactKind: 'motion-project',
+    projectId: MOTION_ID,
+    revision: undefined,
+  });
+  for (const projectId of ['game-p', undefined]) {
+    copied.length = 0;
+    const { text, attachments } = await handOver([project, selection], { projectId });
+    const [projectEntry, selectionEntry] = parse(text);
+    assert.deepEqual(projectEntry, { type: 'motion-project', studio: 'motion', projectId: MOTION_ID, title: 'Promo cut' });
+    assert.equal(selectionEntry.type, 'preview-annotation');
+    assert.equal(selectionEntry.studio, 'motion');
+    assert.equal(selectionEntry.projectId, MOTION_ID);
+    assert.equal(selectionEntry.gameId, undefined);
+    assert.equal(selectionEntry.comment, 'Shorten the intro');
+    assert.deepEqual(attachments, []);
+    assert.deepEqual(copied, [], 'nothing is copied into the game');
+  }
+  const untitled = await handOver([{ ...project, title: '' }]);
+  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: MOTION_ID }]);
+  const refused = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], sources()),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.message === PILOT_ATTACHMENT_MESSAGES.unsupported,
+  );
+  await refused({ ...project, id: '' });
+  await refused({ ...project, id: `${MOTION_ID}${'x'.repeat(20000)}` });
+  const legacy = await handOver([annotation({ artifactKind: 'motion-project', projectId: 'not-a-project-id', screenshotUrl: undefined })]);
+  const [legacyEntry] = parse(legacy.text);
+  assert.equal(legacyEntry.type, 'preview-annotation', 'an annotation without a valid project ID is still handed over');
+  assert.equal(legacyEntry.projectId, undefined);
+});
+
+test('a Motion project the workspace does not have, or keeps in the trash, stops the send; its title is the workspace\'s (OPEND-6673)', async () => {
+  const LIVE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const GONE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const asked: string[] = [];
+  const withMotion = sources({
+    motionProject: async projectId => { asked.push(projectId); return projectId === LIVE ? { title: 'Promo cut' } : null; },
+  });
+  const sent: SuperAgentResourceAttachment[] = [{ id: LIVE, kind: 'motion-project', title: 'Stale title' }, { id: 'game-1', kind: 'game-project', title: 'Game' }];
+  const { text } = await handOver(sent, { sources: withMotion });
+  assert.deepEqual(parse(text), [{ type: 'motion-project', studio: 'motion', projectId: LIVE, title: 'Promo cut' }]);
+  // The conversation keeps the workspace title too, so later turn contexts list the same name.
+  const prepared = await preparePilotAttachments(sent, withMotion);
+  assert.deepEqual(withMotionTitles(sent, prepared?.motionTitles), [{ id: LIVE, kind: 'motion-project', title: 'Promo cut' }, sent[1]]);
+  const unchecked = await preparePilotAttachments(sent, sources());
+  assert.deepEqual(withMotionTitles(sent, unchecked?.motionTitles), sent, 'a title nothing checked stays as sent');
+  const notFound = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], withMotion),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'motion_project_not_found'
+      && error.message === PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound,
+  );
+  await notFound({ id: GONE, kind: 'motion-project', title: 'Deleted' });
+  await notFound(annotation({ artifactKind: 'motion-project', projectId: GONE, screenshotUrl: undefined }));
+  assert.deepEqual(asked, [LIVE, LIVE, GONE, GONE]);
+  const failing = sources({ motionProject: async () => { throw new Error('database down'); } });
+  await assert.rejects(preparePilotAttachments([{ id: LIVE, kind: 'motion-project', title: 'x' }], failing),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 503 && error.code === 'motion_projects_unavailable');
 });
 
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
@@ -789,8 +925,9 @@ test('two conversations claiming one draft upload at once: one wins and the othe
 }));
 
 test('motion-project attachments and motion editor annotations serialize for cloud Pilot turns', async () => {
+  const projectId = '11111111-1111-4111-8111-111111111111';
   const motionAttachment: SuperAgentResourceAttachment = {
-    id: 'motion-proj-1',
+    id: projectId,
     kind: 'motion-project',
     title: 'Launch Reel',
   };
@@ -800,11 +937,11 @@ test('motion-project attachments and motion editor annotations serialize for clo
     title: 'Headline · 2.4s',
     annotation: {
       mode: 'motion-selection',
-      pageUrl: '/#project/motion-proj-1',
+      pageUrl: `/#project/${projectId}`,
       pageTitle: 'Launch Reel',
-      artifactId: 'motion:motion-proj-1',
+      artifactId: `motion:${projectId}`,
       artifactKind: 'motion-project',
-      projectId: 'motion-proj-1',
+      projectId,
       compositionPath: 'scenes/intro.html',
       timeSec: 2.4,
       durationSec: 12,
@@ -823,11 +960,13 @@ test('motion-project attachments and motion editor annotations serialize for clo
   assert.equal(entries.length, 2);
   assert.deepEqual(entries[0], {
     type: 'motion-project',
-    projectId: 'motion-proj-1',
+    studio: 'motion',
+    projectId,
     title: 'Launch Reel',
   });
   assert.equal(entries[1].type, 'preview-annotation');
-  assert.equal(entries[1].projectId, 'motion-proj-1');
+  assert.equal(entries[1].studio, 'motion');
+  assert.equal(entries[1].projectId, projectId);
   assert.equal(entries[1].compositionPath, 'scenes/intro.html');
   assert.equal(entries[1].timeSec, 2.4);
   assert.deepEqual(entries[1].timeRange, { start: 2.0, end: 4.5 });
