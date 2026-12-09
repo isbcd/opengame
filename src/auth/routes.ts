@@ -423,24 +423,28 @@ function prefersHtmlResponse(acceptHeader: string | undefined): boolean {
 }
 
 /**
- * Shown when an interactive sign-in callback fails (for example its state expired, was already used, or belongs to an
- * attempt another tab replaced), so the browser never lands on a raw JSON error with no way back.
+ * Shown when an interactive sign-in callback fails, so the browser never lands on a raw JSON error with no way back.
+ * - Server errors ask to try again.
+ * - An unverified attempt (its state expired, was already used, or was replaced by a newer attempt) asks to sign in
+ *   again.
+ * - A verified attempt rejected for this account (for example AMR reports it inactive) offers another account; that
+ *   login forces the identity provider's sign-in page, so it cannot silently return to the same rejection.
  */
-function renderSignInFailedHtml(status: number, returnTo = '/'): string {
-  const accountRejected = status === 403;
+function renderSignInFailedHtml(options: { status: number; verified: boolean; returnTo?: string }): string {
+  const kind = options.status >= 500 ? 'retry' : options.verified ? 'account' : 'expired';
   const params = new URLSearchParams();
-  if (accountRejected) params.set('switch', '1');
-  params.set('returnTo', assertSafeReturnTo(returnTo));
+  if (kind === 'account') params.set('switch', '1');
+  params.set('returnTo', assertSafeReturnTo(options.returnTo));
   return renderUpgradeHandoffNoticeHtml({
     title: 'Sign in to OpenDesign',
     heading: 'Sign-in did not finish',
-    message: accountRejected
-      ? 'This account cannot use OpenDesign right now. Sign in with another account to continue.'
-      : status >= 500
-        ? 'We could not complete sign-in right now. Please try again in a moment.'
-        : 'This sign-in link has expired or was already used. Sign in again to continue.',
+    message: {
+      retry: 'We could not complete sign-in right now. Please try again in a moment.',
+      account: 'We could not sign you in with this account. Try again or sign in with another account.',
+      expired: 'This sign-in link has expired or was already used. Sign in again to continue.',
+    }[kind],
     primaryHref: `/auth/login?${params.toString()}`,
-    primaryLabel: accountRejected ? 'Switch account' : 'Sign in again',
+    primaryLabel: { retry: 'Try again', account: 'Switch account', expired: 'Sign in again' }[kind],
     secondaryHref: '/',
     secondaryLabel: 'Back to Studio',
   });
@@ -1245,16 +1249,37 @@ function renderAuthPopupCallbackResponse(options: {
         headers.set('Location', silentSignInMissLocation(silentSignIn.returnTo));
         return new Response(null, { status: 302, headers });
       }
+      if (prefersHtmlResponse(c.req.header('accept'))) {
+        // A browser never lands on a raw error body: it gets a page with a way back into the app.
+        const headers = new Headers();
+        if (verifiedPopup) {
+          // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
+          headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
+          headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
+        } else {
+          // Unverified means the sign-in state is missing, already used or replaced by a newer attempt. A browser that
+          // already holds a session (for example a repeated callback after sign-in succeeded) simply continues.
+          const existing = readBrowserSessionToken(cookies);
+          const active = existing && await resolveBrowserSession(deps.store, existing, {
+            authMode: deps.config.AUTH_MODE, cache: deps.cache,
+          }).catch(() => null);
+          if (active) {
+            headers.set('Location', '/');
+            return new Response(null, { status: 302, headers });
+          }
+        }
+        if (!isCloudError(error)) {
+          oauthLog.error('Unhandled error during interactive OIDC callback', { error });
+        }
+        const status = isCloudError(error) ? error.status : 500;
+        return htmlNoticeResponse(
+          status,
+          renderSignInFailedHtml({ status, verified: Boolean(verifiedPopup), returnTo: verifiedPopup?.returnTo }),
+          headers,
+        );
+      }
       if (isCloudError(error)) {
         // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
-        if (prefersHtmlResponse(c.req.header('accept'))) {
-          const headers = new Headers();
-          if (verifiedPopup) {
-            headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
-            headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
-          }
-          return htmlNoticeResponse(error.status, renderSignInFailedHtml(error.status, verifiedPopup?.returnTo), headers);
-        }
         if (verifiedPopup) {
           c.header('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'), { append: true });
           c.header('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'), { append: true });

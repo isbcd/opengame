@@ -1944,6 +1944,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
         .sign(hsSecretBytes);
 
     let failTokenExchangeStatus: number | null = null;
+    let throwTokenExchange = false;
     let currentNonce = '';
     const store = new InMemoryAuthStore();
     const cache = new InMemoryAuthCache();
@@ -1974,6 +1975,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
             );
           }
           if (target === 'https://idp.example.test/token') {
+            if (throwTokenExchange) throw new TypeError('fetch failed');
             if (failTokenExchangeStatus !== null) {
               return new Response('token error', { status: failTokenExchangeStatus });
             }
@@ -2144,5 +2146,45 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     });
     assert.equal(staleApiCb.status, 401);
     assert.equal((await staleApiCb.json() as { error: string }).error, 'OIDC login session expired or invalid state');
+
+    const browserAccept = 'text/html,application/xhtml+xml,*/*;q=0.8';
+    const startInteractive = async () => {
+      const res = await app.request('/auth/login?returnTo=/studio');
+      const authorize = new URL(res.headers.get('location')!);
+      currentNonce = authorize.searchParams.get('nonce')!;
+      return {
+        url: `/auth/callback?code=c&state=${encodeURIComponent(authorize.searchParams.get('state')!)}&iss=${encodeURIComponent(config.OIDC_ISSUER!)}`,
+        cookies: res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '),
+      };
+    };
+
+    // 9. A repeated callback after sign-in already succeeded continues into the app instead of a failure page
+    const done = await startInteractive();
+    const doneCb = await app.request(done.url, { headers: { Cookie: done.cookies, Accept: browserAccept } });
+    assert.equal(doneCb.status, 302);
+    const doneSession = extractCookieValue(doneCb.headers.getSetCookie(), SESSION_COOKIE_NAME);
+    assert.ok(doneSession);
+    const replayCb = await app.request(done.url, {
+      headers: { Cookie: `${done.cookies}; ${SESSION_COOKIE_NAME}=${doneSession}`, Accept: browserAccept },
+    });
+    assert.equal(replayCb.status, 302);
+    assert.equal(replayCb.headers.get('location'), '/');
+
+    // 10. A verified attempt the token endpoint rejects offers another account and keeps the destination
+    const rejected = await startInteractive();
+    failTokenExchangeStatus = 400;
+    const rejectedCb = await app.request(rejected.url, { headers: { Cookie: rejected.cookies, Accept: browserAccept } });
+    failTokenExchangeStatus = null;
+    assert.equal(rejectedCb.status, 401);
+    assert.match(await rejectedCb.text(), /href="\/auth\/login\?switch=1&amp;returnTo=%2Fstudio"/);
+
+    // 11. An unexpected failure (here the token request itself throws) asks to try again instead of a raw error body
+    const thrown = await startInteractive();
+    throwTokenExchange = true;
+    const thrownCb = await app.request(thrown.url, { headers: { Cookie: thrown.cookies, Accept: browserAccept } });
+    throwTokenExchange = false;
+    assert.equal(thrownCb.status, 500);
+    assert.match(thrownCb.headers.get('content-type') ?? '', /^text\/html/);
+    assert.match(await thrownCb.text(), /Try again/);
   });
 });
