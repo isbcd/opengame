@@ -6,7 +6,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { assetMediaUrl, assetVersion, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { findCapability } from '../../../shared/capability-registry';
-import { resumableJob, type GenerationJob } from '../../../shared/gateway';
+import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -202,13 +202,20 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setMobileView('create');
     setDockCollapsedState(false);
   };
-  const matchHubModelId = useCallback((hubId: MediaShowcaseHubId): string | undefined => {
+  const matchHubModelId = useCallback((
+    hubId: MediaShowcaseHubId,
+    targetDestination = studio?.destination,
+    referenceCount = draft.references.length,
+  ): string | undefined => {
     const gateway = studio?.catalog.catalog;
-    if (!gateway || !studio) return undefined;
-    const modality = studio.destination.scene.modality;
+    if (!gateway || !studio || !targetDestination) return undefined;
+    const modality = targetDestination.scene.modality;
     if (modality !== 'image' && modality !== 'video') return undefined;
-    const compatible = creationModels(gateway, modality, undefined, studio.destination, draft.references.length).compatible;
-    const fallbackPool = gateway.models.filter(model => supportsScene(model, studio.destination.scene));
+    const compatible = creationModels(gateway, modality, undefined, targetDestination, referenceCount).compatible;
+    const fallbackPool = gateway.models.filter(model => (
+      supportsScene(model, targetDestination.scene)
+      && (modality !== 'image' || referenceCount < 2 || modelReferenceLimit(model) >= referenceCount)
+    ));
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
@@ -933,23 +940,41 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const handleCommunityRemix = (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string) => {
     if (!studio) return;
     pendingBannerHubRef.current = null;
-    const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId) : undefined;
+    const targetDestination = item.destination;
+    const targetScene = targetDestination.scene;
+    const nextModality = targetScene.modality;
+    const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
     if (sourceHubId) {
       reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId });
     }
-    const nextModality = studio.destination.scene.modality;
+    const sameScene = targetScene.id === studio.destination.scene.id;
+    const currentPinned = studio.destination.model
+      ? studio.catalog.catalog?.models.find(model => model.id === studio.destination.model)
+      : undefined;
+    const carriedModelId = matchedModelId ?? (
+      sameScene
+        ? (draft.model ?? draft.preferredModel)
+        : currentPinned && supportsScene(currentPinned, targetScene)
+          ? currentPinned.id
+          : undefined
+    );
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
-    setDraft(current => ({
-      ...current,
+    const trimmedPrompt = promptText.trim();
+    const nextDraft: AssetDraft = {
       modality: nextModality,
-      prompt: promptText,
-      preferredModel: matchedModelId ?? current.preferredModel,
-      model: matchedModelId ?? current.model,
+      prompt: trimmedPrompt,
+      preferredModel: carriedModelId,
+      model: carriedModelId,
       shotPreferences: { aspect: aspectLabel, duration },
-      parameters: undefined,
-    }));
-    if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
-      studio.chooseModel(matchedModelId, true);
+      references: [],
+    };
+    if (!sameScene && studio.reuseInScene) {
+      studio.reuseInScene(targetScene.id, nextDraft, carriedModelId ?? null);
+    } else {
+      setDraft(nextDraft);
+      if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
+        studio.chooseModel(matchedModelId, true);
+      }
     }
     setMobileView('create');
     setDockCollapsedState(false);

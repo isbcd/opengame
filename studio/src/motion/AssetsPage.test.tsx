@@ -2016,3 +2016,109 @@ it('keeps curated studio backgrounds for Model Hub remix drafts and collapses th
   expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
   expect(container.querySelector('.om-canvas-deck[data-curated="true"]')).not.toBeNull();
 });
+
+it('remixes Community templates into their destination scene with a fresh draft and guards multi-reference fallback matching', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const nanoBanana3 = {
+    id: 'opendesign:nano-banana-3',
+    provider: 'opendesign',
+    modelId: 'nano-banana-3',
+    label: 'Nano Banana 3',
+    modality: 'image' as const,
+    mode: 'text-to-image',
+    source: 'catalog' as const,
+    supportsImageReference: true,
+    maxInputImages: 1,
+  };
+  const existingAsset = fixture('edit-target');
+  const twoRefs = [
+    { reference: { assetId: 'ref-a', versionId: 'v1' }, name: 'Ref A' },
+    { reference: { assetId: 'ref-b', versionId: 'v1' }, name: 'Ref B' },
+  ];
+
+  // 1. Starting from image-edit with active edit target, references, and stale capability options:
+  // banner arrival must not pin a 1-ref fallback model for a 2-ref draft, and remix routes to text-to-image with a fresh draft.
+  const reuseInScene = vi.fn();
+  const chooseModel = vi.fn();
+  await act(async () => root.render(<AssetsPage key="community-cross-scene" active studio={{
+    destination: mediaEditorDestination('image-edit'),
+    initialTab: 'community',
+    communityHub: 'nano-banana-3',
+    initialDraft: {
+      modality: 'image',
+      prompt: 'Old edit prompt',
+      target: { asset: existingAsset, versionId: existingAsset.currentVersionId },
+      references: twoRefs,
+      capabilityOptions: { style: 'vivid' },
+      relight: { lightDirection: 'left', temperature: 'warm', mood: 'cinematic' },
+    },
+    catalog: {
+      catalog: {
+        models: [nanoBanana3],
+        status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
+      },
+      failed: false,
+      retry: vi.fn(),
+    },
+    remember: vi.fn(),
+    chooseModel,
+    reuseInScene,
+  }} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
+
+  expect(chooseModel).not.toHaveBeenCalled();
+  const remixBtn = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!;
+  expect(remixBtn).not.toBeNull();
+  await act(async () => remixBtn.click());
+  await flush();
+
+  expect(reuseInScene).toHaveBeenCalledTimes(1);
+  const [nextSceneId, nextDraft, nextModel] = reuseInScene.mock.calls[0];
+  expect(nextSceneId).toBe('text-to-image');
+  expect(nextModel).toBe(nanoBanana3.id);
+  expect(nextDraft).toMatchObject({
+    modality: 'image',
+    model: nanoBanana3.id,
+    references: [],
+  });
+  expect(nextDraft.prompt.length).toBeGreaterThan(0);
+  expect(nextDraft.target).toBeUndefined();
+  expect(nextDraft.capabilityOptions).toBeUndefined();
+  expect(nextDraft.relight).toBeUndefined();
+
+  // 2. Starting on text-to-image with an active edit target and references:
+  // remix replaces the draft in place cleanly without carrying over target or references.
+  const rememberSameScene = vi.fn();
+  await act(async () => root.render(<AssetsPage key="community-same-scene" active studio={{
+    destination: mediaEditorDestination('text-to-image'),
+    initialTab: 'community',
+    communityHub: 'nano-banana-3',
+    initialDraft: {
+      modality: 'image',
+      prompt: 'Old target prompt',
+      target: { asset: existingAsset, versionId: existingAsset.currentVersionId },
+      references: twoRefs,
+    },
+    catalog: {
+      catalog: {
+        models: [nanoBanana3],
+        status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
+      },
+      failed: false,
+      retry: vi.fn(),
+    },
+    remember: rememberSameScene,
+    chooseModel: vi.fn(),
+  }} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
+
+  const sameSceneRemix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!;
+  await act(async () => sameSceneRemix.click());
+  await flush();
+  const savedDraft = rememberSameScene.mock.lastCall?.[0];
+  expect(savedDraft?.target).toBeUndefined();
+  expect(savedDraft?.references).toEqual([]);
+  expect(savedDraft?.model).toBe(nanoBanana3.id);
+});
