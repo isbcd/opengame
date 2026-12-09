@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedTextEditOperation } from '../../../shared/ordered-text-edits';
-import { confirmedSource, observeEditAssets, observeSourceRead } from './confirmedTextSources';
+import { confirmedSource, observeEditAssets, observeSourceRead, rememberSource } from './confirmedTextSources';
 import { readStudioAssetVersion, saveOrderedStudioFile, tryStudioCommandPatches, tryStudioTextEdit } from './studioTextEdits';
 import { orderedEditFixture } from '../../tests/orderedEditFixture';
 import { setCachedCloudDisklessMode } from './cloudRuntime';
@@ -433,5 +433,79 @@ describe('editable media dependencies', () => {
     expect(refusal).toBeInstanceOf(StudioFileConflictError);
     expect(refusal).toMatchObject({ filePath: dependency, currentVersion: 'd2', attemptedContent: '' });
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe('timeline conflict attempts', () => {
+  const path = 'index.html';
+  const appendGesture = (html: string) => html.replace('</main>', '<p>Gesture</p></main>');
+
+  function authoredSource(project: string) {
+    const authored = '<main data-hf-id="hf-scene">Original</main>';
+    const saved = '<main data-hf-id="hf-scene">Original<p>Saved locally</p></main>';
+    observe(project, path, authored, 'v0');
+    // A committed local save publishes v1 and acknowledges the chain exactly like commitTextEdits.
+    rememberSource(project, path, { content: saved, version: 'v1' });
+    acknowledgeFileEdit(project, path, 'v0', 'v1');
+  }
+
+  it('resolves the authored draft from the revision an acknowledged local save displayed', async () => {
+    const { saveOrderedTimeline } = await import('./orderedTimelineEdits');
+    const project = 'conflict-acknowledged-draft';
+    const peer = '<main data-hf-id="hf-scene">Peer B</main>';
+    const post = vi.fn();
+    vi.stubGlobal('fetch', post);
+    authoredSource(project);
+    observe(project, path, peer, 'v2');
+
+    // A surviving frame still reports v0, but the user has seen the bytes v1 committed.
+    const conflict = await saveOrderedTimeline(project,
+      [{ path, shownVersion: 'v0', apply: appendGesture }], 'Move clip', { recordEdit: vi.fn() },
+    ).catch(error => error);
+
+    expect(conflict).toBeInstanceOf(StudioFileConflictError);
+    expect(conflict).toMatchObject({ filePath: path, currentVersion: 'v2' });
+    expect(conflict.currentContent).toContain('Peer B');
+    expect(conflict.attemptedContent).toContain('Saved locally');
+    expect(conflict.attemptedContent).toContain('Gesture');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('reads the displayed revision from history when the recent cache evicted it', async () => {
+    const { saveOrderedTimeline } = await import('./orderedTimelineEdits');
+    const project = 'conflict-history-blob';
+    const hash = 'b'.repeat(64), displayed = '"sha256:' + hash + '"';
+    const displayedHtml = '<main data-hf-id="hf-scene">Shown<p>Saved locally</p></main>';
+    const peer = '<main data-hf-id="hf-scene">Peer C</main>';
+    // The source bytes of the displayed revision are no longer warm, only the chain is.
+    acknowledgeFileEdit(project, path, 'v0', displayed);
+    observe(project, path, peer, 'peer');
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(displayedHtml, { headers: { ETag: displayed } });
+    });
+
+    const conflict = await saveOrderedTimeline(project,
+      [{ path, shownVersion: 'v0', apply: appendGesture }], 'Move clip', { recordEdit: vi.fn() },
+    ).catch(error => error);
+
+    expect(conflict).toBeInstanceOf(StudioFileConflictError);
+    expect(fetched).toEqual(['/api/projects/' + project + '/history/blob/' + hash]);
+    expect(conflict.attemptedContent).toContain('Saved locally');
+    expect(conflict.attemptedContent).toContain('Gesture');
+
+    // A revision history no longer serves leaves no honest draft instead of a stale one.
+    const vanished = 'conflict-history-vanished';
+    acknowledgeFileEdit(vanished, path, 'v0', displayed);
+    observe(vanished, path, peer, 'peer');
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }));
+    const gone = await saveOrderedTimeline(vanished,
+      [{ path, shownVersion: 'v0', apply: appendGesture }], 'Move clip', { recordEdit: vi.fn() },
+    ).catch(error => error);
+
+    expect(gone).toBeInstanceOf(StudioFileConflictError);
+    expect(gone.filePath).toBe(path);
+    expect(gone.attemptedContent).toBe('');
   });
 });

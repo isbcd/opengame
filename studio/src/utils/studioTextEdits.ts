@@ -281,7 +281,9 @@ function staleSource(path: string, source: DraftSource, attemptedContent: string
   return new StudioFileConflictError({ filePath: path, currentVersion: source.version, currentContent: source.content, attemptedContent, syncLatest: true });
 }
 
-async function readHistoryBlob(projectId: string, version: string): Promise<string | undefined> {
+/** Recover the exact bytes of an immutable revision that the warm caches have evicted.
+ * Only a digest ETag names a history blob, and a mismatched ETag never substitutes another revision. */
+export async function readHistoryBlob(projectId: string, version: string): Promise<string | undefined> {
   const digest = /^"(?:sha256|patch):([a-f0-9]{64})"$/.exec(version)?.[1];
   if (!digest) return undefined;
   try {

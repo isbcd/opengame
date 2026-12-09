@@ -4,7 +4,7 @@ import { recentConfirmedSource, supportsOrderedTextEdits } from './confirmedText
 import { reconcileFileEdit } from './rebasedFileEdit';
 import { isolatedEditVersion } from './isolatedEditVersions';
 import { enqueueProjectEdit, type DraftSource, type EditFile } from './orderedProjectEdits';
-import { readStudioAssetVersion, readStudioEditSource } from './studioTextEdits';
+import { readHistoryBlob, readStudioAssetVersion, readStudioEditSource } from './studioTextEdits';
 import { saveProjectFilesWithHistory, cloudHistoryForWrite, type RecordEditInput } from './studioFileHistory';
 import { StudioFileConflictError } from './studioSaveDiagnostics';
 
@@ -45,16 +45,21 @@ function checkBase(project: string, path: string, source: DraftSource, shown: st
 
 /**
  * The bytes this gesture would have authored over the revision Studio displayed.
- * The shown revision's own source is the only honest base: applying the transform to
- * whatever storage holds now would report a merge the user never authored.
+ * The effective displayed revision, not the raw frame value, owns those bytes: a surviving
+ * frame still names the revision an acknowledged local save started from. The shown revision's
+ * own source is the only honest base; applying the transform to whatever storage holds now, or
+ * to a pre-save revision the user no longer sees, would report a merge they never authored.
  */
 async function authoredDraft(project: string, path: string, base: DraftSource, shown: string | null | undefined,
   apply: Transform['apply'], sources: ReadonlyMap<string, string>) {
-  const displayed = typeof shown === 'string' ? recentConfirmedSource(project, path, shown) : undefined;
-  if (!displayed) return '';
+  const displayedVersion = typeof shown === 'string' ? isolatedEditVersion(project, path, shown) : undefined;
+  const displayedContent = displayedVersion
+    ? recentConfirmedSource(project, path, displayedVersion)?.content ?? await readHistoryBlob(project, displayedVersion)
+    : undefined;
+  if (displayedContent === undefined) return '';
   try {
-    const after = await apply(displayed.content, sources);
-    return after === base.content ? '' : after;
+    const after = await apply(displayedContent, sources);
+    return after === displayedContent || after === base.content ? '' : after;
   } catch {
     return '';
   }
