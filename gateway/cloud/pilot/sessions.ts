@@ -45,7 +45,7 @@ import { pilotClient } from './client.ts';
 import { attachedGameId } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
-import { splitModelValue } from './models.ts';
+import { CloudTurnError, splitModelValue } from './models.ts';
 
 /** Creating or replacing a session, including one retry after a request conflict, gives up after this long. */
 export const PILOT_SESSION_DEADLINE_MS = 30_000;
@@ -500,7 +500,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           delete record.pendingRequestId;
           await deps.persist(turn);
         }
-        if (error instanceof PilotSessionError) throw error;
+        if (error instanceof PilotSessionError || error instanceof CloudTurnError) throw error;
         if (code === 'unknown_model') {
           throw new PilotSessionError('model_unavailable', 'The selected cloud model is unavailable.', { cause: error });
         }
