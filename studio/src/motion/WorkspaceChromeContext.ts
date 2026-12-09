@@ -12,6 +12,11 @@ export type GuestSignInIntent = {
   templateId?: string;
   instruction?: string;
   idempotencyKey?: string;
+  /** The live composer owns its intent until it is edited, replaced or left. */
+  resumeInPlace?: {
+    isCurrent: () => boolean;
+    submit: (requestId: string) => void;
+  };
 };
 
 export type WorkspaceSurfaceKey =

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AccountSettings, fetchAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
@@ -466,6 +466,26 @@ it('coalesces simultaneous cold-start settings/account reads without caching set
   expect(await afterBilling).toEqual(freshAccount);
   resolveStale(initialAccount);
   await stalePending;
+});
+
+it('coalesces only overlapping automatic hosted billing refreshes', async () => {
+  resetAccountSummaryCacheForTest();
+  const summary = { authenticated: true, user: { id: 'test-user' }, billing: { plan: 'free' } };
+  let complete!: (value: typeof summary) => void;
+  hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  const first = readHostedAccountSummary(true, true);
+  const second = readHostedAccountSummary(true, true);
+  expect(hooks.request).toHaveBeenCalledTimes(1);
+  hooks.request.mockResolvedValueOnce(summary);
+  expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
+  expect(hooks.request).toHaveBeenCalledTimes(2);
+  complete(summary);
+  expect((await first).state).toBe('signed-in');
+  expect((await second).state).toBe('signed-in');
+  hooks.request.mockResolvedValueOnce(summary);
+  expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+  expect(hooks.request).toHaveBeenCalledTimes(3);
+  resetAccountSummaryCacheForTest();
 });
 
 it('clears remembered template attribution on sign-out and cross-account identity switches while preserving guest-to-sign-in attribution', async () => {

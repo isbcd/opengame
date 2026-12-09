@@ -11,6 +11,7 @@ import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { MotionApp } from './MotionApp';
+import { AUTH_POPUP_MESSAGE_TYPE } from '../../../shared/auth-popup';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
@@ -40,12 +41,15 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+  // Existing full-page round-trip tests exercise the blocked-popup fallback.
+  vi.spyOn(window, 'open').mockReturnValue(null);
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   assign.mockRestore();
+  vi.mocked(window.open).mockRestore();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
@@ -238,6 +242,62 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(writes[1].body).toMatchObject({ text: prompt, mode: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
   expect(writes[1].body.attachments ?? []).toEqual([]);
   expect(writes[1].body.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
+  expect(readAuthPendingDraft()).toBeNull();
+});
+
+it.each(['success', 'dismissed', 'edited'])('keeps the Home document and resumes only the current popup intent (%s)', async outcome => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('guest');
+  stubGuestApi();
+  history.replaceState(null, '', '/explore');
+  await mountApp();
+
+  const popup = { closed: false, focus: vi.fn(), close: vi.fn() } as unknown as Window;
+  vi.mocked(window.open).mockReturnValue(popup);
+  const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
+  const prompt = 'Race gliders through a canyon.';
+  const changeDraft = (value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  await act(async () => changeDraft(prompt));
+  await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
+  await settle();
+  expect(readAuthPendingDraft()).toBeNull();
+  expect(input.value).toBe(prompt);
+  const signIn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Sign in now'))!;
+  await act(async () => signIn.click());
+  expect(assign).not.toHaveBeenCalled();
+  const login = new URL(String(vi.mocked(window.open).mock.calls[0]![0]), location.origin);
+  expect(login.searchParams.get('popup')).toBe('1');
+  expect(login.searchParams.get('returnTo')).toBe('/explore');
+  expect(readAuthPendingDraft()).toBeNull();
+
+  if (outcome === 'dismissed') {
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-epm-close')!.click());
+  } else if (outcome === 'edited') {
+    await act(async () => changeDraft('An edited brief'));
+  }
+  const writes = stubGameApi();
+  // The shared helper still verifies the session by reading the real account API.
+  await act(async () => window.dispatchEvent(new MessageEvent('message', {
+    origin: location.origin,
+    data: { type: AUTH_POPUP_MESSAGE_TYPE, status: 'success', attemptId: login.searchParams.get('popup_id'), ts: Date.now() },
+  })));
+  if (outcome === 'success') {
+    await settle(() => writes.length >= 2, 3_000);
+    expect(writes.map(write => write.path)).toEqual([SUPER_AGENT_API + '/chats', SUPER_AGENT_API + '/chats/' + SAMPLE_SESSION + '/turn']);
+    expect(writes[1].body).toMatchObject({ text: prompt, mode: 'game', requestId: writes[0].body.requestId });
+    expect(location.pathname).toBe('/agent/' + SAMPLE_SESSION);
+    expect(input.value).toBe('');
+  } else {
+    await settle();
+    expect(writes).toEqual([]);
+    expect(location.pathname).toBe('/explore');
+    expect(input.value).toBe(outcome === 'edited' ? 'An edited brief' : prompt);
+  }
+  expect(assign).not.toHaveBeenCalled();
   expect(readAuthPendingDraft()).toBeNull();
 });
 

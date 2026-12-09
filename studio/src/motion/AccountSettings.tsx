@@ -361,8 +361,10 @@ function subscribeHostedAccount(listener: () => void) {
   return () => { hostedAccountListeners.delete(listener); };
 }
 let pendingCloudAccountSummary: Promise<CloudSummaryApiResponse> | null = null;
+let pendingCloudBillingSummary: Promise<CloudSummaryApiResponse> | null = null;
 export function resetAccountSummaryCacheForTest() {
   pendingCloudAccountSummary = null;
+  pendingCloudBillingSummary = null;
   setCloudAuthHint(null);
   publishHostedAccount(null);
 }
@@ -382,7 +384,19 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
 function fetchCloudAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<CloudSummaryApiResponse> {
   if (options?.billing) {
     pendingCloudAccountSummary = null;
-    return gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true');
+    if (!options.coalesce) {
+      pendingCloudBillingSummary = null;
+      return gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true');
+    }
+    // Background chrome refreshes (focus and route transitions) can overlap.
+    // Share only in-flight refreshes; explicit billing reads still bypass them.
+    if (!pendingCloudBillingSummary) {
+      const request = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true').finally(() => {
+        if (pendingCloudBillingSummary === request) pendingCloudBillingSummary = null;
+      });
+      pendingCloudBillingSummary = request;
+    }
+    return pendingCloudBillingSummary;
   }
   if (!options?.coalesce) {
     pendingCloudAccountSummary = null;
@@ -441,6 +455,7 @@ export function markHostedAccountSignedOut(): void {
   hostedAccountChange++;
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
   pendingCloudAccountSummary = null;
+  pendingCloudBillingSummary = null;
   if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
   setMotionSignedIn(false);
   setPrivateSwrIdentity(null);
@@ -471,6 +486,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
  */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange;
+  pendingCloudBillingSummary = null;
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
       'account/summary?refresh=true',
@@ -587,6 +603,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (cloud && isCloudSignOutDispatch()) return;
       if (cloud && isKnownCloudGuest()) {
         pendingCloudAccountSummary = null;
+        pendingCloudBillingSummary = null;
         setCloudAuthHint('unknown');
       }
       void refresh(false, true);

@@ -518,14 +518,39 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
-    saveAuthPendingDraft({
+    const previous = readAuthPendingDraft();
+    const idempotencyKey = intent.idempotencyKey ?? (
+      intent.action === 'create_game' && previous?.action === 'create_game' && previous.instruction === intent.instruction
+        ? previous.idempotencyKey : undefined
+    );
+    const persistDraft = (requestId = idempotencyKey) => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
-      idempotencyKey: intent.idempotencyKey,
+      idempotencyKey: requestId,
       returnTo,
       autoResume: true,
     });
+    if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners() && intent.action === 'create_game' && intent.resumeInPlace) {
+      const requestId = idempotencyKey ?? crypto.randomUUID();
+      const resume = intent.resumeInPlace;
+      let cancelled = false;
+      const isCurrent = () => !cancelled && resume.isCurrent() && currentReturnToPath() === returnTo;
+      // The popup retains the live Home composer. Only persist an auto-resume
+      // draft when the popup is blocked and the document must be replaced.
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        returnTo,
+        preferPopup: true,
+        onBeforeAuthRedirect: () => { if (isCurrent()) persistDraft(requestId); },
+        onAuthSuccess: () => { if (isCurrent()) resume.submit(requestId); },
+        onAuthCancel: () => { cancelled = true; },
+      });
+      preloadWorkspaceSurface('agent');
+      return;
+    }
+    persistDraft();
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
       openEntitlementModal({
         mode: 'guest',
