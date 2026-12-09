@@ -74,6 +74,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         const resolved = needsPlan ? await resolveAccountCatalog().catch(() => value) : value;
         if (sequence.current !== request) return;
         setCatalog(resolved);
+        setFailed(false);
         // If the backend returned cached rows while refreshing Cloud models in the background,
         // re-read once shortly after so open pickers pick up removed or added models without reloading.
         if (allowFollowUp && resolved.catalogRefreshing && typeof window !== 'undefined') {

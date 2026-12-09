@@ -598,6 +598,27 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     };
   }, [enabled, eager, cloud, refresh]);
   useEffect(() => {
+    if (!enabled || !eager || !cloud || account?.state !== 'signed-in') return;
+    let reading = false;
+    const onReturn = async () => {
+      if (document.visibilityState === 'hidden' || reading) return;
+      reading = true;
+      try {
+        // The plan can change on AMR directly, without an OpenGame checkout marker.
+        // Coalesce the live read across mounted consumers of the hosted account.
+        await refresh(false, true);
+      } finally {
+        reading = false;
+      }
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [enabled, eager, cloud, account?.state, refresh]);
+  useEffect(() => {
     if (!enabled || account?.state !== 'authorizing') return;
     let reading = false;
     const readStatus = async () => {

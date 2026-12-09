@@ -36,6 +36,7 @@ function readSessionEntry(): StoredGatewayEntry | null {
       !parsed ||
       typeof parsed !== 'object' ||
       !parsed.value ||
+      !Array.isArray(parsed.value.status?.providers) ||
       typeof parsed.prefillUntil !== 'number' ||
       typeof parsed.cloud !== 'boolean' ||
       (parsed.authScope !== 'guest' && parsed.authScope !== 'signed-in')

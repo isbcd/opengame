@@ -181,11 +181,13 @@ it('resolves the new account billing before publishing its available account mod
 it('rechecks cloud membership on the next read and never prefills a stale upgrade gate (OPEND-6714)', async () => {
   setCloudAuthHint('authenticated');
   let plan = 'free';
+  let fail = false;
   const requests: string[] = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), location.origin).pathname;
     requests.push(path);
     if (path.endsWith('/models/status')) {
+      if (fail) return Response.json({ error: 'unavailable' }, { status: 503 });
       return Response.json({ providers: [{
         id: 'opendesign', label: 'OpenDesign', configured: true, enabled: true,
         credentialSource: 'environment', available: plan !== 'free', plan,
@@ -208,20 +210,40 @@ it('rechecks cloud membership on the next read and never prefills a stale upgrad
   expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(3);
 
   function CatalogProbe() {
-    const { catalog } = useMediaCatalog(true);
-    return <div data-plan={catalog?.status.providers[0]?.plan ?? ''} />;
+    const { catalog, failed } = useMediaCatalog(true);
+    return <div data-plan={catalog?.status.providers[0]?.plan ?? ''} data-failed={String(failed)} />;
   }
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   plan = 'free';
+  invalidateGatewayCache();
   await act(async () => root!.render(<CatalogProbe />));
   await flush();
   expect(host.firstElementChild?.getAttribute('data-plan')).toBe('free');
 
+  // A failed focus refresh is recoverable by another live read.
+  fail = true;
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-failed')).toBe('true');
+  fail = false;
   // The user returns from the AMR pricing tab without an OpenGame event.
   plan = 'pro';
   await act(async () => window.dispatchEvent(new Event('focus')));
   await flush();
   expect(host.firstElementChild?.getAttribute('data-plan')).toBe('pro');
+  expect(host.firstElementChild?.getAttribute('data-failed')).toBe('false');
+});
+
+it('discards an incompatible stored cloud gateway snapshot before checking its entitlement', () => {
+  setCloudAuthHint('authenticated');
+  window.sessionStorage.setItem('om_gateway_cache_v1', JSON.stringify({
+    value: { status: {} },
+    prefillUntil: Date.now() + 60_000,
+    cloud: true,
+    authScope: 'signed-in',
+  }));
+  expect(peekCachedGateway()).toBeUndefined();
+  expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
 });

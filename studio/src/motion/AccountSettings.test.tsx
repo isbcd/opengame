@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AccountSettings, fetchAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { AccountSettings, fetchAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
@@ -660,5 +660,39 @@ it('gives the Account upgrade card one v2 click with the same template and entry
     setCachedCloudDisklessMode(null);
     resetTrackingV2ForTests();
     vi.unstubAllGlobals();
+  }
+});
+
+it('refreshes the hosted account plan on return from AMR without a checkout marker (OPEND-6714)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  let plan = 'free';
+  hooks.request.mockImplementation(async () => ({
+    authenticated: true, authMode: 'oidc', user: { id: 'fixture-user' },
+    activeWorkspace: { id: 'fixture-workspace' }, billing: { plan },
+  }));
+  function AccountProbe() {
+    const { account } = useAccountSummary();
+    return <div data-plan={account?.plan ?? ''} />;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  try {
+    await act(async () => root!.render(<><AccountProbe /><AccountProbe /></>));
+    expect(host.querySelector('[data-plan]')?.getAttribute('data-plan')).toBe('free');
+    hooks.request.mockClear();
+    plan = 'pro';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(hooks.request.mock.calls).toEqual([['account/summary']]);
+    expect([...host.querySelectorAll('[data-plan]')].map(node => node.getAttribute('data-plan'))).toEqual(['pro', 'pro']);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
   }
 });
