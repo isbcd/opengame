@@ -21,6 +21,8 @@ export type GameCopyRecord = GameSkinSelection & {
 };
 /** `chatId`: the conversation that holds the request, once one has seen it; only that one settles the edit. */
 export type GameAgentEdit = { prompt: string; kind: 'swap' | 'gameplay'; startedAt: number; finishedAt?: number; chatId?: string };
+/** "Draw with AI" on a template trial: the Super Agent draws a new theme or hero inside the player's own copy. */
+export type RemixAgentDraw = { kind: 'theme' | 'hero'; description: string };
 /** What a remix-aware game reports to the Studio (`postMessage` with `type: 'og-state'`). */
 export type GameRemixEvent = { event: string; mode?: string; level?: number; score?: number; goal?: number; timeLeft?: number };
 export type ThemeAiPart = NonNullable<GameRemixSpec['themeAi']>['parts'][number];
@@ -220,6 +222,8 @@ type RemixState = {
   agentEdits: Record<string, GameAgentEdit>;
   /** Template whose "make it mine" click is waiting for sign-in. */
   pendingMakeMine: string | null;
+  /** The AI drawing that click asked the Agent for, if it came from "Draw with AI". */
+  pendingAgentDraw: RemixAgentDraw | null;
   /** Heroes the player uploaded or had drawn, per template, so they stay among the options. */
   heroLibrary: Record<string, Array<{ id: string; src: string; kind: 'upload' | 'ai' }>>;
   /** Themes the player had drawn, kept in local storage so a copy made with one still has it after a reload. */
@@ -249,7 +253,7 @@ const read = <T,>(storage: 'sessionStorage' | 'localStorage', key: string, fallb
 const write = (storage: 'sessionStorage' | 'localStorage', key: string, value: unknown) => {
   try { window[storage].setItem(key, JSON.stringify(value)); } catch { /* private mode or full storage: state stays in memory */ }
 };
-const emptySession = (): Omit<RemixState, 'copies' | 'aiThemes' | 'syncedVersions' | 'panelOpenRequest'> => ({ selections: {}, agentEdits: {}, pendingMakeMine: null, heroLibrary: {} });
+const emptySession = (): Omit<RemixState, 'copies' | 'aiThemes' | 'syncedVersions' | 'panelOpenRequest'> => ({ selections: {}, agentEdits: {}, pendingMakeMine: null, pendingAgentDraw: null, heroLibrary: {} });
 const initialState = (): RemixState => {
   const session = typeof window === 'undefined'
     ? emptySession()
@@ -341,8 +345,9 @@ export function requestRemixPanelOpen(gameId: string) {
   state = { ...state, panelOpenRequest: { gameId, seq: panelOpenSeq } };
   emit();
 }
-export function setPendingMakeMine(templateId: string | null) {
-  if (state.pendingMakeMine !== templateId) setState({ ...state, pendingMakeMine: templateId });
+export function setPendingMakeMine(templateId: string | null, agentDraw: RemixAgentDraw | null = null) {
+  const draw = templateId ? agentDraw : null;
+  if (state.pendingMakeMine !== templateId || state.pendingAgentDraw !== draw) setState({ ...state, pendingMakeMine: templateId, pendingAgentDraw: draw });
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {
   const existing = state.heroLibrary[templateId] ?? [];
