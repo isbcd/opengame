@@ -195,6 +195,11 @@ export function McpConnectionPage({ openLibrary: openLibraryRaw, openProviders: 
       onOpenScenarioHub={footerNav?.onOpenScenarioHub}
       onOpenLibrary={openLibrary('mcp_footer')}
       onOpenProviders={openProviders('mcp_footer')}
+      onTrack={(element, target) => {
+        if (element === 'template_library' || element === 'open_providers' || element === 'open_mcp') return;
+        const sectionId = target?.studio ?? target?.scene ?? target?.navTarget;
+        click('mcp_footer', element, sectionId ? { section_id: sectionId } : {});
+      }}
     />
     <StudioToastViewport {...toast} />
   </Tabs>;

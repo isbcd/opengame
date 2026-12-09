@@ -116,7 +116,7 @@ function openCommunityPage() {
   writeWorkspaceHistory(target);
 }
 
-const track = (
+const defaultTrackFooterClick = (
   element: Parameters<typeof reportCreativeClick>[2],
   target: CreativeTarget = {},
 ) => reportCreativeClick('explore', 'capability_index', element, target);
@@ -152,6 +152,8 @@ export type SiteFooterProps = SiteFooterNavigation & {
   onOpenAssets?: () => void;
   onOpenProviders?: () => void;
   onOpenSkills?: WorkspaceChrome['openSkills'];
+  /** Optional click tracker override so non-Explore host pages (e.g. MCP) attribute footer clicks to their own funnel. */
+  onTrack?: (element: Parameters<typeof reportCreativeClick>[2], target?: CreativeTarget) => void;
 };
 
 export const SiteFooter = memo(function SiteFooter({
@@ -168,7 +170,9 @@ export const SiteFooter = memo(function SiteFooter({
   onOpenAssets,
   onOpenProviders,
   onOpenSkills,
+  onTrack,
 }: SiteFooterProps) {
+  const track = onTrack ?? defaultTrackFooterClick;
   const { t, locale, setLocale } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const openLibrary = onOpenLibrary ?? chrome?.openLibrary;
