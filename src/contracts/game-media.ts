@@ -11,6 +11,8 @@ export type StoredGameTrailer = GameTrailer & {
   runId: string;
   /** The desktop process that runs it; the desktop checks it is still running. */
   ownerPid?: number;
+  /** The cloud export that renders it, while it is rendering (OPEND-6533). */
+  exportJobId?: string;
 };
 
 /** Where a game's trailer progress is recorded. */
