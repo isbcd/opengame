@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Outlet, RouterProvider, useMatches } from 'react-router';
 import { afterEach, expect, it } from 'vitest';
 import { MODEL_HUB_LOCALES } from '../../../shared/localized-model-hub';
-import { I18nProvider, useI18n } from '../i18n/I18n';
+import { I18nProvider, LOCALE_STORAGE_KEY, useI18n, type Locale } from '../i18n/I18n';
 import { matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft } from '../motion/authRecoveryStore';
 import { createAppRouter, type AppRouteHandle } from './createAppRouter';
 
@@ -25,6 +25,7 @@ function Probe() {
 it('applies each NB3 URL locale on navigation and removes route-specific SEO links when leaving', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
+  localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
   const router = createAppRouter(<Probe />, { memory: true, initialEntries: ['/explore'] });
   try {
     await act(async () => root.render(<I18nProvider initialLocale="en"><RouterProvider router={router} /></I18nProvider>));
@@ -32,14 +33,15 @@ it('applies each NB3 URL locale on navigation and removes route-specific SEO lin
       await act(async () => { await router.navigate(`/${locale}/models/nano-banana-3`); });
       expect(container.textContent).toBe(`${locale}:model-hub`);
       expect(document.documentElement.lang).toBe(locale);
+      expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
       expect(document.head.querySelector('link[data-localized-model-hub][rel=canonical]')?.getAttribute('href')).toContain(`/${locale}/models/nano-banana-3`);
       expect(document.head.querySelectorAll('link[data-localized-model-hub][rel=alternate]')).toHaveLength(MODEL_HUB_LOCALES.length + 1);
     }
     await act(async () => { await router.navigate('/models/nano-banana-3'); });
-    expect(container.textContent).toBe('tr:model-overview');
+    expect(container.textContent).toBe('en:model-overview');
     expect(document.head.querySelector('[data-localized-model-hub]')).toBeNull();
     await act(async () => { await router.navigate('/en/models/happywan'); });
-    expect(container.textContent).toBe('tr:not-found');
+    expect(container.textContent).toBe('en:not-found');
   } finally {
     await act(async () => root.unmount());
     router.dispose();
@@ -73,6 +75,51 @@ it('replaces old and aliased NB3 URLs without losing query, hash, history state 
     expect(router.state.location).toMatchObject({ pathname: '/zh-CN/models/nano-banana-3', search, hash, state });
     expect(router.state.historyAction).toBe('REPLACE');
     expect(container.textContent).toBe('zh-CN:model-hub');
+  } finally {
+    await act(async () => root.unmount());
+    router.dispose();
+  }
+});
+
+it('keeps a URL locale temporary, restores the preference on exit, and replaces the URL for an explicit language switch', async () => {
+  localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+  const search = '?prompt=hello%20world&ref=a&ref=b';
+  const hash = '#draft';
+  const state = { draft: 'preserve' };
+  let chooseLanguage!: (locale: Locale) => void;
+  function LanguageProbe() {
+    chooseLanguage = useI18n().setLocale;
+    return <Probe />;
+  }
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const router = createAppRouter(<LanguageProbe />, { memory: true, initialEntries: ['/ja/models/nano-banana-3' + search + hash] });
+  try {
+    // The same initial route prop used by the production bootstrap selects the first frame.
+    await act(async () => root.render(<I18nProvider initialRouteLocale="ja"><RouterProvider router={router} /></I18nProvider>));
+    expect(container.textContent).toBe('ja:model-hub');
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
+
+    await act(async () => {
+      localStorage.setItem(LOCALE_STORAGE_KEY, 'fr');
+      window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'fr' }));
+    });
+    expect(container.textContent).toBe('ja:model-hub');
+    expect(router.state.location.pathname).toBe('/ja/models/nano-banana-3');
+    await act(async () => { await router.navigate('/explore'); });
+    expect(container.textContent).toBe('fr:explore');
+
+    await act(async () => { await router.navigate('/ja/models/nano-banana-3' + search + hash, { state }); });
+    expect(container.textContent).toBe('ja:model-hub');
+    await act(async () => chooseLanguage('de'));
+    expect(container.textContent).toBe('de:model-hub');
+    expect(router.state.location).toMatchObject({ pathname: '/de/models/nano-banana-3', search, hash, state });
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('de');
+    expect(document.head.querySelector('link[rel=canonical]')?.getAttribute('href')).toContain('/de/models/nano-banana-3');
+    await act(async () => { await router.navigate(-1); });
+    expect(router.state.location.pathname).toBe('/explore');
+    expect(container.textContent).toBe('de:explore');
   } finally {
     await act(async () => root.unmount());
     router.dispose();

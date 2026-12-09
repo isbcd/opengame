@@ -1,18 +1,30 @@
 import { useEffect } from 'react';
-import { Navigate, useLocation } from 'react-router';
-import { localizedModelHubRedirect, localizedModelHubSeoLinks, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+import { Navigate, useLocation, useNavigate } from 'react-router';
+import { localizedModelHubPath, localizedModelHubRedirect, localizedModelHubSeoLinks, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { useI18n } from '../i18n/I18n';
 
 /** Only these landing pages select a language by URL. Other routes keep the existing preference flow. */
 export function LocalizedModelHubRoute() {
   const { pathname, search, hash, state } = useLocation();
-  const { locale, setLocale } = useI18n();
-  const routeLocale = parseLocalizedModelHubPath(pathname)?.locale;
+  const navigate = useNavigate();
+  const { locale, setRouteLocale, clearRouteLocale } = useI18n();
+  const route = parseLocalizedModelHubPath(pathname);
+  const routeLocale = route?.locale;
+  const slug = route?.slug;
   const redirect = localizedModelHubRedirect(pathname, search, hash, locale);
 
   useEffect(() => {
-    if (routeLocale) setLocale(routeLocale);
-  }, [routeLocale, setLocale]);
+    if (!routeLocale || !slug) {
+      clearRouteLocale();
+      return;
+    }
+    setRouteLocale(routeLocale, next => {
+      const target = localizedModelHubPath(next, slug);
+      if (target !== pathname) void navigate(target + search + hash, { replace: true, state });
+    });
+  }, [routeLocale, slug, pathname, search, hash, state, navigate, setRouteLocale, clearRouteLocale]);
+
+  useEffect(() => () => clearRouteLocale(), [clearRouteLocale]);
 
   useEffect(() => {
     if (!routeLocale) return;

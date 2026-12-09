@@ -151,7 +151,7 @@ function mountStudio() {
   createRoot(document.getElementById("root")!, createReactRootErrorHandlers()).render(
     <StrictMode>
       <ShowThemeToggle.Provider value>
-        <MotionAppShell initialLocale={initialModelHubLocale}>
+        <MotionAppShell initialRouteLocale={initialModelHubLocale}>
           <StudioRouterProvider>
             <MotionApp />
           </StudioRouterProvider>
