@@ -165,6 +165,7 @@ export type CapabilityResourceRef =
       title: string;
       subtitle?: string;
       tags?: string[];
+      studio?: 'game' | 'motion' | 'design';
     }
   | {
       kind: 'design-skill';
@@ -244,6 +245,8 @@ export type SuperAgentHandoffPayload = {
   designModule?: SuperAgentDesignModuleId;
   title?: string;
   autoSend?: boolean;
+  /** Caller-owned idempotency key for deduplicating new-chat sends and manual retries. */
+  requestId?: string;
   /** Submit a new game brief through the Game Studio composer, reusing this key after sign-in. */
   gameBriefRequestId?: string;
   newChat?: boolean;
@@ -455,6 +458,27 @@ function defaultDesignModuleForRef(ref: CapabilityResourceRef): SuperAgentDesign
   }
 }
 
+function inferSkillMode(ref: Extract<CapabilityResourceRef, { kind: 'skill' }>): SuperAgentHandoffPayload['mode'] {
+  if (ref.studio) return ref.studio;
+  const id = ref.id.trim().toLowerCase();
+  if (/^(?:openmotion-game|opengame-)/.test(id) || /(?:^|[-_])game(?:$|[-_])/.test(id)) return 'game';
+  if (/^openmotion-design/.test(id) || /(?:^|[-_])design(?:$|[-_])/.test(id)) return 'design';
+  if (id === 'motionmaxxing' || /^openmotion-motion/.test(id)) return 'motion';
+  const tags = (ref.tags ?? []).map(tag => tag.trim().toLowerCase());
+  if (tags.some(tag => tag === 'game' || tag === 'game studio')) return 'game';
+  if (tags.some(tag => tag === 'design' || tag === 'design studio')) return 'design';
+  if (tags.some(tag => tag === 'motion techniques' || tag === 'motion' || tag === 'motion studio')) return 'motion';
+  return undefined;
+}
+
+function inferWorkflowMode(ref: Extract<CapabilityResourceRef, { kind: 'workflow' }>): SuperAgentHandoffPayload['mode'] {
+  const id = ref.id.trim().toLowerCase();
+  if (id.startsWith('motion-')) return 'motion';
+  if (id.startsWith('design-')) return 'design';
+  if (id.startsWith('game-')) return 'game';
+  return undefined;
+}
+
 function defaultModeForRef(ref: CapabilityResourceRef): SuperAgentHandoffPayload['mode'] {
   switch (ref.kind) {
     case 'design-template':
@@ -462,16 +486,17 @@ function defaultModeForRef(ref: CapabilityResourceRef): SuperAgentHandoffPayload
     case 'brand-kit':
       return 'design';
     case 'motion-template':
-    case 'skill':
       return 'motion';
+    case 'skill':
+      return inferSkillMode(ref);
     case 'game-project':
       return 'game';
     case 'asset':
     case 'model':
     case 'scene-prompt':
-      return ref.modality === '3d' ? 'game' : ref.modality === 'audio' ? 'audio' : ref.modality === 'video' ? 'media' : 'image';
+      return ref.modality === '3d' ? undefined : ref.modality === 'audio' ? 'audio' : ref.modality === 'video' ? 'media' : 'image';
     case 'workflow':
-      return 'motion';
+      return inferWorkflowMode(ref);
   }
 }
 
@@ -595,6 +620,7 @@ export function buildSuperAgentHandoff(
   const hiddenInstructions = hiddenParts.join('\n');
 
   const designModule = defaultDesignModuleForRef(ref);
+  const mode = defaultModeForRef(ref);
 
   return {
     prompt,
@@ -602,7 +628,7 @@ export function buildSuperAgentHandoff(
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(options.contextTags?.length ? { contextTags: options.contextTags } : {}),
     ...(options.initialArtifact ? { initialArtifact: options.initialArtifact } : {}),
-    mode: defaultModeForRef(ref),
+    ...(mode ? { mode } : {}),
     ...(designModule ? { designModule } : {}),
     title: ref.title,
     autoSend: options.autoSend,

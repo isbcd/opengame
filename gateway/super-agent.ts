@@ -118,10 +118,12 @@ import {
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
+  hasSuperAgentPrimaryProject,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
   isPaidGenerationPolicy,
   isSuperAgentId,
+  isSuperAgentProjectIntentGrounded,
   modeToSuperAgentIntent,
   normalizeSuperAgentMessagePhase,
   normalizeOpenMotionToolName,
@@ -129,6 +131,7 @@ import {
   resolveArtifactChatIntent,
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
+  resolveTurnChatIntent,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -2281,7 +2284,9 @@ function upsertChatArtifact(
     stored = artifact;
     chat.artifacts.push(stored);
   }
-  const artIntent = resolveArtifactChatIntent(chat.intent, stored);
+  const artIntent = resolveArtifactChatIntent(chat.intent, stored, {
+    allowDowngrade: !isSuperAgentProjectIntentGrounded(chat, chat.intent),
+  });
   if (artIntent && !(stored.kind === 'web' && chat.intent === 'coding')) {
     chat.intent = artIntent;
   }
@@ -3723,7 +3728,9 @@ export class SuperAgentConversations {
         presentedAt,
         updatedAt: presentedAt,
       }, true);
-      const artIntent = resolveArtifactChatIntent(chat.intent, stored);
+      const artIntent = resolveArtifactChatIntent(chat.intent, stored, {
+        allowDowngrade: !isSuperAgentProjectIntentGrounded(chat, chat.intent),
+      });
       if (artIntent) chat.intent = artIntent;
     }
     if (patch.removeArtifactId) {
@@ -5123,12 +5130,16 @@ export class SuperAgentConversations {
           }
         }
       }
-      const modeIntent = modeToSuperAgentIntent(input.mode);
-      if (modeIntent) {
-        chat.intent = modeIntent;
-      } else if (!chat.intent || chat.intent === 'chat') {
-        chat.intent = detectIntentFromPrompt(input.text, input.attachments);
-      }
+      chat.intent = resolveTurnChatIntent({
+        currentIntent: chat.intent,
+        mode: input.mode,
+        text: input.text,
+        attachments: input.attachments,
+        hasPrimaryProject: hasSuperAgentPrimaryProject(chat),
+        projectKind: chat.projectKind,
+        workingDir: chat.workingDir,
+        messages: chat.messages,
+      });
 
       startingPilot?.abort.signal.throwIfAborted();
 

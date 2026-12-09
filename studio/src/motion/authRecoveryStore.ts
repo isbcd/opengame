@@ -23,6 +23,7 @@ export interface AuthPendingDraft {
   readonly returnTo: string;
   readonly action:
     | 'create_project'
+    | 'create_brief'
     | 'create_game'
     | 'start_session'
     | 'use_template'
@@ -52,6 +53,10 @@ export interface AuthRecoveryDetail {
   readonly draft?: AuthPendingDraft | null;
   readonly sessionExpired?: boolean;
   readonly hasDraft?: boolean;
+}
+
+export function isHomeBriefDraftAction(action?: AuthPendingDraft['action'] | null): boolean {
+  return action === 'create_brief' || action === 'create_game';
 }
 
 export function markAuthenticatedSession(authenticated: boolean): void {
@@ -274,7 +279,7 @@ export function saveAuthPendingDraft(
     ...(input.reactionValue !== undefined ? { reactionValue: input.reactionValue } : {}),
     ...(input.favoriteValue !== undefined ? { favoriteValue: input.favoriteValue } : {}),
     ...(homeDraftSnapshot !== undefined ? { homeDraftSnapshot } : {}),
-    ...(input.autoResume && input.action !== 'create_game' ? { autoResume: true } : {}),
+    ...(input.autoResume && !isHomeBriefDraftAction(input.action) ? { autoResume: true } : {}),
     savedAt: Date.now(),
   };
   if (typeof window !== 'undefined') {
@@ -319,7 +324,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       ...(validReactionValue !== undefined ? { reactionValue: validReactionValue } : {}),
       ...(typeof parsed.favoriteValue === 'boolean' ? { favoriteValue: parsed.favoriteValue } : {}),
       ...(parsed.homeDraftSnapshot !== undefined ? { homeDraftSnapshot: parsed.homeDraftSnapshot } : {}),
-      ...(parsed.autoResume === true && parsed.action !== 'create_game' ? { autoResume: true } : {}),
+      ...(parsed.autoResume === true && !isHomeBriefDraftAction(parsed.action) ? { autoResume: true } : {}),
       savedAt: parsed.savedAt,
     };
   } catch {
