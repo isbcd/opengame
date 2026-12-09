@@ -675,7 +675,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
       accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
-    : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
+    : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
     {failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>

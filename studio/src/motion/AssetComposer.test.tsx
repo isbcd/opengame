@@ -1554,9 +1554,20 @@ it('shows Magi-2 and newly published live OpenDesign video models in VideoMegaMe
   const codexImg: Model = { id: 'codex:image-generation', provider: 'codex', modelId: 'image-generation', label: 'Codex Image', modality: 'image', mode: 'text-to-image', source: 'builtin' };
   const guestModels = withOpenDesignModels([codexImg], guestProviders);
   expect(guestModels.some(m => m.modelId === 'magi-2')).toBe(false);
+  expect(guestModels.some(m => m.modelId === 'nano-banana-3')).toBe(true);
+  expect(guestModels.some(m => m.modelId === 'happywan')).toBe(true);
   const guestImageFamilies = menuFamilies(guestModels.filter(m => m.modality === 'image'), guestProviders);
   expect(guestImageFamilies[0]?.label).toBe('GPT Image 2.6 Flare');
+  expect(guestImageFamilies.some(f => f.label === 'Nano Banana 3')).toBe(true);
+  expect(guestImageFamilies.some(f => f.label === 'Nano Banana 2')).toBe(true);
+  expect(guestImageFamilies.some(f => f.label === 'GPT Image 2')).toBe(true);
   expect(guestImageFamilies.at(-1)?.label).toBe('Codex Image');
+
+  const { modelBrandId } = await import('../../../packages/design-system/index.js');
+  expect(modelBrandId('happywan')).toBe('alibaba');
+  expect(modelBrandId('happywan-lite')).toBe('alibaba');
+  expect(modelBrandId('nano-banana-3')).toBe('nano-banana');
+  expect(modelBrandId('magi-2')).toBe('sandai');
 });
 
 it('automatically includes newly published capable OpenDesign models in feature pickers without hardcoded allowlists', async () => {

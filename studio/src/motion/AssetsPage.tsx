@@ -787,7 +787,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setDockCollapsedState(false);
   };
   const blankCanvas = (layout === 'canvas' || isImageDockStudio) && browser.data?.total === 0 && !placeholderJobs.length && !browser.query && (mediaGenerations || browser.source === 'all');
-  const canCollapseDock = Boolean(isImageDockStudio && creating && !selected && (communityView || (!guide && !blankCanvas)));
+  const canCollapseDock = Boolean(isImageDockStudio && creating && !selected && (communityView || (!guide && !blankCanvas && Boolean(browser.data))));
   useEffect(() => {
     if (!canCollapseDock) {
       setDockCollapsed(false);

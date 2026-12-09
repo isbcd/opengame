@@ -135,16 +135,17 @@ function HeroStageMedia({ visual, active }: { visual: HeroVisualSpec; active: bo
 }
 
 /** Library creation outside a Studio: one model list across ready providers. */
-export function GenerationModelPickers({ models, preferred, modelHeading, disabled, onChoose }: {
-  models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void;
+export function GenerationModelPickers({ models, preferred, modelHeading, disabled, onChoose, layout = 'default' }: {
+  models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; layout?: 'default' | 'dock';
 }) {
   const { t } = useI18n();
-  return <div className="om-generation-pickers">
-    <div className="om-generation-picker">
-      {modelHeading}
+  const isDock = layout === 'dock';
+  return <div className={isDock ? 'om-dock-model-pickers' : 'om-generation-pickers'}>
+    <div className={isDock ? 'om-dock-model-select' : 'om-generation-picker'}>
+      {!isDock && modelHeading}
       <Select label={t('Generation model')} disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
-        options={models.map(model => ({ value: model.id, label: model.label, description: model.provider + ' · ' + model.mode,
-          icon: <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
+        options={models.map(model => ({ value: model.id, label: modelFamilyLabel(model), description: model.provider + ' · ' + model.mode,
+          icon: <ModelAvatar name={modelFamilyLabel(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
     </div>
   </div>;
 }

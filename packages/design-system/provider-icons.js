@@ -298,7 +298,7 @@ const mediaFamilies = [
   [/^(?:google\/)?nano-banana(?:[-/.]|$)/, 'nano-banana'],
   [/^(?:google\/)?veo(?:[-/.0-9]|$)/, 'google'],
   [/^(?:fal-ai\/)?flux(?:[-/.]|$)/, 'flux'],
-  [/^(?:fal-ai\/)?wan(?:[-/.0-9]|$)/, 'alibaba'],
+  [/^(?:fal-ai\/)?(?:happy)?wan(?:[-/.0-9]|$)/, 'alibaba'],
   [/^suno(?:[-/]|$)/, 'suno'],
   [/^elevenlabs(?:[-/]|$)/, 'elevenlabs'],
   [/^(?:sand-?ai\/)?magi(?:[-/.0-9]|$)/, 'sandai'],
