@@ -29,7 +29,8 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
 describe('Studio document CSP frame-src allowlist', () => {
   it('derives default embeddable community and external playable origins while excluding non-embeddable entries', () => {
     const headers = buildStudioDocumentSecurityHeaders({ previewOrigin: 'https://preview.open-design.ai' });
-    assert.equal(headers['Content-Security-Policy'], undefined);
+    assert.equal(headers['Content-Security-Policy'], "frame-ancestors 'none'");
+    assert.equal(headers['X-Frame-Options'], 'DENY');
     const csp = headers['Content-Security-Policy-Report-Only'];
     assert.ok(csp, 'Expected Content-Security-Policy-Report-Only header');
     const tokens = parseFrameSrcTokens(csp);
@@ -50,6 +51,35 @@ describe('Studio document CSP frame-src allowlist', () => {
     for (const entry of [...CURATED_COMMUNITY_SHOWCASE, ...COMMUNITY_MORE_GAMES]) {
       if (entry.embeddable !== true) assert.ok(!tokens.includes(new URL(entry.url).origin));
     }
+  });
+
+  it('enforces the same allowlist without widening sources and reports to the same-origin endpoint', () => {
+    const options = { previewOrigin: 'https://preview.open-design.ai' };
+    const reporting = buildStudioDocumentSecurityHeaders(options);
+    const enforcing = buildStudioDocumentSecurityHeaders({ ...options, enforce: true });
+    assert.equal(enforcing['Content-Security-Policy'], reporting['Content-Security-Policy-Report-Only']);
+    assert.equal(enforcing['Content-Security-Policy-Report-Only'], undefined);
+    assert.equal(enforcing['X-Frame-Options'], 'DENY');
+    assert.match(enforcing['Content-Security-Policy']!, /frame-ancestors 'none'/);
+    assert.match(enforcing['Content-Security-Policy']!, /report-uri \/api\/security\/csp-report/);
+    assert.match(enforcing['Content-Security-Policy']!, /report-to studio-csp/);
+    assert.equal(enforcing['Reporting-Endpoints'], 'studio-csp="/api/security/csp-report"');
+  });
+
+  it('requires HTTPS app, preview and publication with distinct hostnames from the app', () => {
+    assert.equal(makeConfig({ STUDIO_CSP_ENFORCE: 'true' }).STUDIO_CSP_ENFORCE, true);
+    for (const overrides of [
+      { PREVIEW_PUBLIC_ORIGIN: undefined },
+      { PREVIEW_PUBLIC_ORIGIN: 'http://preview.open-design.ai' },
+      { PREVIEW_PUBLIC_ORIGIN: 'https://app.open-design.ai' },
+      { PREVIEW_PUBLIC_ORIGIN: 'https://app.open-design.ai:8443' },
+      { WEB_PUBLISH_PUBLIC_ORIGIN: 'https://app.open-design.ai' },
+    ]) {
+      assert.throws(() => makeConfig({ ...overrides, STUDIO_CSP_ENFORCE: 'true' }), /STUDIO_CSP_ENFORCE requires HTTPS/);
+    }
+    assert.equal(makeConfig({ NODE_ENV: 'development', APP_TRACKING_ENV: 'test', APP_DEPLOYMENT_MODE: 'cloud' }).STUDIO_CSP_ENFORCE, true);
+    assert.equal(makeConfig({ NODE_ENV: 'development', APP_TRACKING_ENV: 'test', APP_DEPLOYMENT_MODE: 'cloud', STUDIO_CSP_ENFORCE: 'false' }).STUDIO_CSP_ENFORCE, false);
+    assert.equal(makeConfig().STUDIO_CSP_ENFORCE, false);
   });
 
   it('strictly validates and normalizes STUDIO_CSP_EXTRA_FRAME_ORIGINS and ignores unsafe tokens', () => {
@@ -111,7 +141,8 @@ describe('Studio document CSP frame-src allowlist', () => {
 
       const res = await app.request('/');
       assert.equal(res.status, 200);
-      assert.equal(res.headers.get('content-security-policy'), null);
+      assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'");
+      assert.equal(res.headers.get('x-frame-options'), 'DENY');
       const csp = res.headers.get('content-security-policy-report-only') ?? '';
       const tokens = parseFrameSrcTokens(csp);
       for (const expected of [
@@ -128,8 +159,50 @@ describe('Studio document CSP frame-src allowlist', () => {
       const notModified = await app.request('/', { headers: { 'If-None-Match': etag } });
       assert.equal(notModified.status, 304);
       assert.equal(notModified.headers.get('content-security-policy-report-only'), csp);
+      assert.equal(notModified.headers.get('x-frame-options'), 'DENY');
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('serves enforced security headers on GET, HEAD and cached document responses and accepts anonymous reports only on the app host', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'om-enforced-csp-'));
+    try {
+      await mkdir(path.join(root, 'studio', 'build'), { recursive: true });
+      await writeFile(path.join(root, 'studio', 'build', 'index.html'), '<!doctype html><html><head></head><body>studio</body></html>');
+      const events: string[] = [];
+      const { app } = createApiApp({
+        config: makeConfig({ STUDIO_CSP_ENFORCE: 'true' }),
+        logger: createLogger({ sink: (_, line) => events.push(line) }),
+        db: {} as never, storage: {} as never, queues: {} as never, eventBus: {} as never,
+        authStore: new InMemoryAuthStore(), authCache: new InMemoryAuthCache(), disableWelcomeBootstrap: true, runtimeRoot: root,
+      });
+      const res = await app.request('https://app.open-design.ai/');
+      assert.equal(res.status, 200);
+      const csp = res.headers.get('content-security-policy')!;
+      assert.match(csp, /default-src 'self'/);
+      assert.match(csp, /frame-ancestors 'none'/);
+      assert.equal(res.headers.get('content-security-policy-report-only'), null);
+      for (const cached of [
+        await app.request('https://app.open-design.ai/', { method: 'HEAD' }),
+        await app.request('https://app.open-design.ai/', { headers: { 'If-None-Match': res.headers.get('etag')! } }),
+      ]) {
+        assert.equal(cached.headers.get('content-security-policy'), csp);
+        assert.equal(cached.headers.get('x-frame-options'), 'DENY');
+      }
+      const report = {
+        method: 'POST',
+        headers: { 'content-type': 'application/csp-report', origin: 'https://app.open-design.ai' },
+        body: JSON.stringify({ 'csp-report': { 'effective-directive': 'script-src', 'blocked-uri': 'inline' } }),
+      };
+      const accepted = await app.request('https://app.open-design.ai/api/security/csp-report', report);
+      assert.equal(accepted.status, 204);
+      const rejected = await app.request('https://preview.open-design.ai/api/security/csp-report', report);
+      assert.equal(rejected.status, 403);
+      assert.equal(events.filter(line => line.includes('Studio CSP violation')).length, 1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 });
