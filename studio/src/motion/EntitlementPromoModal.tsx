@@ -69,6 +69,7 @@ export interface EntitlementPromoModalProps {
   attribution?: EntitlementAttributionContext;
   returnTo?: string;
   preferPopup?: boolean;
+  draftPreserved?: boolean;
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
@@ -91,6 +92,7 @@ function EntitlementMarketingModal({
   attribution,
   returnTo,
   preferPopup = false,
+  draftPreserved = false,
   pendingRedirectDraft,
   onBeforeAuthRedirect,
   onAuthSuccess,
@@ -440,7 +442,7 @@ function EntitlementMarketingModal({
                       <div className="om-epm-giftbar">
                         <div className="om-epm-gm">
                           <b>{t('Sign in for starter trial credits')}</b>
-                          <span>{t('Create your first game, website, or motion video in one prompt')}</span>
+                          <span>{t(draftPreserved ? 'Your prompt is saved automatically. Sign in to continue.' : 'Create your first game, website, or motion video in one prompt')}</span>
                         </div>
                         <div className="om-epm-fan">
                           <img src={mediaUrl('graphic-1-thumb.webp')} width={58} height={72} fetchPriority="high" decoding="async" alt="" />
