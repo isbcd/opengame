@@ -40,6 +40,8 @@ import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/mon
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
@@ -3254,13 +3256,25 @@ export function GateActionCard({
       entry_id: entryId,
       ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
     });
+    trackV2ElementViewed(
+      {
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId(hookId),
+        entry_id: entryId,
+      },
+      { studio: 'game' },
+    );
   }, [hookId, entryId, campaign]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp });
+  const { account } = useAccountSummary({ eager: isTopUp || isConcurrency });
+  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
+  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
@@ -3270,11 +3284,22 @@ export function GateActionCard({
 
   function handleTrigger() {
     if (hookId) {
+      const isSignIn = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
       reportEntitlementGateClick(
         'creative_studio',
-        card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
+        isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+      trackV2ElementClicked(
+        {
+          page: 'chat',
+          area: 'entitlement_gate',
+          element: isSignIn ? 'sign_in' : isTopUp ? 'recharge' : 'upgrade',
+          hook_id: normalizeHookId(hookId),
+          entry_id: entryId,
+        },
+        { studio: 'game' },
       );
     }
     if (isTopUp) {
@@ -3341,6 +3366,16 @@ export function GateActionCard({
         'view_running_tasks',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+      trackV2ElementClicked(
+        {
+          page: 'chat',
+          area: 'entitlement_gate',
+          element: 'cta_secondary',
+          hook_id: normalizeHookId(hookId),
+          entry_id: entryId,
+        },
+        { studio: 'game' },
       );
     }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
@@ -3459,8 +3494,8 @@ export function GateActionCard({
               </div>
             )}
             <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+              <span>{t('Queue status')}</span>
+              <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
         </div>
@@ -3475,16 +3510,18 @@ export function GateActionCard({
             >
               {t('View running tasks')}
             </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{ctaLabel}</span>
-            </Button>
+            {!isTopConcurrencyPlan && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{ctaLabel}</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>
