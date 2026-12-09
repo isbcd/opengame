@@ -351,6 +351,8 @@ interface ActiveSuperAgentChat {
   writes: Promise<unknown>;
   /** Set while stop() saves how the turn ended; the turn's hold is still renewed. */
   savingEnd?: boolean;
+  /** The hold renewal in flight, which stop() lets finish before letting go of the hold. */
+  renewal?: Promise<void>;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
   inFlightTools: Set<Promise<unknown>>;
@@ -2844,7 +2846,7 @@ export class SuperAgentConversations {
   private async renewHolds(): Promise<void> {
     const renewals: Promise<unknown>[] = [];
     for (const [id, active] of this.active) {
-      if ((!active.stopped || active.savingEnd) && !active.deleted) renewals.push(this.renewHold(id, active));
+      if ((!active.stopped || active.savingEnd) && !active.deleted) renewals.push(active.renewal = this.renewHold(id, active));
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {
@@ -3212,7 +3214,10 @@ export class SuperAgentConversations {
       if (live) {
         // A change the running turn could not save yet stays with the turn, whose next save stores it; the turn is
         // not shown as finished before its end is stored.
-        if ((await this.persist(live, true)) !== 'released' && !live.deleted) return structuredClone(live.chat);
+        const saved = await this.persist(live, true);
+        // An ending turn saves nothing more, so a change it could not save is lost.
+        if (saved === 'failed' && live.stopped) throw conversationSaveFailed();
+        if (saved !== 'released' && !live.deleted) return structuredClone(live.chat);
         fromStore = true;
         continue;
       }
@@ -10910,6 +10915,8 @@ export class SuperAgentConversations {
       // Saves queued after the last one, such as a change made as the turn ended, are kept before letting go.
       await active.writes.catch(() => {});
       if (releaseControl) await releaseControl().catch(() => {});
+      // A renewal still in flight would hold the turn again after it was let go.
+      await active.renewal?.catch(() => {});
       await this.turns.release(id, active.holdToken).catch(() => {});
       active.finish();
     }
