@@ -10,6 +10,12 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { reportGameToolboxClick, reportGameToolboxShown } from '../motion/game/gameTracking';
 import { motionApi } from '../motion/useWorkspace';
 
+// Thumbnails are looked up by the file name the registry gives; a missing file falls back to the icon.
+const thumbnailUrls = Object.fromEntries(
+  Object.entries(import.meta.glob('./art/game-toolbox/*.{svg,webp}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>)
+    .map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1), url]),
+);
+
 function isCatalog(value: unknown): value is GameToolboxCatalog {
   return Boolean(value && Array.isArray((value as GameToolboxCatalog).services));
 }
@@ -88,12 +94,16 @@ function ToolboxCard({ service, hasTarget, attachmentsFull, onTry }: { service: 
   const available = service.availability === 'available';
   const ready = available && hasTarget && !attachmentsFull;
   const blockedLabel = !available ? t('Coming soon') : !hasTarget ? t('Make a game first') : t('Attachments full');
+  const thumbnail = service.thumbnail ? thumbnailUrls[service.thumbnail] : undefined;
   return (
     <li className="om-sa-toolbox-card" data-service={service.id} data-availability={service.availability}>
+      {thumbnail && <img className="om-sa-toolbox-thumb" src={thumbnail} alt="" loading="lazy" decoding="async" />}
       <div className="om-sa-toolbox-card-head">
-        <span className="om-sa-toolbox-icon" aria-hidden="true">
-          <RemixIcon name={service.icon} size={20} />
-        </span>
+        {!thumbnail && (
+          <span className="om-sa-toolbox-icon" aria-hidden="true">
+            <RemixIcon name={service.icon} size={20} />
+          </span>
+        )}
         <h3 className="om-sa-toolbox-title">{t(service.title)}</h3>
         {service.badge === 'official' && <span className="om-sa-toolbox-badge" data-tone="official">{t('Official')}</span>}
         {!available && <span className="om-sa-toolbox-badge" data-tone="soon">{t('Coming soon')}</span>}

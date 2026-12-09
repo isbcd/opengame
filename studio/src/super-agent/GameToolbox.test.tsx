@@ -22,6 +22,22 @@ async function render(targetTitle: string | null, onTry = vi.fn(), attachmentsFu
 }
 
 describe('Game Toolbox cards', () => {
+  it('shows each registered thumbnail instead of the icon, and falls back to the icon without one', async () => {
+    const { root } = await render('Neon Racer');
+    const cards = [...host!.querySelectorAll<HTMLLIElement>('.om-sa-toolbox-card')];
+    expect(cards.every(card => card.querySelector('img.om-sa-toolbox-thumb') && !card.querySelector('.om-sa-toolbox-icon'))).toBe(true);
+    await act(async () => { root.unmount(); });
+    host?.remove();
+    host = document.createElement('div');
+    document.body.append(host);
+    const bare = createRoot(host);
+    const catalog = bundledGameToolbox();
+    await act(async () => { bare.render(createElement(GameToolbox, { catalog: { services: catalog.services.map(({ thumbnail: _thumbnail, ...rest }) => rest) }, targetTitle: 'Neon Racer', onTry: vi.fn() })); });
+    expect(host.querySelectorAll('img.om-sa-toolbox-thumb')).toHaveLength(0);
+    expect(host.querySelectorAll('.om-sa-toolbox-icon')).toHaveLength(catalog.services.length);
+    await act(async () => { bare.unmount(); });
+  });
+
   it('lists every service and keeps Try it off until the user has a game to act on', async () => {
     const { root, buttons } = await render(null);
     expect(Object.keys(buttons)).toEqual(['publish', 'ip-review', 'playtest', 'wechat-helper', 'trailer']);

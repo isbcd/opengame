@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { BUNDLED_GAME_TOOLBOX_SECTIONS, bundledGameToolbox, gameToolboxServiceIds, gameToolboxServices, resolveGameToolbox } from '../shared/game-toolbox.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { workflowRegistry } from '../shared/workflow.ts';
@@ -53,4 +53,13 @@ test('the offline snapshot lists every service and keeps the unshipped helper co
   assert.equal(offline.length, gameToolboxServices.length);
   assert.equal(offline.find(entry => entry.id === 'wechat-helper')!.availability, 'coming-soon');
   assert.equal(offline.find(entry => entry.id === 'publish')!.availability, 'available');
+});
+
+test('every thumbnail named by the registry ships in Studio’s art folder and stays small', async () => {
+  for (const service of gameToolboxServices) {
+    if (!service.thumbnail) continue;
+    assert.match(service.thumbnail, /^[a-z0-9-]+\.(svg|webp)$/, `${service.id}: thumbnail must be a plain svg/webp file name`);
+    const info = await stat(new URL(`../studio/src/super-agent/art/game-toolbox/${service.thumbnail}`, import.meta.url));
+    assert.ok(info.size <= 60 * 1024, `${service.id}: ${service.thumbnail} is ${info.size} bytes, over 60 KB`);
+  }
 });

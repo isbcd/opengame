@@ -16431,6 +16431,20 @@
   color: var(--motion-accent);
 }
 
+.om-sa-toolbox-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 140;
+  border-radius: var(--motion-radius-lg);
+  object-fit: cover;
+}
+
+.om-sa-toolbox-card[data-availability='coming-soon'] .om-sa-toolbox-thumb {
+  opacity: 0.6;
+  filter: grayscale(0.6);
+}
+
 .om-sa-toolbox-card[data-availability='coming-soon'] .om-sa-toolbox-icon {
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
   color: var(--motion-muted);

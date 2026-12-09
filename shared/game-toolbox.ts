@@ -22,6 +22,9 @@ export interface GameToolboxService {
   id: GameToolboxServiceId;
   /** Remix icon name (packages/design-system/react/RemixIcons.tsx). */
   icon: string;
+  /** Optional thumbnail showing what the service produces: a file name in
+   * studio/src/super-agent/art/game-toolbox/. Cards without one show the icon. */
+  thumbnail?: string;
   title: string;
   /** One sentence: what it does for the user. */
   summary: string;
@@ -55,6 +58,7 @@ export const gameToolboxServices: readonly GameToolboxService[] = [
   {
     id: 'publish',
     icon: 'upload-2-line',
+    thumbnail: 'publish.svg',
     title: 'Publish & earn',
     summary: 'Takes your game to WeChat, Douyin, QQ, itch.io and more, one guided step at a time, and builds each platform package.',
     scenario: 'Your game plays well and you want it live on a mini-game platform or a web portal.',
@@ -66,6 +70,7 @@ export const gameToolboxServices: readonly GameToolboxService[] = [
   {
     id: 'ip-review',
     icon: 'shield-check-line',
+    thumbnail: 'ip-review.svg',
     title: 'Copyright & IP check',
     summary: 'Reviews names, art, music and gameplay for imitation of existing games, brands or characters before you publish, and suggests original replacements.',
     scenario: 'Before you publish or monetize, or when your game was inspired by a famous title.',
@@ -77,6 +82,7 @@ export const gameToolboxServices: readonly GameToolboxService[] = [
   {
     id: 'playtest',
     icon: 'play-circle-line',
+    thumbnail: 'playtest.svg',
     title: 'Auto playtest',
     summary: 'Validates the code, simulates winning and idle runs, and plays the game in a headless browser, then reports what broke.',
     scenario: 'After every change, before you publish, or when the game freezes or will not start.',
@@ -88,6 +94,7 @@ export const gameToolboxServices: readonly GameToolboxService[] = [
   {
     id: 'wechat-helper',
     icon: 'smartphone-line',
+    thumbnail: 'wechat-helper.svg',
     title: 'WeChat Mini Game Helper',
     summary: 'The official WeChat Mini Game Skill and CLI: preview with the wx layer, read logs, make the device QR code and upload a build.',
     scenario: 'You are shipping to WeChat and want the official tools for real-device preview, debugging and review.',
@@ -100,6 +107,7 @@ export const gameToolboxServices: readonly GameToolboxService[] = [
   {
     id: 'trailer',
     icon: 'film-line',
+    thumbnail: 'trailer.svg',
     title: 'Gameplay trailer',
     summary: 'Records real gameplay and cuts it into a short trailer you can post or use as a store video.',
     scenario: 'You need a promo clip for a store page, an ad or social media.',
