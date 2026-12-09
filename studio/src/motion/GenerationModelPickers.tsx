@@ -16,9 +16,11 @@ import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { newTrackingId } from './reporting';
 import { openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
+import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
@@ -340,15 +342,27 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const label = (model: Model) => modelFamilyLabel(model);
   const pickerModality = selected?.modality === 'image' || selected?.modality === 'video' || selected?.modality === 'audio' ? selected.modality : 'all';
   const yearEndPricingHref = campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'model_picker', modality: pickerModality });
+  // Touchpoint 05 (media pickers): the Year-End footer and the locked Plus / Pro tier badges.
+  const yearEnd = yearEndFields('ye_05', { account, campaign });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'model_picker', modality: pickerModality }, { enabled: campaign });
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
+    const method = interactionMethod(event);
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'model_picker', modality: pickerModality });
-    routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, { context: { studioId: 'model_picker', modality: pickerModality } });
+    markYearEndCheckoutReturn(clickedId);
+    routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      context: { studioId: 'model_picker', modality: pickerModality },
+      report: destination => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
+        ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, modality: pickerModality,
+      }),
+    });
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
   const yearEndFooter = campaign && !isUltraPlanUser ? (
     <footer className="om-picker-footer om-picker-yearend-footer">
+      <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `footer|${campaignEntryId}`)} report={() =>
+        reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, modality: pickerModality })} />
       <a
         className="om-picker-yearend-link"
         href={yearEndPricingHref}
@@ -438,6 +452,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = newTrackingId();
+                reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
+                  ...yearEnd, plan_tier_target: tierState.kind, hook_id: 'studio_generate', entry_id: entryId,
+                  ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
+                });
                 const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
                 void openPlansDialogWith({ hookId: 'studio_generate', entryId, studioId: 'model_picker', modality: model.modality }).catch(() => {
                   if (pricingLinkTargetProps().target) {
@@ -460,6 +478,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           </Button>;
         })}
       </div>
+      {visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, 'tier_badge')} report={() =>
+        reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', modality: pickerModality })} />}
       {yearEndFooter}
     </>
   );

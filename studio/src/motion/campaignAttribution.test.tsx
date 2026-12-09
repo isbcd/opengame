@@ -71,7 +71,8 @@ it('reports one banner impression per page load and joins each claim click to it
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   expect(tracked().filter(row => row.event === 'surface_view')).toEqual([
-    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026', hook_id: 'bf_banner' } },
+    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026', hook_id: 'bf_banner',
+      entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/), touchpoint_id: 'ye_03', plan_tier: 'unknown', plan_billing_cycle: 'unknown' } },
   ]);
 
   const cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
@@ -104,7 +105,12 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   expect(params(link.href).get('od_placement_id')).toBe('gui__studio__header__all');
   expect(params(link.href).has('utm_source')).toBe(false);
   await act(async () => { link.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
-  expect(tracked()).toEqual([{ event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(entry!) }) }]);
+  // Touchpoint 02: one click and one exposure; the exposure waits for the account read, which here lands after the click.
+  expect(tracked()).toEqual(expect.arrayContaining([
+    { event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(entry!), touchpoint_id: 'ye_02' }) },
+    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'black_friday_2026', touchpoint_id: 'ye_02', plan_tier: 'guest' }) },
+  ]));
+  expect(tracked()).toHaveLength(2);
 });
 
 it('registers every reported campaign event in the closed schema', () => {

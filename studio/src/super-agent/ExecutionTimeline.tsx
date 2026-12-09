@@ -33,6 +33,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
@@ -3248,6 +3249,18 @@ export function GateActionCard({
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
+  // Touchpoint 12: Agent upgrade cards. A tier-upgrade card recommends the next tier above the card's current plan.
+  const cardTargetTier = card.kind === 'upgrade_tier'
+    ? (isMaxPlanTier(card.currentPlan) || isUltraPlanTier(card.currentPlan) ? 'ultra' as const : isProPlanTier(card.currentPlan) ? 'max' as const : 'pro' as const)
+    : undefined;
+  const signInCard = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
+  const yearEnd = signInCard
+    ? (campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {})
+    : yearEndFields('ye_12', {
+      account: card.currentPlan ? { state: 'signed-in', plan: card.currentPlan } : undefined,
+      campaign,
+      ...(cardTargetTier ? { targetTier: cardTargetTier } : {}),
+    });
 
   useEffect(() => {
     if (!hookId || reportedRef.current) return;
@@ -3255,9 +3268,9 @@ export function GateActionCard({
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...yearEnd,
     });
-  }, [hookId, entryId, campaign]);
+  }, [hookId, entryId, campaign, yearEnd]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
@@ -3277,7 +3290,7 @@ export function GateActionCard({
         'creative_studio',
         card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     if (isTopUp) {
@@ -3342,7 +3355,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
@@ -3358,7 +3371,7 @@ export function GateActionCard({
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     if (onOpenSettings) {

@@ -14,6 +14,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
+import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
 import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
@@ -26,7 +27,7 @@ import { HubVideoWall } from './HubVideoWall';
 import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportHubClick, reportHubPageView } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
 import { send, slugField } from './reporting';
@@ -274,7 +275,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       area: 'hub_header',
       element: 'banner',
       hook_id: 'model_hub_bf_pill',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      ...yearEndFields('ye_07', { account: account.account, campaign: true }),
       entry_id: impressionEntryId,
       ...slugField('hub_id', hub.id),
       signed_in: signedIn,
@@ -365,7 +366,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, { report: destination => track('hub_header', 'claim_offer', {
       hookId: 'model_hub_bf_pill',
       entryId: clickedId,
-      campaignId: BLACK_FRIDAY_CAMPAIGN,
+      yearEnd: yearEndFields('ye_07', { account: account.account, campaign: true }),
       destination,
     }) });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);

@@ -4,6 +4,7 @@ import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
@@ -35,7 +36,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   // Publish cards also carry publish_target, like the publish popover's own sign-in gate.
   const campaign = useBlackFridayActive();
   const campaignFields = {
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}),
+    // Touchpoint 12 covers the upgrade handoff card (offering Plus); sign-in cards keep only the campaign id.
+    ...(signIn ? (campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
   const viewed = useRef(false);
@@ -45,8 +47,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game', entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
+      ...campaignFields,
     });
   }, [entryId, hookId, campaign, publish, card.targetKind]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) =>

@@ -3,12 +3,13 @@ import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
-import { BLACK_FRIDAY_CAMPAIGN, COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, readBlackFridayCountdown } from './campaignAttribution';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
+import { yearEndFields } from './yearEndTracking';
 
 export { COUNTDOWN_CYCLE_SECONDS, readBlackFridayCountdown };
 
@@ -25,6 +26,9 @@ export const CAMPAIGN_BANNER_HEIGHT_VAR = '--om-campaign-banner-height';
 export function resetBlackFridayImpression() { impressionReported = false; }
 
 /** `onClose` is the visitor's dismissal; `onExpire` hides the banner when the campaign window ends while the page is open. */
+// Touchpoint 03 shows only inside the campaign window; the shell does not read the account here, so the plan stays `unknown`.
+const yearEnd = yearEndFields('ye_03', { campaign: true });
+
 export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
@@ -55,8 +59,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   useEffect(() => {
     if (isUltra || impressionReported) return;
     impressionReported = true;
-    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner' });
-  }, [isUltra, trackingPage]);
+    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', ...yearEnd, hook_id: 'bf_banner', entry_id: entryId });
+  }, [isUltra, trackingPage, entryId]);
 
   useEffect(() => {
     if (isUltra) return;
@@ -104,12 +108,12 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, { studioId: 'header', modality: 'all' });
     routeUpgradeClick(event, 'openmotion_bf_banner', clickedEntryId, {
       context: { studioId: 'header', modality: 'all' },
-      report: destination => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod }),
+      report: destination => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   }
   function close(event: MouseEvent) {
-    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', interaction_method: method(event) });
+    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', ...yearEnd, hook_id: 'bf_banner', interaction_method: method(event) });
     onClose();
   }
 

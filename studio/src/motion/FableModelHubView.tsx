@@ -8,6 +8,7 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
+import { yearEndFields } from './yearEndTracking';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
 import { CategoryStrip } from './CategoryStrip';
@@ -318,7 +319,7 @@ export function FableModelHubView({
       report: destination => trackHub('hub_header', 'claim_offer', {
         hookId: 'model_hub_bf_pill',
         entryId: clickedId,
-        campaignId: BLACK_FRIDAY_CAMPAIGN,
+        yearEnd: yearEndFields('ye_07', { account, campaign: true }),
         destination,
       }),
     });

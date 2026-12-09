@@ -1,13 +1,14 @@
 import { useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import { useAccountSummary } from './AccountSettings';
 import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
+import { reportYearEndView, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './PricingEntry.module.css';
 
 export function PricingEntry({
@@ -38,6 +39,10 @@ export function PricingEntry({
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
       : t('{label} · Year-End up to 60% off', { label }))
     : label;
+  // Touchpoint 02. Max sees "Upgrade to Ultra"; other campaign states point at the annual plans in general.
+  const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
+  // Waits for the account read, so one mount reports one exposure with the viewer's plan.
+  useYearEndExposure(account !== null, yearEndExposureKey(yearEnd), () => reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
@@ -51,7 +56,7 @@ export function PricingEntry({
         page_name: trackingPage,
         area: 'header',
         element: 'open_pricing',
-        ...(showCampaignOffer ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...yearEnd,
         hook_id: 'header_pricing',
         entry_id: clickedEntryId,
         destination,

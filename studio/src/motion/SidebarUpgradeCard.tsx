@@ -4,7 +4,6 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -12,7 +11,6 @@ import {
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
-import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import {
   isGoOrPlusPlanTier,
@@ -22,7 +20,16 @@ import {
   normalizePlanTier,
   resolveBillingInterval,
 } from './yearEndFlagships';
+import { interactionMethod, reportYearEndClick, reportYearEndView, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './SidebarUpgradeCard.module.css';
+
+const STRATEGY_VARIANT = {
+  'non-annual-free': 'non_annual_free',
+  'non-annual-paid': 'non_annual_paid',
+  'annual-low': 'annual_low',
+  'annual-pro': 'annual_pro',
+  'annual-max': 'annual_max',
+} as const;
 
 const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
 
@@ -79,7 +86,7 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   // Hide only for annual Ultra (or Ultra when billing cadence is unreported); monthly Ultra still sees the annual-switch offer.
-  if (isUltraPlan && billingInterval !== 'month') return null;
+  const hidden = isUltraPlan && billingInterval !== 'month';
   const isYearEndActive = campaign;
 
   const href = campaignPricingUrl(locale, 'openmotion_header_pricing', entryId, {
@@ -94,6 +101,13 @@ export function SidebarUpgradeCard({
   const strategy: StrategyKey = isAnnual
     ? (isMaxPlan ? 'annual-max' : isProPlan ? 'annual-pro' : isGoOrPlusPlan ? 'annual-low' : 'non-annual-free')
     : (isPaidPlan ? 'non-annual-paid' : 'non-annual-free');
+  // Touchpoint 04: the offer each strategy recommends — the next annual tier, or annual on the current/entry tier.
+  const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
+  const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
+  // A collapsed card is still an exposure of the same offer; expanding or collapsing is reported as its own click.
+  useYearEndExposure(!hidden && account !== null, yearEndExposureKey(yearEnd, strategy), () =>
+    reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
+  if (hidden) return null;
 
   const heading = (() => {
     switch (strategy) {
@@ -206,7 +220,7 @@ export function SidebarUpgradeCard({
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
     (onCheckout ?? markCheckoutReturn)(clickedEntryId);
-    const interactionMethod = event.detail === 0 ? ('keyboard' as const) : ('pointer' as const);
+    const method = interactionMethod(event);
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedEntryId, {
       studioId: 'header',
       modality: 'all',
@@ -214,26 +228,22 @@ export function SidebarUpgradeCard({
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedEntryId, {
       context: { studioId: 'header', modality: 'all' },
       report: destination =>
-        void trackMotion('ui_click', {
-          page_name: trackingPage,
-          area: 'header',
-          element: 'open_pricing',
-          ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        reportYearEndClick(trackingPage, 'sidebar', 'open_pricing', {
+          ...yearEnd,
           hook_id: 'header_pricing',
           entry_id: clickedEntryId,
           destination,
-          interaction_method: interactionMethod,
+          interaction_method: method,
         }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   }
 
-  function toggleCollapsed() {
-    setCollapsed(prev => {
-      const next = !prev;
-      saveCollapsed(next);
-      return next;
-    });
+  function toggleCollapsed(event: MouseEvent) {
+    const next = !collapsed;
+    reportYearEndClick(trackingPage, 'sidebar', 'toggle_options', { ...yearEnd, expanded: !next, interaction_method: interactionMethod(event) });
+    saveCollapsed(next);
+    setCollapsed(next);
   }
 
   const metaBadge = badgeText ? (

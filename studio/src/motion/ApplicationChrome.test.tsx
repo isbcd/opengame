@@ -16,6 +16,11 @@ vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: accou
 vi.mock('./ModelSwitcher', () => ({ ModelSwitcher: () => null }));
 vi.mock('./GitHubLink', () => ({ GitHubLink: () => null }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ version: 'test' })) }));
+const checkoutMock = vi.hoisted(() => ({ mark: vi.fn(), hook: vi.fn() }));
+vi.mock('./entitlementAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('./entitlementAttribution')>()),
+  useCheckoutReturnRefresh: (...args: unknown[]) => { checkoutMock.hook(...args); return checkoutMock.mark; },
+}));
 
 beforeEach(() => {
   localStorage.clear();
@@ -512,6 +517,29 @@ it('renders the Year-End campaign row in the account menu during campaign, upgra
     const ultraMenu = document.querySelector('[role="menu"]')!;
     expect(ultraMenu.querySelector('a[href*="pricing"]')).toBeNull();
     expect(ultraMenu.querySelector('.om-account-upgrade')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('arms the checkout return for the Year-End account row in the chrome, with the clicked entry', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    accountMock.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { studioId: 'account_menu', modality: 'all' }, { enabled: true });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    // The row swaps in a fresh entry after each click, so read the one the click carried first.
+    const entryId = new URL(row.href).searchParams.get('entry_id') ?? new URL(row.href).searchParams.get('od_entry_id');
+    await click(row);
+    expect(checkoutMock.mark).toHaveBeenCalledTimes(1);
+    expect(entryId).toContain(checkoutMock.mark.mock.calls[0]![0]);
   } finally {
     vi.useRealTimers();
   }

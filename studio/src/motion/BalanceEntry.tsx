@@ -4,8 +4,9 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { trackMotion } from './tracking';
+import { interactionMethod, reportYearEndClick, reportYearEndView, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
 import styles from './BalanceEntry.module.css';
@@ -74,35 +75,46 @@ export function BalanceMenuItem({ balance, quota, trackingPage, openUsage }: { b
 /** Account menu Year-End promo / low-quota nudge row (suppressed for Ultra subscribers and outside campaigns). */
 export function YearEndAccountMenuItem({
   plan,
+  billingInterval,
   share,
   trackingPage,
+  onCheckout,
 }: {
   plan?: string | null;
+  billingInterval?: 'month' | 'year';
   share: number | null;
   trackingPage?: CreativePage;
+  /** Arms the checkout-return refresh in the always-mounted account chrome: this row unmounts when the menu closes. */
+  onCheckout?: (entryId: string) => void;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  if (!campaign || isUltraPlanTier(plan)) return null;
+  const shown = campaign && !isUltraPlanTier(plan);
   const lowQuota = share !== null && share <= 0.25;
+  // Touchpoint 06: the row is rendered only while the account menu is open, so each opening is one exposure.
+  const yearEnd = yearEndFields('ye_06', { account: { state: 'signed-in', plan: plan ?? undefined, billingInterval }, campaign });
+  useYearEndExposure(shown && Boolean(trackingPage), yearEndExposureKey(yearEnd, lowQuota ? 'low_quota' : 'promo'), () => {
+    if (trackingPage) reportYearEndView(trackingPage, 'account_menu', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId, ...(lowQuota ? { offer_variant: 'low_quota' as const } : {}) });
+  });
+  if (!shown) return null;
   const href = campaignPricingUrl(locale, 'openmotion_header_pricing', entryId, { studioId: 'account_menu', modality: 'all' });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
+    const method = interactionMethod(event);
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'account_menu', modality: 'all' });
+    onCheckout?.(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
       context: { studioId: 'account_menu', modality: 'all' },
       report: destination => {
         if (trackingPage) {
-          void trackMotion('ui_click', {
-            page_name: trackingPage,
-            area: 'header',
-            element: 'open_pricing',
-            campaign_id: BLACK_FRIDAY_CAMPAIGN,
+          reportYearEndClick(trackingPage, 'account_menu', 'open_pricing', {
+            ...yearEnd,
+            ...(lowQuota ? { offer_variant: 'low_quota' as const } : {}),
             hook_id: 'header_pricing',
             entry_id: clickedId,
             destination,
-            interaction_method: event.detail === 0 ? 'keyboard' : 'pointer',
+            interaction_method: method,
           });
         }
       },

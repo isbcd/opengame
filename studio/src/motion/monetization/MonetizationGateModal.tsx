@@ -6,8 +6,9 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
+import { yearEndFields } from '../yearEndTracking';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
 import { evaluateEntitlementRefresh, readAccountPlan, readActiveTemplateAttribution } from '../entitlementAttribution';
@@ -205,7 +206,7 @@ export function MonetizationGateModal() {
       ...(gate.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate.modality ? { modality: gate.modality } : {}),
       entry_id: nextEntryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...yearEndFields('ye_11', { account, campaign }),
     });
 
     void refresh(true).then(summary => {
@@ -376,7 +377,7 @@ export function MonetizationGateModal() {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...yearEndFields('ye_11', { account, campaign }),
     });
     setPolling(false);
     closeMonetizationGate();
@@ -398,7 +399,7 @@ export function MonetizationGateModal() {
         ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
         entry_id: entryId,
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...yearEndFields('ye_11', { account, campaign }),
       }),
     });
     setPollTimedOut(false);
@@ -410,6 +411,7 @@ export function MonetizationGateModal() {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: entryId,
+      ...yearEndFields('ye_11', { account, campaign }),
     });
     setPollTimedOut(false);
     void checkEntitlementNow(false);
