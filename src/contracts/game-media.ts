@@ -15,8 +15,8 @@ export type StoredGameTrailer = GameTrailer & {
   exportJobId?: string;
   /** When a cloud replica began the current step's long work; other replicas leave it to that one meanwhile (OPEND-6533). */
   claimedAt?: string;
-  /** Since when a cloud step keeps failing in a way a later try may get past (OPEND-6533). */
-  retryingSince?: string;
+  /** Which cloud step keeps failing in a way a later try may get past, and since when (OPEND-6533). */
+  retrying?: { step: string; since: string };
 };
 
 /** Where a game's trailer progress is recorded. */

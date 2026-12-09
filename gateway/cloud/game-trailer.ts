@@ -46,6 +46,9 @@ const RETRY_FOR_MS = 10 * 60_000;
 /** How long the replica that started or composed a run listens for its jobs' events; status reads cover the rest. */
 const FOLLOW_MS = 2 * 60 * 60_000;
 
+/** A run's steps; keeping the finished video is the rendering status's long step. */
+type TrailerStep = 'recording' | 'composing' | 'rendering' | 'keeping';
+const STEP_LABEL: Record<TrailerStep, string> = { recording: 'Recording', composing: 'Composing', rendering: 'Rendering', keeping: 'Rendering' };
 const running = (status: StoredGameTrailer['status']) => status === 'recording' || status === 'composing' || status === 'rendering';
 const age = (iso: string | undefined) => (iso ? Date.now() - Date.parse(iso) : Number.POSITIVE_INFINITY);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -95,23 +98,45 @@ export function cloudTrailerRunner(options: {
   };
   /** Moves the run on unchanged; writing it renews it, so a run stays alive while its current step's job does. */
   const renew = async (gameId: string, job: StoredGameTrailer) =>
-    (await write(gameId, job, { ...job, retryingSince: undefined })) ?? latest(gameId, job);
+    (await write(gameId, job, { ...job, retrying: undefined })) ?? latest(gameId, job);
   const fail = async (gameId: string, job: StoredGameTrailer, error: string): Promise<StoredGameTrailer> => {
-    const failed = await write(gameId, job, { ...job, status: 'failed', error: error.slice(0, 2000), claimedAt: undefined, retryingSince: undefined, exportJobId: undefined });
+    const failed = await write(gameId, job, { ...job, status: 'failed', error: error.slice(0, 2000), claimedAt: undefined, retrying: undefined, exportJobId: undefined });
     if (!failed) return latest(gameId, job);
     await storage.deletePrefix(prefixOf(job.runId)).catch(() => 0);
     return failed;
   };
   /** A step that threw: the run fails when a later try cannot help or tries kept failing; otherwise the next read tries again. */
-  const retry = async (gameId: string, job: StoredGameTrailer, stage: string, error: unknown): Promise<StoredGameTrailer> => {
-    if (definitive(error) || (job.retryingSince && age(job.retryingSince) > RETRY_FOR_MS)) return fail(gameId, job, `${stage} failed: ${messageOf(error)}`);
-    if (job.retryingSince && !job.claimedAt) return job;
-    return (await write(gameId, job, { ...job, claimedAt: undefined, retryingSince: job.retryingSince ?? new Date().toISOString() })) ?? latest(gameId, job);
+  const retry = async (gameId: string, job: StoredGameTrailer, step: TrailerStep, error: unknown): Promise<StoredGameTrailer> => {
+    // Only failures of the same step count; one an earlier step left behind does not shorten this step's tries.
+    const since = job.retrying?.step === step ? job.retrying.since : undefined;
+    if (definitive(error) || (since && age(since) > RETRY_FOR_MS)) return fail(gameId, job, `${STEP_LABEL[step]} failed: ${messageOf(error)}`);
+    if (since && !job.claimedAt) return job;
+    return (await write(gameId, job, { ...job, claimedAt: undefined, retrying: { step, since: since ?? new Date().toISOString() } })) ?? latest(gameId, job);
+  };
+  /**
+   * Keeps the claim on a run renewed while this replica works on a long step, so a slow step is not taken over.
+   * The returned function stops renewing and gives the run as last written, to write the step's result over.
+   */
+  const hold = (gameId: string, claimed: StoredGameTrailer) => {
+    let current = claimed;
+    let renewing = Promise.resolve();
+    const timer = setInterval(() => {
+      renewing = renewing.then(async () => {
+        const next = await write(gameId, current, { ...current, claimedAt: new Date().toISOString() }).catch(() => null);
+        if (next) current = next;
+      });
+    }, CLAIM_MS / 3);
+    timer.unref?.();
+    return async () => {
+      clearInterval(timer);
+      await renewing;
+      return current;
+    };
   };
   const readJson = async <T>(key: string): Promise<T> => JSON.parse((await storage.getObjectBuffer(key, MAX_STAGED_BYTES)).toString('utf8')) as T;
 
-  /** Builds the trailer's Motion project from the recording and starts its cloud export. */
-  const compose = async (gameId: string, job: StoredGameTrailer): Promise<StoredGameTrailer> => {
+  /** Builds the trailer's Motion project from the recording and starts its cloud export; gives the run's rendering fields. */
+  const compose = async (gameId: string, job: StoredGameTrailer): Promise<Pick<StoredGameTrailer, 'status' | 'progress' | 'projectId' | 'exportJobId'>> => {
     const prefix = prefixOf(job.runId);
     const [recording, card] = await Promise.all([
       readJson<GameTrailerRecording>(`${prefix}${GAME_TRAILER_RECORDING_FILE}`),
@@ -139,11 +164,11 @@ export function cloudTrailerRunner(options: {
       phase1: true,
       expected: { width: composition.width, height: composition.height, fps: composition.fps, duration: composition.duration, audio: recording.hasAudio ? 'optional' : 'silent' },
     });
-    return { ...job, status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id, claimedAt: undefined, retryingSince: undefined };
+    return { status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id };
   };
 
   /** Keeps the finished MP4 and the clips with the game's other trailer files, and forgets the staged copy. */
-  const finish = async (gameId: string, job: StoredGameTrailer, s3Key: string): Promise<StoredGameTrailer | null> => {
+  const finish = async (gameId: string, job: StoredGameTrailer, s3Key: string, release: () => Promise<StoredGameTrailer>): Promise<StoredGameTrailer | null> => {
     const prefix = prefixOf(job.runId);
     const [recording, card] = await Promise.all([
       readJson<GameTrailerRecording>(`${prefix}${GAME_TRAILER_RECORDING_FILE}`),
@@ -162,15 +187,16 @@ export function cloudTrailerRunner(options: {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-    const ready = await write(gameId, job, {
-      ...job,
+    const current = await release();
+    const ready = await write(gameId, current, {
+      ...current,
       status: 'ready',
       progress: 1,
       clips: recording.clips.map(clip => `/api/games/${card.publicId}/play/${clip}`),
       videoUrl: `/api/games/${card.publicId}/play/trailer/trailer.mp4`,
       exportJobId: undefined,
       claimedAt: undefined,
-      retryingSince: undefined,
+      retrying: undefined,
     });
     if (!ready) return null;
     // Earlier runs' clips are no longer shown; dropping them keeps the game's kept files within storage limits.
@@ -185,7 +211,7 @@ export function cloudTrailerRunner(options: {
 
   /** Moves the run one step on from what its current step waits for. */
   const step = async (gameId: string, job: StoredGameTrailer): Promise<StoredGameTrailer> => {
-    const stage = job.status === 'recording' ? 'Recording' : job.status === 'composing' ? 'Composing' : 'Rendering';
+    const stage: TrailerStep = job.status === 'recording' ? 'recording' : job.status === 'composing' ? 'composing' : 'rendering';
     try {
       if (job.status === 'recording') {
         const state = await services.recordJobState(job.runId);
@@ -200,23 +226,28 @@ export function cloudTrailerRunner(options: {
       if (job.status === 'composing') {
         const claimed = await claim(gameId, job);
         if (!claimed) return latest(gameId, job);
+        const release = hold(gameId, claimed);
+        let started: Awaited<ReturnType<typeof compose>>;
         try {
-          const rendering = await write(gameId, claimed, await compose(gameId, claimed));
-          if (rendering?.exportJobId) { const exportJobId = rendering.exportJobId; follow(gameId, rendering.runId, () => jobChannel(exportJobId), finished); }
-          return rendering ?? latest(gameId, claimed);
+          started = await compose(gameId, claimed);
         } catch (error) {
-          return retry(gameId, claimed, stage, error);
+          return retry(gameId, await release(), 'composing', error);
         }
+        const current = await release();
+        const rendering = await write(gameId, current, { ...current, ...started, claimedAt: undefined, retrying: undefined });
+        if (rendering?.exportJobId) { const exportJobId = rendering.exportJobId; follow(gameId, rendering.runId, () => jobChannel(exportJobId), finished); }
+        return rendering ?? latest(gameId, current);
       }
       if (job.status === 'rendering' && job.exportJobId) {
         const exported = await services.getExport(ctx(), job.exportJobId);
         if (exported.state === 'completed' && exported.s3Key) {
           const claimed = await claim(gameId, job);
           if (!claimed) return latest(gameId, job);
+          const release = hold(gameId, claimed);
           try {
-            return (await finish(gameId, claimed, exported.s3Key)) ?? latest(gameId, claimed);
+            return (await finish(gameId, claimed, exported.s3Key, release)) ?? latest(gameId, claimed);
           } catch (error) {
-            return retry(gameId, claimed, stage, error);
+            return retry(gameId, await release(), 'keeping', error);
           }
         }
         if (exported.state === 'failed' || exported.state === 'cancelled' || exported.state === 'completed') {
@@ -235,15 +266,20 @@ export function cloudTrailerRunner(options: {
   const working = new Map<string, Promise<void>>();
   const following = new Map<string, () => void>();
   const unfollow = (runId: string) => { following.get(runId)?.(); following.delete(runId); };
+  const again = new Set<string>();
   const kick = (gameId: string, runId: string) => {
-    if (working.has(runId)) return;
+    // An event that arrives while the run is being moved on may report what that pass did not see yet.
+    if (working.has(runId)) { again.add(runId); return; }
     const task = (async () => {
       const job = await trailers.read(gameId);
       const next = job?.runId === runId && running(job.status) ? await step(gameId, job) : job;
       if (next?.runId !== runId || !running(next.status)) unfollow(runId);
     })()
       .catch(error => console.warn('[game-trailers] Could not move a cloud trailer on', { runId, error: messageOf(error) }))
-      .finally(() => working.delete(runId));
+      .finally(() => {
+        working.delete(runId);
+        if (again.delete(runId)) kick(gameId, runId);
+      });
     working.set(runId, task);
   };
   const finished = (event: unknown) => ['completed', 'failed', 'cancelled'].includes(String((event as { state?: unknown } | null)?.state));
@@ -263,7 +299,12 @@ export function cloudTrailerRunner(options: {
     timer.unref?.();
     following.set(runId, () => { stopped = true; clearTimeout(timer); void stop?.().catch(() => {}); });
     void services.subscribe(channel, event => { if (ends(event)) kick(gameId, runId); })
-      .then(unsubscribe => { stop = unsubscribe; if (stopped) void unsubscribe().catch(() => {}); })
+      .then(unsubscribe => {
+        stop = unsubscribe;
+        if (stopped) void unsubscribe().catch(() => {});
+        // The job may have ended before the subscription was in place.
+        else kick(gameId, runId);
+      })
       .catch(error => console.warn('[game-trailers] Could not listen for a trailer job', { runId, error: messageOf(error) }));
   }
 

@@ -254,12 +254,15 @@ test('a step that fails in a way a later try may get past is tried again, and fa
   trailers.current = { ...trailers.current, status: 'rendering', projectId: 'project-1', exportJobId: EXPORT_ID };
   const retrying = await read();
   assert.equal(retrying.status, 'rendering');
-  assert.ok(retrying.retryingSince);
+  assert.equal(retrying.retrying?.step, 'rendering');
   assert.ok(staged(objects, runId).length > 0, 'the staged copy stays for the next try');
   exportError = undefined;
-  assert.equal((await read()).retryingSince, undefined, 'a later success clears it');
+  assert.equal((await read()).retrying, undefined, 'a later success clears it');
   exportError = new Error('connect ETIMEDOUT');
-  trailers.current = { ...trailers.current, retryingSince: minutesAgo(11) };
+  // Failures an earlier step left behind do not count against this one.
+  trailers.current = { ...trailers.current, retrying: { step: 'recording', since: minutesAgo(11) } };
+  assert.equal((await read()).status, 'rendering');
+  trailers.current = { ...trailers.current, retrying: { step: 'rendering', since: minutesAgo(11) } };
   const failed = await read();
   assert.equal(failed.status, 'failed');
   assert.equal(failed.error, 'Rendering failed: connect ETIMEDOUT');
@@ -304,6 +307,34 @@ test('a finished export is kept with the game in Shelf, earlier clips are droppe
   assert.ok(!kept.has('trailer/clips/old-run-1.mp4'));
   assert.equal(staged(objects, runId).length, 0);
   assert.equal(listeners.size, 0, 'nothing is listened to once the run ended');
+});
+
+test('an export that ends while a status read is moving the run on still moves it on', async () => {
+  let releaseRead: () => void = () => {};
+  let exportState = { state: 'running' } as { state: string; s3Key?: string };
+  let reads = 0;
+  const { runner, trailers, objects, listeners } = setup({
+    async getExport() {
+      reads += 1;
+      // The first read is slow; the export ends while it is under way.
+      if (reads === 1) await new Promise<void>(resolve => { releaseRead = resolve; });
+      return exportState as never;
+    },
+  });
+  const runId = randomUUID();
+  trailers.current = recordingRun(runId);
+  workerRecorded(objects, runId, trailers);
+  trailers.current = { ...trailers.current, status: 'rendering', projectId: 'project-1', exportJobId: EXPORT_ID };
+  await runner.advance(GAME, trailers.current);
+  await new Promise(resolve => setImmediate(resolve));
+  objects.set(`workspaces/${owner.workspaceId}/exports/${EXPORT_ID}/trailer.mp4`, Buffer.from('mp4'));
+  exportState = { state: 'completed', s3Key: `workspaces/${owner.workspaceId}/exports/${EXPORT_ID}/trailer.mp4` };
+  // This replica did not compose the run, so it only hears the export end through a status read in progress.
+  assert.equal(listeners.size, 0);
+  await runner.advance(GAME, trailers.current);
+  releaseRead();
+  await runner.idle();
+  assert.equal(trailers.current.status, 'ready');
 });
 
 test('a failed export fails the run with its reason', async () => {
