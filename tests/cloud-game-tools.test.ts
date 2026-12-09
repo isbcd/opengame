@@ -562,7 +562,8 @@ describe('cloud game tools', () => {
     const captured = await kernelCall('opendesign_studio_action', { action: 'capture_cover' }, saved);
     assert.equal(captured.cover, 'assets/cover.png');
     assert.equal(captured.revision, saved);
-    assert.equal(captured.game.cover, (await games.get(gameId)).playUrl.replace(/index\.html$/, '') + 'assets/cover.png');
+    const current = await games.get(gameId);
+    assert.equal(captured.game.cover, current.playUrl.replace(/index\.html$/, '') + `assets/cover.png?v=${encodeURIComponent(current.updatedAt)}`);
     assert.equal(await coverOf(), 'assets/cover.png');
     const served = await games.staticFile(gameId, 'assets/cover.png');
     assert.equal(served.mime, 'image/png');
