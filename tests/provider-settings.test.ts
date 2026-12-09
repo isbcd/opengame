@@ -87,7 +87,7 @@ function mediaTransport(directory: string) {
       }
       assert.ok(url.startsWith(`${productionApi}/api/v1/media/`), `unexpected URL: ${url}`);
       const apiPath = url.slice(`${productionApi}/api/v1/media`.length);
-      if (method === 'GET' && apiPath === '/models?include_audio=true&expand=schema') {
+      if (method === 'GET' && apiPath === '/models?include_audio=true') {
         const scenario = await readMode();
         if (['billing-free', 'billing-topup', 'billing-malformed', 'billing-go', 'billing-missing'].includes(scenario)) {
           return Response.json({ models: [] });
@@ -488,7 +488,7 @@ test('signed-in accounts expose built-in audio fallbacks when omitted by the rem
   // A live catalogue entry with enabled=false must suppress the built-in fallback.
   const disabled = new OpenDesignAccount(store.directory, {
     fetcher: (async (input: any) => {
-      assert.equal(String(input), `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`);
+      assert.equal(String(input), `${productionApi}/api/v1/media/models?include_audio=true`);
       return Response.json({ models: [{ model: 'elevenlabs-music-v2', kind: 'audio_music', enabled: false }] });
     }) as Fetcher,
     run: async args => {
@@ -809,6 +809,154 @@ test('cancelling account authorization cannot register a provider from a late co
   assert.equal(cancelled.state, 'signed-out'); assert.equal(cancelled.errorCode, undefined); assert.equal(await account.identity(), undefined); account.close();
 }));
 
+test('sign-in setup write failure preserves existing credentials, stays local during cooldown, and never starts the connector', {
+  // Replacing a directory with a file reports different error codes on Windows.
+  skip: process.platform === 'win32',
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [], logs: string[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, rapidFailureThresholdMs: 60_000, rapidFailureCooldownMs: 60_000,
+    log: line => logs.push(line), track: record => records.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.home, { recursive: true });
+  const config = path.join(account.home, 'config.json');
+  const existing = JSON.stringify({ profiles: { prod: { pendingLogin: { marker: 'private-fixture' } } } });
+  await writeFile(config, existing);
+  // A directory at the session file path makes the atomic rename fail, even when tests run as root.
+  await mkdir(path.join(account.root, 'session.json'));
+  for (let n = 0; n < 2; n++) {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+  }
+  const failed = await account.summary();
+  assert.equal(failed.errorCode, 'local_storage_unavailable');
+  assert.equal(failed.attempt?.storageFailureReason, 'local_storage_invalid_path');
+  assert.match(failed.error!, /account path is unavailable or invalid/);
+  assert.equal((await account.login()).error, failed.error);
+  assert.equal(await readFile(config, 'utf8'), existing);
+  await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  assert.equal(records.length, 2);
+  for (const record of records) {
+    assert.equal(record.error_code, 'local_storage_unavailable');
+    assert.equal(record.failure_reason, 'local_storage_invalid_path');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify({ records, logs }), /private-fixture|session\.json/);
+}));
+
+test('sign-in reports a permission failure when it cannot create the credentials directory', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, log: () => {}, track: record => records.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.root, { mode: 0o500 });
+  try {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.match(failed.error!, /folder is writable/);
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    await assert.rejects(stat(account.home), { code: 'ENOENT' });
+    await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('sign-in reports local storage failure if the session marker cannot be saved after credential persistence', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  // The connector can still write credentials in its own subdirectory, but not the session marker in the parent.
+  await chmod(account.root, 0o500);
+  try {
+    await writeFile(path.join(account.home, 'authorize'), 'yes');
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.state, 'signed-out');
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.equal(failed.attempt?.receipt, 'accepted');
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    assert.equal(await account.identity(), undefined);
+    assert((await stat(path.join(account.home, 'config.json'))).isFile(), 'persisted credentials remain on disk');
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('connector credential persistence failure reports the storage cause instead of a network failure', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-persist-failure-full');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.match((await account.summary()).error!, /storage is full/);
+  assert.equal(records[0]?.failure_reason, 'local_storage_disk_full');
+  assert.equal(records[0]?.error_kind, 'credential_persist_error');
+  assert(validProperties(omEvents, 'account_sign_in_result', records[0]));
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
+test('final connector commit failure wins over accepted receipt and pending-login resume', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-complete-persist-failure');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const pending = await readFile(path.join(account.home, 'config.json'), 'utf8');
+  assert(JSON.parse(pending).profiles.prod.pendingLogin);
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.equal((await account.summary()).attempt?.receipt, 'accepted');
+  assert.equal((await account.summary()).attempt?.persisted, true);
+
+  // The next attempt resumes the still-pending credentials, without reopening the browser.
+  await account.login();
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const resumed = await account.summary();
+  assert.equal(resumed.errorCode, 'local_storage_unavailable');
+  assert.equal(resumed.attempt?.resumed, true);
+  assert.equal(resumed.attempt?.receipt, 'accepted');
+  assert.equal(resumed.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(resumed.authorizationUrl, undefined);
+  assert.equal(await readFile(path.join(account.home, 'config.json'), 'utf8'), pending);
+  assert.deepEqual(records.map(record => [record.outcome, record.error_code, record.failure_reason]), [
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+  ]);
+  for (const record of records) {
+    assert.equal(record.error_kind, 'credential_persist_error');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
 test('sign-in failures are classified by the stage reached and logged without account data', t => fixture(async store => {
   await chmod(binary, 0o755);
   const logs: string[] = [];
@@ -845,12 +993,12 @@ test('sign-in failures are classified by the stage reached and logged without ac
   assert.equal(unconfirmed.attempt?.stages.at(-1), 'credential_persist_result:success');
   const approved = await attempt('login-missing-key-id');
   assert.equal(approved.errorCode, 'credentials_rejected'); assert.equal(approved.attempt?.stages.at(-1), 'device_authorization_result:success');
-  // Nothing was accepted or stored, so a transient exchange or local write failure stays retryable.
+  // Nothing was accepted or stored, so both failures stay retryable but have distinct causes.
   const exchange = await attempt('login-exchange-failure');
   assert.equal(exchange.errorCode, 'setup_failed'); assert.equal(exchange.attempt?.stages.at(-1), 'token_exchange_result:failed:network_error');
   assert.equal(exchange.attempt?.persisted, false);
   const persisted = await attempt('login-persist-failure');
-  assert.equal(persisted.errorCode, 'setup_failed'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(persisted.errorCode, 'local_storage_unavailable'); assert.equal(persisted.attempt?.storageFailureReason, 'local_storage_unknown'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
   assert.equal(persisted.attempt?.persisted, false);
   assert.equal(logs.length, 9);
   // The local log keeps why the connector was unavailable for support.
@@ -936,6 +1084,7 @@ test('persistent TLS timeout surfaces clear network guidance and rapid failures 
   assert.equal(first.error, 'Connection to OpenDesign timed out. Check your network or proxy, then try again.');
   assert.equal(first.attempt?.networkReason, 'timeout');
   assert.equal(records.length, 1);
+  assert.equal(records[0]?.failure_reason, 'network_error');
 
   // Second immediate rapid failure triggers the cooldown circuit breaker.
   await account.login();
@@ -1516,7 +1665,7 @@ test('concurrent billing reads keep the latest plan and sync newly entitled acco
       if (billingReads === 2) return stale401.promise;
       return Response.json({ membershipTier: 'Plus', balanceUsd: '4.00' });
     }
-    assert.equal(url, `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`);
+    assert.equal(url, `${productionApi}/api/v1/media/models?include_audio=true`);
     if (++catalogReads === 1) return staleCatalog.promise;
     return Response.json({ models: [{ model: 'new-plus-image', kind: 'image' }] });
   }) as Fetcher;
@@ -2055,7 +2204,7 @@ test('production account media discovery fetches /api/v1/media/models directly v
     fetcher: (async (input: any, init: any = {}) => {
       const url = String(input), method = (init.method ?? 'GET').toUpperCase();
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer prod-control-key');
-      if (method === 'GET' && url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema') {
+      if (method === 'GET' && url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true') {
         return Response.json({
           models: [
             { model: 'future-video-v2', kind: 'video', enabled: true, capabilities: { durations: [4, 6], ratios: ['16:9'] } },
@@ -2431,7 +2580,7 @@ test('Go account unlocks live AMR-entitled models like magi-2 while keeping un-e
         balanceUsd: tier === 'plus' || tier === 'pro' ? '12.50' : '0.00',
       });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       catalogFetches++;
       if (catalogFails) return new Response('upstream error', { status: 500 });
       if (tier === 'free') return Response.json({ models: [] });
@@ -2640,7 +2789,7 @@ test('failed post-login billing read never binds a later downgraded plan to the 
       if (failBilling) return new Response('unavailable', { status: 500 });
       return Response.json({ membershipTier: tier, balanceUsd: tier === 'pro' ? '10.00' : '0.00' });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       return Response.json({
         models: tier === 'pro'
           ? [{ model: 'magi-2', kind: 'video', enabled: true }, { model: 'gpt-image-2.6-flare', kind: 'image', enabled: true }]
@@ -2680,7 +2829,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       if (billingStatus === 401) return Response.json({ error: 'invalid_api_key' }, { status: 401 });
       return Response.json({ membershipTier: tier === 'free' ? null : tier, balanceUsd: tier === 'plus' ? '10.00' : '0.00' });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       if (tier === 'free') return Response.json({ models: [] });
       if (tier === 'go') {
         return Response.json({
