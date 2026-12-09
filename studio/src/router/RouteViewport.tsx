@@ -36,6 +36,7 @@ import {
   LazyModelHub,
   LazyModelOverview,
   LazyMotionStudioPage,
+  LazyPluginsPage,
   LazyScenarioHub,
   LazyScenarioWorkspace,
   LazySettingsCenter,
@@ -680,6 +681,21 @@ export function RouteViewport({
             </RouteSurface>
           </div>
         )}
+
+      {page.plugins && !settings && !templatesPage && (
+        <div className="om-skills-host om-route-surface">
+          <RouteSurface>
+            <LazyPluginsPage
+              previewsEnabled={!connectionsOpen}
+              skillId={page.skill}
+              onSkillChange={skill => navigatePage({ skill })}
+              onOpenMcp={client => openMcp(client, undefined, true)}
+              onOpenAllSkills={() => navigatePage({ skills: true, skill: null, skillCategory: null, templates: false }, false, 'from-page')}
+              hasProject={Boolean(projectId)}
+            />
+          </RouteSurface>
+        </div>
+      )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 

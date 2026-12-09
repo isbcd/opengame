@@ -1579,7 +1579,7 @@ it('keeps Agent Skills available while the 3D studio is pending and preserves th
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: 'three-js', community: '3d-motion' });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
   expect(container.querySelector('.om-specialty-intro .om-specialty-status')?.textContent).toBe('Coming soon');
-  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
   expect(container.querySelector('.om-specialty-intro .om-specialty-actions')).toBeNull();
   expect(container.querySelector('.om-studio-template-shelf')).not.toBeNull();
   expect([...container.querySelectorAll('.om-skills-grid [data-skill-id]')].map(node => node.getAttribute('data-skill-id'))).toEqual([
@@ -1605,7 +1605,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
   // Clicking a studio from the top bar enters Studio Mode: top bar hides, Super Agent sidebar docks with 3 studio switchers.
@@ -1659,7 +1659,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   await click('游戏工作室');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
@@ -1954,7 +1954,7 @@ it.each(['text-to-video', 'image-to-video'])('shows Coming soon for a direct 3D 
   expect(container.querySelector('.om-asset-tabs')).toBeNull();
   expect(container.querySelector('[aria-label="Asset draft"]')).toBeNull();
   expect(button('3D Creative Skills')).toBeDefined();
-  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/open-design');
   await click('3D Creative Skills');
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: null });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
@@ -2196,7 +2196,7 @@ it('opens the same libraries from the home capability index and filtered Explore
   const templatesUrl = location.href;
   await click('Close template library');
 
-  expect(button('Plugins')).toBeUndefined();
+  expect(button('Plugins')).toBeTruthy();
   expect(container.querySelector('.om-home-topnav')?.textContent).not.toContain('Skills');
   const footerSkills = container.querySelector<HTMLButtonElement>('.om-explore-host:not([hidden]) .om-index-skills .om-subtitle button')!;
   const openAndClose = async (trigger: HTMLButtonElement) => {

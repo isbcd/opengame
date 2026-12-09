@@ -1,3 +1,5 @@
+import type { TurnContextClarification } from './agent-turn-context.ts';
+
 export type SuperAgentInteractionTrack = 'direct' | 'creative-align';
 
 export function isSuperAgentInteractionTrack(value: unknown): value is SuperAgentInteractionTrack {
@@ -129,8 +131,8 @@ export function isClearClassicGenrePrompt(text: string): boolean {
   return CLASSIC_GENRE_EN_RE.test(trimmed) || CLASSIC_GENRE_ZH_RE.test(trimmed);
 }
 
-const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document']);
-const CREATIVE_ALIGN_INTENTS = new Set(['game', 'design', 'website', 'slides']);
+const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document', 'motion']);
+const CREATIVE_ALIGN_INTENTS = new Set(['game', 'design', 'website', 'slides', 'video']);
 
 export type ResolveTurnTrackInput = {
   requestedTrack?: SuperAgentInteractionTrack;
@@ -165,9 +167,6 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   if (input.failFastOnApproval === true) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'fail_fast_on_approval' };
   }
-  if (input.requestedSupportsChoiceCard !== true) {
-    return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'client_no_choice_card' };
-  }
   if (input.requestedTrack === 'direct') {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'explicit_direct' };
   }
@@ -201,13 +200,33 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   if (input.mode && !CREATIVE_ALIGN_MODES.has(input.mode)) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_mode' };
   }
-  if (!input.mode && (!input.resolvedIntent || !CREATIVE_ALIGN_INTENTS.has(input.resolvedIntent))) {
+  if (
+    !input.mode
+    && input.resolvedIntent
+    && input.resolvedIntent !== 'chat'
+    && !CREATIVE_ALIGN_INTENTS.has(input.resolvedIntent)
+  ) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_intent' };
   }
   if (isClearClassicGenrePrompt(input.promptText)) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'classic_genre' };
   }
+  if (input.requestedSupportsChoiceCard !== true) {
+    return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'client_no_choice_card' };
+  }
   return { interactionTrack: 'creative-align', supportsChoiceCard: true };
+}
+
+/**
+ * Maps a resolved turn track into the minimal L4 `<clarification>` guard:
+ * - omitted (`undefined`) on normal card-capable Turn 1 so the Agent decides freely per L1;
+ * - `no_card` when the client cannot render Choice Cards;
+ * - `forbid` for all hard-locked direct turns (evals, follow-ups, templates/remixes, attachments, classic genres).
+ */
+export function resolveTurnContextClarification(resolved: ResolvedTurnTrack): TurnContextClarification | undefined {
+  if (resolved.interactionTrack === 'creative-align' && resolved.supportsChoiceCard) return undefined;
+  if (resolved.lockReason === 'client_no_choice_card') return 'no_card';
+  return 'forbid';
 }
 
 function cleanText(value: unknown, maxLen: number): string | undefined {
@@ -369,6 +388,15 @@ export function sanitizeSuperAgentChoiceCard(
 const CHOICE_CARD_FENCE_TAGS = ['opendesign-choice-card', 'openmotion-choice-card', 'choice-card'] as const;
 const CHOICE_CARD_COMPLETE_FENCE_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)[ \t]*\r?\n([\s\S]*?)```/gi;
 const CHOICE_CARD_OPEN_TAIL_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)(?:[ \t]*\r?\n[\s\S]*)?$/i;
+const CHOICE_CARD_FENCE_START_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)(?:[ \t]*\r?\n|$)/i;
+
+/**
+ * Returns true when `text` contains a complete or actively streaming choice-card fence
+ * (`opendesign-choice-card`, `openmotion-choice-card`, or `choice-card`).
+ */
+export function hasStreamingChoiceCardFence(text: string): boolean {
+  return Boolean(text && text.includes('```') && CHOICE_CARD_FENCE_START_RE.test(text));
+}
 
 function isChoiceCardFenceTagPrefix(rawTag: string): boolean {
   const lower = rawTag.toLowerCase();
@@ -527,16 +555,17 @@ export function summarizeChoiceCardSelections(
 export function findChoiceCardOriginTurn<T extends { role: string; choiceCard?: { id: string } }>(
   messages: readonly T[],
   cardId: string,
-): { cardMessage?: T; originUser?: T } {
+): { cardMessage?: T; originUser?: T; isLatestTurn?: boolean } {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const candidate = messages[i];
     if (candidate?.role === 'assistant' && candidate.choiceCard?.id === cardId) {
+      const isLatestTurn = !messages.slice(i + 1).some(msg => msg?.role === 'user');
       for (let j = i - 1; j >= 0; j -= 1) {
         if (messages[j]?.role === 'user') {
-          return { cardMessage: candidate, originUser: messages[j] };
+          return { cardMessage: candidate, originUser: messages[j], isLatestTurn };
         }
       }
-      return { cardMessage: candidate };
+      return { cardMessage: candidate, isLatestTurn };
     }
   }
   return {};
