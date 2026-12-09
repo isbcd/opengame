@@ -298,6 +298,8 @@ describe('cloud game tools', () => {
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'a turn being stopped');
     await write({ session }, 'idle');
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn');
+    await write({ session, activeInput: { requestId: turnId, sessionId: 's-1', startedAt: Date.now() } }, 'failed');
+    assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn whose input stays recorded');
 
 
     // The session's game does not matter: the conversation's project table decides what the turn may touch.
@@ -557,10 +559,14 @@ describe('cloud game tools', () => {
 
     const saved = shelf.commit(projectId, { 'index.html': playableHtml, 'main.js': playableMain, 'assets/cover.png': pngHeader(1280, 720) });
     const commits = shelf.commits();
+    const coverUrlBefore = (await games.get(gameId)).cover;
+    await new Promise(resolve => setTimeout(resolve, 5));
     const captured = await kernelCall('opendesign_studio_action', { action: 'capture_cover' }, saved);
     assert.equal(captured.cover, 'assets/cover.png');
     assert.equal(captured.revision, saved);
-    assert.equal(captured.game.cover, (await games.get(gameId)).playUrl.replace(/index\.html$/, '') + 'assets/cover.png');
+    const current = await games.get(gameId);
+    assert.equal(captured.game.cover, current.playUrl.replace(/index\.html$/, '') + `assets/cover.png?updatedAt=${encodeURIComponent(current.updatedAt)}`);
+    assert.notEqual(current.cover, coverUrlBefore, 'a captured cover gets a new URL so edge caches cannot serve the old image');
     assert.equal(await coverOf(), 'assets/cover.png');
     const served = await games.staticFile(gameId, 'assets/cover.png');
     assert.equal(served.mime, 'image/png');

@@ -145,6 +145,20 @@ export const extractAssetReadPayloadSchema = z.object({
   duration: z.number().min(0.1).max(15).optional(),
 });
 
+/** What `extract_asset_read` returns: preview locations in object storage, never the media bytes themselves. */
+export type ExtractAssetReadJobResult = {
+  previews: Array<{
+    key: string;
+    mimeType: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+    timestamp?: number;
+    start?: number;
+    duration?: number;
+  }>;
+};
+
 export const inlineVideoPreviewPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
@@ -229,6 +243,17 @@ export const retrySaveGenerationPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
 });
+
+/**
+ * Reads the requestId of the retry_save call that started a media job's current save.
+ * The API writes it when a retry starts and the worker keeps it when that save completes,
+ * so both sides must read it the same way.
+ */
+export function readRetrySaveRequestId(resultJson: unknown): string | null {
+  if (!resultJson || typeof resultJson !== 'object' || Array.isArray(resultJson)) return null;
+  const value = (resultJson as Record<string, unknown>).retrySaveRequestId;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
 
 export const mediaGenerateJobSchemas = {
   generate_media: generateMediaPayloadSchema,

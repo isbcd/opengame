@@ -23,6 +23,7 @@ import {
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
+import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
@@ -185,6 +186,9 @@ function setup(options: {
       return options.summary ?? 'The user asked for a space runner.';
     },
     createPilotClient: () => pilot,
+    async mountAttachments(_turn, session, shelfProjectId) {
+      calls.push(`mount-attachments:${session.sessionId}:${shelfProjectId}`);
+    },
   };
   const controller = new AbortController();
   pilot.persisted = () => structuredClone(writes.at(-1));
@@ -352,6 +356,14 @@ test('pilot turn: records the send ID before sending, then sends user text with 
   assert.doesNotMatch(send.text, /compacted-history/);
   assert.equal(record.remote?.activeInput, undefined, 'cleared once the turn completed');
   assert.equal((writes.at(-1) as any).activeInput, undefined);
+});
+
+test('pilot turn: does not send an input whose record could not be stored (OPEND-6664)', async () => {
+  const { pilot, turn, deps } = setup();
+  const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+  deps.record = async () => { throw saveFailed; };
+  await assert.rejects(runPilotTurn(turn, turnInput, deps), saveFailed);
+  assert.equal(pilot.sends.length, 0);
 });
 
 const WORKSPACE_ID = '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab';
@@ -528,6 +540,38 @@ test('pilot turn: feeds game selfTest/screenshots and design artifact scenario +
   assert.match(send.text, /<screenshots>\/workspace\/refs\/g-ref\/assets\/cover\.png, \/workspace\/refs\/g-ref\/assets\/playtest-shot-1\.png<\/screenshots>/);
 });
 
+test('pilot turn: keeps visible G1 as writable active_project over G2 across both empty-cover and distinct-cover dual-game chats (OPEND-6599)', async () => {
+  for (const covers of [
+    { g1: undefined, g2: undefined },
+    { g1: 'assets/cover-g1.png', g2: 'assets/cover-g2.png' },
+  ]) {
+    const projects = [
+      { studio: 'game' as const, projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw' as const, addedAt: 1 },
+      { studio: 'game' as const, projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw' as const, addedAt: 2 },
+    ];
+    const { pilot, turn, deps } = setup({
+      session: { game: { gameId: 'g2', shelfProjectId: 'shelf-g2' }, projects },
+    });
+    turn.chat.artifacts.push(
+      { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Alpha Star', createdAt: 1, updatedAt: 1 },
+      { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Beta Drift', createdAt: 2, updatedAt: 2 },
+    );
+    turn.chat.activeArtifactId = 'game:g1@4';
+    deps.readGame = async gameId => ({
+      ...game,
+      title: gameId === 'g1' ? 'Alpha Star' : 'Beta Drift',
+      cover: gameId === 'g1' ? covers.g1 : covers.g2,
+    });
+    await runPilotTurn(turn, { requestId: `req-cover-${covers.g1 ?? 'empty'}`, text: 'Only update the cover for Alpha Star (g1)' }, deps);
+    const [send] = pilot.sends;
+    assert.match(send.text, /<active_project studio="game" category="game" id="g1">[^]*<title>Alpha Star<\/title>[^]*<mount writable="true">\/workspace\/projects\/g1\/<\/mount>/);
+    assert.match(send.text, /<referenced_projects>[^]*<project studio="game" category="game" id="g2">[^]*<title>Beta Drift<\/title>/);
+    if (covers.g2) {
+      assert.match(send.text, /<screenshots>\/workspace\/projects\/g2\/assets\/cover-g2\.png<\/screenshots>/);
+    }
+  }
+});
+
 test('pilot turn: a completed input reports the revisions Pilot committed for each project', async () => {
   const { pilot, turn, deps } = setup();
   pilot.final = { ...(pilot.final as object), revisions: { 'shelf-1': 'r-9', 'shelf-2': ' ', 'shelf-3': 4 } } as unknown as typeof pilot.final;
@@ -563,18 +607,18 @@ test('pilot turn: when Pilot does not hold the input after uncertain sends, it i
   assert.equal(pilot.held.get('s-1')?.size, 1);
 });
 
-test('pilot turn: a send that stays uncertain fails the turn and keeps the send record', async () => {
+test('pilot turn: a send that stays uncertain concludes nothing and keeps the send record (OPEND-6671)', async () => {
   const { record, pilot, turn, deps } = setup();
   pilot.steps = ['hang', 'hang', 'hang'];
   const outcome = await runPilotTurn(turn, turnInput, deps);
-  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(outcome, { state: 'unreachable' });
   assert.equal(pilot.sends.length, 3);
   assert.equal(record.remote?.activeInput?.requestId, sendId);
 
   const second = setup();
   second.pilot.steps = ['uncertain', 'uncertain'];
   second.pilot.lookupError = new FakeSdkError('result_uncertain', true);
-  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'unreachable' });
   assert.equal(second.pilot.sends.length, 2);
   assert.equal(second.record.remote?.activeInput?.requestId, sendId);
 });
@@ -615,7 +659,7 @@ test('pilot turn: stopping during the send does not retry and keeps the send rec
 });
 
 for (const exit of ['wait failure', 'local Stop'] as const) {
-  test(`pilot turn: after ${exit} the next turn resumes from the last applied event`, async t => {
+  test(`pilot turn: after ${exit} the next turn starts after the earlier input's last settled event`, async t => {
     const cursor = { sessionId: 's-1', value: '0' };
     const { record, pilot, writes, turn, deps, controller } = setup({ chat: chat({ remote: { cursor } }) });
     const subscriptions: Array<[string, string | null | undefined]> = [];
@@ -648,10 +692,15 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
       }
       return { requestId, state: 'completed', finalCursor: requestId === sendId ? '1' : '2', reason: null };
     });
+    // The earlier input ended without a final cursor, so the next turn reads where the session's history ends.
+    t.mock.method(pilot, 'readHistory', async () => ({ items: [{
+      v: 1, cursor: '1', type: 'assistant', entryId: 1, text: 'Answer 1', calls: [],
+      usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop',
+    }], next: null }));
     deps.onEvent = event => { if (event.type === 'message.complete') messages.push(event.text); };
 
     assert.deepEqual(await runPilotTurn(turn, turnInput, deps), exit === 'local Stop'
-      ? { state: 'stopped' } : { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+      ? { state: 'stopped' } : { state: 'unreachable' });
     assert.equal(streamClosed, true);
     const persisted = writes.at(-1) as NonNullable<SuperAgentChat['remote']>;
     assert.equal(persisted.activeInput?.requestId, sendId);
@@ -728,33 +777,116 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(conflict.record.remote?.activeInput?.requestId, sendId);
 });
 
-test('pilot turn: attachments are handed over to the session\'s project before the send, with the images to show', async () => {
+test('pilot turn: attachments are handed over to the game\'s project before the send, with the images to show', async () => {
   const bound = setup({ session: { game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
-  const projects: (string | undefined)[] = [];
-  const image: AttachmentRef = { kind: 'image', uri: 'shelf://.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
+  const targets: unknown[] = [];
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://projects/g-1/.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
   bound.deps.attachments = {
-    async handOver(projectId) {
-      projects.push(projectId);
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for a game'); },
+    async handOver(target) {
+      targets.push(target);
       return { text: '<opendesign_turn_attachments>\n[]\n</opendesign_turn_attachments>', attachments: [image] };
     },
   };
   assert.equal((await runPilotTurn(bound.turn, turnInput, bound.deps)).state, 'idle');
-  assert.deepEqual(projects, ['game-project-1']);
+  assert.deepEqual(targets, [{ shelfProjectId: 'game-project-1', mountDir: '/workspace/projects/g-1/' }]);
+  assert.ok(!bound.calls.some(call => call.startsWith('mount-attachments')));
   assert.deepEqual(bound.pilot.sends[0].attachments, [image]);
   assert.match(bound.pilot.sends[0].text, /<opendesign_turn_attachments>/);
 
+  // A game the person may only read is mounted read-only as it was when mounted, so files copied into it would not
+  // show: its turns use the conversation's attachments project instead.
+  const viewer = setup({ session: {
+    game: { gameId: 'g-1', shelfProjectId: 'game-project-1' },
+    projects: [{ studio: 'game', projectId: 'g-1', shelfProjectId: 'game-project-1', access: 'ro', addedAt: 1 }],
+  } });
+  const viewerTargets: unknown[] = [];
+  viewer.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => 'chat-project-1',
+    handOver: async target => { viewerTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(viewer.turn, turnInput, viewer.deps)).state, 'idle');
+  assert.deepEqual(viewerTargets, [{ shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' }]);
+  assert.ok(viewer.calls.includes('mount-attachments:s-1:chat-project-1'));
+
   // Without images to show, the input carries no attachment option.
   const plain = setup();
-  plain.deps.attachments = { handOver: async () => ({ text: '', attachments: [] }) };
+  plain.deps.attachments = { hasFiles: false, conversationProject: async () => 'unused', handOver: async () => ({ text: '', attachments: [] }) };
   assert.equal((await runPilotTurn(plain.turn, turnInput, plain.deps)).state, 'idle');
   assert.equal(plain.pilot.sends[0].attachments, undefined);
 
   // Attachments that cannot be copied fail the turn before anything is recorded or sent.
   const failing = setup();
-  failing.deps.attachments = { handOver: async () => { throw new Error('Shelf is down'); } };
+  failing.deps.attachments = { hasFiles: true, conversationProject: async () => 'unused', handOver: async () => { throw new Error('Shelf is down'); } };
   assert.deepEqual(await runPilotTurn(failing.turn, turnInput, failing.deps), { state: 'failed', error: ATTACHMENT_MESSAGES.unavailable });
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
+});
+
+test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
+  const unbound = setup({ session: { game: undefined } });
+  const order = unbound.calls;
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://refs/_attachments/.openmotion/attachments/u-1/a.png', mimeType: 'image/png', name: 'a.png' };
+  unbound.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { order.push('project'); return 'chat-project-1'; },
+    async handOver(target) {
+      order.push('copy');
+      assert.deepEqual(target, { shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' });
+      return { text: '', attachments: [image] };
+    },
+  };
+  assert.equal((await runPilotTurn(unbound.turn, turnInput, unbound.deps)).state, 'idle');
+  assert.deepEqual(order.filter(call => ['project', 'copy'].includes(call) || call.startsWith('mount-attachments')),
+    ['project', 'copy', 'mount-attachments:s-1:chat-project-1'], 'mounted after the files are in the project');
+  assert.deepEqual(unbound.pilot.sends[0].attachments, [image]);
+
+  // Pilot no longer has the session the files were to be mounted into: the turn starts a new one, as a send would.
+  const lost = setup({ session: { game: undefined } });
+  const base = lost.deps.sessions;
+  let refused = false;
+  lost.deps.sessions = {
+    ...base,
+    async mountAttachments(turn, session, shelfProjectId) {
+      if (!refused) {
+        refused = true;
+        throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.');
+      }
+      return base.mountAttachments(turn, session, shelfProjectId);
+    },
+  };
+  lost.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [image] }) };
+  assert.equal((await runPilotTurn(lost.turn, turnInput, lost.deps)).state, 'idle');
+  assert.ok(lost.calls.includes('rebuild'));
+  assert.ok(lost.calls.includes('mount-attachments:s-2:chat-project-1'));
+  assert.equal(lost.pilot.sends.length, 1);
+  assert.equal(lost.pilot.sends[0].sessionId, 's-2', 'sent to the new session');
+  assert.equal(lost.pilot.sends[0].persisted?.activeInput?.sessionId, 's-2', 'recorded against the new session');
+  assert.deepEqual(lost.pilot.sends[0].attachments, [image]);
+
+  // A mount Pilot refuses names the cloud Agent, not the uploads.
+  const refusing = setup({ session: { game: undefined } });
+  refusing.deps.sessions = {
+    ...refusing.deps.sessions,
+    mountAttachments: async () => { throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.'); },
+  };
+  refusing.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [] }) };
+  assert.deepEqual(await runPilotTurn(refusing.turn, turnInput, refusing.deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(refusing.pilot.sends.length, 0);
+
+  // A turn without files creates and mounts nothing.
+  const empty = setup({ session: { game: undefined } });
+  const emptyTargets: unknown[] = [];
+  empty.deps.attachments = {
+    hasFiles: false,
+    conversationProject: async () => { throw new Error('not created'); },
+    handOver: async target => { emptyTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(empty.turn, turnInput, empty.deps)).state, 'idle');
+  assert.deepEqual(emptyTargets, [undefined]);
+  assert.ok(!empty.calls.some(call => call.startsWith('mount-attachments')));
 });
 
 test('pilot turn: a failed or cancelled input fails the turn and clears the send record', async () => {
@@ -790,4 +922,78 @@ test('pilot turn: NUL characters are removed from what Pilot receives; a NUL-onl
   const empty = setup();
   assert.deepEqual(await runPilotTurn(empty.turn, { requestId: 'req-1', text: '\0' }, empty.deps), { state: 'failed', error: PILOT_MESSAGES.emptyMessage });
   assert.equal(empty.pilot.sends.length, 0);
+});
+
+test('pilot turn: explicit game attachment outranks visible activeArtifactId in turnContext and publish guard honors visible dual-game target (OPEND-6599)', async () => {
+  const { pilot, turn, deps } = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  turn.chat.activeArtifactId = 'game:g2@2';
+  turn.chat.messages.push({
+    id: turn.turnUserMessageId,
+    role: 'user',
+    text: 'Update cover for Game One',
+    createdAt: 1,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One' }],
+  });
+  deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+
+  const result = await runPilotTurn(turn, { requestId: 'req-attach-g1', text: 'Update cover for Game One' }, deps);
+  assert.equal(result.state, 'idle');
+  const sent = pilot.sends[0].text;
+  const activeBlock = /<active_project[\s\S]*?<\/active_project>/.exec(sent)?.[0] ?? '';
+  assert.match(activeBlock, /\bg1\b/);
+  assert.doesNotMatch(activeBlock, /\bg2\b/);
+
+  // Publish selection for visible g1 succeeds even if stale session.gameId still points to g2.
+  const publishOk = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  publishOk.turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  publishOk.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishOk.turn.chat.activeArtifactId = 'game:g1@4';
+  publishOk.turn.chat.messages.push({
+    id: publishOk.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Game One',
+    createdAt: 2,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One', publishTarget: 'taptap' }],
+  });
+  publishOk.deps.appOrigin = 'https://app.opengame.test';
+  publishOk.deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+  assert.equal((await runPilotTurn(publishOk.turn, { requestId: 'req-pub-g1', text: 'Publish Game One' }, publishOk.deps)).state, 'idle');
+
+  // Publishing an unrelated game outside the conversation is still rejected.
+  const publishForeign = setup();
+  publishForeign.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishForeign.turn.chat.messages.push({
+    id: publishForeign.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Foreign',
+    createdAt: 3,
+    attachments: [{ id: 'g-foreign', kind: 'game-project', title: 'Foreign', publishTarget: 'taptap' }],
+  });
+  assert.deepEqual(
+    await runPilotTurn(publishForeign.turn, { requestId: 'req-pub-foreign', text: 'Publish Foreign' }, publishForeign.deps),
+    { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' },
+  );
 });
