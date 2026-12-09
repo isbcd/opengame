@@ -283,6 +283,16 @@ async function verifyMounts(
   return mounted;
 }
 
+/** Whether Pilot no longer has the session; false when it has it or cannot say. */
+async function sessionGone(client: PilotSessionsClient, sessionId: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const status = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
+    return status.sessionId !== sessionId;
+  } catch (error) {
+    return errorCode(error) === 'not_found';
+  }
+}
+
 /**
  * What OpenGame asks Pilot to mount and how Pilot reports it. The directory is named after the project, never its
  * Shelf ID (OPEND-6489).
@@ -653,7 +663,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       } catch (error) {
         signal?.throwIfAborted();
         if (error instanceof PilotSessionError) throw error;
-        if (errorCode(error) === 'not_found') {
+        // Pilot answers not_found for a session it no longer has and for a project it cannot find: ask which.
+        if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
           throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
         }
         throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });

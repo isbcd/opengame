@@ -862,6 +862,8 @@ test('pilot turn: without a game, the files go to the conversation\'s attachment
   assert.ok(lost.calls.includes('rebuild'));
   assert.ok(lost.calls.includes('mount-attachments:s-2:chat-project-1'));
   assert.equal(lost.pilot.sends.length, 1);
+  assert.equal(lost.pilot.sends[0].sessionId, 's-2', 'sent to the new session');
+  assert.equal(lost.pilot.sends[0].persisted?.activeInput?.sessionId, 's-2', 'recorded against the new session');
   assert.deepEqual(lost.pilot.sends[0].attachments, [image]);
 
   // A mount Pilot refuses names the cloud Agent, not the uploads.
