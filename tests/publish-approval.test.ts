@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { writeFile } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { browserExecutable } from '../browser.ts';
@@ -52,7 +53,7 @@ test('Publish approvals are scoped, expire, and can be consumed by only one call
   assert.equal((await approvals.require(origin, intent, unused.approvalId))?.code, 'PUBLISH_APPROVAL_REQUIRED');
 });
 
-test('Modern MCP elicits a Studio decision before dispatching public link changes', () => fixture(async store => {
+test('Modern MCP elicits a Studio decision before dispatching public link changes', t => fixture(async store => {
   const service = webPublishFor(store.directory, {
     async readLocalSessionState() { return { identity: 'local-user', signedIn: true }; },
     async isSignedIn() { return true; },
@@ -125,9 +126,25 @@ test('Modern MCP elicits a Studio decision before dispatching public link change
     assert.equal((await submitPublishApproval(url)).status, 403);
     assert.equal(changes, 0);
     userConfirms = true;
+    for (const origin of ['https://other.example.test', 'null']) {
+      assert.equal((await submitPublishApproval(url, 'approve', { origin })).status, 403);
+    }
     const executablePath = await browserExecutable().catch(() => undefined);
-    if (executablePath) {
+    await t.test('Native approval form preserves Origin and omits the approval path from Referer', {
+      skip: !executablePath && 'Local Chromium is unavailable',
+    }, async () => {
+      const posts: { origin?: string; referer?: string }[] = [];
+      const stylesheetReferers: (string | undefined)[] = [];
+      const observe = (req: IncomingMessage) => {
+        if (req.method === 'POST' && req.url === new URL(url).pathname) {
+          posts.push({ origin: req.headers.origin, referer: req.headers.referer });
+        }
+        if (req.method === 'GET' && req.url === '/design-system/ui.css') {
+          stylesheetReferers.push(req.headers.referer);
+        }
+      };
       const browser = await puppeteer.launch({ executablePath, headless: true });
+      running.server.on('request', observe);
       try {
         const tab = await browser.newPage();
         await tab.goto(url);
@@ -137,10 +154,15 @@ test('Modern MCP elicits a Studio decision before dispatching public link change
         ]);
         assert.equal(submitted?.status(), 200);
         assert.equal(await tab.title(), 'Approved · Studio');
+        assert.deepEqual(posts, [{ origin, referer: origin + '/' }]);
+        assert.ok(stylesheetReferers.length > 0);
+        assert.ok(stylesheetReferers.every(referer => referer === origin + '/'));
       } finally {
+        running.server.off('request', observe);
         await browser.close();
       }
-    } else {
+    });
+    if (!executablePath) {
       assert.equal((await submitPublishApproval(url)).status, 200);
     }
     assert.equal((await call(early)).structuredContent.url, 'https://example.test/public');

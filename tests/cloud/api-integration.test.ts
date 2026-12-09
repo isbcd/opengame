@@ -6847,7 +6847,7 @@ describe('Cloud game publication', () => {
       }),
     });
     const status = async () => (await f.request(f.publication, { headers: f.headers })).json();
-    const confirm = (url: string, headers = f.headers) => f.request(url, {
+    const confirm = (url: string, headers: Record<string, string> = f.headers) => f.request(url, {
       method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded',
         'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-User': '?1' },
       body: new URLSearchParams({ decision: 'approve' }),
@@ -6874,6 +6874,15 @@ describe('Cloud game publication', () => {
     for (const origin of ['https://other.example.test', 'null']) {
       assert.equal((await confirm(pending.approvalUrl, { ...f.headers, Origin: origin })).status, 403);
     }
+    const missingOrigin = await confirm(pending.approvalUrl, { Cookie: f.headers.Cookie });
+    assert.equal(missingOrigin.status, 403);
+    assert.match(await missingOrigin.text(), /Approval unavailable/);
+    const missingMetadata = await f.request(pending.approvalUrl, {
+      method: 'POST', headers: { ...f.headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ decision: 'approve' }),
+    });
+    assert.equal(missingMetadata.status, 403);
+    assert.match(await missingMetadata.text(), /Approval unavailable/);
     assert.equal((await call('publish', pending.approvalId)).status, 409);
     assert.equal((await confirm(pending.approvalUrl)).status, 200);
     await writeFile(path.join(f.root, 'index.html'), '<html><body>Updated fixture</body></html>');
