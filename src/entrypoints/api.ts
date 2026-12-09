@@ -433,6 +433,8 @@ export function buildStudioDocumentSecurityHeaders(
   ]);
   const connectSrc = uniqueSources([
     "'self'",
+    // Model previews fetch locally created, same-origin blob URLs for validated GLB assets.
+    'blob:',
     'https://accounts.google.com/gsi/',
     'http://127.0.0.1:*',
     'http://localhost:*',
