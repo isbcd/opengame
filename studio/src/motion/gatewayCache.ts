@@ -109,12 +109,22 @@ export function getGatewayCacheGeneration(): number {
 
 /** Returns the last cached gateway snapshot (even if stale) for instant Frame-0 UI prefill. */
 export function peekCachedGateway(): LoadedGateway | undefined {
-  return activeEntry()?.value;
+  const entry = activeEntry();
+  // Do not paint an upgrade gate from a previous signed-in cloud billing read.
+  // The user's subscription may have changed in the AMR console since that read.
+  if (entry?.cloud && entry.authScope === 'signed-in' &&
+      entry.value.status.providers.some(provider => provider.mediaEntitlement === 'not-included')) {
+    return undefined;
+  }
+  return entry?.value;
 }
 
-export function getFreshCachedGateway(): LoadedGateway | undefined {
+export function getFreshCachedGateway(options?: { prefetch?: boolean }): LoadedGateway | undefined {
   const entry = activeEntry();
   if (!entry || entry.expiresAt <= Date.now()) return undefined;
+  // The cached catalog is useful for visual prefill, not current entitlement.
+  // Revalidate authenticated cloud reads (including return-to-tab) with AMR.
+  if (entry.cloud && entry.authScope === 'signed-in' && !options?.prefetch) return undefined;
   return entry.value;
 }
 

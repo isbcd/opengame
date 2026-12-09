@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { invalidateGatewayCache, loadGateway, peekCachedGateway } from './gatewayClient';
+import { invalidateGatewayCache, loadGateway, peekCachedGateway, prefetchGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
@@ -176,4 +176,52 @@ it('resolves the new account billing before publishing its available account mod
   expect((host.firstElementChild as HTMLElement).dataset.accountEntitlement).toBe('included');
   expect(published).toContain('available:included');
   expect(published).not.toContain('available:unknown');
+});
+
+it('rechecks cloud membership on the next read and never prefills a stale upgrade gate (OPEND-6714)', async () => {
+  setCloudAuthHint('authenticated');
+  let plan = 'free';
+  const requests: string[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), location.origin).pathname;
+    requests.push(path);
+    if (path.endsWith('/models/status')) {
+      return Response.json({ providers: [{
+        id: 'opendesign', label: 'OpenDesign', configured: true, enabled: true,
+        credentialSource: 'environment', available: plan !== 'free', plan,
+        mediaEntitlement: plan === 'free' ? 'not-included' : 'included',
+      }], routes: {} });
+    }
+    return Response.json({ models: [] });
+  });
+
+  expect((await loadGateway()).status.providers[0]?.plan).toBe('free');
+  expect(peekCachedGateway()).toBeUndefined();
+  // Repeated route warmup should not add requests; actual reads revalidate.
+  prefetchGateway();
+  expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(1);
+  plan = 'pro';
+  // No browser reload, checkout callback, manual refresh or 30-second wait.
+  expect((await loadGateway()).status.providers[0]?.plan).toBe('pro');
+  plan = 'plus';
+  expect((await loadGateway()).status.providers[0]?.plan).toBe('plus');
+  expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(3);
+
+  function CatalogProbe() {
+    const { catalog } = useMediaCatalog(true);
+    return <div data-plan={catalog?.status.providers[0]?.plan ?? ''} />;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  plan = 'free';
+  await act(async () => root!.render(<CatalogProbe />));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-plan')).toBe('free');
+
+  // The user returns from the AMR pricing tab without an OpenGame event.
+  plan = 'pro';
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-plan')).toBe('pro');
 });
