@@ -12,9 +12,10 @@
  * to `chat.remote.activeInput` before sending and cleared only once Pilot's answer is known.
  *
  * How a turn ends is decided by Pilot's state for that input (OPEND-6093). Stop asks Pilot to cancel and the
- * turn ends on Pilot's answer. A turn whose process went away is picked up from the recorded input and the
- * recorded event cursor (`resumePilotTurn`). An input the conversation no longer follows is cancelled before
- * the next one is sent.
+ * turn ends on Pilot's answer. A turn whose process went away, or that could not learn whether Pilot holds its
+ * input, is picked up from the recorded input and the recorded event cursor (`resumePilotTurn`). An input the
+ * conversation no longer follows is cancelled before the next one is sent. Once an input ends, the recorded cursor
+ * moves past its events, so the next turn does not show them again (OPEND-6671).
  *
  * Each send carries tokens for OpenGame's cloud MCP (OPEND-6188), issued for the conversation's owner, the conversation and
  * this input's request ID; which games they reach is decided by the conversation's project table (OPEND-6489): an access token Pilot hands to the Agent's MCP connection, which lasts as long as the
@@ -170,12 +171,16 @@ export type PilotTurnOutcome =
   /** The turn was ended locally by its owner; the caller has already ended it. */
   | { state: 'stopped' };
 
-/** A picked-up turn can also find Pilot unreachable; the input stays recorded and the turn can be picked up again. */
+/**
+ * A turn can also end without an answer from Pilot: its send stayed uncertain, or Pilot could not be asked about its
+ * input. Nothing is concluded; the input stays recorded and the turn is picked up again (OPEND-6671).
+ */
 export type PilotResumeOutcome = PilotTurnOutcome | { state: 'unreachable' };
 
 /** What Pilot says about a recorded input. */
 export type PilotInputSettlement =
-  | { kind: 'completed' }
+  /** `finalCursor` is the input's last event. */
+  | { kind: 'completed'; finalCursor: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'cancelled' }
   | { kind: 'running' }
@@ -186,7 +191,6 @@ export type PilotInputSettlement =
 
 export const PILOT_MESSAGES = {
   previousTurnRunning: 'The previous message is still running on the cloud Agent. Try again in a moment.',
-  sendUncertain: 'Could not reach the cloud Agent. Try again.',
   sessionLost: 'The cloud Agent session could not be restored. Try again.',
   gameNotFound: "Could not find this conversation's game.",
   emptyMessage: 'A non-empty message is required.',
@@ -361,7 +365,7 @@ export async function settlePilotInput(
     }
   }
   switch (status.state) {
-    case 'completed': return { kind: 'completed' };
+    case 'completed': return { kind: 'completed', finalCursor: status.finalCursor };
     case 'cancelled': return { kind: 'cancelled' };
     case 'failed': return { kind: 'failed', reason: status.reason };
     case 'queued':
@@ -380,7 +384,9 @@ type SendResult =
   /** Pilot did not take the input; the send record can go. */
   | { kind: 'rejected'; error: unknown }
   /** Pilot already holds a different input with this ID; keep the send record. */
-  | { kind: 'conflict'; error: unknown };
+  | { kind: 'conflict'; error: unknown }
+  /** Stop was requested before anything was sent; Pilot does not hold the input. */
+  | { kind: 'stopped' };
 
 type FinalInput = Awaited<ReturnType<PilotInputClient['waitForInput']>>;
 
@@ -589,11 +595,19 @@ function turnGuards(chat: SuperAgentChat, deps: Pick<PilotTurnDeps, 'signal' | '
     checkStopped() {
       if (deps.signal.aborted) throw new TurnStopped();
     },
-    /** Ends the recorded input, and with it the OpenGame MCP tokens of its turn. */
-    async clearActiveInput(requestId: string) {
+    /**
+     * Ends the recorded input, and with it the OpenGame MCP tokens of its turn. `finalCursor` is how the input ended
+     * on Pilot: its last event, which the next turn's events start after; `null` for an input that ended without one
+     * (failed or cancelled), so the next turn starts after the session's last settled event instead of showing this
+     * input's remaining events; absent when the input did not run or its session is gone, leaving the cursor as is.
+     */
+    async clearActiveInput(requestId: string, finalCursor?: string | null) {
       const remote = chat.remote;
-      if (!remote || remote.activeInput?.requestId !== requestId) return;
+      const record = remote?.activeInput;
+      if (!remote || !record || record.requestId !== requestId) return;
       delete remote.activeInput;
+      if (typeof finalCursor === 'string') remote.cursor = { sessionId: record.sessionId, value: finalCursor };
+      else if (finalCursor === null) delete remote.cursor;
       await deps.persist();
       try {
         await deps.turnToken?.issuer.revoke(requestId);
@@ -677,7 +691,7 @@ async function followToEnd(input: {
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
-  await clearActiveInput(record.requestId);
+  await clearActiveInput(record.requestId, final.finalCursor);
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
@@ -694,7 +708,7 @@ export async function runPilotTurn(
   turn: PilotTurn,
   input: PilotTurnInput,
   deps: PilotTurnDeps,
-): Promise<PilotTurnOutcome> {
+): Promise<PilotResumeOutcome> {
   const { chat } = turn;
   const { signal, sessions } = deps;
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
@@ -751,6 +765,8 @@ export async function runPilotTurn(
     attachments: readonly AttachmentRef[],
   ): Promise<SendResult> => {
     const { sessionId } = session;
+    // Stop may have been requested while the turn got here (OPEND-6671); nothing has reached Pilot yet.
+    if (chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested) return { kind: 'stopped' };
     const tokens = await mcpTokens();
     const options: SendInputOptions = {
       ...(attachments.length ? { attachments } : {}),
@@ -802,7 +818,10 @@ export async function runPilotTurn(
       checkStopped();
       if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
-      await clearActiveInput(earlier.requestId);
+      await clearActiveInput(
+        earlier.requestId,
+        settled.kind === 'completed' ? settled.finalCursor : settled.kind === 'absent' ? undefined : null,
+      );
     }
 
     // Step 1: the session and the conversation's game.
@@ -948,8 +967,13 @@ export async function runPilotTurn(
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
     switch (result.kind) {
+      case 'stopped':
+        await clearActiveInput(requestId);
+        return { state: 'cancelled' };
       case 'uncertain':
-        return fail(PILOT_MESSAGES.sendUncertain, false);
+        // Pilot may hold the input: the turn keeps running and is picked up to reconcile it (OPEND-6671).
+        log('Could not tell whether Pilot holds the input; the turn will be picked up', { chatId: chat.id, requestId });
+        return { state: 'unreachable' };
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(PILOT_MESSAGES.rejected, false);
@@ -969,7 +993,8 @@ export async function runPilotTurn(
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
     if (record.stopRequested) await cancelPilotInput(client, record, signal);
 
-    const outcome = await followToEnd({
+    // When Pilot cannot be asked, the input stays recorded and the turn is picked up again.
+    return await followToEnd({
       chat,
       deps,
       client,
@@ -977,8 +1002,6 @@ export async function runPilotTurn(
       after,
       ...(session.game ? { game: session.game } : {}),
     });
-    // The input stays recorded; the next message settles it first.
-    return outcome.state === 'unreachable' ? { state: 'failed', error: PILOT_MESSAGES.sendUncertain } : outcome;
   } catch (error) {
     if (error instanceof TurnStopped) return { state: 'stopped' };
     throw error;
