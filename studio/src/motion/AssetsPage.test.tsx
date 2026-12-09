@@ -14,9 +14,9 @@ vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: Re
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 let lastComposerOnCreated: ((job: import('../../../shared/gateway').GenerationJob) => void) | undefined;
 let lastShowCurrentJob: boolean | undefined;
-let lastComposerOnUploadFiles: ((files: File[]) => void) | undefined;
+let lastComposerOnUploadFiles: ((files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void) | undefined;
 let lastComposerUploadingReferences: boolean | undefined;
-vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[]) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
+vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
@@ -1691,4 +1691,53 @@ it('extracts a video last frame from the Video Generations card and loads it as 
   expect(remember.mock.lastCall?.[0].references).toEqual([
     { name: extractedAsset.name, reference: { assetId: extractedAsset.id, versionId: extractedAsset.currentVersionId, role: 'first_frame' } },
   ]);
+});
+
+it('assigns first_frame and last_frame roles for dropped/pasted files in video frames mode and rejects extras', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const dualFrameVideo = {
+    id: 'opendesign:seedance-2.5', provider: 'opendesign', modelId: 'seedance-2.5',
+    label: 'Seedance 2.5', modality: 'video' as const, mode: 'image-to-video', source: 'live' as const,
+    supportsImageReference: true, maxInputImages: 4,
+    capabilities: { video: { firstFrame: true, lastFrame: true, referenceImages: true, maxReferenceImages: 4 } },
+  };
+  const remember = vi.fn();
+  const studio = {
+    destination: mediaEditorDestination('image-to-video', dualFrameVideo.id),
+    catalog: {
+      catalog: { models: [dualFrameVideo], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+    remember,
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  const frameA = { ...fixture('frame-a'), name: 'Frame A' };
+  const frameB = { ...fixture('frame-b'), name: 'Frame B' };
+  vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(frameA).mockResolvedValueOnce(frameB);
+
+  // Drop 3 images into frames mode: assigns first_frame + last_frame and skips the 3rd with a toast.
+  await act(async () => {
+    lastComposerOnUploadFiles?.([
+      new File(['a'], 'a.png', { type: 'image/png' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+      new File(['c'], 'c.png', { type: 'image/png' }),
+    ], 'drop', { mode: 'frames', supportsEndFrame: true });
+  });
+  await flush();
+
+  expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
+  expect(remember.mock.lastCall?.[0].references).toEqual([
+    { name: frameA.name, reference: { assetId: frameA.id, versionId: frameA.currentVersionId, role: 'first_frame' } },
+    { name: frameB.name, reference: { assetId: frameB.id, versionId: frameB.currentVersionId, role: 'last_frame' } },
+  ]);
+  expect(document.body.textContent).toContain('Reference limit reached.');
+
+  // Pasting another image once both frame slots are filled does not upload a 3rd file.
+  await act(async () => {
+    lastComposerOnUploadFiles?.([new File(['d'], 'd.png', { type: 'image/png' })], 'paste', { mode: 'frames', supportsEndFrame: true });
+  });
+  await flush();
+  expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
 });

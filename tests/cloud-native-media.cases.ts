@@ -304,6 +304,7 @@ test('video input preserves provider max_input_images and sends first_frame, las
   // Standalone last_frame and mixed frame+reference are rejected before upload.
   await assert.rejects(gateway.submit({ library: { references: [{ ...b, role: 'last_frame' }] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /An end frame requires a first frame/);
   await assert.rejects(gateway.submit({ library: { references: [{ ...a, role: 'first_frame' }, { ...b, role: 'reference' }] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /cannot be combined with reference images/);
+  await assert.rejects(gateway.submit({ library: { references: [{ ...a, role: 'first_frame' }, b] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /cannot be combined with reference images/);
   await assert.rejects(gateway.submit({ library: { references: [a, b, c] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /at most 2 input images$/);
   assert.equal(submits.length, 0);
   // First + end frame submits both asset IDs with exact roles.

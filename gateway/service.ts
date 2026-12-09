@@ -1649,11 +1649,11 @@ export class ModelGateway {
           const videoRefs = input.library.references;
           const firstFrames = videoRefs.filter(item => item.role === 'first_frame').length;
           const lastFrames = videoRefs.filter(item => item.role === 'last_frame').length;
-          const explicitReferences = videoRefs.filter(item => item.role === 'reference').length;
+          const referenceImages = videoRefs.filter(item => item.role !== 'first_frame' && item.role !== 'last_frame').length;
           if (firstFrames > 1) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'At most one first_frame image is allowed.');
           if (lastFrames > 1) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'At most one last_frame image is allowed.');
           if (lastFrames > 0 && firstFrames === 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'An end frame requires a first frame.');
-          if ((firstFrames > 0 || lastFrames > 0) && explicitReferences > 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'First and end frames cannot be combined with reference images.');
+          if ((firstFrames > 0 || lastFrames > 0) && referenceImages > 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'First and end frames cannot be combined with reference images.');
           if (lastFrames > 0 && referenceLimit < 2) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'This video model supports only a first frame and does not accept an end frame.');
         }
         if (referenceCount && input.referenceAsset && input.library) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'Choose library references or a project referenceAsset');

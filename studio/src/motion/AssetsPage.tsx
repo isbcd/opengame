@@ -503,7 +503,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (current.length >= attachLimit) return current;
     return [...current, tagged];
   };
-  const uploadReferenceFiles = async (picked: File[], entry: 'library_button' | 'library_drop' | 'other' = 'library_button', targetRole?: AssetReferenceRole) => {
+  const uploadReferenceFiles = async (
+    picked: File[],
+    entry: 'library_button' | 'library_drop' | 'other' = 'library_button',
+    targetRole?: AssetReferenceRole,
+    framesTarget?: { mode: 'frames'; supportsEndFrame: boolean },
+  ) => {
     if (!picked.length || !studioForm) return;
     if (uploadingRef.current) { onInfo(t('Uploading…')); return; }
     const imageFiles = picked.filter(file => !file.type || file.type.startsWith('image/'));
@@ -511,9 +516,25 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const isFrameReplace = targetRole === 'first_frame' || targetRole === 'last_frame';
     const filesToUpload = isFrameReplace ? imageFiles.slice(0, 1) : imageFiles;
     const live = draftContextRef.current;
-    const hasExistingSlot = (targetRole === 'first_frame' && live.references.some(r => r.reference.role !== 'last_frame'))
-      || (targetRole === 'last_frame' && live.references.some(r => r.reference.role === 'last_frame'));
-    if (!hasExistingSlot && live.references.length >= live.attachLimit) { onError(t('Reference limit reached.')); return; }
+    const isFramesAutoFill = !targetRole && framesTarget?.mode === 'frames';
+    const openFrameRoles: AssetReferenceRole[] | undefined = isFramesAutoFill ? (() => {
+      const hasFirst = live.references.some(r => r.reference.role === 'first_frame' || r.reference.role !== 'last_frame');
+      const hasLast = live.references.some(r => r.reference.role === 'last_frame');
+      const occupied = (hasFirst ? 1 : 0) + (hasLast ? 1 : 0);
+      const remaining = Math.max(0, live.attachLimit - occupied);
+      const open: AssetReferenceRole[] = [
+        ...(!hasFirst ? ['first_frame' as const] : []),
+        ...(framesTarget.supportsEndFrame && !hasLast ? ['last_frame' as const] : []),
+      ];
+      return open.slice(0, remaining);
+    })() : undefined;
+    if (openFrameRoles) {
+      if (!openFrameRoles.length) { onError(t('Reference limit reached.')); return; }
+    } else {
+      const hasExistingSlot = (targetRole === 'first_frame' && live.references.some(r => r.reference.role !== 'last_frame'))
+        || (targetRole === 'last_frame' && live.references.some(r => r.reference.role === 'last_frame'));
+      if (!hasExistingSlot && live.references.length >= live.attachLimit) { onError(t('Reference limit reached.')); return; }
+    }
     const skippedNonImage = imageFiles.length < picked.length;
     const uploadDraftKey = live.draftKey;
     const uploadEpoch = live.taskEpoch;
@@ -541,11 +562,16 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     let unsupportedCount = 0;
     let truncated = false;
     let hitLimit = false;
+    let nextFrameRoleIndex = 0;
     try {
       for (const file of filesToUpload) {
         if (!shouldContinue()) break;
-        const beforePrepare = currentEffectiveCount();
-        if (!isFrameReplace && beforePrepare.count >= beforePrepare.attachLimit) { truncated = true; break; }
+        if (openFrameRoles) {
+          if (nextFrameRoleIndex >= openFrameRoles.length) { truncated = true; break; }
+        } else {
+          const beforePrepare = currentEffectiveCount();
+          if (!isFrameReplace && beforePrepare.count >= beforePrepare.attachLimit) { truncated = true; break; }
+        }
         let ready: File;
         try {
           ({ file: ready } = await prepareReferenceImage(file, { maxBytes, preserveAlpha }));
@@ -555,8 +581,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           continue;
         }
         if (!shouldContinue()) break;
-        const beforeUpload = currentEffectiveCount();
-        if (!isFrameReplace && beforeUpload.count >= beforeUpload.attachLimit) { truncated = true; break; }
+        if (openFrameRoles) {
+          if (nextFrameRoleIndex >= openFrameRoles.length) { truncated = true; break; }
+        } else {
+          const beforeUpload = currentEffectiveCount();
+          if (!isFrameReplace && beforeUpload.count >= beforeUpload.attachLimit) { truncated = true; break; }
+        }
         attempted++;
         try {
           const asset = await uploadLibraryAsset(ready);
@@ -567,13 +597,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           const item = { reference: { assetId: asset.id, versionId: asset.currentVersionId }, name: asset.name };
           const itemKey = `${asset.id}/${asset.currentVersionId}`;
           const alreadyPresent = afterUpload.liveKeys.has(itemKey) || attachedInBatch.has(itemKey);
-          if (!isFrameReplace && !alreadyPresent) {
+          const resolvedRole = openFrameRoles ? openFrameRoles[nextFrameRoleIndex++] : targetRole;
+          if (!isFrameReplace && !openFrameRoles && !alreadyPresent) {
             if (afterUpload.count >= afterUpload.attachLimit) { hitLimit = true; continue; }
             attachedInBatch.add(itemKey);
           }
           setDraft(current => ({
             ...current,
-            references: mergeDraftReference(current.references, item, targetRole, draftContextRef.current.attachLimit),
+            references: mergeDraftReference(current.references, item, resolvedRole, draftContextRef.current.attachLimit),
           }));
         } catch (error) {
           if (error instanceof AssetUploadError && error.outcome === 'rejected') {
@@ -677,7 +708,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const composer = <AssetComposer studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={mediaGenerations ? false : !showLibraryPlaceholders} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
     onNew={() => startDraft(mode === 'agent' ? draft : { modality: draft.modality, prompt: '', references: [] }, mode)} onChatChanged={chatChanged}
     onChatStarted={id => setTaskIds(current => ({ ...current, agent: id }))}
-    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => referenceUpload.current?.click() : undefined} onUploadFiles={studioForm ? (files, source) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop'); } : undefined} onReference={openReferencePicker} onCreated={job => {
+    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => referenceUpload.current?.click() : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={job => {
       knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
       setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
       setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });

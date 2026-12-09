@@ -51,7 +51,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
   history: Omit<ComponentProps<typeof AssetTaskHistory>, 'trigger'>; selectingTask: boolean; onNew: () => void;
   onChatChanged: (chat: AssetChatSummary) => void; onChatStarted: (id: string) => void;
   onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onReference: (targetRole?: AssetReferenceRole) => void; onUploadReference?: () => void;
-  onUploadFiles?: (files: File[], source?: 'drop' | 'paste') => void; uploadingReferences?: boolean;
+  onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean;
   onCreated: (job: GenerationJob) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
 }) {
   const { t, locale } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
@@ -202,8 +202,23 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
       modelLimit: currentModelLimit,
     };
   }, [draft.references.length, featureMode, onInfo, scene?.id, selected, t]);
+  const parameterModel = selected ?? (cloudUpgradeNeeded ? undefined : preferred);
+  const videoSupportsEndFrame = Boolean(
+    isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
+  );
+  const videoFirstFrameItem = isVideoSidebar && videoMediaMode === 'frames'
+    ? (draft.references.find(item => item.reference.role === 'first_frame') ?? draft.references.find(item => item.reference.role !== 'last_frame'))
+    : undefined;
+  const videoLastFrameItem = isVideoSidebar && videoMediaMode === 'frames'
+    ? draft.references.find(item => item.reference.role === 'last_frame')
+    : undefined;
+  const framesUploadTarget = isVideoSidebar && videoMediaMode === 'frames'
+    ? { mode: 'frames' as const, supportsEndFrame: videoSupportsEndFrame }
+    : undefined;
   const hasFileTransfer = (transfer?: DataTransfer | null) => Boolean(transfer && Array.from(transfer.types).includes('Files'));
-  const dropBlocked = uploadingReferences || draft.references.length >= attachableReferences;
+  const dropBlocked = uploadingReferences || (framesUploadTarget
+    ? Boolean(videoFirstFrameItem) && (!videoSupportsEndFrame || Boolean(videoLastFrameItem))
+    : draft.references.length >= attachableReferences);
   const handleReferenceDragEnter = (event: DragEvent<HTMLElement>) => {
     if (!onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
     event.preventDefault();
@@ -227,7 +242,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
     dragDepth.current = 0;
     setDraggingFiles(false);
     const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length) onUploadFiles(files, 'drop');
+    if (files.length) {
+      if (framesUploadTarget) onUploadFiles(files, 'drop', framesUploadTarget);
+      else onUploadFiles(files, 'drop');
+    }
   };
   const handleComposerDragOver = (event: DragEvent<HTMLElement>) => {
     if (!showReferenceSection || !onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
@@ -240,11 +258,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
     dragDepth.current = 0;
     setDraggingFiles(false);
     const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length) onUploadFiles(files, 'drop');
+    if (files.length) {
+      if (framesUploadTarget) onUploadFiles(files, 'drop', framesUploadTarget);
+      else onUploadFiles(files, 'drop');
+    }
   };
   const hasUploadFiles = Boolean(onUploadFiles);
   const onUploadFilesRef = useRef(onUploadFiles);
-  useLayoutEffect(() => { onUploadFilesRef.current = onUploadFiles; }, [onUploadFiles]);
+  const framesUploadTargetRef = useRef(framesUploadTarget);
+  useLayoutEffect(() => {
+    onUploadFilesRef.current = onUploadFiles;
+    framesUploadTargetRef.current = framesUploadTarget;
+  }, [onUploadFiles, framesUploadTarget]);
   useEffect(() => {
     if (!active || mode !== 'direct' || !showReferenceSection || !hasUploadFiles) return;
     const isImageClipboardFile = (file: File) => file.type.startsWith('image/')
@@ -265,7 +290,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
       const images = files.filter(isImageClipboardFile);
       if (!images.length) return;
       event.preventDefault();
-      upload(images, 'paste');
+      const frameTarget = framesUploadTargetRef.current;
+      if (frameTarget) upload(images, 'paste', frameTarget);
+      else upload(images, 'paste');
     };
     document.addEventListener('paste', handleDocumentPaste);
     return () => document.removeEventListener('paste', handleDocumentPaste);
@@ -293,16 +320,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
     activeCapability?.input.minReferences ?? 0,
     featureRule?.minReferences ?? (scene && needsImage(scene) ? 1 : 0),
   );
-  const parameterModel = selected ?? (cloudUpgradeNeeded ? undefined : preferred);
-  const videoSupportsEndFrame = Boolean(
-    isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
-  );
-  const videoFirstFrameItem = isVideoSidebar && videoMediaMode === 'frames'
-    ? (draft.references.find(item => item.reference.role === 'first_frame') ?? draft.references.find(item => item.reference.role !== 'last_frame'))
-    : undefined;
-  const videoLastFrameItem = isVideoSidebar && videoMediaMode === 'frames'
-    ? draft.references.find(item => item.reference.role === 'last_frame')
-    : undefined;
   const missingFirstFrameForEnd = Boolean(isVideoSidebar && videoMediaMode === 'frames' && videoLastFrameItem && !videoFirstFrameItem);
   const invalidReferences = draft.references.length < minimumReferences
     || draft.references.length > maximumReferences
