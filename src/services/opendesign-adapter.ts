@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import {
   ProviderError,
+  isTransientNetworkError,
   publicProviderFetch,
   readCappedText,
   retryRead,
@@ -538,6 +539,71 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     return { remoteAssetId: assetId };
   }
 
+  private findImageCatalogModel(models: readonly Model[], modelId: string): Model | undefined {
+    return models.find((model) => model.modality === 'image' && model.modelId === modelId);
+  }
+
+  private async loadImageCatalogForSubmit(
+    ctx: GatewayCallContext,
+    refresh: boolean,
+  ): Promise<Model[]> {
+    try {
+      return await this.listMediaModels(ctx, refresh ? { refresh: true } : {});
+    } catch (error) {
+      if (
+        ctx.signal?.aborted ||
+        (error instanceof Error && (error.name === 'AbortError' || error.message === 'COMMAND_CANCELLED'))
+      ) {
+        throw error;
+      }
+      if (error instanceof GatewayError) {
+        if (
+          error.retryable ||
+          error.status === 429 ||
+          (error.status !== undefined && error.status >= 500)
+        ) {
+          throw new GatewayError(error.code, error.message, {
+            status: error.status ?? 503,
+            retryable: true,
+          });
+        }
+        throw error;
+      }
+      const status = (error as { status?: number } | null)?.status;
+      if (
+        isTransientNetworkError(error) ||
+        status === 429 ||
+        (typeof status === 'number' && status >= 500 && status <= 599)
+      ) {
+        throw new GatewayError(
+          'provider_error',
+          'OpenDesign model catalog lookup failed temporarily. Try again later.',
+          { status: typeof status === 'number' ? status : 503, retryable: true },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async resolveImageModelForSubmit(
+    ctx: GatewayCallContext,
+    modelId: string,
+  ): Promise<Model> {
+    const initialModels = await this.loadImageCatalogForSubmit(ctx, false);
+    const initialMatch = this.findImageCatalogModel(initialModels, modelId);
+    if (initialMatch) return initialMatch;
+
+    const refreshedModels = await this.loadImageCatalogForSubmit(ctx, true);
+    const refreshedMatch = this.findImageCatalogModel(refreshedModels, modelId);
+    if (refreshedMatch) return refreshedMatch;
+
+    throw new GatewayError(
+      'model_unavailable',
+      `OpenDesign image model "${modelId}" is not available in the workspace model catalog. Refresh models or choose another model.`,
+      { status: 400, retryable: false },
+    );
+  }
+
   /**
    * Submit a paid generation task with stable `Idempotency-Key`.
    * NEVER wrapped in automatic retry to prevent silent double-billing.
@@ -546,15 +612,19 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     input: GatewaySubmitInput,
   ): Promise<{ remoteTaskId: string }> {
-    const modelForValidation: Model = input.model ?? {
-      id: `opendesign:${input.modelId}`,
-      provider: 'opendesign',
-      modelId: input.modelId,
-      label: input.modelId,
-      modality: input.modality,
-      mode: input.mode,
-      source: 'live',
-    };
+    const modelForValidation: Model =
+      input.model ??
+      (input.modality === 'image'
+        ? await this.resolveImageModelForSubmit(ctx, input.modelId)
+        : {
+            id: `opendesign:${input.modelId}`,
+            provider: 'opendesign',
+            modelId: input.modelId,
+            label: input.modelId,
+            modality: input.modality,
+            mode: input.mode,
+            source: 'live',
+          });
 
     const hasInputs = input.inputs.length > 0;
     const resolved = resolveGenerationParameters(modelForValidation, input.parameters, hasInputs);
