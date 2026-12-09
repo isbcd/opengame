@@ -384,7 +384,7 @@ function RetainedDetailContent({ children }: { children: ReactElement | null }) 
   return children ?? content;
 }
 
-function SkillCard({ skill, name, useWhen, selected, onSelect }: { skill: MotionSkill; name: string; useWhen: string; selected: boolean; onSelect: () => void }) {
+export function SkillCard({ skill, name, useWhen, selected, onSelect }: { skill: MotionSkill; name: string; useWhen: string; selected: boolean; onSelect: () => void }) {
   const [hovered, setHovered] = useState(false), [visible, setVisible] = useState(false);
   const card = useRef<HTMLButtonElement>(null);
   // Autoplay while at least half the card is on screen (paused off screen, so only the visible few load).
