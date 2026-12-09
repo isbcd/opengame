@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import { renderExportJobSchemas } from '../../src/contracts/jobs.ts';
 import { gameTrailerRecordJobId } from '../../src/infra/queues.ts';
+import { gameTrailerRecordChannel } from '../../src/infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../../src/infra/storage.ts';
 import { processGameTrailerRecordJob, type RecordGameTrailerFn } from '../../src/workers/game-trailer-record.ts';
 
@@ -56,9 +57,11 @@ test('worker-render records the staged revision and leaves clips, cover and a ma
     return { root: work, clips: [1, 2].map(index => `trailer/clips/${runId}-${index}.mp4`), hasAudio: true, cover: { file: path.join(work, 'poster.png'), path: 'assets/cover.png' }, dispose: () => rm(work, { recursive: true, force: true }) };
   };
   const logger = { warn() {} } as never;
+  const events: Array<{ channel: string; payload: unknown }> = [];
+  const eventBus = { async publish(channel: string, payload: unknown) { events.push({ channel, payload }); return 1; } };
   try {
     const result = await processGameTrailerRecordJob(
-      { db: {} as never, storage, logger, recordGameTrailerFn: record, finishRecording: async (_db, run, outcome) => { finished.push({ run, outcome }); return true; } },
+      { db: {} as never, storage, logger, eventBus, recordGameTrailerFn: record, finishRecording: async (_db, run, outcome) => { finished.push({ run, outcome }); return true; } },
       { workspaceId: owner.workspaceId, runId, gameId: GAME, mode: 'default' },
     );
     assert.deepEqual(result, { clips: 2 });
@@ -70,15 +73,18 @@ test('worker-render records the staged revision and leaves clips, cover and a ma
       clips: [1, 2].map(index => `trailer/clips/${runId}-${index}.mp4`), hasAudio: true, cover: { name: 'cover.png', path: 'assets/cover.png' },
     });
     assert.deepEqual(finished, [{ run: { workspaceId: owner.workspaceId, runId }, outcome: {} }]);
+    assert.deepEqual(events, [{ channel: gameTrailerRecordChannel(runId), payload: { state: 'completed' } }], 'the api replica that follows the run hears of it');
 
     // A recording that fails fails the run, so the trailer shows why.
     const failures: unknown[] = [];
     const failing: RecordGameTrailerFn = async () => { throw new Error('No usable Chromium sandbox'); };
     await assert.rejects(processGameTrailerRecordJob(
-      { db: {} as never, storage, logger, recordGameTrailerFn: failing, finishRecording: async (_db, run, outcome) => { failures.push({ run, outcome }); return true; } },
+      { db: {} as never, storage, logger, eventBus, recordGameTrailerFn: failing, finishRecording: async (_db, run, outcome) => { failures.push({ run, outcome }); return true; } },
       { workspaceId: owner.workspaceId, runId, gameId: GAME, mode: 'default' },
     ), /Chromium sandbox/);
     assert.deepEqual(failures, [{ run: { workspaceId: owner.workspaceId, runId }, outcome: { error: 'Recording failed: No usable Chromium sandbox' } }]);
+    assert.equal([...objects.keys()].filter(key => key.startsWith(prefix)).length, 0, 'a failed run is never composed, so its staged copy goes');
+    assert.deepEqual(events.at(-1), { channel: gameTrailerRecordChannel(runId), payload: { state: 'failed' } });
   } finally {
     await rm(work, { recursive: true, force: true });
   }

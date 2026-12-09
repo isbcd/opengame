@@ -424,9 +424,13 @@ describe('worker-render Security Boundary: buildRenderSubprocessEnv & Isolated S
       // Stale om-filmstrip-* directories left by OOM kills are swept on worker startup.
       const staleFilmstripDir = path.join(tmpBase, 'om-filmstrip-stale-oom');
       await mkdir(staleFilmstripDir, { recursive: true });
+      // So are the game copies and browser profiles of trailer recordings (OPEND-6533).
+      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale'].map(name => path.join(tmpBase, name));
+      for (const dir of staleTrailerDirs) await mkdir(dir, { recursive: true });
       const sweptCount = await sweepStaleRenderTempDirs(tmpBase, SILENT_LOGGER);
-      assert.equal(sweptCount, 1);
+      assert.equal(sweptCount, 3);
       await assert.rejects(() => access(staleFilmstripDir));
+      for (const dir of staleTrailerDirs) await assert.rejects(() => access(dir));
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }

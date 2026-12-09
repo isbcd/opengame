@@ -5,6 +5,7 @@ import type { RenderExportPayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import type { Logger } from '../infra/logger.ts';
+import { gameTrailerRecordChannel, type RedisEventBus } from '../infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../infra/storage.ts';
 import { finishGameTrailerRecording } from '../services/game-trailer-store.ts';
 
@@ -67,6 +68,8 @@ export interface GameTrailerRecordDeps {
   readonly tmpBaseDir?: string;
   readonly recordGameTrailerFn?: RecordGameTrailerFn;
   readonly finishRecording?: typeof finishGameTrailerRecording;
+  /** Tells the api replica that follows the run that its recording ended. */
+  readonly eventBus?: Pick<RedisEventBus, 'publish'>;
 }
 
 /** The recording a worker leaves beside the staged game for the api to compose (OPEND-6533). */
@@ -92,6 +95,8 @@ export async function processGameTrailerRecordJob(
   const run = { workspaceId: payload.workspaceId, runId: payload.runId };
   const finish = deps.finishRecording ?? finishGameTrailerRecording;
   let recorded: RecordedGameTrailer | undefined;
+  const announce = (state: 'completed' | 'failed') =>
+    deps.eventBus?.publish(gameTrailerRecordChannel(payload.runId), { state }).catch(() => 0);
   try {
     if (!deps.storage.listKeys) throw new Error('Object storage cannot list the staged game');
     const keys = await deps.storage.listKeys(gamePrefix);
@@ -117,11 +122,16 @@ export async function processGameTrailerRecordJob(
     const manifest = Buffer.from(JSON.stringify(recording));
     await deps.storage.putObject(`${prefix}${GAME_TRAILER_RECORDING_FILE}`, manifest, 'application/json', manifest.byteLength);
     await finish(deps.db, run, {});
+    await announce('completed');
     return { clips: recorded.clips.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn('Game trailer recording failed', { runId: payload.runId, error: message });
-    await finish(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => false);
+    // A failed run is never composed, so its staged copy goes now; the api only cleans up runs it fails itself.
+    if (await finish(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => false)) {
+      await deps.storage.deletePrefix(prefix).catch(() => 0);
+    }
+    await announce('failed');
     throw error;
   } finally {
     await recorded?.dispose().catch(() => {});

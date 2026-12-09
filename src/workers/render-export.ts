@@ -351,7 +351,10 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
-/** Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*`, and `/tmp/om-filmstrip-*` folders left by hard OOM kills. */
+/**
+ * Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*` and `/tmp/om-filmstrip-*` folders, and the game copies
+ * and browser profiles of game trailer recordings (`opengame-revision-*`, `openmotion-game-chrome-*`), left by hard OOM kills.
+ */
 export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger): Promise<number> {
   let removed = 0;
   try {
@@ -361,7 +364,9 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
       if (
         !entry.name.startsWith('om-render-') &&
         !entry.name.startsWith('om-thumb-') &&
-        !entry.name.startsWith('om-filmstrip-')
+        !entry.name.startsWith('om-filmstrip-') &&
+        !entry.name.startsWith('opengame-revision-') &&
+        !entry.name.startsWith('openmotion-game-chrome-')
       ) {
         continue;
       }
