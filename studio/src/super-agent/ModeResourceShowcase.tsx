@@ -2185,12 +2185,12 @@ export function ModeResourceShowcase({
   }
 
   useEffect(() => {
-    if (mode.id === 'game') return;
+    if (!active || mode.id === 'game' || mode.id === 'coding') return;
     trackV2ElementViewed(
       { page: 'studio', area: 'template_library', element: 'open_template' },
       { viewKey: `mode_resource_showcase:${mode.id}`, studio: normalizeStudio(mode.id) },
     );
-  }, [mode.id]);
+  }, [active, mode.id]);
 
   function renderGameNews() {
     return (

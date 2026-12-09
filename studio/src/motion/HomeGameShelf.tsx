@@ -250,10 +250,12 @@ function markPortraitCover(img: HTMLImageElement | null) {
 }
 
 function HomeGameLeaderboardCard({
+  active = true,
   catalog,
   onOpenGame,
   onOpenAll,
 }: {
+  active?: boolean;
   catalog: GameCard[] | null;
   onOpenGame: (id: string) => void;
   onOpenAll: () => void;
@@ -264,12 +266,12 @@ function HomeGameLeaderboardCard({
     void ensureLocaleNamespaces(locale, ['game']);
   }, [locale]);
   useEffect(() => {
-    if (!catalog || catalog.length === 0) return;
+    if (!active || !catalog || catalog.length === 0) return;
     trackV2ElementViewed(
       { page: 'explore', area: 'game_leaderboard', element: 'leaderboard' },
       { viewKey: 'home_game_leaderboard', studio: 'game' },
     );
-  }, [catalog]);
+  }, [active, catalog]);
 
   const gamesByTab = useMemo(() => {
     if (!catalog) return null;
@@ -582,7 +584,7 @@ function HomeGameCard({
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
  * fine-grained genre chips, a count, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
-export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: string) => void; onOpenAll: () => void }) {
+export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active?: boolean; onOpenGame: (id: string) => void; onOpenAll: () => void }) {
   const { t, locale, formatNumber } = useI18n();
   const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const [category, setCategory] = useState<HomeGameCategoryId>('all');
@@ -621,12 +623,12 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
   }, [games, category]);
   const showLeaderboard = category === 'all';
   useEffect(() => {
-    if (!catalog || games.length === 0) return;
+    if (!active || !catalog || games.length === 0) return;
     trackV2ElementViewed(
       { page: 'explore', area: 'game_gallery', element: 'open_template' },
       { viewKey: 'home_game_shelf', studio: 'game' },
     );
-  }, [catalog, games.length]);
+  }, [active, catalog, games.length]);
 
   return <ExploreShelf<HomeGameCategoryId> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={category}
     renderCategory={value => value === 'all' && catalog ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(games.length)}</span></> : undefined}
@@ -653,7 +655,7 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
-        <HomeGameLeaderboardCard catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
+        <HomeGameLeaderboardCard active={active} catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
       )}
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
       {matches.slice(0, limit).map((game, index) => (
