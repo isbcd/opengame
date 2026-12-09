@@ -429,7 +429,9 @@ export function buildStudioDocumentSecurityHeaders(
     ...(!options.enforce ? { 'Content-Security-Policy': "frame-ancestors 'none'" } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client",
+      // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
+      // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,

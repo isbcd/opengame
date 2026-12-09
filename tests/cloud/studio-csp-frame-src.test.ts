@@ -64,6 +64,13 @@ describe('Studio document CSP frame-src allowlist', () => {
     assert.match(enforcing['Content-Security-Policy']!, /report-uri \/api\/security\/csp-report/);
     assert.match(enforcing['Content-Security-Policy']!, /report-to studio-csp/);
     assert.equal(enforcing['Reporting-Endpoints'], 'studio-csp="/api/security/csp-report"');
+    const sources = enforcing['Content-Security-Policy']!.split('; ').map(part => part.split(' '));
+    const scripts = sources.find(([directive]) => directive === 'script-src')!.slice(1);
+    assert.deepEqual(scripts, ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com']);
+    const connections = sources.find(([directive]) => directive === 'connect-src')!.slice(1);
+    assert.ok(connections.includes("'self'"), 'Automatically injected Web Analytics posts to same-origin /cdn-cgi/rum');
+    assert.ok(!scripts.some(source => source.includes('*')), 'No wildcard script host is introduced');
+
   });
 
   it('requires HTTPS app, preview and publication with distinct hostnames from the app', () => {
