@@ -2587,7 +2587,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     const injectedHeaders = buildStudioDocumentSecurityHeaders({
       storagePublicOrigin: "http://127.0.0.1:9000; script-src 'unsafe-eval'",
     });
-    assert.doesNotMatch(injectedHeaders['Content-Security-Policy-Report-Only']!, /unsafe-eval/);
+    assert.doesNotMatch(injectedHeaders['Content-Security-Policy-Report-Only']!, /'unsafe-eval'/);
+    assert.equal(injectedHeaders['Content-Security-Policy-Report-Only'], buildStudioDocumentSecurityHeaders()['Content-Security-Policy-Report-Only']);
 
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-csp-privacy-rl-'));
     try {
