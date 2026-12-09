@@ -37,6 +37,7 @@ export function buildSubscriptionUrl(
     targetPath?: string;
     requireAuth?: boolean;
     expectedAppUserId?: string | null;
+    expectedExternalWorkspaceId?: string | null;
     persistAuthContext?: boolean;
   },
 ): string {
@@ -67,6 +68,9 @@ export function buildSubscriptionUrl(
       if (options.expectedAppUserId) {
         handoff.searchParams.set('expectedAppUserId', options.expectedAppUserId);
       }
+      if (options.expectedExternalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', options.expectedExternalWorkspaceId);
+      }
     }
     for (const [key, value] of params.entries()) {
       handoff.searchParams.set(key, value);
@@ -94,6 +98,20 @@ export function setHostedSubscriptionAccount(account: HostedSubscriptionAccount 
 
 export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null {
   return hostedSubscriptionAccount;
+}
+
+/** Model-catalog upgrade links share the hosted billing handoff, rather than opening an unbound console tab. */
+export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudWeb: boolean, persistAuthContext = false): string {
+  const account = getHostedSubscriptionAccount();
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  return buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
+    useUpgradeHandoff: handoff,
+    requireAuth: handoff,
+    targetPath: '/dashboard',
+    expectedAppUserId: account?.state === 'signed-in' ? account.appUserId : undefined,
+    expectedExternalWorkspaceId: account?.state === 'signed-in' ? account.activeWorkspace?.externalWorkspaceId : undefined,
+    persistAuthContext,
+  });
 }
 
 /**

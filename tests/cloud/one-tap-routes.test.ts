@@ -29,6 +29,7 @@ import {
   type ApiQueuesPort,
 } from '../../src/entrypoints/api.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import { sessionCacheKey } from '../../src/auth/session.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -674,6 +675,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
       const destination = `${environment.api}/api/auth/one-tap/handoff?ticket=test-ticket`;
       const targets: string[] = [];
+      let selectedWorkspace = 'ws_selected';
+      let ticketBanned = false;
       const amrIdentity = new AmrIdentityClient({
         apiUrl: environment.api,
         internalToken: INTERNAL_TOKEN,
@@ -684,7 +687,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           const url = new URL(String(input));
           if (url.pathname === '/api/internal/identity/ba_selected') {
             const workspaceId = url.searchParams.get('workspaceId');
-            assert.equal(workspaceId, 'ws_selected');
+            assert.equal(workspaceId, selectedWorkspace);
             return Response.json({
               active: true, status: 'active', authUserId: 'ba_selected', appUserId: 'usr_selected',
               workspace: {
@@ -694,6 +697,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
             });
           }
           if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
+            if (ticketBanned) return Response.json({ code: 'ACCOUNT_BANNED', message: 'Account unavailable.' }, { status: 403 });
             targets.push(JSON.parse(String(init?.body)).targetPath);
             return Response.json({ ticket: 'test-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
           }
@@ -725,6 +729,44 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(unauthenticated.status, 401);
       assert.equal(targets.length, 1);
 
+      const mismatchNotice = await app.request(request + '&expectedAppUserId=usr_other', {
+        headers: { ...headers, Accept: 'text/html' },
+      });
+      assert.equal(mismatchNotice.status, 409);
+      const mismatchHtml = await mismatchNotice.text();
+      assert.match(mismatchHtml, /returnTo=%2Fsettings%2Fsubscription/);
+      assert.doesNotMatch(mismatchHtml, /expectedExternalWorkspaceId/);
+      ticketBanned = true;
+      const bannedNotice = await app.request(request, { headers: { ...headers, Accept: 'text/html' } });
+      assert.equal(bannedNotice.status, 403);
+      assert.match(await bannedNotice.text(), /returnTo=%2Fsettings%2Fsubscription/);
+      ticketBanned = false;
+
+      // Even legacy links that omit the workspace expectation retain the
+      // session's selected workspace through an AMR identity outage.
+      const uncachedIdentity = new AmrIdentityClient({
+        apiUrl: environment.api, internalToken: INTERNAL_TOKEN,
+        oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL, oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
+        fetcher: async () => new Response(null, { status: 503 }),
+      });
+      const unavailableApp = createAuthRoutes({ config, store, cache, amrIdentity: uncachedIdentity });
+      const unavailable = await unavailableApp.request('/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', { headers });
+      assert.equal(unavailable.status, 303);
+      const retry = new URL(unavailable.headers.get('location')!, PUBLIC_ORIGIN);
+      assert.equal(retry.searchParams.get('expectedExternalWorkspaceId'), 'ws_selected');
+      const retryNotice = await app.request(retry.pathname + retry.search, { headers });
+      assert.equal(retryNotice.status, 503);
+      retry.searchParams.delete('unavailable');
+      selectedWorkspace = 'ws_personal';
+      await store.updateSessionWorkspace(session.sessionId, personal.workspace.id);
+      await cache.del(sessionCacheKey(session.tokenHash));
+      const changedWorkspace = await app.request(retry.pathname + retry.search, { headers });
+      assert.equal(changedWorkspace.status, 409);
+      assert.equal((await changedWorkspace.json() as { code: string }).code, 'WORKSPACE_MISMATCH');
+      selectedWorkspace = 'ws_selected';
+      await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
+      await cache.del(sessionCacheKey(session.tokenHash));
+
       await cache.del(oneTapSessionProofCacheKey(session.tokenHash));
       const needsSignIn = await app.request('/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', { headers });
       assert.equal(needsSignIn.status, 401);
@@ -732,7 +774,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(loginBody.code, 'REAUTH_REQUIRED');
       const loginUrl = new URL(loginBody.loginUrl, PUBLIC_ORIGIN);
       const resume = new URL(loginUrl.searchParams.get('returnTo')!, PUBLIC_ORIGIN);
-      assert.equal(resume.searchParams.get('expectedExternalWorkspaceId'), 'ws_selected');
+      assert.equal(resume.pathname, '/settings/subscription');
+      assert.equal(resume.search, '');
+      const reauthNotice = await app.request(request, { headers: { ...headers, Accept: 'text/html' } });
+      assert.equal(reauthNotice.status, 401);
+      assert.match(await reauthNotice.text(), /select the intended workspace and reopen subscription management/);
       assert.equal(targets.length, 1);
 
       const fallback = createAuthRoutes({ config, store, cache });

@@ -1891,8 +1891,9 @@ function renderAuthPopupCallbackResponse(options: {
         if (effectiveExpected) {
           retryUrl.searchParams.set('expectedAppUserId', effectiveExpected);
         }
-        if (consoleTarget && externalWorkspaceId) {
-          retryUrl.searchParams.set('expectedExternalWorkspaceId', externalWorkspaceId);
+        const workspaceExpectation = expectedWorkspaceParam || externalWorkspaceId;
+        if (consoleTarget && workspaceExpectation) {
+          retryUrl.searchParams.set('expectedExternalWorkspaceId', workspaceExpectation);
         }
         if (options?.unavailable) {
           retryUrl.searchParams.set('unavailable', '1');
@@ -1907,9 +1908,7 @@ function renderAuthPopupCallbackResponse(options: {
         reauthUrl.searchParams.delete('expectedSession');
         reauthUrl.searchParams.delete('expectedAppUserId');
         reauthUrl.searchParams.delete('unavailable');
-        if (consoleTarget && externalWorkspaceId) {
-          reauthUrl.searchParams.set('expectedExternalWorkspaceId', externalWorkspaceId);
-        }
+        reauthUrl.searchParams.delete('expectedExternalWorkspaceId');
         if (requestsFreshSignIn) reauthUrl.searchParams.delete('auth_cancelled');
         if (options?.markReauth) {
           reauthUrl.searchParams.set('reauth', '1');
@@ -1925,7 +1924,13 @@ function renderAuthPopupCallbackResponse(options: {
         } else if (options?.promptLogin) {
           params.set('prompt', 'login');
         }
-        params.set('returnTo', buildReauthReturnToPath({ markReauth: options?.markReauth }));
+        // A new sign-in can restore the default workspace rather than the
+        // original selection. Do not automatically resume a financial intent
+        // after that transition (including explicit account switches).
+        const reopenSubscription = consoleTarget && (options?.switchAccount || expectedWorkspaceParam || externalWorkspaceId);
+        params.set('returnTo', reopenSubscription
+          ? '/settings/subscription'
+          : buildReauthReturnToPath({ markReauth: options?.markReauth }));
         return `/auth/login?${params.toString()}`;
       };
       const authRequiredResponse = (code: 'UNAUTHORIZED' | 'REAUTH_REQUIRED', errorMessage: string, options?: { promptLogin?: boolean; markReauth?: boolean }) => {
@@ -1934,7 +1939,8 @@ function renderAuthPopupCallbackResponse(options: {
           markReauth: options?.markReauth,
         });
         if (prefersHtml) {
-          if (deps.oidc && !cancelledFreshSignIn && !(options?.markReauth && isReauthReturn)) {
+          const mustReopenSubscription = consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
+          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !(options?.markReauth && isReauthReturn)) {
             return c.redirect(loginHref, 302);
           }
           return htmlNoticeResponse(
@@ -1942,7 +1948,9 @@ function renderAuthPopupCallbackResponse(options: {
             renderUpgradeHandoffNoticeHtml({
               title: 'Sign in to OpenDesign',
               heading: 'Sign in required to continue',
-              message: errorMessage,
+              message: mustReopenSubscription
+                ? `${errorMessage} After signing in, select the intended workspace and reopen subscription management.`
+                : errorMessage,
               primaryHref: loginHref,
               primaryLabel: 'Sign in',
               secondaryHref: '/',
@@ -2066,6 +2074,7 @@ function renderAuthPopupCallbackResponse(options: {
             'Your session has expired. Please sign in again before upgrading.',
           );
         }
+        externalWorkspaceId = resolved.auth.externalWorkspaceId ?? null;
         const enriched = await amrIdentity.verifyAndEnrichAuthContext(deps.store, resolved.auth);
         authUserId = enriched.authUserId ?? null;
         appUserId = enriched.appUserId ?? null;
