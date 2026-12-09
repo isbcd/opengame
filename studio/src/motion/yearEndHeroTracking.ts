@@ -4,8 +4,9 @@
 // `element_clicked` / `element_viewed`, and uses the v2 dictionary's element name wherever v1 allows it, so both
 // transports read the same. v1 keeps its own page/area/hook so the new events join the hero's existing exposure and
 // claim: v1 area campaign_banner = v2 area hero, v1 hook_id explore_bf_hero = v2 hook_id campaign_cta.
+// campaign_id is year_end_2026; the Black Friday hero keeps black_friday_2026 on the same hook.
 // Prompts typed by the user never leave the browser; starter ideas and channels are sent as their catalogue ids.
-import { BLACK_FRIDAY_CAMPAIGN } from './campaignAttribution';
+import { YEAR_END_CAMPAIGN } from './campaignAttribution';
 import { send, slugField, type Fields } from './reporting';
 
 type Click = Fields<'ui_click'>;
@@ -14,7 +15,7 @@ type InteractionMethod = NonNullable<Click['interaction_method']>;
 /** Hero attribution shared with the existing claim_offer report, so every hero action joins the same entry. */
 const heroAttribution = (entryId: string) => ({
   hook_id: 'explore_bf_hero' as const,
-  campaign_id: BLACK_FRIDAY_CAMPAIGN as NonNullable<Click['campaign_id']>,
+  campaign_id: YEAR_END_CAMPAIGN as NonNullable<Click['campaign_id']>,
   ...(entryId ? { entry_id: entryId } : {}),
 });
 

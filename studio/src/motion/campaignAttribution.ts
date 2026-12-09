@@ -15,6 +15,11 @@ import type { ExploreFilters } from './workspacePageRouting';
  * placed in the address.
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
+/**
+ * Tracking campaign id for the Explore Year-End arcade hero, so its exposure and clicks are counted apart from Black
+ * Friday. Pricing links keep `od_campaign_id` on the Black Friday rules until checkout reporting adopts this id.
+ */
+export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
  * When the campaign shows: the banner, the Pricing badge and the campaign fields on links and events. It runs from

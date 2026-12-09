@@ -77,7 +77,7 @@ it('reports each hero interaction once with the campaign entry, and every report
   await flush();
   const switches = byElement('section_select');
   expect(switches.length).toBeGreaterThanOrEqual(1);
-  expect(switches.at(-1)).toMatchObject({ event: 'ui_click', page_name: 'explore', area: 'campaign_banner', hook_id: 'explore_bf_hero', campaign_id: 'black_friday_2026', entry_id: entryId, interaction_method: 'pointer' });
+  expect(switches.at(-1)).toMatchObject({ event: 'ui_click', page_name: 'explore', area: 'campaign_banner', hook_id: 'explore_bf_hero', campaign_id: 'year_end_2026', entry_id: entryId, interaction_method: 'pointer' });
   expect(switches.at(-1)!.slide_id).toMatch(/^(year-end-60|nano-banana-happywan|play-remix-studio|plans-from-7)$/);
   // Positions are 1-based like the v2 dictionary: the channel after the switch, never 0.
   for (const call of switches) expect(call.position).toBeGreaterThanOrEqual(1);
@@ -112,6 +112,22 @@ it('reports each hero interaction once with the campaign entry, and every report
     const { event, ...props } = call;
     expect(validProperties(studioEvents, event, props), `${event} ${String(props.element)}`).toBe(true);
   }
+});
+
+it('reports the Year-End hero, including its existing exposure, under year_end_2026 without changing the Pricing campaign', async () => {
+  const { hero } = renderHero();
+  const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
+  act(() => crt.click());
+  act(() => crt.click());
+  submitPrompt(hero, '');
+  await flush();
+  // The claim_offer report waits for the async upgrade routing; it is covered by the browser run instead.
+  expect(calls().find(call => call.event === 'surface_view' && call.element === 'banner')).toMatchObject({ campaign_id: 'year_end_2026', hook_id: 'explore_bf_hero' });
+  expect(calls().length).toBeGreaterThan(2);
+  expect(calls().every(call => call.campaign_id === 'year_end_2026')).toBe(true);
+  // od_campaign_id on the Pricing link still follows the Black Friday rules until checkout reporting adopts the new id.
+  const start = hero.querySelector<HTMLAnchorElement>('a[title]')!;
+  expect(new URL(start.href).searchParams.get('od_campaign_id')).not.toBe('year_end_2026');
 });
 
 it('reports the Neon Chomp easter egg opening once, its exit and its remix', async () => {

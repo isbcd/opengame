@@ -20,11 +20,11 @@ import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.png';
 import arcadeRightHand from './scene-art/yearend-arcade-right-hand.png';
 import { ArcadeNeonChompGame, type ArcadeDirection } from './ArcadeNeonChompGame';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readYearEndCountdown,
+  YEAR_END_CAMPAIGN,
   yearEndHeroActive,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -639,7 +639,7 @@ export function ExploreYearEndArcadeHero({
       area: 'campaign_banner',
       element: 'banner',
       hook_id: 'explore_bf_hero',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      campaign_id: YEAR_END_CAMPAIGN,
       entry_id: entryId,
     });
   }, [active, entryId]);
@@ -656,7 +656,7 @@ export function ExploreYearEndArcadeHero({
         area: 'campaign_banner',
         element: 'claim_offer',
         hook_id: 'explore_bf_hero',
-        campaign_id: BLACK_FRIDAY_CAMPAIGN,
+        campaign_id: YEAR_END_CAMPAIGN,
         entry_id: clickedId,
         destination,
         interaction_method: interactionMethod,
