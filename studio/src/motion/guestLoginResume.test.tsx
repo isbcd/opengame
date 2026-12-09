@@ -362,6 +362,25 @@ it('creates exactly one blank project after a guest signs in from New project, r
   expect(location.pathname).toBe(`/editor/${CREATED}`);
 });
 
+it.each(['create_project', 'use_template'] as const)('does not automatically replay a %s intent after sign-in on another route', async action => {
+  const intent = saveAuthPendingDraft({
+    action,
+    templateId: action === 'use_template' ? 'custom-agents' : undefined,
+    returnTo: action === 'use_template' ? '/explore?template=custom-agents' : '/motion',
+    autoResume: true,
+  });
+  history.replaceState(null, '', '/explore');
+  const api = stubSignedInApi({ failures: 0 });
+  await mountApp();
+  await settle(() => false, 400);
+  expect(api.calls.filter(call => call.method === 'POST' && /\/motion-api\/(sessions|projects)/.test(call.path))).toEqual([]);
+  expect(api.createdProjects()).toEqual([]);
+  expect(location.pathname + location.search).toBe('/explore');
+  expect(readAuthPendingDraft()).toMatchObject({ idempotencyKey: intent.idempotencyKey, returnTo: intent.returnTo });
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+});
+
 /** Lets the initial automatic resume and its three timed retries run and fail. */
 async function exhaustAutomaticRetries() {
   for (const delay of [1_000, 3_000, 6_000]) {
