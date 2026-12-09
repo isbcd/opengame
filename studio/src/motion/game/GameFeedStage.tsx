@@ -367,14 +367,22 @@ export function GameFeedStage({
     }
   }, [clearLikeBurstTimer, game.id, game.reaction]);
 
-  // Read cached or live GitHub stars for the system nudge carousel.
+  // Keep the nudge carousel's GitHub stars live: re-read every minute while visible, like the header badge.
   useEffect(() => {
     let cancelled = false;
-    void readRepositoryStars().then(value => {
-      if (!cancelled && value !== null) setGithubStars(value);
-    });
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      void readRepositoryStars().then(value => {
+        if (!cancelled && value !== null) setGithubStars(value);
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
 
