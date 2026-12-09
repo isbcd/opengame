@@ -287,7 +287,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
   // Explore home carries its own Black Friday hero and card, so the top banner stays off there (other pages keep it).
   const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
-  const bfBannerVisible = !hostChrome && bfBannerShown && !onExploreHome;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -739,6 +738,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (showTopHeaderBase && !unifiedTopNav) || showCollapsedWorkspaceBar;
+  // Never stack the top campaign banner alongside an open desktop workspace rail that already renders SidebarUpgradeCard.
+  const desktopSidebarShowsUpgradeCard = !hostChrome && !narrow && dockWorkspaceRail && appSidebarOpen;
+  const bfBannerVisible = !hostChrome && bfBannerShown && !onExploreHome && !desktopSidebarShowsUpgradeCard;
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -795,6 +797,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-navigation-collapsed={navigationCollapsed}>
       <div className="om-app-shell" data-unified-nav={unifiedTopNav || undefined}>
+        {unifiedTopNav && bfBannerVisible && (
+          <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
+        )}
         {unifiedTopNav && (
           <Suspense fallback={<div className="om-home-topnav-placeholder" aria-hidden="true" />}>
             <LazyHomeTopNav
@@ -807,9 +812,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               }}
             />
           </Suspense>
-        )}
-        {unifiedTopNav && bfBannerVisible && (
-          <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (

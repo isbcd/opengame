@@ -8,6 +8,7 @@ import { useAccountSummary } from '../AccountSettings';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { routeUpgradeClick } from '../upgradeRouting';
+import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
 import { evaluateEntitlementRefresh, readAccountPlan, readActiveTemplateAttribution } from '../entitlementAttribution';
 import { gatewayRequest } from '../gatewayClient';
 import { reportEntitlementModalClick, reportEntitlementModalView, reportEntitlementRefresh } from '../pageTracking';
@@ -33,6 +34,7 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
 function hasEntitlementImproved(
   prevPlan: string | undefined,
   prevBalance: number | null,
+  prevQuota: number | null,
   updated: AccountSummary | null | undefined,
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
@@ -40,6 +42,8 @@ function hasEntitlementImproved(
   if (planChanged) return true;
   const nextBalance = parseBalanceNumber(updated.balance);
   if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
+  const nextQuota = quotaShare(updated.quota);
+  if (prevQuota !== null && nextQuota !== null && nextQuota > prevQuota) return true;
   return false;
 }
 
@@ -69,12 +73,13 @@ export function MonetizationGateModal() {
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const [polling, setPolling] = useState(false);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
   const [checking, setChecking] = useState(false);
   const [recovered, setRecovered] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [retryingResume, setRetryingResume] = useState(false);
 
-  const baselineRef = useRef<{ plan: string | undefined; balance: number | null }>({ plan: undefined, balance: null });
+  const baselineRef = useRef<{ plan: string | undefined; balance: number | null; quota: number | null }>({ plan: undefined, balance: null, quota: null });
   const pollAttemptsRef = useRef(0);
   const checkInFlightRef = useRef(false);
   const lastReturnCheckAtRef = useRef(0);
@@ -98,6 +103,7 @@ export function MonetizationGateModal() {
     }
     if (!gate) {
       setPolling(false);
+      setPollTimedOut(false);
       setChecking(false);
       setRecovered(false);
       setResumeError(null);
@@ -108,6 +114,7 @@ export function MonetizationGateModal() {
     const nextEntryId = gate.entryId ?? newCampaignEntryId();
     setEntryId(nextEntryId);
     setPolling(false);
+    setPollTimedOut(false);
     setRecovered(false);
     setResumeError(null);
     setRetryingResume(false);
@@ -126,6 +133,7 @@ export function MonetizationGateModal() {
       baselineRef.current = {
         plan: readAccountPlan(summary),
         balance: parseBalanceNumber(summary?.balance),
+        quota: quotaShare(summary?.quota),
       };
     });
     return () => {
@@ -180,7 +188,12 @@ export function MonetizationGateModal() {
     try {
       const updated = await gatewayRequest<AccountSummary>('settings/account?refresh=true');
       const { billingOk, planChanged } = evaluateEntitlementRefresh(baselineRef.current.plan, updated);
-      const improved = hasEntitlementImproved(baselineRef.current.plan, baselineRef.current.balance, updated);
+      const improved = hasEntitlementImproved(
+        baselineRef.current.plan,
+        baselineRef.current.balance,
+        baselineRef.current.quota,
+        updated,
+      );
       const refreshExtra = {
         ...(current.studioId ? { studio_id: current.studioId } : {}),
         ...(current.modality ? { modality: current.modality } : {}),
@@ -194,6 +207,7 @@ export function MonetizationGateModal() {
       }
       if (improved) {
         setPolling(false);
+        setPollTimedOut(false);
         setRecovered(true);
         if (!recoveredNotifiedRef.current) {
           recoveredNotifiedRef.current = true;
@@ -220,6 +234,7 @@ export function MonetizationGateModal() {
       pollAttemptsRef.current += 1;
       if (pollAttemptsRef.current > MAX_POLL_ATTEMPTS) {
         setPolling(false);
+        setPollTimedOut(true);
         return;
       }
       void checkEntitlementNow(true);
@@ -253,11 +268,16 @@ export function MonetizationGateModal() {
     studioId: gate.studioId ?? 'unknown',
     modality: gate.modality ?? 'all',
   });
+  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
+  const isUltra = isUltraPlanTier(accountPlanRaw);
+  const isMax = isMaxPlanTier(accountPlanRaw);
+  const isPro = isProPlanTier(accountPlanRaw);
+  const isGoOrPlus = isGoOrPlusPlanTier(accountPlanRaw);
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const isPastDue = gate.reason === 'billing_past_due';
-  const tone = isPastDue ? 'danger' : (isResolution || isPlanNotIncluded) ? 'accent' : 'warning';
+  const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue;
   const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
 
   const title = isBalance
@@ -315,6 +335,7 @@ export function MonetizationGateModal() {
         ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
       }),
     });
+    setPollTimedOut(false);
     setPolling(true);
   }
 
@@ -324,65 +345,207 @@ export function MonetizationGateModal() {
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: entryId,
     });
+    setPollTimedOut(false);
     void checkEntitlementNow(false);
   }
+
+  const showPerks = !isPastDue && !isUltraTopUpOnly;
+  const showCampaignPromo = campaign && !isPastDue && !isUltra;
+
+  const gatePerks = !showPerks
+    ? []
+    : isResolution
+      ? campaign
+        ? [
+            t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
+            t('8 flagships unlimited up to 365 days across studios'),
+            t('Annual Pro, Max & Ultra up to 60% off'),
+          ]
+        : [
+            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+            t('Higher weekly quota and parallel builds with zero API key setup'),
+          ]
+      : isMax
+        ? [
+            t('8K output & up to 100 parallel builds on priority queue'),
+            t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
+            campaign
+              ? t('Go Ultra 60% off · from $200/mo')
+              : t('Highest priority cloud builds with zero API key setup'),
+          ]
+        : isPro
+          ? [
+              t('8K output, higher monthly quota pool & more parallel builds'),
+              t('8 flagships unlimited up to 365 days across studios'),
+              campaign
+                ? t('Annual Max & Ultra up to 60% off')
+                : t('Priority cloud queue with zero API key setup'),
+            ]
+          : isGoOrPlus
+            ? [
+                isBalance
+                  ? t('8 flagships 0-credit unlimited up to 365 days')
+                  : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+                campaign
+                  ? t('Annual Pro, Max & Ultra up to 60% off')
+                  : t('Higher weekly quota and parallel builds with zero API key setup'),
+              ]
+            : campaign
+              ? isBalance
+                ? [
+                    t('8 flagships 0-credit unlimited up to 365 days'),
+                    t('3D models, game art, trailers & SFX in one plan'),
+                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
+                  ]
+                : [
+                    t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                    t('8 flagships unlimited up to 365 days across studios'),
+                    t('Annual Pro, Max & Ultra up to 60% off'),
+                  ]
+              : [
+                  t('3D models, game sprites, SFX, and music bundled in one plan'),
+                  t('Higher weekly quota and parallel builds with zero API key setup'),
+                  t('Unlisted game links and faster cloud publishing'),
+                ];
+
+  const perksTitle = isResolution
+    ? campaign
+      ? t('Year-End · Unlock with Pro, Max or Ultra')
+      : t('Included with OpenDesign Pro & above')
+    : isMax
+      ? campaign
+        ? t('Year-End · Upgrade to Ultra')
+        : t('Included with OpenDesign Ultra')
+      : isPro
+        ? campaign
+          ? t('Year-End · Upgrade to Max or Ultra')
+          : t('Included with OpenDesign Max & above')
+        : isGoOrPlus
+          ? campaign
+            ? t('Year-End · Upgrade to Pro, Max or Ultra')
+            : t('Included with OpenDesign Pro & above')
+          : campaign
+            ? t('Year-End · Included with Go & above')
+            : t('Included with OpenDesign Plus & above');
+
+  const headerIconName = isBalance
+    ? (isPastDue ? 'lock-line' : isPlanNotIncluded ? 'flashlight-line' : 'bank-card-line')
+    : isResolution
+      ? 'image-line'
+      : 'stack-line';
+
+  const headerTag = isPastDue
+    ? { label: t('Payment due'), tone: 'danger' as const }
+    : isBalance && !isPlanNotIncluded
+      ? { label: t('Credits required'), tone: 'warn' as const }
+      : isResolution
+        ? { label: t('Pro or above'), tone: 'neutral' as const }
+        : isPlanNotIncluded
+          ? { label: t('Plus or above'), tone: 'neutral' as const }
+          : { label: t('Parallel Builds'), tone: 'neutral' as const };
+
+  const kvRows: Array<{ label: string; value: string; tone?: 'warn' | 'danger' }> = [
+    { label: t('Current plan'), value: currentPlan },
+  ];
+  if (isPastDue) {
+    kvRows.push({ label: t('Billing status'), value: t('Payment method required'), tone: 'danger' });
+  } else if (isPlanNotIncluded) {
+    kvRows.push({ label: t('Required plan'), value: t('Plus or above') });
+  } else if (isResolution) {
+    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
+  } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
+    kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
+  } else if (isBalance) {
+    if (balanceText !== null) {
+      kvRows.push({
+        label: t('Current balance'),
+        value: balanceText,
+        tone: 'warn',
+      });
+    }
+    if (quotaPercent !== null && (gate.reason === 'quota_exceeded' || quotaPercent <= 0.25)) {
+      kvRows.push({
+        label: t('Weekly quota'),
+        value: `${Math.round(quotaPercent * 100)}%`,
+        tone: 'warn',
+      });
+    }
+  }
+
+  const primaryLabel = isPastDue
+    ? t('Update payment')
+    : isUltraTopUpOnly
+      ? t('Top up credits')
+      : isBalance && !isPlanNotIncluded
+        ? t('Top up or upgrade')
+        : isMax
+          ? t('Upgrade to Ultra')
+          : t('Upgrade plan');
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) handleDismiss(); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-mg-backdrop" />
-        <Dialog.Popup className="om-mg-popup" data-testid={isBalance ? 'balance-gate-dialog' : isResolution ? 'resolution-gate-dialog' : 'concurrency-gate-dialog'}>
+        <Dialog.Popup
+          className="om-mg-popup"
+          data-paid="true"
+          data-campaign={campaign ? 'year-end' : undefined}
+          data-testid={isBalance ? 'balance-gate-dialog' : isResolution ? 'resolution-gate-dialog' : 'concurrency-gate-dialog'}
+        >
           <header className="om-mg-head">
-            <Dialog.Title className="om-mg-title">{title}</Dialog.Title>
-            <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-              <RemixIcon name="close-line" size={16} />
-            </Button>
+            <div className="om-mg-head-title">
+              <span className="om-mg-head-icon" data-tone={isPastDue ? 'danger' : undefined} aria-hidden="true">
+                <RemixIcon name={headerIconName} size={15} />
+              </span>
+              <Dialog.Title className="om-mg-title">{title}</Dialog.Title>
+            </div>
+            <div className="om-mg-head-end">
+              <span className="om-mg-tag" data-tone={headerTag.tone}>{headerTag.label}</span>
+              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
+                <RemixIcon name="close-line" size={16} />
+              </Button>
+            </div>
           </header>
 
           <div className="om-mg-body">
-            <div className="om-mg-card" data-tone={tone}>
-              <div className="om-mg-meta">
-                <span className="om-mg-pill" data-tone={tone}>
-                  <RemixIcon name={isBalance ? (isPastDue ? 'lock-line' : isPlanNotIncluded ? 'sparkling-line' : 'flashlight-line') : isResolution ? 'image-line' : 'stack-line'} size={13} />
-                  <span>{isBalance ? (isPlanNotIncluded ? t('Plus and above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
-                </span>
-                <span className="om-mg-pill">{currentPlan}</span>
-                {campaign && (
-                  <span className="om-mg-pill" data-tone="accent">
-                    <RemixIcon name="sparkling-fill" size={12} />
-                    <span>{t('Black Friday 50% OFF')}</span>
-                  </span>
-                )}
+            <p className="om-mg-copy">{description}</p>
+
+            {kvRows.length > 0 && (
+              <div className="om-mg-kv-list">
+                {kvRows.map(row => (
+                  <div key={row.label} className="om-mg-kv">
+                    <span>{row.label}</span>
+                    <strong data-tone={row.tone}>{row.value}</strong>
+                  </div>
+                ))}
               </div>
+            )}
 
-              <p className="om-mg-copy">{description}</p>
+            {showPerks && gatePerks.length > 0 && (
+              <div className="om-mg-perks" data-campaign={campaign ? 'year-end' : undefined}>
+                <p className="om-mg-perks-title">{perksTitle}</p>
+                <ul className="om-mg-perks-list">
+                  {gatePerks.map(perk => (
+                    <li key={perk}><RemixIcon name="check-line" size={13} /><span>{perk}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-              {(balanceText !== null || quotaPercent !== null) && (
-                <div className="om-mg-metrics">
-                  {balanceText !== null && (
-                    <div className="om-mg-metric">
-                      <span>{t('Available balance')}</span>
-                      <strong>{balanceText}</strong>
-                    </div>
-                  )}
-                  {quotaPercent !== null && (
-                    <div className="om-mg-metric">
-                      <span>{t('Plan quota')}</span>
-                      <strong>{Math.round(quotaPercent * 100)}%</strong>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="om-mg-perks">
-              <p className="om-mg-perks-title">{t(isResolution ? 'Included with OpenDesign Pro & above' : 'Included with OpenDesign Plus & above')}</p>
-              <ul className="om-mg-perks-list">
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('3D models, game sprites, SFX, and music bundled in one plan')}</span></li>
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Higher weekly quota and parallel builds with zero API key setup')}</span></li>
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Unlisted game links and faster cloud publishing')}</span></li>
-              </ul>
-            </div>
+            {showCampaignPromo && (
+              <div className="om-mg-promo" data-testid="monetization-gate-promo">
+                <span className="om-mg-promo-copy">
+                  <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
+                  <span>
+                    {isMax
+                      ? t('Year-End 60% off · Ultra from $200/mo')
+                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
+                  </span>
+                </span>
+                <span className="om-mg-promo-badge" lang="en">-60%</span>
+              </div>
+            )}
 
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
@@ -418,6 +581,16 @@ export function MonetizationGateModal() {
                 </Button>
               </div>
             )}
+
+            {pollTimedOut && !polling && !recovered && (
+              <div className="om-mg-status" role="status" data-testid="monetization-gate-poll-timeout">
+                <RemixIcon name="refresh-line" size={15} />
+                <span>{t('Auto-check paused. Click to recheck after checkout.')}</span>
+                <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
+                  {t('Check now')}
+                </Button>
+              </div>
+            )}
           </div>
 
           <footer className="om-mg-foot">
@@ -445,9 +618,7 @@ export function MonetizationGateModal() {
               onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
               data-testid="monetization-gate-cta"
             >
-              <RemixIcon name="sparkling-line" size={15} />
-              <span>{isBalance && !isPlanNotIncluded ? t('Top up or upgrade') : t('Upgrade plan')}</span>
-              <RemixIcon name="external-link-line" size={14} />
+              <span>{primaryLabel}</span>
             </a>
           </footer>
         </Dialog.Popup>

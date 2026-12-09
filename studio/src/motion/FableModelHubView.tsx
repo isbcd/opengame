@@ -403,7 +403,7 @@ export function FableModelHubView({
                   onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
                   onClick={claimBfOffer}
                 >
-                  {t('Black Friday 50% Off')}
+                  {t('Up to 60% Off')}
                 </a>
               )}
             </div>

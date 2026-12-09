@@ -2281,19 +2281,22 @@ it.each([
   try {
     history.replaceState(null, '', '/?page=explore');
     await mount();
-    const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Black Friday campaign banner"]');
+    const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Year-End campaign banner"]');
     const hero = () => Boolean(container.querySelector('.om-explore-host:not([hidden]) [data-bf-hero]'));
-    // Explore home carries its own Black Friday hero and card, so the top banner stays off there.
+    // Explore home carries its own hero, so the top banner stays off there.
     expect(banner()).toBeNull();
     expect(hero()).toBe(heroVisible);
 
+    // Workspaces with an expanded desktop sidebar already render SidebarUpgradeCard, so the top banner stays off.
     await click('Motion Studio');
+    expect(banner()).toBeNull();
+
+    // Full-width creation pages without an expanded desktop sidebar display the top banner above HomeTopNav.
+    await click('Image');
     expect(banner()).not.toBeNull();
-    // Under unified top nav, the campaign banner sits full-width right beneath the top bar above the shell body.
     expect(banner()!.parentElement?.classList.contains('om-app-shell')).toBe(true);
-    expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
-    const before = banner()!.previousElementSibling;
-    expect(before === null || before.classList.contains('om-home-topnav')).toBe(true);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(trackMotion.mock.calls.filter(([event, properties]) => event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'bf_banner'))
       .toEqual([['surface_view', expect.objectContaining({ area: 'campaign_banner', element: 'banner' })]]);
 
@@ -2301,13 +2304,13 @@ it.each([
     expect(banner()).toBeNull();
     expect(hero()).toBe(heroVisible);
 
-    await click('Motion Studio');
+    await click('Image');
     await act(async () => banner()!.querySelector<HTMLButtonElement>('button[aria-label="Close campaign banner"]')!.click());
     expect(banner()).toBeNull();
     expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'campaign_banner', element: 'close_banner' }));
 
     await click('Explore');
-    await click('Motion Studio');
+    await click('Image');
     expect(banner()).toBeNull();
   } finally {
     vi.useRealTimers();
@@ -2374,7 +2377,7 @@ it.each([
     expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
   }
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
-  expect(sidebarPricing()?.textContent).toContain('50% OFF');
+  expect(sidebarPricing()?.textContent).toContain('60% Off');
 
   const link = sidebarPricing()!;
   link.addEventListener('click', event => event.preventDefault());

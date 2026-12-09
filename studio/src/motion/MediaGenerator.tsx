@@ -12,6 +12,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { isStudioSaveErrorAlreadyToasted } from '../utils/studioSaveDiagnostics';
 import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/timelineMediaActionError';
 import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
+import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { newTrackingId, reportEntitlementGateClick } from './pageTracking';
 import { send } from './reporting';
 import { requestedProject } from './workspaceRouting';
@@ -104,9 +105,19 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     return () => { const now = usePlayerStore.getState(); if (now.timelineProjectId === openingSession.current.projectId && now.timelineSessionEpoch === openingSession.current.epoch && now.rangeSelection === owned) usePlayerStore.setState({ rangeSelection: previous }); };
   }, [request.target, start, duration, activeProjectId, activeSession]);
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
-  const available = (model: Model) => !!data?.status.providers.find(p => p.id === model.provider)?.available;
+  const available = (model: Model) => {
+    const provider = data?.status.providers.find(p => p.id === model.provider);
+    return Boolean(provider?.available && provider.mediaEntitlement !== 'not-included');
+  };
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
+  const accountProvider = data?.status.providers.find(p => p.id === 'account');
+  const selectedProvider = model ? data?.status.providers.find(p => p.id === model.provider) : undefined;
+  const accountNotIncluded = Boolean(
+    selectedProvider
+      ? selectedProvider.id === 'account' && selectedProvider.available && selectedProvider.mediaEntitlement === 'not-included'
+      : !choices.some(available) && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
+  );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
   async function submit() {
     if (!model) return;
@@ -198,7 +209,16 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
     <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || !projectId || !model || !available(model)} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
-    {data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => { send('ui_click', { page_name: 'studio', area: 'asset_create', element: 'connect_provider' }); onSettings(); }}>{t('Connect a provider to generate this media')}</Button>}
+    {accountNotIncluded ? (
+      <StudioFreeGateCard
+        pageName="studio"
+        studioId="motion"
+        modality={mediaKind}
+        testId="motion-studio-free-gate"
+      />
+    ) : data && (!model || !available(model)) && (
+      <Button variant="plain" className="motion-media-connect" onClick={() => { send('ui_click', { page_name: 'studio', area: 'asset_create', element: 'connect_provider' }); onSettings(); }}>{t('Connect a provider to generate this media')}</Button>
+    )}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
       <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
       {job.error && (() => {

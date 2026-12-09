@@ -441,4 +441,103 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(cta.textContent).toContain('Upgrade plan');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
   });
+
+  it('uses Update payment CTA and hides sales perks/promo for billing_past_due', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'billing_past_due', hookId: 'failure_card_billing_attention' });
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog.querySelector('[data-testid="monetization-gate-cta"]')?.textContent).toContain('Update payment');
+    expect(dialog.querySelector('.om-mg-perks')).toBeNull();
+    expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
+  });
+
+  it('adapts perks and CTA for Plus, Max, and Ultra subscribers and denoises non-balance KV rows', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+
+    // Plus subscriber hitting balance gate should see Pro/Max/Ultra perks (not "Go from $7/mo") and no 100% weekly quota noise
+    mockGateway.mockResolvedValue({
+      state: 'signed-in',
+      plan: 'plus',
+      balance: '0.02',
+      quota: { remainingPercent: 100 },
+      billingUnavailable: false,
+    });
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'insufficient_balance' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const plusDialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    expect(plusDialog.textContent).not.toContain('Go from $7/mo');
+    expect(plusDialog.textContent).not.toContain('Weekly quota');
+
+    // Concurrency gate hides unrelated balance & weekly quota KV rows
+    await act(async () => {
+      openConcurrencyGate({ activeCount: 2, limitCount: 2 });
+      await Promise.resolve();
+    });
+    const concDialog = document.querySelector('[data-testid="concurrency-gate-dialog"]')!;
+    expect(concDialog.textContent).not.toContain('Current balance');
+    expect(concDialog.textContent).not.toContain('Weekly quota');
+
+    // Ultra subscriber hitting balance gate sees pure Top up credits CTA with no upgrade perks or campaign promo
+    mockGateway.mockResolvedValue({
+      state: 'signed-in',
+      plan: 'ultra',
+      balance: '0.00',
+      billingUnavailable: false,
+    });
+    await act(async () => {
+      closeMonetizationGate();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'insufficient_balance' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const ultraDialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    expect(ultraDialog.querySelector('[data-testid="monetization-gate-cta"]')?.textContent).toContain('Top up credits');
+    expect(ultraDialog.querySelector('.om-mg-perks')).toBeNull();
+    expect(ultraDialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
+  });
+
+  it('recovers automatically when weekly quota increases even if plan and balance stay unchanged', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    mockGateway
+      .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', quota: { remainingPercent: 0 }, billingUnavailable: false })
+      .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', quota: { remainingPercent: 100 }, billingUnavailable: false });
+
+    const onRecovered = vi.fn();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'quota_exceeded', onRecovered });
+      await Promise.resolve();
+    });
+
+    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    cta.addEventListener('click', event => event.preventDefault());
+    await act(async () => { cta.click(); });
+
+    const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
+  });
 });

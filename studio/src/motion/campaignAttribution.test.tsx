@@ -6,7 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
-import { BlackFridayTopBanner, HAPPYWAN_BANNER_STARTS_AT, resetBlackFridayImpression } from './BlackFridayTopBanner';
+import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { ExploreBlackFridayHero, resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import campaignUi from '../i18n/campaign-ui.json';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
@@ -153,13 +153,14 @@ it('localizes the banner and the Pricing label in every supported language', () 
   for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
     const messages = campaignUi[locale];
     act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /><PricingEntry trackingPage="studio" /></I18nProvider>));
-    expect(container.textContent).toContain(messages['Claim offer']);
-    expect(container.textContent).toContain(messages['Unlimited Magi-2, Seedream 5.5, DeepSeek v4.1 Flash & more']);
-    expect(container.querySelector('aside')!.getAttribute('aria-label')).toBe(messages['Black Friday campaign banner']);
+    expect(container.textContent).toContain(messages['Claim now']);
+    expect(container.textContent).toContain(messages['Year-End Sale up to 60% off! ']);
+    expect(container.textContent).toContain(messages['8 flagships incl. Nano3, Magi-2 & MiniMax H3 — up to 365d unlimited']);
+    expect(container.querySelector('aside')!.getAttribute('aria-label')).toBe(messages['Year-End campaign banner']);
     // Signed out (the account request fails here): the entry is the localized Pricing label.
     const pricing = [...container.querySelectorAll('a[href*="pricing"]')].at(-1)!;
     expect(pricing.textContent).toContain(messages.Pricing);
-    expect(pricing.getAttribute('aria-label')).toBe(messages['Pricing · Black Friday up to 50% off'].replace(/^Pricing/, messages.Pricing));
+    expect(pricing.getAttribute('aria-label')).toBe(messages['Pricing · Year-End up to 60% off'].replace(/^Pricing/, messages.Pricing));
   }
 });
 
@@ -167,9 +168,9 @@ it('drops the Pricing badge and campaign fields when the campaign ends while the
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT - 30_000);
   render(<PricingEntry trackingPage="studio" />);
-  expect(container.textContent).toContain('50% OFF');
+  expect(container.textContent).toContain('-60%');
   await act(async () => { vi.advanceTimersByTime(60_000); });
-  expect(container.textContent).not.toContain('50% OFF');
+  expect(container.textContent).not.toContain('-60%');
   const link = container.querySelector<HTMLAnchorElement>('a')!;
   link.addEventListener('click', event => event.preventDefault());
   await act(async () => { link.click(); });
@@ -185,19 +186,17 @@ it('keeps a dismissal for the day in the page when storage is unavailable', () =
   setItem.mockRestore();
 });
 
-it('keeps the Pricing entry with localized Free credits badge before the campaign starts', () => {
+it('keeps the Pricing entry plain without promo or Free credits badge before the campaign starts', () => {
   vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
   render(<PricingEntry trackingPage="studio" />);
   expect(container.textContent).not.toContain('50% OFF');
-  expect(container.textContent).toContain(campaignUi['zh-CN']['Free credits']);
+  expect(container.textContent).not.toContain('-60%');
+  expect(container.textContent).not.toContain(campaignUi['zh-CN']['Free credits']);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('od_campaign_id')).toBe(false);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('utm_campaign')).toBe(false);
   act(() => root.render(<I18nProvider key="en" initialLocale="en"><PricingEntry trackingPage="studio" /></I18nProvider>));
-  expect(container.textContent).toContain('Free credits');
-  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
-    act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><PricingEntry trackingPage="studio" /></I18nProvider>));
-    expect(container.textContent).toContain(campaignUi[locale]['Free credits']);
-  }
+  expect(container.textContent).not.toContain('Free credits');
+  expect(container.textContent).toContain('Pricing');
 });
 
 it('repeats a 12-hour countdown anchored at 2026-11-21 18:00 +08:00 and expires after 2026-12-11 23:59:59 +08:00', async () => {
@@ -371,16 +370,25 @@ it('arms the checkout-return refresh again when the plans dialog opens after a g
   }
 });
 
-it('reads Upgrade once the visitor is signed in, on any plan', async () => {
+it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-End entry for Ultra', async () => {
   for (const plan of ['free', 'plus']) {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan, user: { email: 'ada@example.com' } })));
     await act(async () => { root.render(<I18nProvider key={plan} initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const link = container.querySelector('a')!;
     expect(link.textContent).toContain('升级');
-    expect(link.getAttribute('aria-label')).toBe('升级 · 黑五特惠年付低至 5 折');
+    expect(link.getAttribute('aria-label')).toBe('升级 · 年终特惠低至 4 折');
     vi.unstubAllGlobals();
   }
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ada@example.com' } })));
+  await act(async () => { root.render(<I18nProvider key="ultra" initialLocale="en"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const ultraLink = container.querySelector('a')!;
+  expect(ultraLink.getAttribute('data-campaign')).toBe('standard');
+  expect(ultraLink.getAttribute('aria-label')).toBe('Pricing');
+  expect(ultraLink.textContent).toBe('Pricing');
+  expect(ultraLink.textContent).not.toContain('-60%');
+  vi.unstubAllGlobals();
 });
 
 it('navigates Pricing links in the same tab in a top-level browser and uses _blank in the desktop app', () => {
@@ -427,17 +435,13 @@ it('carries remembered game_id or template_id into Pricing URL, plans attributio
   }
 });
 
-it('adds the Happywan launch line to the banner from 2026-12-08 00:10 Beijing time', () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  try {
-    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT - 1_000);
-    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
-    expect(container.textContent).not.toContain('上新 Happywan');
-    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT);
-    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
-    expect(container.textContent).toContain(' · 上新 Happywan · 会员低至5折');
-    expect([...container.querySelectorAll('b')].map(node => node.textContent)).toContain('Happywan');
-  } finally {
-    vi.useRealTimers();
-  }
+it('renders the Year-End top banner copy and dismisses via close button', async () => {
+  const onClose = vi.fn();
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
+  expect(container.textContent).toContain('年终狂欢低至 4 折！');
+  expect(container.textContent).toContain('游戏原画、角色、3D 与预告素材最高 365 天无限生成');
+  expect(container.textContent).toContain('立即领取');
+  const close = container.querySelector<HTMLButtonElement>('button[aria-label]')!;
+  await act(async () => { close.click(); });
+  expect(onClose).toHaveBeenCalledOnce();
 });

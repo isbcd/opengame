@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentEngine } from '../../../shared/super-agent';
@@ -8,6 +8,8 @@ import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from '../motion/campaignAttribution';
+import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 
@@ -180,7 +182,9 @@ export function AgentModelPicker({
   mediaToolsExpected?: boolean;
   side?: 'top' | 'bottom';
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const campaign = useBlackFridayActive();
+  const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
@@ -829,6 +833,33 @@ export function AgentModelPicker({
             </div>
           )}
         </div>
+
+        {campaign && (
+          <a
+            className="om-sa-model-yearend-bar"
+            href={campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'game', modality: 'all' })}
+            {...pricingLinkTargetProps()}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              const clickedId = campaignEntryId;
+              event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'game', modality: 'all' });
+              routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, { context: { studioId: 'game', modality: 'all' } });
+              onOpenChange(false);
+              window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
+            }}
+            onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              if (event.button !== 1) return;
+              const clickedId = campaignEntryId;
+              event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'game', modality: 'all' });
+              routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, { context: { studioId: 'game', modality: 'all' } });
+              onOpenChange(false);
+              window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
+            }}
+          >
+            <RemixIcon name="flashlight-fill" size={11} />
+            <span className="om-sa-model-yearend-copy">{t('Year-End: 8 flagships up to 365d unlimited · Up to 60% off')}</span>
+            <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
+          </a>
+        )}
 
         <div className="om-sa-model-menu-foot">
           <Button
