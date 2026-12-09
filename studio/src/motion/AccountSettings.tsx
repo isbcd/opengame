@@ -1,3 +1,4 @@
+import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -95,6 +96,7 @@ export interface CloudAccountSummary extends AccountSummary {
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  signupGrant?: SignupGrant | null;
   modelGateway?: {
     provider: string;
     mode: 'opendesign' | 'mock';
@@ -124,6 +126,7 @@ interface CloudSummaryApiResponse {
     plan?: string;
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
+    signupGrant?: unknown;
     balanceUsd?: number | null;
     unavailable?: boolean;
   };
@@ -195,6 +198,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
+    signupGrant: parseSignupGrant(raw.billing?.signupGrant),
     modelGateway: raw.modelGateway,
   };
 }

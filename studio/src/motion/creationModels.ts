@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
@@ -24,13 +25,21 @@ export function selectModelForHub(
       .filter(item => item.available && item.mediaEntitlement !== 'not-included')
       .map(item => item.id),
   );
+  const freeHosted = hubId === 'nano-banana-3' && (
+    !providers.length || providers.some(provider => provider.id === 'opendesign'
+      && provider.credentialSource === 'environment' && (!provider.plan || provider.plan === 'free' || provider.plan === 'go'))
+  );
   const matches = models.filter(model =>
     (!scene || supportsScene(model, scene))
-    && matchesModelHubText(hubId, [model.id, model.modelId, model.label]),
+    && matchesModelHubText(hubId, [model.id, model.modelId, model.label])
+    && (!freeHosted || model.modelId === NB3_LITE_MODEL),
   );
   if (!matches.length) return undefined;
   return [...matches].sort((a, b) =>
-    Number(prefersModelHubText(hubId, [b.id, b.modelId, b.label])) - Number(prefersModelHubText(hubId, [a.id, a.modelId, a.label]))
+    (hubId === 'nano-banana-3'
+      ? Number(isModelRunnableOnProvider(b, providers)) - Number(isModelRunnableOnProvider(a, providers))
+      : 0)
+    || Number(prefersModelHubText(hubId, [b.id, b.modelId, b.label])) - Number(prefersModelHubText(hubId, [a.id, a.modelId, a.label]))
     || Number(availableProviders.has(b.provider)) - Number(availableProviders.has(a.provider))
     || Number(isOpenDesignProvider(b.provider)) - Number(isOpenDesignProvider(a.provider))
     || providerRank(a.provider) - providerRank(b.provider)
@@ -104,7 +113,9 @@ export function creationModels(
   const templateMatch = (models: Model[]) => templateModelId
     ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
     : undefined;
+  const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const preferred = pinned ?? (modelId && !featureScene ? undefined
+    : nb3Hub ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]

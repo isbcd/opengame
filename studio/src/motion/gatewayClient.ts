@@ -150,19 +150,20 @@ function normalizeStatus(raw: Partial<GatewayStatus> | null | undefined): Gatewa
   };
 }
 
-export async function loadGateway(): Promise<LoadedGateway> {
+export async function loadGateway(options?: { refresh?: boolean }): Promise<LoadedGateway> {
   ensureGatewayInvalidationListener();
   const cached = getFreshCachedGateway();
-  if (cached) return cached;
+  if (cached && !options?.refresh) return cached;
   if (inflightGateway) return inflightGateway;
   const generation = getGatewayCacheGeneration();
   const cloud = getCachedCloudDisklessMode();
+  const refreshQuery = options?.refresh ? '?refresh=true' : '';
   const statusRequest = () => gatewayRequest<GatewayStatus>('models/capabilities');
   // Cloud API exposes public `models/status` + `models/catalog`, not `models/capabilities`
   // or `capabilities?action=catalog` (which would 401/404 on cloud guests and signed-in users).
   const run = Promise.all([
-    cloud ? gatewayRequest<GatewayStatus>('models/status') : statusRequest(),
-    cloud ? gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog')
+    cloud ? gatewayRequest<GatewayStatus>('models/status' + refreshQuery) : statusRequest(),
+    cloud ? gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog' + refreshQuery)
       .then(async catalog => ({ models: catalog.models ?? await loadModels(), mode: catalog.mode }))
       : loadModels().then(models => ({ models, mode: undefined })),
     cloud

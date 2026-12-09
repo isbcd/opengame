@@ -10,6 +10,7 @@ import {
 import {
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
+import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import {
   generationOptions,
@@ -305,6 +306,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           ? 'unauthorized'
           : response.status === 403
             ? 'forbidden_api_key'
+            : response.status === 402
+              ? 'insufficient_balance'
             : response.status === 429
               ? 'rate_limited'
               : response.status >= 500
@@ -911,11 +914,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           hasKnownBalance: balanceStr !== null,
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
         });
+        const signupGrant = parseSignupGrant(body.signupGrant);
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
+          ...(signupGrant !== undefined ? { signupGrant } : {}),
         };
         if (this.cache) {
           await this.cache.set(billingKey, JSON.stringify(summary), BILLING_SUMMARY_CACHE_TTL_SEC);

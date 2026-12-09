@@ -59,7 +59,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
     let refreshTimer: number | undefined;
     const request = ++sequence.current;
     const fetchCatalog = (allowFollowUp: boolean) => {
-      void loadGateway().then(async value => {
+      void loadGateway(accountChanged.current ? { refresh: true } : undefined).then(async value => {
         if (sequence.current !== request) return;
         // Resolve a restored sign-in before choosing a default provider. An account change must
         // never publish available account models with unknown billing either: that drops the

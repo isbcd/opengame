@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
@@ -87,6 +88,7 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  readonly signupGrant?: SignupGrant | null;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
 }
@@ -143,6 +145,7 @@ export interface PlatformModelGateway {
 export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   unauthorized:
     'OpenDesign platform credentials were rejected. Contact your workspace administrator.',
+  unauthenticated: 'Your OpenDesign session has expired. Sign in again and retry.',
   forbidden_api_key:
     'The OpenDesign platform API key is suspended or forbidden. Contact support@open-design.ai.',
   tier_model_not_entitled:
@@ -207,6 +210,8 @@ export function normalizeGatewayErrorMessage(code?: string, status?: number): st
   }
   if (status === 401) return GATEWAY_ERROR_MESSAGES.unauthorized;
   if (status === 403) return GATEWAY_ERROR_MESSAGES.forbidden_api_key;
+  if (status === 402) return GATEWAY_ERROR_MESSAGES.insufficient_balance;
+  if (status === 400 || status === 422) return GATEWAY_ERROR_MESSAGES.invalid_request;
   if (status === 429) return GATEWAY_ERROR_MESSAGES.rate_limited;
   return GATEWAY_ERROR_MESSAGES.provider_error;
 }
@@ -281,6 +286,11 @@ export function buildGatewayStatus(
     if (cap.selectedModelId) routes[cap.modality] = cap.selectedModelId;
   }
 
+  const grantState = signupGrantState(billing?.signupGrant);
+  const isFree = billing?.plan === 'free' && billing.mediaEntitlement === 'not-included';
+  const entitledModelIds = isFree && grantState === 'active' && billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL)
+    ? models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modelId === NB3_LITE_MODEL && model.modality === 'image').map(model => model.id)
+    : [];
   const reason =
     models.length > 0
       ? 'Unified OpenDesign platform gateway'
@@ -304,6 +314,11 @@ export function buildGatewayStatus(
               mediaEntitlement: billing.mediaEntitlement,
               ...(!billing.unavailable && billing.plan ? { plan: billing.plan } : {}),
               ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+              ...(isFree ? {
+                signupGrantState: grantState,
+                ...(billing.signupGrant ? { signupGrantExpiresAt: billing.signupGrant.expiresAt } : {}),
+                entitledModelIds,
+              } : billing.mediaEntitlement === 'unknown' ? { signupGrantState: 'unknown' as const } : {}),
             }
           : { mediaEntitlement: 'unknown' as const }),
       },

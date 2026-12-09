@@ -1040,3 +1040,60 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.ok(requestedUrls.slice(0, -1).every((url) => url.endsWith('/api/internal/billing/summary/usr-6571')));
   });
 });
+
+describe('NB3 Lite signup gift projection', () => {
+  it('preserves scoped gift detail independently of the aggregate balance and redacts it from model status', async () => {
+    const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+    const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+    const preview = buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!;
+    const live = { ...preview, source: 'live' as const };
+    const grant = {
+      status: 'active', remainingUsd: '0.09', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowedModels: ['nano-banana-3-lite'],
+    };
+    let signupGrant: unknown = grant;
+    const ctx = { workspaceId: 'workspace', externalWorkspaceId: 'amr-workspace', appUserId: 'app-user' };
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (_url, init) => {
+        assert.equal(new Headers(init?.headers).get('x-vela-workspace-id'), 'amr-workspace');
+        return Response.json({ membershipTier: 'free', totalAvailableCreditsUsd: '9.10', signupGrant });
+      },
+    });
+    const billing = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(billing.mediaEntitlement, 'not-included');
+    assert.equal(billing.balanceUsd, '9.10');
+    assert.deepEqual(billing.signupGrant, grant);
+    const status = buildGatewayStatus([live], {}, billing).providers[0]!;
+    assert.equal(status.mediaEntitlement, 'not-included');
+    assert.equal(status.signupGrantState, 'active');
+    assert.deepEqual(status.entitledModelIds, [live.id]);
+    assert.ok(!JSON.stringify(status).includes('0.09'));
+    assert.deepEqual(buildGatewayStatus([preview], {}, billing).providers[0]!.entitledModelIds, []);
+    assert.deepEqual(buildGatewayStatus([], {}, billing).providers[0]!.entitledModelIds, []);
+
+    for (const [value, state] of [
+      [undefined, 'unknown'], [null, 'none'], [{ ...grant, remainingUsd: '0' }, 'exhausted'],
+      [{ ...grant, expiresAt: '2020-01-01T00:00:00Z' }, 'expired'],
+      [{ ...grant, remainingUsd: 'invalid' }, 'unknown'],
+      [{ ...grant, allowedModels: ['another-model'] }, 'active'],
+    ] as const) {
+      signupGrant = value;
+      const nextBilling = await gateway.getBillingSummary(ctx, { refresh: true });
+      const nextStatus = buildGatewayStatus([live], {}, nextBilling).providers[0]!;
+      assert.equal(nextStatus.signupGrantState, state);
+      assert.deepEqual(nextStatus.entitledModelIds, []);
+    }
+  });
+
+  it('distinguishes balance, invalid parameters, tier denial, session and service credentials', async () => {
+    const { normalizeGatewayErrorMessage } = await import('../../src/services/model-gateway.ts');
+    assert.match(normalizeGatewayErrorMessage(undefined, 402), /balance is too low/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 400), /adjust parameters/);
+    assert.match(normalizeGatewayErrorMessage('tier_model_not_entitled', 403), /plan does not include/);
+    assert.match(normalizeGatewayErrorMessage('unauthenticated', 401), /Sign in again/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 403), /API key/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 429), /Wait for running tasks/);
+  });
+});

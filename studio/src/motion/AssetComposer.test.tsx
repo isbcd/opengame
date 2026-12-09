@@ -3104,3 +3104,38 @@ it('omits empty dock above-tray for signed-out cloud guests and supports collaps
   await act(async () => pill.click());
   expect(onDockCollapsedChange).toHaveBeenCalledWith(false);
 });
+
+it.each([
+  ['active', true, undefined],
+  ['none', false, 'No active signup gift remains.'],
+  ['expired', false, 'Your signup gift has expired.'],
+  ['unknown', false, 'Signup gift status is unavailable.'],
+] as const)('uses the scoped live NB3 Lite model for a Free hub draft only when the gift is %s', async (state, runnable, message) => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite: Model = { ...preview, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantState: state, signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    entitledModelIds: runnable ? [lite.id] : [],
+  };
+  const draft: AssetDraft = { modality: 'image', prompt: 'A glass orchid', preferredModel: 'hub:nano-banana-3', references: [], shotPreferences: { aspect: '4:3' } };
+  generate.mockResolvedValue({ job: { id: 'nb3-job' } });
+  await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+    catalog: { catalog: { models: [lite], mode: 'opendesign', status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
+  }} />));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Nano Banana 3 Lite');
+  const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(submit.disabled).toBe(!runnable);
+  if (message) expect(container.textContent).toContain(message);
+  await act(async () => submit.click());
+  if (runnable) {
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: lite.id, prompt: 'A glass orchid' }));
+    const parameters = generate.mock.calls[0][0].parameters;
+    expect(JSON.stringify(parameters)).toContain('1K');
+    expect(JSON.stringify(parameters)).toContain('4:3');
+    expect(parameters).not.toHaveProperty('quality');
+  } else expect(generate).not.toHaveBeenCalled();
+});

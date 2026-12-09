@@ -1,3 +1,4 @@
+import { NB3_FLAGSHIP_MODEL } from '../../../shared/signup-grant';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -178,7 +179,14 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const isLockedAccountModel = (model?: Model) => Boolean(accountPrompt && model?.provider === 'account' && !isModelRunnableOnProvider(model, providers));
   const lockedLabel = accountPrompt ? t(accountPrompt === 'sign-in' ? 'Plus and above' : 'Requires upgrade to Plus') : undefined;
   const selectedLocked = selected ? isLockedAccountModel(selected) : Boolean(accountPrompt && currentProvider === 'account');
-  const accountLabel = selectedLocked ? lockedLabel : undefined;
+  const lockLabelForModel = (model: Model) => {
+    if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
+        && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.plan === 'free')) {
+      return t('Requires upgrade to Plus');
+    }
+    return isLockedAccountModel(model) ? lockedLabel : undefined;
+  };
+  const accountLabel = selected ? lockLabelForModel(selected) : selectedLocked ? lockedLabel : undefined;
   const signInStatus = accountPrompt === 'sign-in' && currentProvider === 'account' ? t('Signed out') : undefined;
   const accountBadge = accountLabel && <AccountOfferBadge label={accountLabel} appearance="compact" />;
   const providerModels = models.filter(model => model.provider === currentProvider);
@@ -347,8 +355,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
       {visibleModels.map(model => {
         const chosen = model.id === selected?.id, badge = imageModelBadge(model);
-        const rowAccountBadge = isLockedAccountModel(model) && lockedLabel
-          ? <AccountOfferBadge label={lockedLabel} appearance="compact" />
+        const rowLockedLabel = lockLabelForModel(model);
+        const rowAccountBadge = rowLockedLabel
+          ? <AccountOfferBadge label={rowLockedLabel} appearance="compact" />
           : undefined;
         return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined}
           onClick={() => { close(); if (!chosen) onChoose(model.id); }}>
@@ -423,8 +432,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
               {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
               {visibleModels.map(model => {
                 const chosen = model.id === selected?.id, badge = imageModelBadge(model);
-                const rowAccountBadge = isLockedAccountModel(model) && lockedLabel
-                  ? <AccountOfferBadge label={lockedLabel} appearance="compact" />
+                const rowLockedLabel = lockLabelForModel(model);
+                const rowAccountBadge = rowLockedLabel
+                  ? <AccountOfferBadge label={rowLockedLabel} appearance="compact" />
                   : undefined;
                 return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined}
                   onClick={() => { close(); if (!chosen) onChoose(model.id); }}>

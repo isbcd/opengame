@@ -641,3 +641,28 @@ it('keeps the BF pill impression entry_id aligned with the first click when acco
     vi.useRealTimers();
   }
 });
+
+it('prefers Lite for a Free hub draft, never substitutes another model, and prefers flagship for paid accounts', async () => {
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const { isModelRunnableOnProvider } = await import('../../../shared/gateway');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite = { ...preview, source: 'live' as const };
+  const flagship = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3', label: 'Nano Banana 3' };
+  const other = { ...lite, id: 'opendesign:other', modelId: 'other', label: 'Another model' };
+  const destination = mediaEditorDestination('text-to-image');
+  const free: import('../../../shared/gateway').ProviderState = {
+    id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true, available: true,
+    credentialSource: 'environment' as const, verification: 'verified' as const, reason: '',
+    plan: 'free', mediaEntitlement: 'not-included' as const, signupGrantState: 'active' as const,
+    signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(), entitledModelIds: [lite.id],
+  };
+  const resolve = (models: typeof lite[], provider = free) => creationModels({
+    mode: 'opendesign', models, status: { routes: { image: other.id }, providers: [provider], agents: [], capabilities: [] },
+  }, 'image', null, destination, 0, 'hub:nano-banana-3');
+  expect(resolve([flagship, other, lite]).selected?.id).toBe(lite.id);
+  expect(resolve([flagship, other]).selected).toBeUndefined();
+  expect(isModelRunnableOnProvider(preview, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(flagship, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, signupGrantExpiresAt: '2020-01-01T00:00:00Z' }])).toBe(false);
+  expect(resolve([lite, flagship], { ...free, plan: 'plus', mediaEntitlement: 'included' }).selected?.id).toBe(flagship.id);
+});

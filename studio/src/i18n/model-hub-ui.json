@@ -959,7 +959,14 @@
     "White-Shroud Figure Into Storm": "白布覆身孤影步入旷野风暴",
     "Wild Rabbit Kit Burrow POV to Sunlight": "幼兔第一视角跃出幽暗地洞迎向晨光",
     "Wonder & Craft": "奇观与工艺",
-    "Young Man Reading on Floating Cloud": "端坐晴空浮云静静读书的少年"
+    "Young Man Reading on Floating Cloud": "端坐晴空浮云静静读书的少年",
+    "Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.": "Nano Banana 3 Lite 支持 1K 生图。升级即可使用旗舰模型，最高支持 8K 分辨率。",
+    "Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.": "Free 标准注册赠金为 $0.10，3 天有效。按每张 $0.001 计算最多生成 100 张 Lite 图，与其他符合条件的模型共享额度。",
+    "Shared signup gift remaining: ${amount}. Expires {date}.": "共享注册赠金剩余：${amount}。有效期至 {date}。",
+    "Signup gift status is unavailable. Check your account before generating.": "暂时无法获取注册赠金状态，请确认账户后再生成。",
+    "No active signup gift remains.": "当前没有可用的注册赠金。",
+    "Your signup gift has expired.": "注册赠金已过期。",
+    "Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.": "此工作区暂不可使用 Nano Banana 3 Lite，请同步模型后重试。"
   },
   "ja": {
     "New model": "新モデル",
