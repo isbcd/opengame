@@ -2560,7 +2560,11 @@ export function SuperAgentWorkspace({
           supportsChoiceCard: false,
           onTargetChat: targetChatId => claimAgentEdit(copyId, targetChatId),
         });
-        if (!sent) clearAgentEdit(copyId);
+        if (!sent) {
+          clearAgentEdit(copyId);
+          // Keep the request in the composer, next to the attached copy, so it can be sent again as it is.
+          setDraftSeed({ id: ++handoffSeqRef.current, text: agentPrompt.prompt, mode: 'game' });
+        }
         return created.game;
       }
       await handlePlayGame(created.game);
