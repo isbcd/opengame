@@ -88,7 +88,7 @@ export function PluginsPage({
     >
       <div className="om-skills-main om-plugins-main">
         <main className="om-gallery-results" aria-labelledby="plugins-title">
-          <section className="om-gallery-intro om-gallery-page-intro om-plugins-intro">
+          <section className="om-gallery-intro om-gallery-page-intro">
             <h1 id="plugins-title">{t('Plugins')}</h1>
             <p>{t('Connect supported AI tools via MCP and launch popular Agent Skills in one place.')}</p>
           </section>
