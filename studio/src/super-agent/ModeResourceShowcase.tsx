@@ -137,8 +137,9 @@ export type PickPromptMeta = {
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
   clearGameAttachments?: boolean;
-  /** Keep attachments whose inline @ mentions the new prompt text replaces. */
-  keepAttachments?: boolean;
+  /** Run the prompt on this existing game: it becomes the only game attachment, and template or game
+   * parameter picks that would send it down the create/remix path are cleared. */
+  targetGame?: SuperAgentResourceAttachment;
 };
 
 export type SuperAgentModeSpec = {
@@ -1216,6 +1217,9 @@ export function ModeResourceShowcase({
     () => (toolboxTarget ? toGameResourceAttachment(toolboxTarget, localizedGameTitle(toolboxTarget, locale)) : null),
     [toolboxTarget, locale],
   );
+  // "Try it" replaces every game attachment with the target, so only the other attachments count against the cap.
+  const toolboxAttachmentsFull = Boolean(toolboxTargetAttachment)
+    && attachments.filter(att => att.kind !== 'game-project').length >= SUPER_AGENT_MAX_ATTACHMENTS;
 
 
   const isVideoMode = mode.id === 'motion' || mode.id === 'media';
@@ -2642,17 +2646,12 @@ export function ModeResourceShowcase({
           <GameToolbox
             catalog={gameToolbox}
             targetTitle={toolboxTarget ? localizedGameTitle(toolboxTarget, locale) : null}
-            attachmentsFull={Boolean(toolboxTargetAttachment && !selectedKeys.has(resourceKey(toolboxTargetAttachment)) && attachments.length >= SUPER_AGENT_MAX_ATTACHMENTS)}
+            attachmentsFull={toolboxAttachmentsFull}
             onTry={prompt => {
-              if (!toolboxTargetAttachment) return;
-              const attached = selectedKeys.has(resourceKey(toolboxTargetAttachment));
-              if (!attached && attachments.length >= SUPER_AGENT_MAX_ATTACHMENTS) return;
-              // Fill the prompt first: picking a prompt may drop an auto-attached sample, and attaching the
-              // game afterwards keeps it in the final list, so the first message runs the service on this
-              // game instead of creating a new one. keepAttachments stops the replaced text from dropping a
-              // game the user had already @-mentioned.
-              onPickPrompt(prompt, { referenceImage: null, keepAttachments: true });
-              if (!attached) onToggleAttachment(toolboxTargetAttachment);
+              if (!toolboxTargetAttachment || toolboxAttachmentsFull) return;
+              // The target replaces any other game attachment: the Agent acts on the first game it is given,
+              // and the first message must run the service on this game instead of creating or remixing one.
+              onPickPrompt(prompt, { referenceImage: null, targetGame: toolboxTargetAttachment });
               onFocusComposer?.();
             }}
           />

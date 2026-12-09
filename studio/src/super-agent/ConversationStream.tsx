@@ -2486,15 +2486,28 @@ export function ConversationStream({
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
                 quickStartPromptRef.current = prompt.trim() || null;
-                if (meta?.keepAttachments) {
-                  // Same as a draft seed: forget the inline mentions so replacing the text keeps their attachments.
+                const target = meta?.targetGame;
+                if (target) {
+                  // Same as a draft seed: forget the inline mentions so replacing the text does not drop attachments.
                   setInlineMentions([]);
                   prevInlineKeysRef.current = new Set();
                 }
                 setText(prompt);
                 composerRef.current?.setPlainText(prompt);
                 focusModeComposer();
-                applyPickedPromptMeta(meta);
+                applyPickedPromptMeta(target
+                  // Clear the picks that would make the send scaffold or remix a new copy instead of using this game.
+                  ? { ...meta, optionsPatch: { ...meta?.optionsPatch, gameTemplate: null, gameGenre: null, gameStyle: null, gameSetting: null, gameOrientation: null } }
+                  : meta);
+                if (target) {
+                  // The target becomes the only game attachment: the Agent acts on the first game it is given.
+                  const others = attachmentsRef.current.filter(att => att.kind !== 'game-project');
+                  if (others.length < 30) {
+                    const next = [...others, target];
+                    attachmentsRef.current = next;
+                    onAttachmentsChange(next);
+                  }
+                }
                 if (meta?.autoSend && !busy) {
                   setAutoSendPromptTick(value => value + 1);
                 }
