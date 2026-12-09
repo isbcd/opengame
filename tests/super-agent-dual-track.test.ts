@@ -358,6 +358,11 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
     requestId: 'req-turn-1',
     text: 'Make a cozy cat cafe management game',
     mode: 'game',
+    contextTags: [
+      { kind: 'mode', label: 'Game Studio', tone: 'game' },
+      { kind: 'param', label: 'Portrait 9:16' },
+    ],
+    hiddenInstructions: 'Orientation preference: portrait 9:16',
     interactionTrack: 'creative-align',
     supportsChoiceCard: true,
   }, runtime);
@@ -376,12 +381,12 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   assert.equal(turn1Assistant.choiceCard.conceptArtOption?.defaultChecked, false);
   assert.equal(turn1Assistant.choiceCard.submitted, undefined);
 
-  // Turn 2 submits choiceCardResponse with concept art opted in.
+  // Turn 2 submits choiceCardResponse with concept art opted in WITHOUT resending mode/contextTags/hiddenInstructions;
+  // server-side fallback MUST preserve the originating Turn 1 Studio mode and directives for the build turn.
   nextReply = 'Starting build with your chosen direction and concept art anchor.';
   await manager.start(chat.id, {
     requestId: 'req-turn-2',
     text: 'Proceed with these choices:\n- Core loop: Cozy decorating',
-    mode: 'game',
     interactionTrack: 'direct',
     supportsChoiceCard: false,
     choiceCardResponse: {
@@ -395,8 +400,15 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   assert.equal(afterTurn2.state, 'idle');
   assert.equal(afterTurn2.interactionTrack, 'direct');
   assert.equal(afterTurn2.supportsChoiceCard, false);
+  assert.match(capturedPrompts[1], /Mode\/Skill: game \| Selected parameters: Portrait 9:16/);
+  assert.match(capturedPrompts[1], /Orientation preference: portrait 9:16/);
   assert.match(capturedPrompts[1], /interaction track: direct \(supportsChoiceCard=false\)/);
   assert.match(capturedPrompts[1], /Turn 2 concept art style anchor opted in/);
+
+  const persistedTurn2User = [...afterTurn2.messages].reverse().find(m => m.role === 'user');
+  assert.equal(persistedTurn2User?.mode, 'game');
+  assert.deepEqual(persistedTurn2User?.contextTags?.map(t => t.label), ['Game Studio', 'Portrait 9:16']);
+  assert.equal(persistedTurn2User?.hiddenInstructions, 'Orientation preference: portrait 9:16');
 
   const persistedTurn1Assistant = afterTurn2.messages.find(m => m.id === turn1Assistant.id);
   assert.ok(persistedTurn1Assistant?.choiceCard?.submitted);

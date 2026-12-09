@@ -99,6 +99,7 @@ import {
   describeSuperAgentApproval,
   detectIntentFromPrompt,
   extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
@@ -3825,11 +3826,33 @@ export class SuperAgentConversations {
           }
         }
       }
-      const modeIntent = modeToSuperAgentIntent(input.mode);
+      const choiceCardOrigin = input.choiceCardResponse
+        ? findChoiceCardOriginTurn(chat.messages, input.choiceCardResponse.cardId)
+        : {};
+      const effectiveMode = input.mode ?? choiceCardOrigin.originUser?.mode;
+      const effectiveContextTags = sanitizedContextTags?.length
+        ? sanitizedContextTags
+        : sanitizeContextTags(choiceCardOrigin.originUser?.contextTags);
+      const effectiveHiddenInstructions = input.hiddenInstructions?.trim()
+        ? input.hiddenInstructions.trim()
+        : choiceCardOrigin.originUser?.hiddenInstructions?.trim();
+      const effectiveInput: SuperAgentTurnInput =
+        effectiveMode !== input.mode
+        || effectiveContextTags !== sanitizedContextTags
+        || (effectiveHiddenInstructions ?? '') !== (input.hiddenInstructions?.trim() ?? '')
+          ? {
+              ...input,
+              ...(effectiveMode ? { mode: effectiveMode } : {}),
+              ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+              ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+            }
+          : input;
+
+      const modeIntent = modeToSuperAgentIntent(effectiveInput.mode);
       if (modeIntent) {
         chat.intent = modeIntent;
       } else if (!chat.intent || chat.intent === 'chat') {
-        chat.intent = detectIntentFromPrompt(input.text, input.attachments);
+        chat.intent = detectIntentFromPrompt(effectiveInput.text, effectiveInput.attachments);
       }
 
       if (internalOptions?.consumeQueuedId) {
@@ -3839,7 +3862,7 @@ export class SuperAgentConversations {
 
       const prefs = await this.getPreferences();
       const effectiveFailFast = this.resolveFailFastOnApproval(
-        input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : undefined,
+        effectiveInput.failFastOnApproval !== undefined ? { failFastOnApproval: effectiveInput.failFastOnApproval } : undefined,
         prefs,
       );
       const priorUserTurns = Math.max(
@@ -3848,7 +3871,7 @@ export class SuperAgentConversations {
           : 0,
         chat.messages.filter(m => m.role === 'user').length,
       );
-      const hasTemplateOrProjectAttachment = (input.attachments ?? []).some(att =>
+      const hasTemplateOrProjectAttachment = (effectiveInput.attachments ?? []).some(att =>
         att.kind === 'design-template'
         || att.kind === 'motion-template'
         || att.kind === 'game-project'
@@ -3857,22 +3880,22 @@ export class SuperAgentConversations {
       );
       const isTemplateOrRemixTurn =
         hasTemplateOrProjectAttachment
-        || /built-in template/i.test(input.hiddenInstructions ?? '');
+        || /built-in template/i.test(effectiveInput.hiddenInstructions ?? '');
       const resolvedTrack = resolveSuperAgentTurnTrack({
-        requestedTrack: input.interactionTrack,
-        requestedSupportsChoiceCard: input.supportsChoiceCard,
+        requestedTrack: effectiveInput.interactionTrack,
+        requestedSupportsChoiceCard: effectiveInput.supportsChoiceCard,
         chatInteractionTrack: chat.interactionTrack,
         failFastOnApproval: effectiveFailFast,
         isFollowUpTurn: priorUserTurns > 0 || Boolean(chat.threadId),
         hasExternalHandoff: Boolean(chat.externalHandoff),
         isTemplateOrRemix: isTemplateOrRemixTurn,
-        hasAttachments: (input.attachments ?? []).length > 0,
+        hasAttachments: (effectiveInput.attachments ?? []).length > 0,
         hasExistingArtifacts: chat.artifacts.length > 0,
-        isCoding: chat.intent === 'coding' || input.mode === 'coding',
+        isCoding: chat.intent === 'coding' || effectiveInput.mode === 'coding',
         resolvedIntent: chat.intent,
-        mode: input.mode,
-        promptText: input.text,
-        hasOriginalRemakeIntent: hasOriginalRemakeIntent(input.text, { isTemplateContext: isTemplateOrRemixTurn }),
+        mode: effectiveInput.mode,
+        promptText: effectiveInput.text,
+        hasOriginalRemakeIntent: hasOriginalRemakeIntent(effectiveInput.text, { isTemplateContext: isTemplateOrRemixTurn }),
       });
 
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
@@ -3968,53 +3991,51 @@ export class SuperAgentConversations {
       chat.supportsChoiceCard = resolvedTrack.supportsChoiceCard;
       chat.turnCount = priorUserTurns + 1;
       active.turnIndex = chat.turnCount;
-      if (input.choiceCardResponse) {
+      if (effectiveInput.choiceCardResponse) {
         const effectivePaidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
-        const targetMsg = [...chat.messages].reverse().find(
-          m => m.role === 'assistant' && m.choiceCard?.id === input.choiceCardResponse!.cardId,
-        );
+        const targetMsg = choiceCardOrigin.cardMessage;
         if (targetMsg?.choiceCard && !targetMsg.choiceCard.submitted) {
           const sanitizedSelections = sanitizeChoiceCardSelections(
             targetMsg.choiceCard,
-            input.choiceCardResponse.selections,
+            effectiveInput.choiceCardResponse.selections,
           );
           const allowConceptOptIn = effectivePaidPolicy !== 'forbid' && Boolean(targetMsg.choiceCard.conceptArtOption?.enabled);
-          const optedInConceptArt = allowConceptOptIn && input.choiceCardResponse.generateConceptArt === true;
+          const optedInConceptArt = allowConceptOptIn && effectiveInput.choiceCardResponse.generateConceptArt === true;
           active.turnConceptArtOptedIn = optedInConceptArt;
           targetMsg.choiceCard = {
             ...targetMsg.choiceCard,
             submitted: {
               selections: sanitizedSelections,
               generateConceptArt: optedInConceptArt,
-              usedDefaults: input.choiceCardResponse.usedDefaults === true,
+              usedDefaults: effectiveInput.choiceCardResponse.usedDefaults === true,
               submittedAt: startedAt,
             },
           };
         }
       }
-      const sanitizedSegments = sanitizePromptSegments(input.segments);
+      const sanitizedSegments = sanitizePromptSegments(effectiveInput.segments);
       const normalizedAttachments = await normalizeRegisteredAttachmentRootKeys(
         (this.store.workspaceStore ?? this.store).directory,
-        input.attachments,
+        effectiveInput.attachments,
         chat.workingDir,
       );
       this.pushMessage(active, {
         id: userMessageId,
         role: 'user',
-        text: input.text,
+        text: effectiveInput.text,
         createdAt: Date.now(),
         ...(normalizedAttachments?.length ? { attachments: normalizedAttachments } : {}),
         ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
-        ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+        ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
         // Kept so a failed turn can be retried with the same model and generation parameters.
-        ...(input.hiddenInstructions?.trim() ? { hiddenInstructions: input.hiddenInstructions.trim() } : {}),
-        ...(input.mode && SUPER_AGENT_MODE_IDS.includes(input.mode) ? { mode: input.mode } : {}),
+        ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+        ...(effectiveInput.mode && SUPER_AGENT_MODE_IDS.includes(effectiveInput.mode) ? { mode: effectiveInput.mode } : {}),
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
       }, true);
       await this.persist(active, true);
 
-      void this.run(active, input, runtime).catch(error => {
+      void this.run(active, effectiveInput, runtime).catch(error => {
         if (active.stopped || this.active.get(id) !== active) return;
         return this.stop(id, error instanceof Error ? error : 'Agent failed');
       });

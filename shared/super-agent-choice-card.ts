@@ -519,3 +519,25 @@ export function summarizeChoiceCardSelections(
   }
   return items;
 }
+
+/**
+ * Locates the assistant message carrying `cardId` and the originating user message immediately
+ * preceding it so Turn 2 Choice Card submissions preserve the Turn 1 Studio mode and context.
+ */
+export function findChoiceCardOriginTurn<T extends { role: string; choiceCard?: { id: string } }>(
+  messages: readonly T[],
+  cardId: string,
+): { cardMessage?: T; originUser?: T } {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const candidate = messages[i];
+    if (candidate?.role === 'assistant' && candidate.choiceCard?.id === cardId) {
+      for (let j = i - 1; j >= 0; j -= 1) {
+        if (messages[j]?.role === 'user') {
+          return { cardMessage: candidate, originUser: messages[j] };
+        }
+      }
+      return { cardMessage: candidate };
+    }
+  }
+  return {};
+}

@@ -9,6 +9,7 @@ import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-cont
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
 import {
+  findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
   superAgentChatPresentation,
   superAgentIntentMeta,
@@ -2531,12 +2532,18 @@ export function ConversationStream({
                 supportsChoiceCard: false,
                 keepDraftAttachments: true,
               })}
-              onSubmitChoiceCard={submission => onSend(submission.text, {
-                interactionTrack: 'direct',
-                supportsChoiceCard: false,
-                choiceCardResponse: submission.response,
-                keepDraftAttachments: true,
-              })}
+              onSubmitChoiceCard={submission => {
+                const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
+                return onSend(submission.text, {
+                  ...(originUser?.mode ? { mode: originUser.mode } : {}),
+                  ...(originUser?.contextTags?.length ? { contextTags: originUser.contextTags } : {}),
+                  ...(originUser?.hiddenInstructions?.trim() ? { hiddenInstructions: originUser.hiddenInstructions } : {}),
+                  interactionTrack: 'direct',
+                  supportsChoiceCard: false,
+                  choiceCardResponse: submission.response,
+                  keepDraftAttachments: true,
+                });
+              }}
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
               onSwitchAgent={engineId => void resendFailedTurn(engineId)}
