@@ -59,6 +59,7 @@ import { jobs } from '../db/schema/jobs.ts';
 import { projectFiles, projectVersionFiles } from '../db/schema/project-files.ts';
 import { workRounds } from '../db/schema/projects.ts';
 import type { Logger } from '../infra/logger.ts';
+import { processGameTrailerRecordJob, type RecordGameTrailerFn } from './game-trailer-record.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
   compThumbnailKey,
@@ -229,6 +230,7 @@ export interface RenderExportDeps {
   readonly shouldYieldCatalogBake?: BakeCatalogFilmstripsDeps['shouldYield'];
   readonly fetchImpl?: typeof fetch;
   readonly renderCatalogCompositionsFn?: BakeCatalogFilmstripsDeps['renderCompositionsFn'];
+  readonly recordGameTrailerFn?: RecordGameTrailerFn;
   readonly runRenderCommand?: (
     runtimeRoot: string,
     projectDir: string,
@@ -1937,6 +1939,9 @@ export async function processRenderExportQueueJob<K extends RenderExportJobName>
       },
       payload as RenderExportPayloadMap['bake_catalog_filmstrips'],
     );
+  }
+  if (name === 'game_trailer_record') {
+    return processGameTrailerRecordJob(deps, payload as RenderExportPayloadMap['game_trailer_record']);
   }
   throw new Error(`Unknown render-export job: ${String(name)}`);
 }
