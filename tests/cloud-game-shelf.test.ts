@@ -2,10 +2,10 @@
 // already created, and in the cloud the starter files go to a Shelf project instead of the game folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import fs, { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { GameError, GameProjects, gameProjectsFor } from '../game-projects.ts';
+import { diskGameStore, GameError, GameProjects, gameProjectsFor } from '../game-projects.ts';
 import { checkPilotDelivery } from '../gateway/cloud/pilot/delivery.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { uuidForRequest } from '../gateway/request-uuid.ts';
@@ -426,6 +426,21 @@ test('a conversation lists and opens its game files from Shelf, and the game API
     assert.deepEqual(await games.files(game.id), [
       { path: 'assets/ship.png', bytes: 8 }, { path: 'index.html', bytes: 17 }, { path: 'src/main.js', bytes: source.length },
     ]);
+
+    // A cloud replica has no data disk (OPEND-6399): the game record is in PostgreSQL and no game folder exists.
+    // Search and preview still find the game's files in Shelf (OPEND-6582).
+    const gameDir = path.join(store.directory, 'games', game.id);
+    const record = JSON.parse(await readFile(path.join(gameDir, 'game.json'), 'utf8'));
+    const disk = diskGameStore(path.join(store.directory, 'games'));
+    games.setGameStore({ ...disk, read: async id => id === game.id ? record : disk.read(id) });
+    await rm(gameDir, { recursive: true });
+    const withoutDisk = await request(`/motion-api/super-agent/files?${query}`);
+    assert.equal(withoutDisk.status, 200);
+    assert.deepEqual((await withoutDisk.json()).items.map((item: { rootKey: string; filePath: string }) => [item.rootKey, item.filePath]),
+      [[`game:${game.id}`, 'src/main.js']]);
+    const previewWithoutDisk = await request(`/motion-api/super-agent/file-content?${fileQuery}`);
+    assert.equal(previewWithoutDisk.status, 200);
+    assert.equal(await previewWithoutDisk.text(), source);
 
     down = true;
     await assert.rejects(listTaskWorkspaceEntries(roots), new RegExp(GAME_FILES_UNAVAILABLE));

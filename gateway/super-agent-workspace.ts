@@ -968,8 +968,11 @@ export async function resolveBrowsableRoots(
     if (!allowCustomRoots && candidate.kind === 'custom') return;
     const resolved = path.resolve(candidate.dir);
     if (seenDirs.has(resolved)) return;
-    const st = await lstat(resolved).catch(() => null);
-    if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
+    // A game whose files are in Shelf has no folder on a cloud replica's disk; only disk roots must exist there.
+    if (!candidate.shelfProjectId) {
+      const st = await lstat(resolved).catch(() => null);
+      if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
+    }
     seenDirs.add(resolved);
     roots.push({ ...candidate, dir: resolved });
   };
@@ -986,13 +989,12 @@ export async function resolveBrowsableRoots(
 
   if (chat) {
     for (const r of collectTaskProjectRoots(storeDir, chat)) {
+      if (r.kind === 'game' && r.key.startsWith('game:')) {
+        const shelfProjectId = await shelfProjectOfGame(storeDir, r.key.slice('game:'.length));
+        if (shelfProjectId) r.shelfProjectId = shelfProjectId;
+      }
       await pushRoot(r);
     }
-  }
-  for (const root of roots) {
-    if (root.kind !== 'game' || !root.key.startsWith('game:')) continue;
-    const shelfProjectId = await shelfProjectOfGame(storeDir, root.key.slice('game:'.length));
-    if (shelfProjectId) root.shelfProjectId = shelfProjectId;
   }
 
   if (allowCustomRoots && fallbackRepoDir && fallbackRepoDir.trim()) {
