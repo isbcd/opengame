@@ -25,6 +25,24 @@ import { validateReviewAnnotation } from './shared/review-comments.ts';
 import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
 import { DESIGN_DECK_INACTIVE_ATTRIBUTE, DESIGN_DECK_ISOLATION_CSS, DESIGN_DECK_SLIDE_SELECTOR } from './shared/design-deck-bridge.ts';
 import { designCatalog } from './shared/design-catalog.ts';
+import {
+  analyzeChangePreservation,
+  PRESERVATION_SOURCE_FILE_RE,
+  type PreservationFileSnapshot,
+  type PreservationWarning,
+} from './shared/change-preservation.ts';
+import {
+  auditDesignSystem,
+  extractCssCustomProperties,
+  injectTokensStylesheetLink,
+  tokensCssHrefForEntry,
+  type DesignSystemAuditInput,
+  type DesignSystemAuditResult,
+  type DesignSystemHardDiagnostic,
+  type DesignSystemHardDiagnosticCode,
+  type DesignSystemSoftWarning,
+  type DesignSystemSoftWarningItem,
+} from './shared/design-system-audit.ts';
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
@@ -205,6 +223,19 @@ export type DesignDeckHtmlAudit = {
   slideOverflows: Array<{ slideNumber: number; overflowX: boolean; overflowDeltaPx: number }>;
 };
 
+export type DesignCheckResult = {
+  projectId: string;
+  ok: boolean;
+  passed: boolean;
+  entry: string;
+  fileCount: number;
+  revision: string;
+  designSystemAudit?: DesignSystemAuditResult;
+  warnings?: string[];
+  errors?: string[];
+  issues?: string[];
+};
+
 export type DesignVerifyResult = {
   ok: boolean;
   passed: boolean;
@@ -224,6 +255,7 @@ export type DesignVerifyResult = {
   contactSheetLegend: string;
   deckHtmlAudit?: DesignDeckHtmlAudit;
   pptxAudit?: DesignPptxAudit;
+  designSystemAudit?: DesignSystemAuditResult;
   staleExport?: boolean;
   blockedExternalResources?: string[];
   blockedExternalResourceCount?: number;
@@ -1721,13 +1753,36 @@ export class DesignProjects {
           files.set(cleanDesignPath(rel), Buffer.from(content, 'utf8'));
         }
       }
+      const entry = template ? template.entry : findDesignScenario(scenario)!.entry;
       if (system) {
         files.set('DESIGN.md', Buffer.from(system.designMd, 'utf8'));
-        if (system.tokensCss) files.set('tokens.css', Buffer.from(system.tokensCss, 'utf8'));
+        if (system.tokensCss) {
+          files.set('tokens.css', Buffer.from(system.tokensCss, 'utf8'));
+          if (fileKind(entry) === 'html') {
+            const entryKey = cleanDesignPath(entry);
+            const entryBuf = files.get(entryKey);
+            if (entryBuf) {
+              const rawHtml = entryBuf.toString('utf8');
+              const cssFiles = new Map<string, string>();
+              if (template) {
+                for (const rel of template.files) {
+                  const safe = cleanDesignPath(rel);
+                  if (fileKind(safe) !== 'css') continue;
+                  const cssBuf = files.get(safe);
+                  if (cssBuf) cssFiles.set(safe, cssBuf.toString('utf8'));
+                }
+              }
+              const tokensHref = tokensCssHrefForEntry(entry, 'tokens.css');
+              const linkedHtml = injectTokensStylesheetLink(rawHtml, tokensHref, entry, 'tokens.css', cssFiles);
+              if (linkedHtml !== rawHtml) {
+                files.set(entryKey, Buffer.from(linkedHtml, 'utf8'));
+              }
+            }
+          }
+        }
       }
 
       const now = Date.now();
-      const entry = template ? template.entry : findDesignScenario(scenario)!.entry;
       const stored = await this.addProject({
         id: uuidForRequest('og-design:create', input.requestId), title, scenario, entry,
         designSystemId: system?.id ?? null,
@@ -1854,7 +1909,7 @@ export class DesignProjects {
   async write(id: string, input: {
     requestId: string; expectedRevision: string; files?: { path: string; content: string }[]; deletes?: string[];
     summary?: string; prompt?: string; source?: 'agent' | 'manual'; entry?: string;
-  }, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion }> {
+  }, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion; preservationWarnings?: PreservationWarning[] }> {
     const pid = validateId(id);
     return this.lock(() => this.idempotent(`write:${pid}`, input.requestId, { expectedRevision: input.expectedRevision, files: input.files, deletes: input.deletes, summary: input.summary, entry: input.entry }, async () => {
       const stored = await this.stored(pid, { trashed: false });
@@ -1892,6 +1947,45 @@ export class DesignProjects {
         throw new DesignError('INVALID_ARGUMENT', 'Write would remove project entry without leaving a valid HTML entry file');
       }
 
+      // Non-blocking write-time semantic preservation check on follow-up edits BEFORE writing.
+      let preservationWarnings: PreservationWarning[] = [];
+      if (current.files.length > 0) {
+        const vf = await this.records.versions(stored.id);
+        const isInitialBlankStarter =
+          stored.source === 'blank'
+          && vf.versions.length <= 1
+          && vf.versions.every(v => v.source === 'create');
+        if (!isInitialBlankStarter) {
+          const isPreservationCandidate = (relPath: string): boolean => {
+            const lower = relPath.toLowerCase();
+            return PRESERVATION_SOURCE_FILE_RE.test(lower) && !lower.startsWith('vendor/');
+          };
+          const candidates = current.files.filter(f => isPreservationCandidate(f.path) && f.size <= 512 * 1024);
+          const beforeMap = new Map<string, string>();
+          await Promise.all(candidates.map(async file => {
+            const raw = await this.files.read(stored, file.path).catch(() => null);
+            if (raw !== null) beforeMap.set(file.path, raw.toString('utf8'));
+          }));
+          if (beforeMap.size > 0) {
+            const afterMap = new Map(beforeMap);
+            for (const rel of cleanDeletes) {
+              afterMap.delete(rel);
+            }
+            for (const [rel, bytes] of puts) {
+              if (!isPreservationCandidate(rel)) continue;
+              afterMap.set(rel, bytes.toString('utf8'));
+            }
+            const toSnapshots = (map: Map<string, string>): PreservationFileSnapshot[] =>
+              [...map.entries()].map(([p, content]) => ({ path: p, content }));
+            preservationWarnings = analyzeChangePreservation({
+              studio: 'design',
+              beforeFiles: toSnapshots(beforeMap),
+              afterFiles: toSnapshots(afterMap),
+            }).warnings;
+          }
+        }
+      }
+
       const next = await this.files.commit(stored, { basis: current.revision, puts, deletes: cleanDeletes, requestKey: `write:${pid}:${input.requestId}` });
       const verifiedEntry = this.resolveEntryPath(projectedEntry, next.files.map(f => f.path));
       if (!verifiedEntry) {
@@ -1906,7 +2000,11 @@ export class DesignProjects {
         prompt: input.prompt ?? null,
         entry: stored.entry,
       });
-      return { project: await this.hydrate(stored, origin, next), version };
+      return {
+        project: await this.hydrate(stored, origin, next),
+        version,
+        ...(preservationWarnings.length > 0 ? { preservationWarnings } : {}),
+      };
     }));
   }
 
@@ -2723,6 +2821,62 @@ export class DesignProjects {
     }
   }
 
+  private runDesignSystemAudit(
+    stored: StoredProject,
+    files: ReadonlyMap<string, string | Buffer>,
+    entry: string,
+  ): DesignSystemAuditResult {
+    const catalogSystem = stored.designSystemId ? designCatalog().system(stored.designSystemId) : null;
+    const expectedTokensCss = stored.designSystemId
+      ? (catalogSystem ? (catalogSystem.tokensCss ?? '') : undefined)
+      : undefined;
+    return auditDesignSystem({
+      entry,
+      files,
+      designSystemId: stored.designSystemId,
+      expectedTokensCss,
+    });
+  }
+
+  async check(id: string, input: { entry?: string } = {}): Promise<DesignCheckResult> {
+    const pid = validateId(id);
+    const stored = await this.stored(pid);
+    const { revision, files: scanned } = await this.files.snapshot(stored);
+    const entry = input.entry ? cleanDesignPath(input.entry) : stored.entry;
+    const hasEntry = scanned.some(f => f.path === entry);
+    const hasTokensFile = scanned.some(f => /(?:^|\/)tokens\.css$/i.test(f.path));
+
+    // Only read HTML/CSS text files needed for the Design System audit; skip binary images/fonts/media.
+    const auditFiles = new Map<string, string>();
+    if (stored.designSystemId || hasTokensFile) {
+      for (const file of scanned) {
+        if (file.path === entry || file.kind === 'html' || file.kind === 'css') {
+          const raw = await this.files.read(stored, file.path);
+          if (raw !== null) auditFiles.set(file.path, raw.toString('utf8'));
+        }
+      }
+    }
+    const designSystemAudit = this.runDesignSystemAudit(stored, auditFiles, entry);
+
+    const errors: string[] = [];
+    if (!hasEntry) errors.push(`Entry file "${entry}" is missing`);
+    if (designSystemAudit.applicable && designSystemAudit.issues.length > 0) {
+      errors.push(...designSystemAudit.issues);
+    }
+    const ok = errors.length === 0;
+    return {
+      projectId: pid,
+      ok,
+      passed: ok,
+      entry,
+      fileCount: scanned.length,
+      revision,
+      ...(designSystemAudit.applicable ? { designSystemAudit } : {}),
+      ...(designSystemAudit.applicable && designSystemAudit.warnings.length > 0 ? { warnings: designSystemAudit.warnings } : {}),
+      ...(errors.length > 0 ? { errors, issues: errors } : {}),
+    };
+  }
+
   async verify(
     id: string,
     input: {
@@ -3406,6 +3560,15 @@ export class DesignProjects {
     if (pptxAudit && !pptxAudit.ok) {
       issues.push(...pptxAudit.issues);
     }
+    const designSystemAudit = this.runDesignSystemAudit(stored, files, entry);
+    if (designSystemAudit.applicable) {
+      if (designSystemAudit.issues.length > 0) {
+        issues.push(...designSystemAudit.issues);
+      }
+      if (designSystemAudit.warnings.length > 0) {
+        warnings.push(...designSystemAudit.warnings);
+      }
+    }
     if (blockedExternalSeen.size > 0) {
       warnings.push(buildBlockedResourceWarning(blockedExternalSamples, blockedExternalSeen.size, blockedExternalCountTruncated));
     }
@@ -3439,6 +3602,7 @@ export class DesignProjects {
       contactSheetLegend,
       ...(deckHtmlAudit ? { deckHtmlAudit } : {}),
       ...(pptxAudit ? { pptxAudit } : {}),
+      ...(designSystemAudit.applicable ? { designSystemAudit } : {}),
       ...(staleExport ? { staleExport: true } : {}),
       ...(blockedExternalSeen.size > 0 ? {
         blockedExternalResources: blockedExternalSamples,
@@ -4443,4 +4607,16 @@ export async function dispatchDesignTool(
   throw new DesignError('INVALID_ARGUMENT', `Unknown design tool: ${name}`);
 }
 
-export { designScenarios };
+export {
+  auditDesignSystem,
+  designScenarios,
+  extractCssCustomProperties,
+  injectTokensStylesheetLink,
+  tokensCssHrefForEntry,
+  type DesignSystemAuditInput,
+  type DesignSystemAuditResult,
+  type DesignSystemHardDiagnostic,
+  type DesignSystemHardDiagnosticCode,
+  type DesignSystemSoftWarning,
+  type DesignSystemSoftWarningItem,
+};

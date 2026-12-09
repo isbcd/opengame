@@ -309,7 +309,7 @@ function sessionConfig(
     ...(mounts.length
       ? { projects: mounts.map(mount => ({ shelfProjectId: mount.shelfProjectId, name: mount.projectId, access: mount.access })) }
       : {}),
-    ...(skills ? { skills: { resourceId: skills.resourceId, version: skills.version } } : {}),
+    ...(skills ? { skills: [{ resourceId: skills.resourceId, version: skills.version }] } : {}),
     ...(mcpUrl ? { mcp: { url: mcpUrl } } : {}),
   };
 }

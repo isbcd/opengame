@@ -6,11 +6,20 @@ import { randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
+import {
+  buildMiniGameAdsConfig,
+  buildMiniGameBridgeScript,
+  hasMiniGameBridgeRequire,
+  MINIGAME_ADS_CONFIG_FILE,
+  MINIGAME_BRIDGE_SCRIPT_FILE,
+} from '../shared/game-sdk/minigame-bridge.ts';
+import { readGameAdsManifest } from '../shared/game-sdk/schema.ts';
 
 import { appId, validAppid, keyRejection, unknownUpload, newVersionUploaded, previewUrl, PublishError,
-  updateManualSteps, validateWechatAction, wechatPublishStatus, type PublishState } from '../shared/wechat-publish.ts';
+  updateManualSteps, validateWechatAction, wechatPublishStatus, parseWechatAdUnits, hasWechatAdUnitInput,
+  type PublishState, type WechatAdUnitInput, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
 export { deriveWechatGuidance, PublishError, type ConfirmStep, type StepKey, type WechatGuidanceOwner,
-  type WechatCallableAction, type WechatPublishGuidance } from '../shared/wechat-publish.ts';
+  type WechatCallableAction, type WechatPublishGuidance, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
 const gameBusy = new Set<string>();
 const TEMP_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
 
@@ -167,7 +176,18 @@ export class WechatMinigame {
     const keyEntry = state.appid ? await this.keyInfo(state.appid) : undefined;
     const hasKey = Boolean(keyEntry);
     const keyRejected = Boolean(hasKey && state.keyRejected && keyEntry!.mtime.getTime() <= Date.parse(state.keyRejected.at));
-    const status = wechatPublishStatus(id, state, { ...project, portReady }, game, hasKey, keyRejected);
+    const adsState = await this.readWechatAdsState(path.dirname(project.projectDir));
+    const adsConfig: WechatAdsConfigSummary = {
+      rewardedUnitId: adsState.defaultRewardedUnitId ?? '',
+      interstitialUnitId: adsState.defaultInterstitialUnitId ?? '',
+      bannerUnitId: adsState.defaultBannerUnitId ?? '',
+      declaredPlacements: adsState.placements.map(p => ({
+        id: p.id,
+        kind: p.kind,
+        ...(p.label ? { label: p.label } : {}),
+      })),
+    };
+    const status = wechatPublishStatus(id, state, { ...project, portReady }, game, hasKey, keyRejected, adsConfig);
     return { ...status, project: { ...status.project,
       mainPackageBytes: project.mainPackageBytes, totalLimitBytes: project.totalLimitBytes,
       subpackageRoots: project.subpackageRoots, missingSubpackageEntries: project.missingSubpackageEntries, sizeWarning,
@@ -176,6 +196,7 @@ export class WechatMinigame {
   /** Shared MCP and panel operation; only CI internals ever receive credential paths/text. */
   async action(input: any) {
     validateWechatAction(input);
+    const adInput = parseWechatAdUnits(input);
     const lock = `${path.resolve(this.workspace)}:${input.id}`;
     if (input.action !== 'status' && gameBusy.has(lock)) throw new PublishError(409, 'BUSY', 'A WeChat operation is already running for this game');
     if (input.action !== 'status') gameBusy.add(lock);
@@ -205,7 +226,7 @@ export class WechatMinigame {
           state.ipCheck = { allowed: checked.allowed, ...('ip' in checked ? { ip: checked.ip } : {}), checkedAt: checked.checkedAt };
           result = { allowed: checked.allowed, ...('ip' in checked ? { ip: checked.ip } : {}) };
         } else if (input.action === 'preview') {
-          const preview = await this.publish('preview', { appid: state.appid, gameId: input.id }).catch(async error => { throw await keyRefused(error); });
+          const preview = await this.publish('preview', { appid: state.appid, gameId: input.id, ...adInput }).catch(async error => { throw await keyRefused(error); });
           delete state.keyRejected;
           const data = preview as { qrcode: string; createdAt: string };
           await this.writePublishFile(input.id, 'wechat-preview.png', Buffer.from(data.qrcode.split(',')[1], 'base64'));
@@ -216,7 +237,7 @@ export class WechatMinigame {
           if (state.upload?.state === 'unknown' && state.upload.version === version && input.confirmMissing !== true) throw new PublishError(409, 'UPLOAD_UNCONFIRMED', 'Check Version management → Development versions, then confirm_upload before retrying this version');
           const desc = scrub(input.desc ?? 'OpenDesign upload', this.keyPath(state.appid));
           try {
-            await this.publish('upload', { appid: state.appid, gameId: input.id, version, desc });
+            await this.publish('upload', { appid: state.appid, gameId: input.id, version, desc, ...adInput });
             state.upload = { state: 'done', version, desc, at: new Date().toISOString() };
             delete state.keyRejected;
             newVersionUploaded(state, version);
@@ -335,6 +356,115 @@ export class WechatMinigame {
     if (smokeTest !== 'passed') return { ready: false, reason: 'Port is not verified: run the smoke test and write port-report.json with "smokeTest":"passed" first' };
     return { ready: true };
   }
+  private async readWechatAdsState(gameDir: string) {
+    let placements: ReturnType<typeof readGameAdsManifest> extends infer T
+      ? T extends { placements: infer P } ? P : never
+      : never = [];
+    try {
+      const gameJson = JSON.parse(await readFile(path.join(gameDir, 'game.json'), 'utf8'));
+      placements = readGameAdsManifest(gameJson)?.placements ?? [];
+    } catch { /* optional game.json */ }
+
+    const units: Record<string, string> = {};
+    let defaultRewardedUnitId: string | undefined;
+    let defaultInterstitialUnitId: string | undefined;
+    let defaultBannerUnitId: string | undefined;
+    try {
+      const cfg = JSON.parse(await readFile(path.join(gameDir, MINIGAME_ADS_CONFIG_FILE), 'utf8')) as Record<string, any>;
+      if (cfg && typeof cfg === 'object') {
+        if (cfg.units && typeof cfg.units === 'object') {
+          for (const [k, v] of Object.entries(cfg.units)) {
+            if (typeof v === 'string' && v.trim()) units[k] = v.trim();
+          }
+        }
+        if (cfg.placements && typeof cfg.placements === 'object') {
+          for (const [k, entry] of Object.entries(cfg.placements)) {
+            if (entry && typeof entry === 'object' && typeof (entry as any).adUnitId === 'string' && (entry as any).adUnitId.trim()) {
+              units[k] = (entry as any).adUnitId.trim();
+            }
+          }
+        }
+        if (cfg.defaults && typeof cfg.defaults === 'object') {
+          if (typeof cfg.defaults.rewarded === 'string' && cfg.defaults.rewarded.trim()) defaultRewardedUnitId = cfg.defaults.rewarded.trim();
+          if (typeof cfg.defaults.interstitial === 'string' && cfg.defaults.interstitial.trim()) defaultInterstitialUnitId = cfg.defaults.interstitial.trim();
+          if (typeof cfg.defaults.banner === 'string' && cfg.defaults.banner.trim()) defaultBannerUnitId = cfg.defaults.banner.trim();
+        }
+      }
+    } catch { /* optional publish/ads-config.json */ }
+
+    return { placements, units, defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId };
+  }
+  /**
+   * When `wechat-minigame/game.js` explicitly requires `./opengame-minigame-bridge(.js)`,
+   * generates a fresh ES5-safe `opengame-minigame-bridge.js` backed by `wx.*` and ad unit IDs
+   * passed via `preview`/`upload` parameters or stored in `publish/ads-config.json` (while
+   * leaving minimal ports that do not require it untouched). If ad unit IDs are supplied in the
+   * call, persists the merged config into `publish/ads-config.json` so subsequent uploads reuse it.
+   */
+  private async ensureWechatSdkBridge(projectDir: string, gameId: string, adInput?: WechatAdUnitInput): Promise<void> {
+    const gameDir = path.dirname(projectDir);
+    const state = await this.readWechatAdsState(gameDir);
+    const { placements, units } = state;
+    let { defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId } = state;
+
+    if (adInput) {
+      const clearInheritedForKind = (kind: 'rewarded' | 'interstitial' | 'banner', prevDefault: string | undefined) => {
+        if (!prevDefault) return;
+        for (const p of placements) {
+          if (p.kind === kind && units[p.id] === prevDefault) delete units[p.id];
+        }
+      };
+      if (adInput.rewardedUnitId !== undefined) {
+        clearInheritedForKind('rewarded', defaultRewardedUnitId);
+        defaultRewardedUnitId = adInput.rewardedUnitId || undefined;
+      }
+      if (adInput.interstitialUnitId !== undefined) {
+        clearInheritedForKind('interstitial', defaultInterstitialUnitId);
+        defaultInterstitialUnitId = adInput.interstitialUnitId || undefined;
+      }
+      if (adInput.bannerUnitId !== undefined) {
+        clearInheritedForKind('banner', defaultBannerUnitId);
+        defaultBannerUnitId = adInput.bannerUnitId || undefined;
+      }
+      if (adInput.adUnits) {
+        for (const [k, v] of Object.entries(adInput.adUnits)) {
+          if (typeof v === 'string' && v.trim()) units[k] = v.trim();
+          else delete units[k];
+        }
+      }
+      if (hasWechatAdUnitInput(adInput)) {
+        const persisted = buildMiniGameAdsConfig({
+          platform: 'wechat',
+          gameId,
+          placements,
+          units,
+          defaultRewardedUnitId,
+          defaultInterstitialUnitId,
+          defaultBannerUnitId,
+        });
+        await this.writePublishFile(gameId, 'ads-config.json', `${JSON.stringify(persisted, null, 2)}\n`);
+      }
+    }
+
+    let gameJs = '';
+    try {
+      gameJs = await readFile(path.join(projectDir, 'game.js'), 'utf8');
+    } catch {
+      return;
+    }
+    if (!hasMiniGameBridgeRequire(gameJs)) return;
+
+    const script = buildMiniGameBridgeScript({
+      platform: 'wechat',
+      gameId,
+      placements,
+      units,
+      defaultRewardedUnitId,
+      defaultInterstitialUnitId,
+      defaultBannerUnitId,
+    });
+    await writeFile(path.join(projectDir, MINIGAME_BRIDGE_SCRIPT_FILE), script, 'utf8');
+  }
   private async save(body: any) {
     const appid = appId(body?.appid);
     const key = body?.privateKey;
@@ -382,6 +512,7 @@ export class WechatMinigame {
       if (typeof body?.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(body.version)) throw new PublishError(400, 'INVALID_VERSION', 'Version must have the form 1.0.0');
       if (typeof body?.desc !== 'string' || body.desc.length > 200) throw new PublishError(400, 'INVALID_DESC', 'Description must be at most 200 characters');
     }
+    const adInput = parseWechatAdUnits(body);
     if (busy.has(appid)) throw new PublishError(409, 'BUSY', 'A WeChat preview or upload is already running for this appid');
     busy.add(appid);
     let temp: string | undefined;
@@ -391,6 +522,7 @@ export class WechatMinigame {
       if (!projectInfo.exists || !projectInfo.hasGameJs || !projectInfo.hasGameJson) throw new PublishError(400, 'PROJECT_MISSING', 'WeChat project requires game.js and game.json');
       const port = await this.portCheck(projectInfo, { checkSize: false });
       if (!port.ready) throw new PublishError(409, 'PORT_NOT_READY', port.reason!);
+      await this.ensureWechatSdkBridge(projectInfo.projectDir, projectInfo.gameId, adInput);
       const privateKeyPath = this.keyPath(appid);
       const key = await readFile(privateKeyPath, 'utf8');
       try {

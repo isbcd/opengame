@@ -54,7 +54,7 @@ import {
   isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { useGameFeedController } from '../motion/game/gameFeedEngine';
-import { gameEditProgress, isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
+import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy, startAgentEdit } from '../motion/game/gameSkins';
 import type { GameRemixOverrides } from './GameRemixHost';
 import { reportGameAction, reportGameClick, reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
@@ -579,6 +579,9 @@ export function SuperAgentWorkspace({
   onChatIdChange,
   onOpenDesignProject,
   onOpenMotionProject,
+  onOpenMotionEditor,
+  motionEditorDisabled = false,
+  onStartMotionScenario,
   onOpenGameStudio,
   onPlayCommunityGame,
   onOpenAsset,
@@ -602,10 +605,13 @@ export function SuperAgentWorkspace({
   browseGameNews?: boolean;
   isGameStudioRoute?: boolean;
   onBack?: () => void;
-  onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
+  onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null, designModule?: SuperAgentDesignModuleId | null) => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   onOpenDesignProject: (projectId: string) => void;
   onOpenMotionProject: (projectId: string) => void;
+  onOpenMotionEditor?: () => void;
+  motionEditorDisabled?: boolean;
+  onStartMotionScenario?: () => void;
   onOpenGameStudio?: (gameId?: string) => void;
   /** Opens a community game on the game templates page (used by "play while you wait"). */
   onPlayCommunityGame?: (gameId: string) => void;
@@ -854,10 +860,6 @@ export function SuperAgentWorkspace({
     [previewArtifacts, activeChat?.artifacts],
   );
   const activeChatRunning = activeChat?.state === 'running' || activeChat?.state === 'waiting';
-  const gameEdit = useMemo(
-    () => (activeChatRunning && activeChat ? gameEditProgress(activeChat.messages) : null),
-    [activeChatRunning, activeChat],
-  );
   const previewBrowserSessionIdRef = useRef(
     `preview-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       .toLowerCase()
@@ -1874,7 +1876,9 @@ export function SuperAgentWorkspace({
           const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
           applyChatSnapshot(result.conversation, false);
           if (!meta?.keepDraftAttachments) setAttachments([]);
-          showToast(t('Queued for next turn'), 'info', 'feedback');
+          if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
+            showToast(t('Queued for next turn'), 'info', 'feedback');
+          }
           return true;
         }
         const result = await startSuperAgentTurn(activeChat.id, {
@@ -2075,6 +2079,7 @@ export function SuperAgentWorkspace({
     setOpenTabIds(ids => ids.includes(artifact.id) ? ids : [...ids, artifact.id]);
     setActiveTabId(artifact.id);
     setViewerOpen(true);
+    return artifact;
   };
 
   const previewNavigationSeqRef = useRef(0);
@@ -3845,9 +3850,10 @@ export function SuperAgentWorkspace({
             permissionMode={permissionMode}
             followUpBehavior={followUpBehavior}
             onBack={onBack}
-            onChangeRequestedMode={mode => {
+            onChangeRequestedMode={(mode, designModule) => {
               setDraftSeed(null);
-              onChangeRequestedMode?.(mode);
+              if (designModule !== undefined) onChangeRequestedMode?.(mode, designModule);
+              else onChangeRequestedMode?.(mode);
             }}
             onPlayGame={(game, leaderboardOrigin) => void handlePlayGame(game, leaderboardOrigin ? { leaderboardOrigin } : undefined)}
             onDeployGame={cloud ? undefined : game => void handleDeployGame(game)}
@@ -3900,6 +3906,9 @@ export function SuperAgentWorkspace({
             onOpenActionCardSettings={handleOpenActionCardSettings}
             onOpenInDesignStudio={onOpenDesignProject}
             onOpenInMotionStudio={onOpenMotionProject}
+            onOpenMotionEditor={onOpenMotionEditor}
+            motionEditorDisabled={motionEditorDisabled}
+            onStartMotionScenario={onStartMotionScenario}
             onOpenInAssets={onOpenAsset}
             onOpenInBrandKit={onOpenBrandKit}
             onOpenAgentSettings={onOpenAgentSettings}
@@ -4000,7 +4009,6 @@ export function SuperAgentWorkspace({
               previewBrowserSessionId={previewBrowserSessionIdRef.current}
               localPreviewArtifactIds={localPreviewArtifactIds}
               chatRunning={activeChatRunning}
-              gameEdit={gameEdit}
               workingDir={activeChat?.workingDir}
               artifacts={viewerArtifacts}
               openTabIds={openTabIds}
@@ -4015,9 +4023,9 @@ export function SuperAgentWorkspace({
               onOpenFilePath={handleOpenFilePath}
               onOpenArtifact={id => void handleOpenArtifactId(id)}
               onModelCatalogAction={openModelCatalogItem}
-              onAskAgentToDownload={loadingChat || activeChat?.approvals?.length || activeChat?.id !== chatId ? undefined : (id, prompt) => {
+              onAskAgent={loadingChat || activeChat?.approvals?.length || activeChat?.id !== chatId ? undefined : (id, prompt) => {
                 if (id !== routedChatIdRef.current) return;
-                if (viewerExpanded) flushSync(() => setViewerExpanded(false));
+                flushSync(() => setViewerExpanded(false));
                 catalogComposerRef.current?.(id, prompt);
               }}
               onOpenResource={item => void handleOpenResource(item)}
@@ -4029,6 +4037,7 @@ export function SuperAgentWorkspace({
               onClosePane={closeViewer}
               onAttachArtifact={handleAttachArtifact}
               onUseGameInAgent={handleUseGameInAgent}
+              onSendGamePrompt={handleSendGamePrompt}
               pendingDeployArtifactId={pendingDeployArtifactId}
               onConsumeDeployRequest={() => setPendingDeployArtifactId(null)}
               pendingCodeFile={pendingCodeFile}

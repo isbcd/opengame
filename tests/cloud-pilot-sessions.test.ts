@@ -534,7 +534,7 @@ describe('Pilot session management', () => {
     const { pilot, chat, sessions } = setup({ skills, mcpUrl: 'https://opengame.example/mcp' });
     await sessions.ensureSession(userTurn(chat, 'm1', 'Hi', 'game-a'));
     const config = pilot.calls[0].config;
-    assert.deepEqual(config.skills, skills);
+    assert.deepEqual(config.skills, [skills]);
     assert.deepEqual(config.mcp, { url: 'https://opengame.example/mcp' });
     assert.equal(chat.remote?.session?.skillsVersion, '1.4.0');
 

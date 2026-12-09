@@ -212,7 +212,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         body: typeof init.body === 'string' ? init.body : undefined,
       });
 
-      if (url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema') {
+      if (url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true') {
         return new Response(
           JSON.stringify({
             models: [
@@ -435,7 +435,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(result.remoteTaskId, 'custom-task');
   });
 
-  it('reads published speech voices and preserves actor scope when a legacy catalog rejects schema expansion', async () => {
+  it('fetches the media catalog without expand=schema, preserves actor scope, and surfaces HTTP errors', async () => {
     const calls: string[] = [];
     let status = 200;
     const gateway = new OpenDesignModelGateway({
@@ -448,25 +448,15 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         const headers = new Headers(init?.headers);
         assert.equal(headers.get('x-internal-token'), 'test-token');
         assert.equal(headers.get('x-workspace-member-id'), 'member-a');
-        const expanded = url.searchParams.has('expand');
-        if (expanded && status !== 200) return new Response(null, { status });
-        return Response.json({ models: [{
-          model: 'test-speech', kind: 'audio_speech',
-          ...(expanded ? { input_schema: { properties: { voice: { enum: ['river', 'cloud'] } } } } : {}),
-        }] });
+        if (status !== 200) return new Response(null, { status });
+        return Response.json({ models: [{ model: 'elevenlabs-v3', kind: 'audio_speech' }] });
       },
     });
     const ctx = { workspaceId: randomUUID(), amrWorkspaceMemberId: 'member-a' };
     const [speech] = await gateway.listMediaModels(ctx);
-    assert.deepEqual(speech.schemaVoices, ['river', 'cloud']);
-    assert.deepEqual(speech.generationOptions?.fields.find(field => field.key === 'voice')?.choices?.map(choice => choice.value), ['river', 'cloud']);
-    for (status of [400, 422]) {
-      calls.length = 0;
-      const [legacy] = await gateway.listMediaModels(ctx);
-      assert.equal(legacy.modelId, speech.modelId);
-      assert.equal(legacy.schemaVoices, undefined);
-      assert.deepEqual(calls, ['?include_audio=true&expand=schema', '?include_audio=true']);
-    }
+    assert.deepEqual(calls, ['?include_audio=true']);
+    assert.equal(speech.modelId, 'elevenlabs-v3');
+    assert.ok((speech.generationOptions?.fields.find(field => field.key === 'voice')?.choices?.length ?? 0) > 0);
     calls.length = 0;
     status = 403;
     await assert.rejects(gateway.listMediaModels(ctx), (error: unknown) => error instanceof GatewayError && error.status === 403);
@@ -495,7 +485,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
 
     const mockFetcher: typeof fetch = async (input, init = {}) => {
       const url = String(input);
-      assert.equal(url, 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema');
+      assert.equal(url, 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true');
       const hdrs = new Headers(init.headers);
       const memberId = hdrs.get('x-workspace-member-id');
       if (memberId === 'mem-a') {
@@ -833,5 +823,66 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.equal(plusCatalogRes.status, 200);
     const plusCatalogBody = (await plusCatalogRes.json()) as { models: unknown[] };
     assert.equal(plusCatalogBody.models.length, 0);
+  });
+
+  it('coalesces concurrent listMediaModels and getBillingSummary fetches without letting one caller abort its peer', async () => {
+    let modelFetches = 0;
+    let billingFetches = 0;
+    const modelGate = Promise.withResolvers<void>();
+    const billingGate = Promise.withResolvers<void>();
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        const href = String(url);
+        if (href.includes('/media/models')) {
+          modelFetches++;
+          await modelGate.promise;
+          return new Response(
+            JSON.stringify({
+              models: [{ model: 'flux-2', kind: 'image', label: 'Flux 2', enabled: true }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (href.includes('/billing/')) {
+          billingFetches++;
+          await billingGate.promise;
+          return new Response(
+            JSON.stringify({ membershipTier: 'plus', balanceUsd: '12.50' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const abortedModels = new AbortController();
+    const abortedBilling = new AbortController();
+    const baseCtx = { workspaceId: 'ws-coalesce', appUserId: 'usr-coalesce' };
+
+    const pModelA = gateway.listMediaModels({ ...baseCtx, signal: abortedModels.signal });
+    const pModelB = gateway.listMediaModels({ ...baseCtx });
+    abortedModels.abort();
+    await assert.rejects(pModelA, /Abort/);
+    modelGate.resolve();
+    const modelsB = await pModelB;
+    assert.equal(modelFetches, 1, 'concurrent listMediaModels should share one upstream request');
+    assert.equal(modelsB.length, 1);
+    assert.equal(modelsB[0]?.modelId, 'flux-2');
+
+    const pBillA = gateway.getBillingSummary({ ...baseCtx, signal: abortedBilling.signal });
+    const pBillB = gateway.getBillingSummary({ ...baseCtx });
+    abortedBilling.abort();
+    const billA = await pBillA;
+    assert.equal(billA.unavailable, true);
+    billingGate.resolve();
+    const billB = await pBillB;
+    assert.equal(billingFetches, 1, 'concurrent getBillingSummary should share one upstream request');
+    assert.equal(billB.plan, 'plus');
+    assert.equal(billB.mediaEntitlement, 'included');
   });
 });

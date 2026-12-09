@@ -32,6 +32,13 @@ import {
   setSuperAgentCluster,
   setSuperAgentPilotAccessResolver,
 } from '../gateway/super-agent.ts';
+import {
+  clearCloudTrackingActorCacheForTests,
+  installCloudTrackingBridgeHooks,
+  rememberCloudTrackingActorForDir,
+  runWithCloudTrackingActor,
+} from '../gateway/cloud-tracking-context.ts';
+import type { CloudTrackingBridgeActor, CloudTrackingBridgeHooks } from '../shared/cloud-tracking-bridge.ts';
 import { readWorkspacePaidGenerationPolicy } from '../gateway/settings-storage.ts';
 import { PILOT_TURN_HOLD_TTL_MS, type PilotTurnStore, type StoredPilotGrant } from '../src/contracts/pilot-turns.ts';
 import { turnHolderValue } from '../src/services/agent-turns.ts';
@@ -48,7 +55,7 @@ const reply = (cursor: string, text: string): SettledEvent =>
   ({ v: 1, cursor, type: 'assistant', entryId: Number(cursor), text, calls: [], usage, outcome: 'stop' } as SettledEvent);
 
 type Held = {
-  state: 'processing' | 'completed' | 'failed' | 'cancelled';
+  state: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
   reason: string | null;
   finalCursor: string | null;
   revisions?: Record<string, string>;
@@ -67,6 +74,7 @@ class FakePilot {
   reachable = true;
   /** Whether a cancel ends the inputs Pilot is running. */
   obeysCancel = true;
+  initialInputState: 'queued' | 'processing' = 'processing';
   private readonly changed = new Set<() => void>();
 
   private notify() {
@@ -127,7 +135,7 @@ class FakePilot {
         this.ask();
         this.sent.push(requestId);
         this.texts.push(text);
-        if (!this.inputs.has(requestId)) this.inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+        if (!this.inputs.has(requestId)) this.inputs.set(requestId, { state: this.initialInputState, reason: null, finalCursor: null });
         return { commandId: `cmd-${requestId}` };
       },
     };
@@ -140,7 +148,7 @@ class FakePilot {
         this.ask();
         this.cancels += 1;
         if (this.obeysCancel) {
-          for (const [id, held] of this.inputs) if (held.state === 'processing') this.finish(id, 'cancelled', 'aborted');
+          for (const [id, held] of this.inputs) if (held.state === 'processing' || held.state === 'queued') this.finish(id, 'cancelled', 'aborted');
         }
         return { commandId: `cmd-${requestId}` };
       },
@@ -159,7 +167,7 @@ class FakePilot {
       this.ask();
       const held = this.inputs.get(requestId);
       if (!held) throw sdkError('not_found');
-      if (held.state !== 'processing') return { requestId, ...held };
+      if (held.state !== 'processing' && held.state !== 'queued') return { requestId, ...held };
       await this.next(signal);
     }
   }
@@ -234,6 +242,142 @@ const until = async (done: () => boolean | Promise<boolean>, what: string) => {
   assert.ok(await done(), `timed out waiting until ${what}`);
 };
 
+test('pilot turn: a stuck queued input fails with recovery guidance, not a fabricated balance error', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'queued';
+  pilot.obeysCancel = false;
+  deps.queueDeadlineMs = 20;
+  const outcome = await runPilotTurn({ chat }, input, deps);
+  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.equal(pilot.cancels, 1);
+  assert.equal(chat.remote?.activeInput?.requestId, sendId);
+  assert.equal(chat.remote?.activeInput?.stopRequested, true, 'cancel acceptance does not establish cancellation');
+  assert.deepEqual(pilot.sent, [sendId]);
+
+  // The next user request cannot send a new input while Pilot still holds the earlier one.
+  const retry = await runPilotTurn({ chat }, { ...input, requestId: 'retry' }, deps);
+  assert.deepEqual(retry, { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning });
+  assert.deepEqual(pilot.sent, [sendId]);
+});
+
+test('pilot resumed turn: the startup deadline is measured from the recorded input, not from reconnect', async () => {
+  const record = earlierRecord();
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+  pilot.inputs.set(record.requestId, { state: 'queued', reason: null, finalCursor: null });
+  pilot.obeysCancel = false;
+  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.equal(pilot.cancels, 1);
+  assert.deepEqual(pilot.sent, []);
+});
+
+test('pilot turn: send retries and reconciliation do not consume the accepted input queue budget', async t => {
+  const { chat, pilot, deps } = turnSetup();
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
+  pilot.initialInputState = 'queued';
+  const sends = pilot.sendInput.bind(pilot);
+  t.mock.method(pilot, 'sendInput', (...args: Parameters<typeof pilot.sendInput>) => {
+    const command = sends(...args);
+    return {
+      ...command,
+      execute: async () => {
+        await command.execute();
+        now += 45_000;
+        throw sdkError('result_uncertain');
+      },
+    };
+  });
+  const lookup = pilot.getInput.bind(pilot);
+  t.mock.method(pilot, 'getInput', async (...args: Parameters<typeof pilot.getInput>) => {
+    now += 45_000;
+    return lookup(...args);
+  });
+  const writes: SuperAgentPilotInput[] = [];
+  deps.persist = async () => {
+    if (chat.remote?.activeInput) writes.push(structuredClone(chat.remote.activeInput));
+  };
+  const following = Promise.withResolvers<void>();
+  const wait = pilot.waitForInput.bind(pilot);
+  t.mock.method(pilot, 'waitForInput', (...args: Parameters<typeof pilot.waitForInput>) => {
+    following.resolve();
+    return wait(...args);
+  });
+  const running = runPilotTurn({ chat }, input, deps);
+  await following.promise;
+  assert.deepEqual(writes[0], { requestId: sendId, sessionId: 's-1', startedAt: 1_000 });
+  assert.equal(writes.at(-1)?.acceptedAt, 136_000, 'confirmed acceptance is durable before following the input');
+  assert.equal(writes.at(-1)?.startedAt, 1_000, 'the overall turn start is unchanged');
+  await delay(20);
+  assert.equal(pilot.cancels, 0, 'a freshly confirmed queued input is not immediately cancelled');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+  assert.deepEqual(pilot.sent, [sendId, sendId]);
+});
+
+test('pilot resumed turn: a persisted acceptance timestamp preserves the remaining queue budget', async () => {
+  const record = { ...earlierRecord(), acceptedAt: Date.now() };
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+  deps.queueDeadlineMs = 1_000;
+  pilot.inputs.set(record.requestId, { state: 'queued', reason: null, finalCursor: null });
+  const running = resumePilotTurn({ chat }, deps);
+  await delay(20);
+  assert.equal(pilot.cancels, 0, 'the old send start does not exhaust the new acceptance budget');
+  pilot.finish(record.requestId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot resumed turn: an expired accepted input is not given a fresh queue budget', async () => {
+  const record = { ...earlierRecord(), acceptedAt: Date.now() - 60_000 };
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+  pilot.initialInputState = 'queued';
+  pilot.inputs.set(record.requestId, { state: 'queued', reason: null, finalCursor: null });
+  pilot.obeysCancel = false;
+  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.equal(pilot.cancels, 1);
+  assert.equal(chat.remote?.activeInput?.acceptedAt, record.acceptedAt);
+});
+
+test('pilot turn: a processing input may outlive the queue deadline and still complete', async () => {
+  const { chat, pilot, deps, shown } = turnSetup(chatRecord({
+    turnActivity: { phase: 'connecting', startedAt: 0, updatedAt: 0 },
+  }));
+  deps.queueDeadlineMs = 10;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => shown.some(event => event.type === 'status.update' && event.phase === 'thinking'), 'confirmed processing');
+  assert.equal(pilot.cancels, 0);
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+  assert.equal(chat.remote?.activeInput, undefined);
+});
+
+test('pilot turn: a known started input does not run an extra startup status request', async () => {
+  const { chat, pilot, deps } = turnSetup(chatRecord({
+    turnActivity: { phase: 'thinking', startedAt: 0, updatedAt: 0 },
+  }));
+  deps.queueDeadlineMs = 10;
+  pilot.getInput = async () => { throw new Error('Unnecessary startup lookup'); };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.inputs.has(sendId), 'accepted input');
+  await delay(30);
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+  assert.equal(pilot.cancels, 0);
+});
+
+test('pilot turn: a terminal quota rejection at the startup check wins over the queue timeout', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'queued';
+  deps.queueDeadlineMs = 30;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.inputs.has(sendId), 'accepted input');
+  // The status endpoint can see the refusal before the long poll returns it.
+  pilot.inputs.set(sendId, { state: 'failed', reason: 'quota_exceeded', finalCursor: null });
+  assert.deepEqual(await running, { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.equal(chat.remote?.activeInput, undefined);
+  assert.equal(pilot.cancels, 0);
+});
+
 test('pilot failure messages follow Pilot\'s reason', () => {
   assert.equal(pilotFailureMessage('rate_limited'), PILOT_MESSAGES.rateLimited);
   for (const reason of ['upstream_unavailable', 'timeout', 'network', 'stream_error', 'worker_retry']) {
@@ -263,7 +407,7 @@ test('every message a cloud turn can end with is translated in every language', 
   const translations = JSON.parse(await readFile(new URL('../studio/src/i18n/cloud-agent-ui.json', import.meta.url), 'utf8')) as Record<string, Record<string, string>>;
   const shown = [
     PILOT_MESSAGES.turnFailed, PILOT_MESSAGES.turnFailedRetry, PILOT_MESSAGES.turnCancelled, PILOT_MESSAGES.turnLost,
-    PILOT_MESSAGES.rateLimited, PILOT_MESSAGES.temporarilyUnavailable, PILOT_MESSAGES.stepLimit, PILOT_MESSAGES.modelUnavailable,
+    PILOT_MESSAGES.rateLimited, PILOT_MESSAGES.temporarilyUnavailable, PILOT_MESSAGES.queueTimeout, PILOT_MESSAGES.stepLimit, PILOT_MESSAGES.modelUnavailable,
     PILOT_MESSAGES.unavailable, PILOT_MESSAGES.sendUncertain, PILOT_MESSAGES.previousTurnRunning,
     PILOT_MESSAGES.quotaExceeded, PILOT_MESSAGES.authFailed, PILOT_MESSAGES.noWorkspaceAccess, PILOT_MESSAGES.modelNotEntitled,
   ];
@@ -1583,6 +1727,104 @@ test('a wrong game, stale revision or unsupported channel action never reaches P
   }
 });
 
+test('Round 3 Fix 2: recordFeedback fails closed when chatId is missing or unreadable in cloud tracking mode', () => fixture(async store => {
+  const feedbackCalls: Array<Record<string, unknown>> = [];
+  const hooks: CloudTrackingBridgeHooks = {
+    onWorkCreated: () => {},
+    onWorkUsableReached: async () => {},
+    onTurnStarted: async () => ({ isWorkUsableBeforeTurn: false }),
+    onTurnFinished: () => {},
+    onFeedbackSubmitted: (_actor, event) => {
+      feedbackCalls.push(event as unknown as Record<string, unknown>);
+    },
+  };
+  const actor: CloudTrackingBridgeActor = {
+    accountId: 'acct_fb_missing_chat',
+    externalWorkspaceId: 'ws_ext_fb_missing',
+    workspaceType: 'personal',
+    email: 'missing@example.test',
+  };
+  installCloudTrackingBridgeHooks(hooks);
+  const service = new SuperAgentConversations(store);
+  try {
+    await runWithCloudTrackingActor(actor, store.directory, async () => {
+      await assert.rejects(
+        () => service.recordFeedback({ chatId: 'nonexistent-chat-id', turnId: 'turn-1', rating: 'negative' }),
+      );
+      await assert.rejects(
+        () => service.recordFeedback({ turnId: 'turn-1', rating: 'negative' }),
+        /Chat not found/,
+      );
+      // Round 4 Fix 2: existing chat with unknown turnId must reject instead of writing unverified feedback.
+      const existingChat = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+      await assert.rejects(
+        () => service.recordFeedback({ chatId: existingChat.id, turnId: 'forged-unknown-turn-id', rating: 'negative' }),
+        /Turn not found in chat/,
+      );
+    });
+    assert.equal(feedbackCalls.length, 0, 'Failed chat/turn verification must emit 0 feedback_submitted events');
+  } finally {
+    await service.close();
+    installCloudTrackingBridgeHooks(null);
+    clearCloudTrackingActorCacheForTests();
+  }
+}));
+
+test('Round 3 Fix 6: background Pilot restart recovery restores tracking actor identity and emits turn_finished', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const finishedTurns: Array<{ actor: CloudTrackingBridgeActor; turnId: string; outcome: string }> = [];
+  const hooks: CloudTrackingBridgeHooks = {
+    onWorkCreated: () => {},
+    onWorkUsableReached: async () => {},
+    onTurnStarted: async () => ({ isWorkUsableBeforeTurn: false }),
+    onTurnFinished: (actor, event) => {
+      finishedTurns.push({ actor, turnId: event.turnId, outcome: event.outcome });
+    },
+    onFeedbackSubmitted: () => {},
+  };
+  const recoveredActor: CloudTrackingBridgeActor = {
+    accountId: 'acct_restart_recovery_1',
+    externalWorkspaceId: 'ws_ext_restart_recovery_1',
+    workspaceType: 'team',
+    email: 'restart@example.test',
+    caller: 'user',
+  };
+
+  installCloudTrackingBridgeHooks(hooks);
+  try {
+    await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
+        service().start(chat.id, { requestId: 'req-recover-1', text: 'Build a puzzle game' }, runtime));
+      const first = pilotInputRequestId(chat.id, 'req-recover-1');
+      await until(() => pilot.inputs.has(first), 'Pilot holds the input before restart');
+
+      // Simulate cold process restart: recreate service and clear in-memory actorByDir cache.
+      await restart();
+      clearCloudTrackingActorCacheForTests();
+
+      // Simulate cloud-bridge background scan resolving owner tracking identity before resuming detached Pilot turns.
+      rememberCloudTrackingActorForDir(store.directory, recoveredActor);
+      await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
+        service().resumeDetachedPilotTurns(() => runtime));
+      assert.ok(service().active.has(chat.id));
+
+      pilot.emit(reply('1', 'Puzzle game is complete.'));
+      pilot.finish(first, 'completed');
+      assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+
+      assert.equal(finishedTurns.length, 1, 'Recovered Pilot turn must emit turn_finished after restart');
+      assert.equal(finishedTurns[0]!.actor.accountId, 'acct_restart_recovery_1');
+      assert.equal(finishedTurns[0]!.actor.externalWorkspaceId, 'ws_ext_restart_recovery_1');
+      assert.equal(finishedTurns[0]!.turnId, first);
+      assert.equal(finishedTurns[0]!.outcome, 'success');
+    });
+  } finally {
+    installCloudTrackingBridgeHooks(null);
+    clearCloudTrackingActorCacheForTests();
+  }
+}));
+
 const CLUSTER_TEST_OWNER = {
   workspaceId: '00000000-0000-4000-8000-0000000000a1',
   userId: '00000000-0000-4000-8000-0000000000b1',
@@ -2061,3 +2303,26 @@ test('multi-replica (OPEND-6159): graceful replica close broadcasts turn-detache
       }
     });
   })));
+
+test('OPEND-6456: cloud steer rejects before appending a follow-up when Pilot has not confirmed stopping the earlier turn', () => fixture(async store => {
+  const pilot = new FakePilot();
+  pilot.obeysCancel = false;
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Dog Battle' });
+    await service().start(chat.id, { requestId: 'turn-1', text: 'Make a dog battle game' }, runtime);
+    const req1 = pilotInputRequestId(chat.id, 'turn-1');
+    await until(() => pilot.inputs.has(req1), 'Pilot received turn 1');
+
+    await assert.rejects(
+      () => service().start(chat.id, { requestId: 'turn-2', text: '1', followUpBehavior: 'steer' }, runtime),
+      { message: PILOT_MESSAGES.previousTurnRunning },
+    );
+
+    const saved = await service().get(chat.id);
+    assert.notEqual(saved.state, 'failed');
+    assert.deepEqual(
+      saved.messages.filter(msg => msg.role === 'user').map(msg => msg.text),
+      ['Make a dog battle game'],
+    );
+  });
+}));

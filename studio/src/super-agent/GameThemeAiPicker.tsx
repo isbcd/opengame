@@ -173,7 +173,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     : '';
   const waited = t('Waited {seconds} s', { seconds: Math.max(0, Math.round((now - startedAtRef.current) / 1000)) });
   const retry = () => {
-    reportGameRemixClick('theme_ai_generate', game, 'retry');
+    reportGameRemixClick('theme_ai_generate', game ?? gameId, 'retry');
     void start((partialRef.current?.prompt ?? prompt).trim());
   };
 
@@ -182,7 +182,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       <Popover
         open={open}
         onOpenChange={next => {
-          if (next && !open) reportGameRemixClick('theme_ai_open', game);
+          if (next && !open) reportGameRemixClick('theme_ai_open', game ?? gameId);
           setOpen(next);
         }}
         side="left"
@@ -235,7 +235,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                     ? 'The Go plan does not include AI theme drawing. Upgrade to Plus and your theme is drawn right after.'
                     : 'The Free plan does not include AI theme drawing. Upgrade to Plus and your theme is drawn right after.') }}
               />
-              <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-keep-current" onClick={() => { reportGameRemixClick('theme_ai_keep_current', game); setGate(null); setOpen(false); }}>
+              <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-keep-current" onClick={() => { reportGameRemixClick('theme_ai_keep_current', game ?? gameId); setGate(null); setOpen(false); }}>
                 <span>{t('Carry on with the themes I have')}</span>
               </Button>
             </div>
@@ -272,7 +272,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 data-testid="remix-theme-generate"
                 disabled={!prompt.trim() || drawing !== 'idle'}
                 onClick={() => {
-                  reportGameRemixClick('theme_ai_generate', game);
+                  reportGameRemixClick('theme_ai_generate', game ?? gameId);
                   if (onAskAgent) {
                     onAskAgent(prompt.trim());
                     setPrompt('');
