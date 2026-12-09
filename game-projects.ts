@@ -2238,9 +2238,12 @@ type GameCreationReceipt = {
   copySource?: ShelfCopySource;
   result?: GameCreated;
   attemptId?: string;
-  /** Caller-supplied requestId and brief fingerprint for turn-scoped creates (OPEND-6677). */
+  /** Caller-supplied requestId, brief fingerprint, and original brief for turn-scoped creates (OPEND-6677). */
   callerRequestId?: string;
   briefFingerprint?: string;
+  turnBrief?: Omit<GameBrief, 'requestId'>;
+  turnTitle?: string;
+  turnRefShareId?: string;
 };
 type GameLocation = { dir: string; resolvedId: string; source: 'template' | 'mine'; templatePublicationId?: string };
 
@@ -2904,7 +2907,9 @@ export class GameProjects {
    * Creates at most one game for a turn scope (`turnKey`), coordinated across replicas via `GameStore` receipts and
    * `withDeliveryLock` (OPEND-6677). Same `callerRequestId` + same brief replays the original result; same
    * `callerRequestId` + different brief throws 409; a different `callerRequestId` in the same turn returns the existing
-   * live game with `alreadyExists: true`. If an earlier attempt failed before completing, the next call takes over.
+   * live game with `alreadyExists: true`. The first attempt's brief is persisted in the pending receipt before taking
+   * the delivery lock so that if a failure happens after Shelf creates its project, any takeover renders the same brief
+   * against the same deterministic `shelfRequestId` and keeps metadata and Shelf files consistent.
    */
   async createForTurn(
     raw: GameBrief & { refShareId?: string },
@@ -2929,6 +2934,7 @@ export class GameProjects {
     const shelf = this.shelfClient;
     const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
     const waitMs = Math.max(1, Math.min(30_000, Math.floor(options.waitMs ?? 10_000)));
+    const refShareId = typeof raw.refShareId === 'string' ? raw.refShareId : undefined;
 
     const classifyCompleted = (completed: GameCreationReceipt) => {
       if (completed.callerRequestId === callerRequestId) {
@@ -2945,40 +2951,79 @@ export class GameProjects {
       if (intent.fingerprint !== scopeFingerprint) throw new GameError('Turn creation receipt identity mismatch', 409);
       return this.completedGameReceipt(key, intent);
     };
+    const validatePendingIntent = (intent: GameCreationReceipt, expectedShelfRequestId: string | undefined) => {
+      if (intent.callerRequestId === callerRequestId && intent.briefFingerprint !== briefFingerprint) {
+        throw new GameError('requestId was already used for a different game', 409);
+      }
+      if (intent.shelfRequestId && !expectedShelfRequestId) {
+        throw new GameError('Shelf is unavailable for the pending game', 503);
+      }
+      if (intent.shelfRequestId !== expectedShelfRequestId) {
+        throw new GameError('Game storage changed since the original request', 409);
+      }
+    };
 
     const fastCompleted = await readCompleted();
-    const outcome = fastCompleted
-      ? classifyCompleted(fastCompleted)
-      : await this.withTurnCreateLock(id, waitMs, async () => {
+    let outcome:
+      | { kind: 'created'; created: GameCreated; now: string; refShareId?: string }
+      | { kind: 'adopted'; created: GameCreated; now: string; refShareId?: string }
+      | { kind: 'replayed'; completed: GameCreationReceipt }
+      | { kind: 'existing'; completed: GameCreationReceipt };
+    if (fastCompleted) {
+      outcome = classifyCompleted(fastCompleted);
+    } else {
+      // Install the pending intent outside `withDeliveryLock`'s transaction so it survives a rollback after
+      // Shelf creates its project; any takeover then renders the original brief against the same `shelfRequestId`.
+      const candidate: GameCreationReceipt = {
+        fingerprint: scopeFingerprint,
+        gameId: id,
+        shelfRequestId,
+        callerRequestId,
+        briefFingerprint,
+        turnBrief: brief,
+        ...(title ? { turnTitle: title } : {}),
+        ...(refShareId ? { turnRefShareId: refShareId } : {}),
+      };
+      const durableIntent = await this.installGameIntent(key, candidate);
+      const completedAfterIntent = await this.completedGameReceipt(key, durableIntent);
+      if (completedAfterIntent) {
+        outcome = classifyCompleted(completedAfterIntent);
+      } else {
+        validatePendingIntent(durableIntent, candidate.shelfRequestId);
+        outcome = await this.withTurnCreateLock(id, waitMs, async () => {
           const existing = await readCompleted();
           if (existing) return classifyCompleted(existing);
-          const now = new Date().toISOString();
-          const rawPrompt = formatGameBriefPrompt(brief.prompt, brief);
-          const candidate: GameCreationReceipt = {
-            fingerprint: scopeFingerprint,
-            gameId: id,
-            shelfRequestId,
-            callerRequestId,
-            briefFingerprint,
-          };
-          const intent = await this.installGameIntent(key, candidate);
-          const completedAfterIntent = await this.completedGameReceipt(key, intent);
-          if (completedAfterIntent) return classifyCompleted(completedAfterIntent);
-          if (intent.shelfRequestId && !candidate.shelfRequestId) throw new GameError('Shelf is unavailable for the pending game', 503);
-          if (intent.shelfRequestId !== candidate.shelfRequestId) throw new GameError('Game storage changed since the original request', 409);
+          const intent = (await this.games.readIntent(key) as GameCreationReceipt | undefined) ?? durableIntent;
+          if (intent.fingerprint !== scopeFingerprint) throw new GameError('Turn creation receipt identity mismatch', 409);
+          const completedInsideLock = await this.completedGameReceipt(key, intent);
+          if (completedInsideLock) return classifyCompleted(completedInsideLock);
+          validatePendingIntent(intent, candidate.shelfRequestId);
           idPart(intent.gameId);
+          const effectiveBrief = intent.turnBrief ?? brief;
+          const effectiveTitle = intent.turnBrief ? intent.turnTitle : title;
+          const effectiveCallerRequestId = intent.callerRequestId ?? callerRequestId;
+          const effectiveBriefFingerprint = intent.briefFingerprint ?? briefFingerprint;
+          const effectiveRefShareId = intent.turnBrief ? intent.turnRefShareId : refShareId;
+          const now = new Date().toISOString();
+          const rawPrompt = formatGameBriefPrompt(effectiveBrief.prompt, effectiveBrief);
           const attemptId = randomUUID();
           const stage = path.join(this.root, '.remix-stage-' + attemptId);
           await mkdir(stage, { mode: 0o700 });
           let keepStage = false;
           try {
             const { result, stored } = await this.prepareNewGame(
-              id, brief, rawPrompt, title, briefFingerprint, now, key, stage, intent,
+              id, effectiveBrief, rawPrompt, effectiveTitle, effectiveBriefFingerprint, now, key, stage, intent,
             );
             keepStage = true;
             const winner = await this.games.complete(
               key,
-              { ...intent, callerRequestId, briefFingerprint, attemptId, result },
+              {
+                ...intent,
+                callerRequestId: effectiveCallerRequestId,
+                briefFingerprint: effectiveBriefFingerprint,
+                attemptId,
+                result,
+              },
               stored,
               stage,
             ) as GameCreationReceipt;
@@ -2986,7 +3031,10 @@ export class GameProjects {
             const created = await this.finishRecordedGame(winner, key);
             keepStage = false;
             if (winner.attemptId !== attemptId) return classifyCompleted(winner);
-            return { kind: 'created' as const, created, now };
+            if (effectiveCallerRequestId !== callerRequestId) {
+              return { kind: 'adopted' as const, created, now, refShareId: effectiveRefShareId };
+            }
+            return { kind: 'created' as const, created, now, refShareId: effectiveRefShareId };
           } catch (error) {
             const winner = await this.completedGameReceipt(key, intent).catch(() => undefined);
             keepStage = winner?.attemptId === attemptId;
@@ -3000,10 +3048,17 @@ export class GameProjects {
             if (!keepStage) await rm(stage, { recursive: true, force: true });
           }
         });
+      }
+    }
 
     if (outcome.kind === 'created') {
-      this.emitWorkCreated(id, raw.refShareId, outcome.now);
+      this.emitWorkCreated(id, outcome.refShareId, outcome.now);
       return { ...outcome.created, alreadyExists: false };
+    }
+    if (outcome.kind === 'adopted') {
+      this.emitWorkCreated(id, outcome.refShareId, outcome.now);
+      const live = await this.get(outcome.created.game.id);
+      return { game: live, agentInstruction: outcome.created.agentInstruction, alreadyExists: true };
     }
     const settled = await this.finishRecordedGame(outcome.completed, key);
     if (outcome.kind === 'replayed') return { ...settled, alreadyExists: false };
