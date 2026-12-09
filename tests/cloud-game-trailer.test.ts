@@ -154,6 +154,28 @@ test('start stages the game revision and its card under the run, queues its reco
   }
 });
 
+test('start stages only the files the game is played from, its cover and its metadata without the Shelf binding', async () => {
+  const { runner, objects, trailers } = setup();
+  const { root, dir } = await gameDir();
+  const runId = randomUUID();
+  try {
+    await writeFile(path.join(dir, 'game.json'), JSON.stringify({ title: 'Pop', cover: 'design/cover.png', shelfProjectId: 'shelf-1', shelfRevision: 'r1', shelfFiles: [], createRequest: 'c1' }));
+    for (const file of ['design/cover.png', 'design/brief.md', 'publish/record.json', 'trailer/trailer.mp4', 'trailer/clips/old-1.mp4', 'assets/playtests/shot.png', '.env', 'assets/.cache/x', 'exports/game.zip']) {
+      await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+      await writeFile(path.join(dir, file), 'private');
+    }
+    trailers.current = recordingRun(runId);
+    await runner.start({ gameId: GAME, publicId: GAME, runId, mode: 'default', game: card, gameDir: dir, job: trailers.current });
+    const prefix = gameTrailerStagingPrefix(owner.workspaceId, runId);
+    assert.deepEqual(staged(objects, runId).sort(), [
+      `${prefix}card.json`, `${prefix}game/assets/cover.png`, `${prefix}game/design/cover.png`, `${prefix}game/game.json`, `${prefix}game/index.html`,
+    ]);
+    assert.deepEqual(JSON.parse(objects.get(`${prefix}game/game.json`)!.toString()), { title: 'Pop', cover: 'design/cover.png' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a failed start leaves nothing staged and listens for nothing', async () => {
   const { runner, objects, listeners } = setup({ async enqueueRecord() { throw new Error('queue down'); } });
   const { root, dir } = await gameDir();

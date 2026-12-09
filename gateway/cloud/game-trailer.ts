@@ -3,13 +3,14 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { gameTrailerComposition, type GameTrailerRunner } from '../../game-projects.ts';
+import { gameTrailerComposition, SHELF_BINDING_FIELDS, type GameTrailerRunner } from '../../game-projects.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../../src/contracts/game-media.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import { gameTrailerRecordChannel, jobChannel } from '../../src/infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../../src/infra/storage.ts';
+import { isGameWebFile } from '../../src/services/game-bundle-files.ts';
 import type { ExportJobRecord, StartExportOptions } from '../../src/services/export-service.ts';
 import type { CreateProjectInput } from '../../src/services/workspace-service.ts';
 import { GAME_TRAILER_RECORDING_FILE, type GameTrailerRecording } from '../../src/workers/game-trailer-record.ts';
@@ -59,12 +60,18 @@ function definitive(error: unknown): boolean {
   return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
-async function filesUnder(dir: string, base = dir): Promise<string[]> {
+/**
+ * The game files worker-render may hold to play the game: what the game serves to players, without hidden files,
+ * `game.json` (staged separately without its Shelf binding) or the private folders a game is never played from.
+ */
+async function playableFilesUnder(dir: string, base = dir): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...await filesUnder(full, base));
-    else if (entry.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
+    const relative = path.relative(base, full).split(path.sep).join('/');
+    if (entry.name.startsWith('.') || !isGameWebFile(relative) || relative.toLowerCase() === 'game.json') continue;
+    if (entry.isDirectory()) out.push(...await playableFilesUnder(full, base));
+    else if (entry.isFile()) out.push(relative);
   }
   return out;
 }
@@ -335,10 +342,19 @@ export function cloudTrailerRunner(options: {
     },
   };
   async function stage(run: Parameters<GameTrailerRunner['start']>[0], prefix: string) {
-    for (const file of await filesUnder(run.gameDir)) {
+    const metadata = JSON.parse(await readFile(path.join(run.gameDir, 'game.json'), 'utf8')) as Record<string, unknown>;
+    const files = await playableFilesUnder(run.gameDir);
+    // The trailer shows the game's own cover, which may sit outside what the game serves.
+    const cover = typeof metadata.cover === 'string' ? metadata.cover : '';
+    const coverStaged = !cover || /^(?:[a-z]+:|\/)/i.test(cover) || files.includes(cover);
+    if (!coverStaged && cover.split('/').every(part => part && !part.startsWith('.'))) files.push(cover);
+    for (const file of files) {
       const bytes = await readFile(path.join(run.gameDir, ...file.split('/')));
       await storage.putObject(`${prefix}game/${file}`, bytes, mimeFor(file), bytes.byteLength);
     }
+    for (const field of SHELF_BINDING_FIELDS) delete metadata[field];
+    const metadataBytes = Buffer.from(JSON.stringify(metadata, null, 2));
+    await storage.putObject(`${prefix}game/game.json`, metadataBytes, 'application/json', metadataBytes.byteLength);
     const card: StagedCard = {
       publicId: run.publicId,
       mode: run.mode,
