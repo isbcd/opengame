@@ -109,7 +109,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
     aria: t('Year-End campaign banner'),
     timerLabel: t('Ends in'),
     offerBefore: t('Year-End Sale up to 60% off! '),
-    offerHighlight: t('8 flagships incl. Nano3, Magi-2 & MiniMax H3 — up to 365d unlimited'),
+    offerHighlight: t('10 flagships incl. Nano3, Magi-2 & HappyWan — up to 365d unlimited'),
     offerAfter: '',
     bfCta: t('Claim now'),
     closeLabel: t('Close campaign banner'),

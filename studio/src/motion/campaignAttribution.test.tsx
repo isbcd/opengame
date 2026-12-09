@@ -155,7 +155,7 @@ it('localizes the banner and the Pricing label in every supported language', () 
     act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /><PricingEntry trackingPage="studio" /></I18nProvider>));
     expect(container.textContent).toContain(messages['Claim now']);
     expect(container.textContent).toContain(messages['Year-End Sale up to 60% off! ']);
-    expect(container.textContent).toContain(messages['8 flagships incl. Nano3, Magi-2 & MiniMax H3 — up to 365d unlimited']);
+    expect(container.textContent).toContain(messages['10 flagships incl. Nano3, Magi-2 & HappyWan — up to 365d unlimited']);
     expect(container.querySelector('aside')!.getAttribute('aria-label')).toBe(messages['Year-End campaign banner']);
     // Signed out (the account request fails here): the entry is the localized Pricing label.
     const pricing = [...container.querySelectorAll('a[href*="pricing"]')].at(-1)!;
@@ -439,7 +439,7 @@ it('renders the Year-End top banner copy and dismisses via close button', async 
   const onClose = vi.fn();
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   expect(container.textContent).toContain('年终狂欢低至 4 折！');
-  expect(container.textContent).toContain('游戏原画、角色、3D 与预告素材最高 365 天无限生成');
+  expect(container.textContent).toContain('10 款旗舰最高 365 天无限用（Nano3、Magi-2、HappyWan 等）');
   expect(container.textContent).toContain('立即领取');
   const close = container.querySelector<HTMLButtonElement>('button[aria-label]')!;
   await act(async () => { close.click(); });

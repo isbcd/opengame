@@ -88,6 +88,7 @@ it('promotes annual plans for non-annual subscribers and upgrades annual lower t
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('non-annual-free');
   expect(container.textContent).toContain('升级年付 · 低至 4 折');
   expect(container.textContent).toContain('Nano Banana 3 & HappyWan');
+  expect(container.textContent).toContain('10 款旗舰无限用');
   expect(container.querySelector('a')?.textContent).toContain('开通年付享 4 折');
 
   // Non-annual monthly Plus / Pro / Max / Ultra -> unified Switch to Annual
@@ -104,6 +105,7 @@ it('promotes annual plans for non-annual subscribers and upgrades annual lower t
   await render(<SidebarUpgradeCard key="annual-plus" trackingPage="explore" />);
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('annual-low');
   expect(container.textContent).toContain('升级年付 Pro · 6 折');
+  expect(container.textContent).toContain('10 款旗舰无限用');
   expect(container.textContent).toContain('解锁高速队列');
   expect(container.querySelector('a')?.textContent).toContain('升级年付 Pro');
 

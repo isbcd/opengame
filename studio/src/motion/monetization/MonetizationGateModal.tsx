@@ -358,7 +358,7 @@ export function MonetizationGateModal() {
       ? campaign
         ? [
             t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
-            t('8 flagships unlimited up to 365 days across studios'),
+            t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
         : [
@@ -376,7 +376,7 @@ export function MonetizationGateModal() {
         : isPro
           ? [
               t('8K output, higher monthly quota pool & more parallel builds'),
-              t('8 flagships unlimited up to 365 days across studios'),
+              t('10 flagships unlimited up to 365 days across studios'),
               campaign
                 ? t('Annual Max & Ultra up to 60% off')
                 : t('Priority cloud queue with zero API key setup'),
@@ -384,7 +384,7 @@ export function MonetizationGateModal() {
           : isGoOrPlus
             ? [
                 isBalance
-                  ? t('8 flagships 0-credit unlimited up to 365 days')
+                  ? t('10 flagships 0-credit unlimited up to 365 days')
                   : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
                 t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
                 campaign
@@ -394,13 +394,13 @@ export function MonetizationGateModal() {
             : campaign
               ? isBalance
                 ? [
-                    t('8 flagships 0-credit unlimited up to 365 days'),
+                    t('10 flagships 0-credit unlimited up to 365 days'),
                     t('3D models, game art, trailers & SFX in one plan'),
                     t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
                   ]
                 : [
                     t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                    t('8 flagships unlimited up to 365 days across studios'),
+                    t('10 flagships unlimited up to 365 days across studios'),
                     t('Annual Pro, Max & Ultra up to 60% off'),
                   ]
               : [

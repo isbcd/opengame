@@ -1,5 +1,5 @@
 /**
- * Shared helpers for the OpenGame Year-End campaign (up to 60% off · 9 flagships up to 365 days unlimited).
+ * Shared helpers for the OpenGame Year-End campaign (up to 60% off · 10 flagships up to 365 days unlimited).
  * Keeps plan tier checks, billing cadence resolution, and flagship-model matching consistent across all touchpoints.
  */
 
@@ -53,19 +53,37 @@ export function isGoOrPlusPlanTier(plan: string | null | undefined): boolean {
 }
 
 /**
- * The 9 flagship models included in the Year-End unlimited perk (up to 365 days):
- * Nano Banana 3, HappyWan, Magi-2, MiniMax H3, Seedream 5.5, Seedream 5.0, GPT Image 2.6 Flare, GLM-5.4, MiniMax M4.
+ * The 10 flagship models included in the Year-End unlimited perk (up to 365 days),
+ * aligned with open-design.ai/pricing:
+ * Nano Banana 3, Magi-2, HappyWan, GLM-5.4, MiniMax M4, Muse Ember 1.1,
+ * DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Eco, Seedream 5.5, Seedream 5.0.
  */
+export const YEAR_END_UNLIMITED_MODELS = [
+  'Nano Banana 3',
+  'Magi-2',
+  'HappyWan',
+  'GLM-5.4',
+  'MiniMax M4',
+  'Muse Ember 1.1',
+  'DeepSeek V4.1 Flash',
+  'DeepSeek V4.1 Flash Eco',
+  'Seedream 5.5',
+  'Seedream 5.0',
+] as const;
+
+export const YEAR_END_UNLIMITED_FLAGSHIP_COUNT = YEAR_END_UNLIMITED_MODELS.length;
+
 const YEAR_END_UNLIMITED_PATTERNS: readonly RegExp[] = [
   /nano[-_.\s]?banana[-_.\s]?3(?:$|[-_.\s/])/i,
-  /\bhappy[-_.\s]?wan\b/i,
   /\bmagi[-_.\s]?2\b/i,
-  /minimax[-_.\s]?h3(?:$|[-_.\s/])/i,
-  /seedream[-_.\s]?5[.-]5(?:$|[-_.\s/])/i,
-  /seedream[-_.\s]?5[.-]0(?:$|[-_.\s/])/i,
-  /gpt[-_.\s]?image[-_.\s]?2[.-]6[-_.\s]?flare/i,
+  /\bhappy[-_.\s]?wan\b/i,
   /\bglm[-_.\s]?5[.-]4\b/i,
   /minimax[-_.\s]?m4(?:$|[-_.\s/])/i,
+  /muse[-_.\s]?ember[-_.\s]?1[.-]1(?:$|[-_.\s/])/i,
+  /deepseek[-_.\s]?v4[.-]1[-_.\s]?flash(?:$|[-_.\s/])/i,
+  /deepseek[-_.\s]?v4[.-]1[-_.\s]?flash[-_.\s]?eco(?:$|[-_.\s/])/i,
+  /seedream[-_.\s]?5[.-]5(?:$|[-_.\s/])/i,
+  /seedream[-_.\s]?5[.-]0(?:$|[-_.\s/])/i,
 ];
 
 export function isYearEndUnlimitedModel(identifier: string | undefined, label?: string): boolean {

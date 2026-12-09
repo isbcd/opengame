@@ -1008,8 +1008,8 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
   const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('8 flagships unlimited up to 365 days');
-  expect(card.querySelector('p')?.textContent).toBe('Nano3, GPT Image 2.6 Flare, Seedream 5.5 & more');
+  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
+  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
   expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
   expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
@@ -1075,9 +1075,9 @@ it.each([
     expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
     const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
     expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '8 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    const imageDetails = state === 'guest' ? 'Nano3, GPT Image 2.6 Flare, Seedream 5.5 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '8 flagships up to 365 days unlimited · Go from $7/mo');
+      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
+    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
+    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
@@ -1172,7 +1172,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
   const offer = container.querySelector('section[data-generation-offer="upgrade"]')!;
-  expect(offer.querySelector('h3')?.textContent).toBe('8 flagships unlimited up to 365 days');
+  expect(offer.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
   expect(offer.querySelector('p')?.textContent).toBe('Year-End · Up to 60% off · Go from $7/mo');
   expect(submit().disabled).toBe(true);
   gatewayRequest.mockResolvedValue({ opened: true });

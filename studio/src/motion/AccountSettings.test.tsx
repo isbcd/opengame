@@ -256,13 +256,13 @@ it.each(['free', 'go'])('offers an upgrade above the connected account for the %
 it.each(['account', 'subscription'] as const)('shows the localized sign-in offer on the %s page', async section => {
   const page = await open({ state: 'signed-out' }, 'zh-CN', section);
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('登录享游戏素材最高 365 天无限生成');
+  expect(guide.querySelector('h2')?.textContent).toBe('登录享 10 款旗舰最高 365 天无限生成');
   expect(guide.querySelector('h2 span')?.textContent).toBe('最高 365 天无限生成');
   expect(guide.querySelector('h2 + span')?.textContent).toBe('年终特惠 · 低至 4 折');
   expect(actions(guide)).toEqual(['立即登录']);
-  expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜GPT Image 2.6 Flare｜Seedream 5.5｜Seedream 5.0');
+  expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜Magi-2｜Seedream 5.5｜Seedream 5.0');
   expect([...guide.querySelectorAll('p [data-brand="true"]')].map(icon => icon.getAttribute('data-provider')))
-    .toEqual(['nano-banana', 'openai', 'bytedance', 'bytedance']);
+    .toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(page.querySelectorAll('.om-account-metrics .om-card')).toHaveLength(section === 'subscription' ? 2 : 0);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();
@@ -271,7 +271,7 @@ it.each(['account', 'subscription'] as const)('shows the localized sign-in offer
 it('starts login from the signed-out subscription offer and switches to upgrade after Free sign-in', async () => {
   const page = await open({ state: 'signed-out' }, 'en', 'subscription');
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('Sign in for up to 365 days unlimited on 8 flagships');
+  expect(guide.querySelector('h2')?.textContent).toBe('Sign in for up to 365 days unlimited on 10 flagships');
   expect(guide.querySelector('h2 + span')?.textContent).toBe('Year-End · Up to 60% Off');
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(actions(guide)).toEqual(['Sign in now']);
@@ -318,7 +318,7 @@ it('remembers the upgrade when an Agent media request opened the page signed out
 it.each(['account', 'subscription'] as const)('shows the localized seven-day upgrade offer on the %s page', async section => {
   const page = await open({ state: 'signed-in', plan: 'free' }, 'zh-CN', section);
   const guide = page.querySelector<HTMLElement>('[data-guide="upgrade"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('游戏素材最高 365 天无限生成');
+  expect(guide.querySelector('h2')?.textContent).toBe('10 款旗舰最高 365 天无限生成');
   expect(guide.querySelector('h2 span')?.textContent).toBe('最高 365 天无限生成');
   expect(actions(guide)).toEqual(['立即升级']);
 });
@@ -327,11 +327,11 @@ it('offers Free and Go accounts an upgrade through the registered entry source, 
   for (const plan of ['free', 'go']) {
     const page = await open({ state: 'signed-in', user: { email: 'ada@example.test' }, plan, balance: '0.00' }, 'en', 'subscription');
     const guide = page.querySelector<HTMLElement>('[data-guide="upgrade"]')!;
-    expect(guide.querySelector('h2')?.textContent).toBe('up to 365 days unlimited on 8 flagships');
+    expect(guide.querySelector('h2')?.textContent).toBe('up to 365 days unlimited on 10 flagships');
     expect(guide.querySelector('h2 + span')?.textContent).toBe('Year-End · Up to 60% Off');
-    expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜GPT Image 2.6 Flare｜Seedream 5.5｜Seedream 5.0');
+    expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜Magi-2｜Seedream 5.5｜Seedream 5.0');
     const modelIcons = guide.querySelectorAll('p [data-brand="true"]');
-    expect([...modelIcons].map(icon => icon.getAttribute('data-provider'))).toEqual(['nano-banana', 'openai', 'bytedance', 'bytedance']);
+    expect([...modelIcons].map(icon => icon.getAttribute('data-provider'))).toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
     expect(guide.textContent).not.toContain('Current plan');
     expect(page.querySelector('.om-account-metrics')?.textContent).toContain(plan === 'free' ? 'Free plan' : 'go');
     expect(actions(guide)).toEqual(['Upgrade to Plus']);

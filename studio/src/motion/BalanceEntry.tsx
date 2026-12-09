@@ -128,7 +128,7 @@ export function YearEndAccountMenuItem({
           <RemixIcon name="flashlight-fill" size={16} className={styles.yearEndIcon} />
           <span className={styles.yearEndCopy}>
             <strong>{lowQuota ? t('Quota running low · Up to 60% off') : t('Year-End · Up to 60% Off')}</strong>
-            <span>{t('8 flagships up to 365 days unlimited')}</span>
+            <span>{t('10 flagships up to 365 days unlimited')}</span>
           </span>
         </span>
         <span className={styles.yearEndBadge} lang="en">-60%</span>

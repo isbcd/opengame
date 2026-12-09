@@ -61,7 +61,7 @@ type UpgradeGuideProps = { plan: 'free' | 'go'; subscription: ReturnType<typeof 
 
 const subscriptionImageModels = [
   { id: 'nano-banana-3', name: 'Nano Banana 3' },
-  { id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare' },
+  { id: 'magi-2', name: 'Magi-2' },
   { id: 'seedream-5.5', name: 'Seedream 5.5' },
   { id: 'seedream-5.0', name: 'Seedream 5.0' },
 ] as const;
@@ -72,7 +72,7 @@ function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgra
   const signedOut = kind === 'sign-in';
   const offerKind = signedOut ? 'sign_in' : 'upgrade';
   const card = useOfferImpression(visit, offerKind);
-  const title = signedOut ? t('Sign in for {offer} on 8 flagships') : t('{offer} on 8 flagships');
+  const title = signedOut ? t('Sign in for {offer} on 10 flagships') : t('{offer} on 10 flagships');
   const [before, after] = title.split('{offer}');
   return <section ref={card} data-generation-offer={offerKind} className={offerStyles.subscriptionCard} data-guide={kind} aria-labelledby={headingId}>
     <div className={offerStyles.subscriptionHeading}>

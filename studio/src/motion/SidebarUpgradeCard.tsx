@@ -140,12 +140,12 @@ export function SidebarUpgradeCard({
       case 'annual-low':
         return isYearEndActive
           ? [
-              t('**9 flagships unlimited** up to 365 days'),
+              t('**10 flagships unlimited** up to 365 days'),
               t('**Unlock high-speed queue** & HD output'),
               t('**Annual 40% off** · prorated upgrade'),
             ]
           : [
-              t('**9 flagships unlimited** up to 365 days'),
+              t('**10 flagships unlimited** up to 365 days'),
               t('**Unlock high-speed queue** & HD output'),
               t('**Images, video, SFX & 3D** accelerated'),
             ];
@@ -166,7 +166,7 @@ export function SidebarUpgradeCard({
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**9 flagships unlimited** for art, video & 3D'),
+              t('**10 flagships unlimited** for art, video & 3D'),
               t('**Annual up to 60% off** · Go from $7/mo'),
             ]
           : [

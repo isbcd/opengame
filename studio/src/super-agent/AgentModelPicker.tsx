@@ -856,7 +856,7 @@ export function AgentModelPicker({
             }}
           >
             <RemixIcon name="flashlight-fill" size={11} />
-            <span className="om-sa-model-yearend-copy">{t('Year-End: 8 flagships up to 365d unlimited · Up to 60% off')}</span>
+            <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </a>
         )}

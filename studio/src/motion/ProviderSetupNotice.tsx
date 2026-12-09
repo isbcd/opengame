@@ -25,12 +25,12 @@ export function ProviderSetupNotice({ message, children }: {
 
 function generationOfferCopy({ scene }: StudioDestination, kind: OfferKind) {
   if (scene.modality === 'image') return {
-    title: '8 flagships unlimited up to 365 days',
-    details: kind === 'upgrade' ? 'Year-End · Up to 60% off · Go from $7/mo' : 'Nano3, GPT Image 2.6 Flare, Seedream 5.5 & more',
+    title: '10 flagships unlimited up to 365 days',
+    details: kind === 'upgrade' ? 'Year-End · Up to 60% off · Go from $7/mo' : 'Nano3, Seedream 5.5, Seedream 5.0 & more',
   };
   return {
     title: 'Year-End: up to 60% off annual plans',
-    details: '8 flagships up to 365 days unlimited · Go from $7/mo',
+    details: '10 flagships up to 365 days unlimited · Go from $7/mo',
   };
 }
 
