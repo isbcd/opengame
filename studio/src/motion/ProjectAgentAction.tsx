@@ -98,7 +98,7 @@ export function ProjectAgentAction() {
       <Button
         variant="plain"
         size="sm"
-        className="motion-project-agent-trigger inline-flex items-center gap-1.5"
+        className="motion-project-ask-agent-trigger inline-flex items-center gap-1.5"
         disabled={!canCopy || switchingDisabled || settingsOpen || openingAgent}
         loading={openingAgent}
         aria-label={t('Ask Agent')}
