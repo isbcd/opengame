@@ -121,6 +121,21 @@ it("renders Export as the shared primary Button at the medium size", () => {
   );
 });
 
+it("keeps Export available while another export only locks the editor (OPEND-6731)", () => {
+  renderQueue.isRendering = true;
+  renderQueue.exportBusy = false;
+  const host = mount();
+  const exportButton = query(host, '[data-testid="header-export"]') as HTMLButtonElement;
+  expect(exportButton.disabled).toBe(false);
+  expect(exportButton.textContent).toContain("Export");
+});
+
+it("disables Export while a new export cannot start", () => {
+  renderQueue.exportBusy = true;
+  const host = mount();
+  expect((query(host, '[data-testid="header-export"]') as HTMLButtonElement).disabled).toBe(true);
+});
+
 it("no longer renders Undo or Redo in the header", () => {
   const host = mount();
 

@@ -75,8 +75,8 @@ function resolveRenderWorkerActive(
 ): boolean | undefined {
   if (isTerminalState(row.state)) return false;
   // Queued exports have not been claimed by a specific worker yet; keep them in
-  // their pending/waiting state instead of downgrading to `unknown` while the
-  // active-export slot is still held.
+  // their pending/waiting state instead of downgrading to `unknown` while they
+  // wait for a render worker.
   if (row.state === 'queued') return undefined;
   if (aliveWorkers === null) return undefined;
   if (row.workerId) {

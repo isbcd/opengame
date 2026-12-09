@@ -935,7 +935,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(patRes.status, 403);
   });
 
-  it('startExport freezes studio-manual-edits.json + studio-motion.json, enforces expectedRevision & EXPORT_BUSY, streams SSE, and cancels', async () => {
+  it('startExport freezes studio-manual-edits.json + studio-motion.json, enforces expectedRevision, streams SSE, and cancels', async () => {
     const storage = new MemoryStorage();
     const eventBus = new MemoryEventBus();
     const enqueuedRenders: Array<{ name: string; payload: unknown; options: unknown }> = [];
