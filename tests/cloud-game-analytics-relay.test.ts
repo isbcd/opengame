@@ -389,17 +389,24 @@ test('publicPreviewRoutes renders friendly unavailable HTML page instead of raw 
   }
 
   const enRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
-    headers: { Accept: 'text/html', 'Accept-Language': 'en-US,en;q=0.9' },
+    headers: { Accept: 'text/html', 'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8' },
   });
   assert.equal(enRes.status, 404);
   assert.match(await enRes.text(), /This game link is unavailable/);
 
-  // Explicit JSON API callers and non-HTML subresources still receive 404 JSON.
-  const jsonRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
-    headers: { Accept: 'application/json' },
-  });
-  assert.equal(jsonRes.status, 404);
-  assert.match(jsonRes.headers.get('content-type') ?? '', /^application\/json/i);
+  // Explicit JSON API callers, lower-weighted HTML, q=0 HTML, and non-HTML subresources still receive 404 JSON.
+  for (const accept of [
+    'application/json',
+    'application/json, text/html;q=0.8',
+    'text/html;q=0, */*;q=0.5',
+    'text/html;q=0',
+  ]) {
+    const jsonRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
+      headers: { Accept: accept },
+    });
+    assert.equal(jsonRes.status, 404, accept);
+    assert.match(jsonRes.headers.get('content-type') ?? '', /^application\/json/i, accept);
+  }
 
   const assetRes = await app.request(`${shareOrigin}/share/game/${slug}/game.js`, {
     headers: { Accept: '*/*' },

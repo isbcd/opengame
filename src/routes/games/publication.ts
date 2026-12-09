@@ -30,17 +30,71 @@ const SHARE_NO_STORE_HEADERS = {
   'Cloudflare-CDN-Cache-Control': 'no-store',
 } as const;
 
+function parseQualityHeader(header: string): Array<{ value: string; q: number; index: number }> {
+  return header
+    .split(',')
+    .map((entry, index) => {
+      const [rawValue, ...params] = entry.split(';').map(part => part.trim()).filter(Boolean);
+      const value = (rawValue ?? '').toLowerCase();
+      let q = 1;
+      for (const param of params) {
+        const match = /^q\s*=\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/i.exec(param);
+        if (match) {
+          const parsed = Number(match[1]);
+          if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+          break;
+        }
+      }
+      return { value, q, index };
+    })
+    .filter(item => item.value.length > 0)
+    .sort((a, b) => (b.q - a.q) || (a.index - b.index));
+}
+
 function wantsUnavailableShareHtml(accept: string | undefined, secFetchDest: string | undefined): boolean {
   if (secFetchDest === 'document') return true;
-  if (!accept) return true;
-  const normalized = accept.toLowerCase();
-  if (normalized.includes('text/html') || normalized.includes('application/xhtml+xml')) return true;
-  if (normalized.includes('application/json')) return false;
-  return normalized.includes('*/*');
+  if (!accept || !accept.trim()) return true;
+  const ranges = parseQualityHeader(accept);
+  if (!ranges.length) return true;
+  const bestFor = (target: 'text/html' | 'application/xhtml+xml' | 'application/json') => {
+    const [targetType] = target.split('/');
+    let matched: { q: number; specificity: number; index: number } | undefined;
+    for (const range of ranges) {
+      let specificity = -1;
+      if (range.value === target) specificity = 2;
+      else if (range.value === `${targetType}/*`) specificity = 1;
+      else if (range.value === '*/*') specificity = 0;
+      if (specificity < 0) continue;
+      if (
+        !matched
+        || specificity > matched.specificity
+        || (specificity === matched.specificity && (range.q > matched.q || (range.q === matched.q && range.index < matched.index)))
+      ) {
+        matched = { q: range.q, specificity, index: range.index };
+      }
+    }
+    return matched?.q ?? 0;
+  };
+  const explicitXhtmlQ = ranges.find(range => range.value === 'application/xhtml+xml')?.q ?? 0;
+  const htmlQ = Math.max(bestFor('text/html'), explicitXhtmlQ);
+  const jsonQ = bestFor('application/json');
+  if (htmlQ <= 0 && jsonQ <= 0) return false;
+  return htmlQ >= jsonQ;
+}
+
+function prefersChineseLanguage(acceptLanguage: string | undefined): boolean {
+  if (!acceptLanguage || !acceptLanguage.trim()) return false;
+  for (const item of parseQualityHeader(acceptLanguage)) {
+    if (item.q <= 0) continue;
+    const primary = item.value.split('-')[0];
+    if (primary === 'zh') return true;
+    if (primary === 'en') return false;
+  }
+  return false;
 }
 
 function buildUnavailableShareHtml(kind: 'game' | 'motion', acceptLanguage: string | undefined): string {
-  const isZh = Boolean(acceptLanguage && /(?:^|,)\s*zh\b/i.test(acceptLanguage));
+  const isZh = prefersChineseLanguage(acceptLanguage);
   const lang = isZh ? 'zh-CN' : 'en';
   const title = kind === 'game'
     ? (isZh ? '游戏链接不可用' : 'Game Link Unavailable')
