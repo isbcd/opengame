@@ -28,7 +28,7 @@ import type {
 } from '../../tracking/v2/enums.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
-import type { MediaGenerateJobName, MediaGeneratePayloadMap } from '../contracts/jobs.ts';
+import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
@@ -593,15 +593,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       return { skipped: true, jobId };
     }
     claimedJob = claimedRows[0];
-    const claimedResult = claimedJob.resultJson;
-    const claimedRetrySaveRequestId =
-      claimedResult && typeof claimedResult === 'object' && !Array.isArray(claimedResult)
-        ? (claimedResult as Record<string, unknown>).retrySaveRequestId
-        : undefined;
-    const retrySaveRequestId =
-      retrySave && typeof claimedRetrySaveRequestId === 'string' && claimedRetrySaveRequestId.length > 0
-        ? claimedRetrySaveRequestId
-        : null;
+    const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
 
     // Subscribe to Redis cancellation notifications (`om:cancel:{jobId}`).
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
