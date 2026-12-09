@@ -6558,6 +6558,7 @@ export class SuperAgentConversations {
           if (!stored || stored.requestId !== previous || stored.grant.id !== active.pilotGrant.grant.id) {
             throw new Error(TURN_HELD_ELSEWHERE);
           }
+          if (active.stopped || active.pilotStop) return false;
           if (!(await this.turns.saveGrant(active.chat.id, { ...stored, requestId: next, savedAt: Date.now() }, active.holdToken))) {
             throw new Error(TURN_HELD_ELSEWHERE);
           }

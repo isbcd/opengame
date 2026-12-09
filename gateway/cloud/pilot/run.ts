@@ -710,14 +710,15 @@ export async function runPilotTurn(
   turn: PilotTurn,
   input: PilotTurnInput,
   deps: PilotTurnDeps,
-  replacementRequestId?: string,
+  replacement?: { requestId: string; summarySessionId?: string },
 ): Promise<PilotTurnOutcome> {
   const { chat } = turn;
   const { signal, sessions } = deps;
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
   const originalRequestId = pilotInputRequestId(chat.id, input.requestId);
-  let requestId = replacementRequestId ?? originalRequestId;
+  let requestId = replacement?.requestId ?? originalRequestId;
+  let summarySessionId = replacement?.summarySessionId;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
 
   const stricterPolicy = async (snapshot: PilotMediaPolicy): Promise<PilotMediaPolicy | undefined> => {
@@ -746,7 +747,10 @@ export async function runPilotTurn(
     });
     checkStopped();
     if (settled.kind === 'running' || settled.kind === 'unreachable') {
-      return { state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged };
+      const error = alreadyStopping
+        ? (settled.kind === 'running' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable)
+        : PILOT_MESSAGES.mediaPolicyChanged;
+      return { state: 'failed', error };
     }
     await clearActiveInput(record.requestId);
     checkStopped();
@@ -760,7 +764,11 @@ export async function runPilotTurn(
       return { state: 'cancelled' };
     }
     checkStopped();
-    return runPilotTurn(turn, { ...input, mediaPolicy: policy }, deps, next);
+    return runPilotTurn(turn, { ...input, mediaPolicy: policy }, deps, {
+      requestId: next,
+      // An absent first input never delivered the previous conversation to the new session.
+      ...(settled.kind === 'absent' && record.needsSessionSummary ? { summarySessionId: record.sessionId } : {}),
+    });
   };
 
   /** One send attempt; a deadline overrun counts as an uncertain result. */
@@ -870,7 +878,10 @@ export async function runPilotTurn(
     // running. Cancel it and wait for Pilot's answer before sending the next one.
     const earlier = chat.remote?.activeInput;
     const sameInput = earlier && (earlier.requestId === requestId || earlier.originalRequestId === originalRequestId);
-    if (sameInput) requestId = earlier.requestId;
+    if (sameInput) {
+      requestId = earlier.requestId;
+      if (earlier.needsSessionSummary) summarySessionId = earlier.sessionId;
+    }
     if (earlier && !sameInput) {
       earlier.stopRequested = true;
       await deps.persist();
@@ -978,6 +989,7 @@ export async function runPilotTurn(
     // Step 2: the input. Attachments go into the session's project first, where Pilot reads them.
     const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
+      if (current.fresh) summarySessionId = current.sessionId;
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
       const text = await buildPilotInput({
@@ -985,7 +997,7 @@ export async function runPilotTurn(
         attachments: handed?.text,
         publishInstructions,
         turnContext: await turnContext(current),
-        summary: current.fresh ? await sessions.sessionSummary(turn) : '',
+        summary: summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '',
       });
       return { text, attachments: handed?.attachments ?? [] };
     };
@@ -1005,6 +1017,7 @@ export async function runPilotTurn(
     const record: SuperAgentPilotInput = {
       requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy,
       ...(requestId !== originalRequestId ? { originalRequestId } : {}),
+      ...(summarySessionId === session.sessionId ? { needsSessionSummary: true } : {}),
     };
     chat.remote = {
       ...chat.remote,
@@ -1027,6 +1040,8 @@ export async function runPilotTurn(
       }
       checkStopped();
       record.sessionId = session.sessionId;
+      if (session.fresh) summarySessionId = session.sessionId;
+      record.needsSessionSummary = summarySessionId === session.sessionId || undefined;
       after = null;
       await deps.persist();
       try {

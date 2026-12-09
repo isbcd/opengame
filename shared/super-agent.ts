@@ -814,6 +814,8 @@ export type SuperAgentPilotInput = {
   startedAt: number;
   /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
   mediaPolicy?: PilotMediaPolicy;
+  /** A newly created session still needs the preceding conversation summary on its first input. */
+  needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */

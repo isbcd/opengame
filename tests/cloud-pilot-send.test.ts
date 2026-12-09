@@ -645,7 +645,7 @@ test('pilot media policy: a tighter policy during session rebuild uses a new ID 
   deps.sessions.rebuildSession = async turn => {
     current = { version: 1, mode: 'forbid' };
     const session = await rebuild(turn);
-    deps.sessions.ensureSession = async () => session;
+    deps.sessions.ensureSession = async () => ({ ...session, fresh: false });
     return session;
   };
   const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
@@ -656,6 +656,7 @@ test('pilot media policy: a tighter policy during session rebuild uses a new ID 
   assert.notEqual(next.requestId, old.requestId);
   assert.deepEqual(old.mediaPolicy, { version: 1, mode: 'auto' });
   assert.deepEqual(next.mediaPolicy, { version: 1, mode: 'forbid' });
+  assert.match(next.text, /<opendesign_compacted_history>/, 'a replacement in the newly rebuilt session preserves its undelivered summary');
   assert.deepEqual((next.persisted as any).activeInput.mediaPolicy, next.mediaPolicy);
   assert.equal((next.persisted as any).activeInput.originalRequestId, sendId);
   assert.deepEqual(tokens.issued.map(claim => claim.turnId), [old.requestId, next.requestId]);
