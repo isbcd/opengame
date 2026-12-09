@@ -309,10 +309,13 @@ const V2_GATE_CLICK_ELEMENTS = {
   view_running_tasks: 'view_running_tasks',
   view_billing: 'manage_subscription',
 } as const;
-/** v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry. */
+/**
+ * v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry.
+ * Reported under area `card` so it stays distinct from the entitlement gate modal the card opens with the same entry.
+ */
 export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string | undefined) {
   trackV2ElementViewed({
-    page: 'studio', area: 'entitlement_gate', element: 'gate',
+    page: 'studio', area: 'card', element: 'gate',
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   }, { studio: 'game', workType: 'game', viewKey: entryId });
 }
@@ -321,7 +324,7 @@ export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEME
   entryId: string | undefined, options: { recharge?: boolean } = {}) {
   const v2Element = element === 'open_pricing' && options.recharge ? 'recharge' : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
-    page: 'studio', area: 'entitlement_gate', element: v2Element,
+    page: 'studio', area: 'card', element: v2Element,
     ...(element === 'open_pricing' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   }, { studio: 'game', workType: 'game' });

@@ -155,7 +155,7 @@ export function reportHubPromoPillViewV2(hub: string, entryId: string) {
   trackV2ElementViewed({
     page: 'explore', area: 'hub_header', element: 'banner',
     hook_id: normalizeHookId('model_hub_bf_pill'), entry_id: sanitizeV2EntityId(entryId),
-  }, { viewKey: sanitizeSnakeEnum(hub) });
+  }, { viewKey: sanitizeSnakeEnum(`${hub}_${entryId}`) });
 }
 export function reportHubCardImpression(hub: string, template: string, position: number, signedIn: boolean, filter?: string) {
   const filterId = filter === undefined ? {} : optionId(filter);
