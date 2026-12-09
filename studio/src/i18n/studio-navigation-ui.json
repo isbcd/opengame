@@ -470,7 +470,14 @@
     "Story & Narrative": "电影叙事",
     "Fashion & Visual": "时尚视觉",
     "Creative Ads": "创意广告",
-    "Filter cinema templates": "按题材筛选影视模板"
+    "Filter cinema templates": "按题材筛选影视模板",
+    "Ad Studio": "广告工作室",
+    "Generation": "生成功能",
+    "Company": "公司",
+    "Careers": "招聘",
+    "FAQ": "常见问题",
+    "Documentation": "文档",
+    "Become a Partner": "成为合伙人"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -943,7 +950,14 @@
     "Story & Narrative": "ストーリー & 演出",
     "Fashion & Visual": "ファッション映像",
     "Creative Ads": "クリエイティブ広告",
-    "Filter cinema templates": "シネマテンプレートを絞り込む"
+    "Filter cinema templates": "シネマテンプレートを絞り込む",
+    "Ad Studio": "広告スタジオ",
+    "Generation": "生成機能",
+    "Company": "会社情報",
+    "Careers": "採用情報",
+    "FAQ": "よくある質問",
+    "Documentation": "ドキュメント",
+    "Become a Partner": "パートナーになる"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1416,7 +1430,14 @@
     "Story & Narrative": "스토리 & 서사",
     "Fashion & Visual": "패션 비주얼",
     "Creative Ads": "크리에이티브 광고",
-    "Filter cinema templates": "시네마 템플릿 필터링"
+    "Filter cinema templates": "시네마 템플릿 필터링",
+    "Ad Studio": "광고 스튜디오",
+    "Generation": "생성 기능",
+    "Company": "회사",
+    "Careers": "채용",
+    "FAQ": "자주 묻는 질문",
+    "Documentation": "문서",
+    "Become a Partner": "파트너 되기"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1889,7 +1910,14 @@
     "Story & Narrative": "Story & Erzählung",
     "Fashion & Visual": "Mode & Visuals",
     "Creative Ads": "Kreativwerbung",
-    "Filter cinema templates": "Filmvorlagen filtern"
+    "Filter cinema templates": "Filmvorlagen filtern",
+    "Ad Studio": "Werbestudio",
+    "Generation": "Generierung",
+    "Company": "Unternehmen",
+    "Careers": "Karriere",
+    "FAQ": "Häufige Fragen",
+    "Documentation": "Dokumentation",
+    "Become a Partner": "Partner werden"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2362,7 +2390,14 @@
     "Story & Narrative": "Histoire & narration",
     "Fashion & Visual": "Mode & Visuel",
     "Creative Ads": "Pubs créatives",
-    "Filter cinema templates": "Filtrer les modèles cinéma"
+    "Filter cinema templates": "Filtrer les modèles cinéma",
+    "Ad Studio": "Studio Publicité",
+    "Generation": "Génération",
+    "Company": "Entreprise",
+    "Careers": "Carrières",
+    "FAQ": "FAQ",
+    "Documentation": "Documentation",
+    "Become a Partner": "Devenir partenaire"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2835,7 +2870,14 @@
     "Story & Narrative": "Сюжет и драма",
     "Fashion & Visual": "Мода и визуал",
     "Creative Ads": "Креативная реклама",
-    "Filter cinema templates": "Фильтровать киношаблоны"
+    "Filter cinema templates": "Фильтровать киношаблоны",
+    "Ad Studio": "Рекламная студия",
+    "Generation": "Генерация",
+    "Company": "Компания",
+    "Careers": "Карьера",
+    "FAQ": "Частые вопросы",
+    "Documentation": "Документация",
+    "Become a Partner": "Стать партнёром"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3308,7 +3350,14 @@
     "Story & Narrative": "Historia y narrativa",
     "Fashion & Visual": "Moda y Visual",
     "Creative Ads": "Anuncios creativos",
-    "Filter cinema templates": "Filtrar plantillas de cine"
+    "Filter cinema templates": "Filtrar plantillas de cine",
+    "Ad Studio": "Estudio de anuncios",
+    "Generation": "Generación",
+    "Company": "Empresa",
+    "Careers": "Empleo",
+    "FAQ": "Preguntas frecuentes",
+    "Documentation": "Documentación",
+    "Become a Partner": "Hazte socio"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3781,7 +3830,14 @@
     "Story & Narrative": "História e narrativa",
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Anúncios criativos",
-    "Filter cinema templates": "Filtrar modelos de cinema"
+    "Filter cinema templates": "Filtrar modelos de cinema",
+    "Ad Studio": "Estúdio de anúncios",
+    "Generation": "Geração",
+    "Company": "Empresa",
+    "Careers": "Carreiras",
+    "FAQ": "Perguntas frequentes",
+    "Documentation": "Documentação",
+    "Become a Partner": "Torne-se parceiro"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4254,7 +4310,14 @@
     "Story & Narrative": "Storia e narrativa",
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Spot creativi",
-    "Filter cinema templates": "Filtra modelli cinema"
+    "Filter cinema templates": "Filtra modelli cinema",
+    "Ad Studio": "Studio Pubblicità",
+    "Generation": "Generazione",
+    "Company": "Azienda",
+    "Careers": "Carriere",
+    "FAQ": "Domande frequenti",
+    "Documentation": "Documentazione",
+    "Become a Partner": "Diventa partner"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4727,6 +4790,13 @@
     "Story & Narrative": "Hikâye ve Anlatı",
     "Fashion & Visual": "Moda ve Görsel",
     "Creative Ads": "Yaratıcı Reklamlar",
-    "Filter cinema templates": "Sinema şablonlarını filtrele"
+    "Filter cinema templates": "Sinema şablonlarını filtrele",
+    "Ad Studio": "Reklam Stüdyosu",
+    "Generation": "Üretim",
+    "Company": "Şirket",
+    "Careers": "Kariyer",
+    "FAQ": "SSS",
+    "Documentation": "Belgeler",
+    "Become a Partner": "İş ortağı olun"
   }
 }
