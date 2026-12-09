@@ -1472,3 +1472,43 @@ test('poster and document scenarios scaffold, normalize aliases, filter lists, a
     await cleanup();
   }
 });
+
+test('create rejects unknown design scenarios across service and HTTP API (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  const apiServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const readBody = async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    };
+    const handled = await designHttp(req, res, url, dir, 'http://127.0.0.1', readBody);
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(resolve => apiServer.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = apiServer.address() as { port: number };
+  try {
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-1', scenario: 'spaceship' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-blank', scenario: '   ' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/design/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: 'spaceship', title: 'Bad Scenario' }),
+    });
+    assert.equal(res.status, 400);
+    const payload = await res.json() as { error?: { code?: string; message?: string } };
+    assert.equal(payload.error?.code, 'INVALID_ARGUMENT');
+    assert.match(payload.error?.message ?? '', /spaceship/);
+    assert.equal((await service.list()).length, 0);
+  } finally {
+    await new Promise<void>(resolve => apiServer.close(() => resolve()));
+    await cleanup();
+  }
+});

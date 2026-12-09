@@ -1339,5 +1339,13 @@
   "Anyone with the link can watch the video preview in a browser.": "リンクを知っている人は、ブラウザーで動画のプレビューを視聴できます。",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "OpenDesign にログインして動画のプレビューを公開し、共有リンクを取得できます。",
   "Publish preview & copy link": "プレビューを公開してリンクをコピー",
-  "Finish an active conversation before starting another": "進行中の会話が多すぎます。いずれかが終わってから新しい会話を始めてください"
+  "Finish an active conversation before starting another": "進行中の会話が多すぎます。いずれかが終わってから新しい会話を始めてください",
+  "Export PNG": "PNG を書き出し",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "デザインしたいプロモーションポスター、キービジュアル、またはSNSカードのレイアウトを説明してください…",
+  "Product launch vertical poster": "製品ローンチ縦長ポスター",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "大胆なエディトリアルタイポグラフィ、高コントラストなメインビジュアル、明確なイベント詳細を備えた縦長 3:4 のローンチポスターをデザインする。",
+  "Social editorial cover card": "SNSエディトリアルカバーカード",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "キレのある見出し、整理されたハイライト、きれいなセーフマージンを備えたシェア向けSNSカバーカードを作成する。",
+  "Exhibition & event key visual": "展示会・イベントキービジュアル",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "幾何学グリッド構成、日時・会場メタデータ、強い色彩コントラストを備えた印刷対応の展示会ポスターをデザインする。"
 }

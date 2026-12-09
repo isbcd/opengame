@@ -1339,5 +1339,13 @@
   "Anyone with the link can watch the video preview in a browser.": "Bağlantıya sahip herkes video önizlemesini tarayıcıda izleyebilir.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Video önizlemesini yayımlamak ve paylaşım bağlantısı almak için OpenDesign’da oturum açın.",
   "Publish preview & copy link": "Önizlemeyi yayımla ve bağlantıyı kopyala",
-  "Finish an active conversation before starting another": "Devam eden çok fazla konuşma var. Yeni bir konuşma başlatmadan önce birinin bitmesini bekleyin"
+  "Finish an active conversation before starting another": "Devam eden çok fazla konuşma var. Yeni bir konuşma başlatmadan önce birinin bitmesini bekleyin",
+  "Export PNG": "PNG dışa aktar",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "Tasarlamak istediğin tanıtım posterini, ana görseli veya sosyal kart düzenini açıkla…",
+  "Product launch vertical poster": "Ürün lansmanı dikey posteri",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "Cesur editoryal tipografi, yüksek kontrastlı odak görseli ve net etkinlik ayrıntıları içeren dikey 3:4 lansman posteri tasarla.",
+  "Social editorial cover card": "Sosyal editoryal kapak kartı",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Net bir başlık, yapılandırılmış öne çıkanlar ve temiz güvenli kenar boşlukları içeren paylaşılabilir bir sosyal kapak kartı oluştur.",
+  "Exhibition & event key visual": "Sergi ve etkinlik ana görseli",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Geometrik ızgara kompozisyonu, tarih/mekan bilgileri ve güçlü renk kontrastı içeren baskıya hazır bir sergi posteri tasarla."
 }

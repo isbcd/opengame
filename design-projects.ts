@@ -1884,7 +1884,13 @@ export class DesignProjects {
 
   async create(input: { requestId: string; scenario?: string; title?: string; templateId?: string | null; designSystemId?: string | null }, origin = ''): Promise<DesignProjectDetail> {
     const normalizedInputScenario = normalizeDesignScenario(input.scenario);
-    const receiptScenario = normalizedInputScenario ?? input.scenario;
+    if (input.scenario !== undefined && input.scenario !== null && !normalizedInputScenario) {
+      throw new DesignError(
+        'INVALID_ARGUMENT',
+        `Unknown design scenario "${String(input.scenario)}". Expected one of: ${designScenarios.map(s => s.id).join(', ')}`,
+      );
+    }
+    const receiptScenario = normalizedInputScenario;
     return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
