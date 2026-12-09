@@ -754,10 +754,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
     }
-    if (motionRequest && url.pathname === '/api/github-stars' && (req.method === 'GET' || req.method === 'HEAD')) {
+    if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
       const stars = await readGithubStars();
       if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
-      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       return json(res, 200, stars);
     }
     if (motionRequest && url.pathname.startsWith('/api/agent-runtimes')) {

@@ -51,16 +51,25 @@ it('shows live counts, preserves them on failure and stops polling after unmount
   await act(async () => {});
   expect(link.textContent).toBe('9.8K');
   expect(link.getAttribute('aria-label')).toContain('9,796');
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await act(async () => vi.advanceTimersByTimeAsync(5 * 60_000));
   expect(link.textContent).toBe('9.8K');
   expect(link.getAttribute('aria-label')).toContain('9,796');
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await act(async () => vi.advanceTimersByTimeAsync(5 * 60_000));
   expect(readRepositoryStars).toHaveBeenCalledTimes(2);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   expect(link.textContent).toBe('0');
   act(() => root.render(null));
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await act(async () => vi.advanceTimersByTimeAsync(5 * 60_000));
   expect(readRepositoryStars).toHaveBeenCalledTimes(3);
+});
+
+it('renders the count last seen in this browser on first paint, before the live read resolves', () => {
+  localStorage.setItem('opendesign.github-stars', JSON.stringify({ count: 111646, at: Date.now() - 1000 }));
+  vi.mocked(readRepositoryStars).mockReturnValue(new Promise(() => {}));
+  try {
+    act(() => root.render(<GitHubLink />));
+    expect(container.querySelector('a')!.textContent).toBe('111.6K');
+  } finally { localStorage.removeItem('opendesign.github-stars'); }
 });

@@ -2,12 +2,12 @@ import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useState } from 'react';
 import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
 import { useI18n } from '../i18n/I18n';
-import { OPENDESIGN_GITHUB_REPOSITORY, readRepositoryStars } from './githubRepository';
+import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from './githubRepository';
 import styles from './GitHubLink.module.css';
 
 export function GitHubLink({ className = '' }: { className?: string } = {}) {
   const { t, formatNumber } = useI18n();
-  const [stars, setStars] = useState<number | null>(null);
+  const [stars, setStars] = useState<number | null>(peekRepositoryStars);
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
@@ -15,7 +15,7 @@ export function GitHubLink({ className = '' }: { className?: string } = {}) {
       void readRepositoryStars().then(value => { if (!cancelled && value !== null) setStars(value); });
     };
     refresh();
-    const timer = window.setInterval(refresh, 60_000);
+    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       cancelled = true;

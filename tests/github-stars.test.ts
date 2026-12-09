@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGithubStarsRelay } from '../gateway/github-stars.ts';
+import { createGithubStarsRelay, failureCooldown } from '../gateway/github-stars.ts';
 
 test('relay reads GitHub once per refresh window for every caller', async () => {
   let now = 1_000_000;
@@ -24,20 +24,50 @@ test('relay reads GitHub once per refresh window for every caller', async () => 
   assert.equal(calls.length, 2);
 });
 
+test('relay reads GITHUB_TOKEN at request time, not at import', async () => {
+  const previous = process.env.GITHUB_TOKEN;
+  let auth: string | undefined;
+  const fetcher = (async (_url: string, init?: RequestInit) => {
+    auth = (init?.headers as Record<string, string>)?.Authorization;
+    return Response.json({ stargazers_count: 1 });
+  }) as typeof fetch;
+  const read = createGithubStarsRelay({ fetcher });
+  process.env.GITHUB_TOKEN = 'late-token';
+  try {
+    await read();
+    assert.equal(auth, 'Bearer late-token');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = previous;
+  }
+});
+
 test('relay keeps the last count when GitHub fails and is empty before the first success', async () => {
   let now = 1_000_000;
-  let status = 403;
+  let status = 500;
   const fetcher = (async () => (status === 200 ? Response.json({ stargazers_count: 5 }) : new Response('', { status }))) as typeof fetch;
   const read = createGithubStarsRelay({ fetcher, now: () => now, token: '' });
   assert.equal(await read(), null);
   status = 200;
-  now += 30_000;
-  assert.equal(await read(), null, 'waits out the failure cooldown');
-  now += 31_000;
+  now += 4 * 60_000;
+  assert.equal(await read(), null, 'waits out the five-minute failure cooldown');
+  now += 61_000;
   assert.equal((await read())?.stars, 5);
   status = 500;
   now += 6 * 60_000;
   assert.equal((await read())?.stars, 5);
+});
+
+test('rate limits back off until GitHub says the window resets', () => {
+  const now = 1_000_000_000;
+  const reset = new Response('', { status: 403, headers: { 'x-ratelimit-reset': String(now / 1000 + 40 * 60) } });
+  assert.equal(failureCooldown(reset, now), 40 * 60_000);
+  const retryAfter = new Response('', { status: 429, headers: { 'retry-after': '900' } });
+  assert.equal(failureCooldown(retryAfter, now), 900_000);
+  const soon = new Response('', { status: 403, headers: { 'retry-after': '10' } });
+  assert.equal(failureCooldown(soon, now), 5 * 60_000, 'never retries sooner than the default cooldown');
+  const far = new Response('', { status: 403, headers: { 'retry-after': '86400' } });
+  assert.equal(failureCooldown(far, now), 60 * 60_000, 'caps the wait at one hour');
+  assert.equal(failureCooldown(undefined, now), 5 * 60_000);
 });
 
 test('relay rejects invalid counts', async () => {

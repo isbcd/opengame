@@ -34,7 +34,7 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENDESIGN_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
+import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from '../githubRepository';
 import {
   BLACK_FRIDAY_CAMPAIGN,
   blackFridayActive,
@@ -284,7 +284,7 @@ export function GameFeedStage({
     readSessionBool(NUDGE_DISMISSED_SESSION_KEY),
   );
   const [activeNudgeId, setActiveNudgeId] = useState<string | null>(null);
-  const [githubStars, setGithubStars] = useState<number | null>(null);
+  const [githubStars, setGithubStars] = useState<number | null>(peekRepositoryStars);
   const initialGameIdRef = useRef<string>(game.id);
   const [highIntentReached, setHighIntentReached] = useState(false);
   const bfWindowActive = useBlackFridayActive();
@@ -367,7 +367,7 @@ export function GameFeedStage({
     }
   }, [clearLikeBurstTimer, game.id, game.reaction]);
 
-  // Keep the nudge carousel's GitHub stars live: re-read every minute while visible, like the header badge.
+  // Keep the nudge carousel's GitHub stars live: re-read each refresh window while visible, like the header badge.
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
@@ -377,7 +377,7 @@ export function GameFeedStage({
       });
     };
     refresh();
-    const timer = window.setInterval(refresh, 60_000);
+    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       cancelled = true;
