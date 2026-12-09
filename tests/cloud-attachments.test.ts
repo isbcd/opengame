@@ -24,6 +24,7 @@ import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
+import { sanitizeBrowserAnnotation } from '../shared/preview-bridge.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
@@ -1024,10 +1025,26 @@ test('motion-project attachments and motion editor annotations serialize for clo
         },
       ],
       timelineClips: [
-        { id: 'clip-1', label: 'Intro ?omBridge=tok_secret', start: 0, duration: 4.5, track: 0, kind: 'composition' },
+        {
+          id: 'clip-1',
+          label: 'Intro ?omBridge=tok_secret',
+          start: 0,
+          duration: 4.5,
+          track: 0,
+          kind: 'composition',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          selector: '#clip-1[data-url="https://preview.example/~t/om_gpt_secret123.sig456/clip.mp4?omBridge=tok_secret"]',
+          src: 'https://preview.example/~t/om_gpt_secret123.sig456/assets/intro.mp4?omBridge=tok_secret',
+        },
       ],
     },
   };
+  const sanitized = sanitizeBrowserAnnotation(motionAnnotation.annotation!);
+  assert.doesNotMatch(
+    JSON.stringify(sanitized.timelineClips),
+    /om_gpt_secret123|omBridge|tok_secret/,
+    'sanitizeBrowserAnnotation redacts timeline clip sourceFile, selector, and src',
+  );
   const { text } = await handOver([motionAttachment, motionAnnotation], { projectId: 'game-p' });
   const entries = parse(text);
   assert.equal(entries.length, 2);

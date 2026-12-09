@@ -153,6 +153,9 @@ export function sanitizeBrowserAnnotation(
           timelineClips: annotation.timelineClips.map(item => ({
             ...item,
             label: sanitizePreviewBridgeText(item.label, isolatedOrigin),
+            ...(item.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(item.sourceFile, isolatedOrigin) } : {}),
+            ...(item.selector !== undefined ? { selector: sanitizePreviewBridgeText(item.selector, isolatedOrigin) } : {}),
+            ...(item.src !== undefined ? { src: sanitizePreviewBridgeText(item.src, isolatedOrigin) } : {}),
           })),
         }
       : {}),
