@@ -34,7 +34,7 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
+import { OPENDESIGN_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
 import {
   BLACK_FRIDAY_CAMPAIGN,
   blackFridayActive,
@@ -817,7 +817,7 @@ export function GameFeedStage({
       label: t('Star us on GitHub'),
       badge: githubStarsLabel,
       tone: 'github',
-      href: OPENGAME_GITHUB_REPOSITORY,
+      href: OPENDESIGN_GITHUB_REPOSITORY,
     });
     if (extraNudges?.length) {
       list.push(...extraNudges);

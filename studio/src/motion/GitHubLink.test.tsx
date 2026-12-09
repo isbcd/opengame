@@ -31,10 +31,10 @@ it('links to OpenGame with only the icon while loading and on initial failure', 
   vi.mocked(readRepositoryStars).mockReturnValue(new Promise(done => { resolve = done; }));
   act(() => root.render(<GitHubLink />));
   const link = container.querySelector('a')!;
-  expect(link.href).toBe('https://github.com/nexu-io/opengame');
+  expect(link.href).toBe('https://github.com/nexu-io/open-design');
   expect(link.target).toBe('_blank');
   expect(link.rel).toBe('noopener noreferrer');
-  expect(link.getAttribute('aria-label')).toBe('OpenGame on GitHub');
+  expect(link.getAttribute('aria-label')).toBe('OpenDesign on GitHub');
   expect(link.textContent).toBe('');
   link.focus();
   expect(document.activeElement).toBe(link);

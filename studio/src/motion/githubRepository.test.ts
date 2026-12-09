@@ -1,40 +1,56 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { createRepositoryStarsReader, GITHUB_REPOSITORY, OPENGAME_STARS_SNAPSHOT, templateRepositoryUrl } from './githubRepository';
+import { createRepositoryStarsReader, GITHUB_REPOSITORY, OPENDESIGN_STARS_SNAPSHOT, templateRepositoryUrl } from './githubRepository';
+
+const RELAY = '/motion-api/github-stars';
+const GITHUB_API = 'https://api.github.com/repos/nexu-io/open-design';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('shares one OpenGame star request and reuses the OpenGame cache across readers', async () => {
-  localStorage.setItem('openmotion.github-stars', JSON.stringify({ count: 18000, at: Date.now() }));
-  const fetcher = vi.fn(async () => Response.json({ stargazers_count: 9796 }));
+/** Routes the relay and GitHub URLs to their own responders. */
+function stubFetch(relay: () => Promise<Response> | Response, github: () => Promise<Response> | Response = () => new Response('', { status: 403 })) {
+  const fetcher = vi.fn(async (url: string) => (url === RELAY ? relay() : github()));
   vi.stubGlobal('fetch', fetcher);
+  return fetcher;
+}
+
+it('reads the OpenDesign count from the site relay once and shares it across readers', async () => {
+  localStorage.setItem('opengame.github-stars', JSON.stringify({ count: 6144, at: Date.now() }));
+  const fetcher = stubFetch(() => Response.json({ repository: 'nexu-io/open-design', stars: 111646 }));
   const read = createRepositoryStarsReader();
-  expect(await Promise.all([read(), read()])).toEqual([9796, 9796]);
-  expect(await createRepositoryStarsReader()()).toBe(9796);
+  expect(await Promise.all([read(), read()])).toEqual([111646, 111646]);
+  expect(await createRepositoryStarsReader()()).toBe(111646);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(fetcher).toHaveBeenCalledWith('https://api.github.com/repos/nexu-io/opengame', expect.objectContaining({ credentials: 'omit' }));
+  expect(fetcher).toHaveBeenCalledWith(RELAY, expect.objectContaining({ credentials: 'omit' }));
 });
 
-it('keeps the last count seen when GitHub is rate-limited, then retries after the cooldown', async () => {
+it('falls back to GitHub directly when the relay is unavailable', async () => {
+  const fetcher = stubFetch(() => new Response('', { status: 503 }), () => Response.json({ stargazers_count: 111700 }));
+  expect(await createRepositoryStarsReader()()).toBe(111700);
+  expect(fetcher).toHaveBeenCalledWith(GITHUB_API, expect.objectContaining({ credentials: 'omit' }));
+});
+
+it('keeps the last count seen when both sources fail, then retries after the cooldown', async () => {
   let now = 5_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
-  localStorage.setItem('opengame.github-stars', JSON.stringify({ count: 9000, at: 1 }));
-  const fetcher = vi.fn().mockResolvedValueOnce(new Response('', { status: 403 })).mockResolvedValueOnce(Response.json({ stargazers_count: 9796 }));
-  vi.stubGlobal('fetch', fetcher);
+  localStorage.setItem('opendesign.github-stars', JSON.stringify({ count: 110000, at: 1 }));
+  let relayUp = false;
+  const fetcher = stubFetch(() => (relayUp ? Response.json({ stars: 111800 }) : new Response('', { status: 503 })));
   const read = createRepositoryStarsReader();
-  expect(await read()).toBe(9000);
-  expect(await read()).toBe(9000);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await read()).toBe(110000);
+  expect(await read()).toBe(110000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
   now += 61_000;
-  expect(await read()).toBe(9796);
+  relayUp = true;
+  expect(await read()).toBe(111800);
 });
 
-it('shows the verified snapshot when neither GitHub nor storage has a valid count', async () => {
-  localStorage.setItem('opengame.github-stars', 'invalid');
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stargazers_count: -1 })));
-  expect(await createRepositoryStarsReader()()).toBe(OPENGAME_STARS_SNAPSHOT.count);
+it('shows the verified snapshot when no source or storage has a valid count', async () => {
+  localStorage.setItem('opendesign.github-stars', 'invalid');
+  stubFetch(() => Response.json({ stars: -1 }), () => Response.json({ stargazers_count: -1 }));
+  expect(await createRepositoryStarsReader()()).toBe(OPENDESIGN_STARS_SNAPSHOT.count);
 });
 
 it('links repository templates and built-in projects to their exact public directories', () => {
@@ -44,26 +60,27 @@ it('links repository templates and built-in projects to their exact public direc
   expect(templateRepositoryUrl(template('../invalid'))).toBe(`${GITHUB_REPOSITORY}/tree/main/library/templates`);
 });
 
-it.each([undefined, null, '9796', -1, 1.5])('rejects an invalid star count (%s)', async count => {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stargazers_count: count })));
-  expect(await createRepositoryStarsReader()()).toBe(OPENGAME_STARS_SNAPSHOT.count);
+it.each([undefined, null, '111646', -1, 1.5])('rejects an invalid star count (%s)', async count => {
+  stubFetch(() => Response.json({ stars: count }), () => Response.json({ stargazers_count: count }));
+  expect(await createRepositoryStarsReader()()).toBe(OPENDESIGN_STARS_SNAPSHOT.count);
 });
 
-it('accepts zero stars and refreshes a successful count after five minutes', async () => {
+it('accepts zero stars and re-reads the live count after one minute', async () => {
   let now = 5_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
-  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ stargazers_count: 0 })).mockResolvedValueOnce(Response.json({ stargazers_count: 123 }));
-  vi.stubGlobal('fetch', fetcher);
+  const counts = [0, 123];
+  const fetcher = stubFetch(() => Response.json({ stars: counts.shift() }));
   const read = createRepositoryStarsReader();
   expect(await read()).toBe(0);
-  now += 299_000;
+  now += 59_000;
   expect(await read()).toBe(0);
   expect(fetcher).toHaveBeenCalledTimes(1);
   now += 2_000;
   expect(await read()).toBe(123);
 });
 
-it('falls back to the snapshot when the request times out', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('Timed out', 'TimeoutError'); }));
-  expect(await createRepositoryStarsReader()()).toBe(OPENGAME_STARS_SNAPSHOT.count);
+it('falls back to the snapshot when both requests time out', async () => {
+  const timeout = () => { throw new DOMException('Timed out', 'TimeoutError'); };
+  stubFetch(timeout, timeout);
+  expect(await createRepositoryStarsReader()()).toBe(OPENDESIGN_STARS_SNAPSHOT.count);
 });
