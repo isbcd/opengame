@@ -39,7 +39,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
-import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
+import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
@@ -3243,6 +3243,7 @@ export function GateActionCard({
       entry_id: entryId,
       ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
     });
+    reportAgentGateViewV2(hookId, entryId);
   }, [hookId, entryId, campaign]);
 
   const isTopUp = card.kind === 'top_up';
@@ -3259,9 +3260,11 @@ export function GateActionCard({
 
   function handleTrigger() {
     if (hookId) {
+      const signInCard = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
+      reportAgentGateClickV2(signInCard ? 'start_sign_in' : 'open_pricing', hookId, entryId, { recharge: card.kind === 'top_up' });
       reportEntitlementGateClick(
         'creative_studio',
-        card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
+        signInCard ? 'start_sign_in' : 'open_pricing',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
       );
@@ -3325,6 +3328,7 @@ export function GateActionCard({
 
   function handleFocusRunningTasks() {
     if (hookId) {
+      reportAgentGateClickV2('view_running_tasks', hookId, entryId);
       reportEntitlementGateClick(
         'creative_studio',
         'view_running_tasks',
@@ -3341,6 +3345,7 @@ export function GateActionCard({
 
   function handleViewBilling() {
     if (hookId) {
+      reportAgentGateClickV2('view_billing', hookId, entryId);
       reportEntitlementGateClick(
         'creative_studio',
         'view_billing',

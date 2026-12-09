@@ -302,6 +302,30 @@ export function reportEntitlementGateClick(page: NonNullable<Fields<'ui_click'>[
   extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target' | 'destination'> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_gate', element, hook_id: hookId, ...extra });
 }
+/** v2 element for each v1 gate-card click; top-ups report `recharge` instead of `upgrade`. */
+const V2_GATE_CLICK_ELEMENTS = {
+  start_sign_in: 'sign_in',
+  open_pricing: 'upgrade',
+  view_running_tasks: 'view_running_tasks',
+  view_billing: 'manage_subscription',
+} as const;
+/** v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry. */
+export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string | undefined) {
+  trackV2ElementViewed({
+    page: 'studio', area: 'entitlement_gate', element: 'gate',
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  }, { studio: 'game', workType: 'game', viewKey: entryId });
+}
+/** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
+export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
+  entryId: string | undefined, options: { recharge?: boolean } = {}) {
+  const v2Element = element === 'open_pricing' && options.recharge ? 'recharge' : V2_GATE_CLICK_ELEMENTS[element];
+  trackV2ElementClicked({
+    page: 'studio', area: 'entitlement_gate', element: v2Element,
+    ...(element === 'open_pricing' ? { nav_target: 'pricing' } : {}),
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  }, { studio: 'game', workType: 'game' });
+}
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,
   extra: Pick<Fields<'entitlement_refresh_result'>, 'studio_id' | 'modality' | 'entry_from'> = {}) {
