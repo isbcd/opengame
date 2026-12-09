@@ -325,4 +325,104 @@ describe('@opendesignai/media-sdk — concurrency queue, multi-tier limits & ada
       server.close();
     }
   });
+
+  it('emits credential-free structured onTelemetry metrics for host v2 tracking without letting callback errors abort tasks', async () => {
+    const events: import('../src/index.ts').MediaTelemetryEvent[] = [];
+    const { server, baseUrl } = await startServer((req, res) => {
+      const url = new URL(req.url ?? '/', baseUrl);
+      if (req.method === 'POST' && url.pathname === '/api/v1/media/images/generations') {
+        const chunks: Buffer[] = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (body.size === 'BAD_SIZE') {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: 'invalid_request',
+                issues: [{ path: 'size', message: 'unsupported size' }],
+              }),
+            );
+            return;
+          }
+          res.writeHead(202, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ task_id: 'mit_tel_1', status: 'queued' }));
+        });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/v1/media/images/tasks/mit_tel_1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            task_id: 'mit_tel_1',
+            status: 'succeeded',
+            model: 'gpt-image-2',
+            request_id: 'req_tel_1',
+            assets: [{ url: `${baseUrl}/cdn/out.png`, mime_type: 'image/png' }],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const client = createMediaClient({
+        auth: 'sk_super_secret_token',
+        baseUrl,
+        allowPrivateUrls: true,
+        pollIntervalMs: 20,
+        onTelemetry: ev => {
+          events.push(ev);
+          // Deliberately throw to confirm host telemetry bugs never break paid generations
+          throw new Error('simulated host tracker crash');
+        },
+      });
+
+      const ok = await client.images.generate({
+        model: 'gpt-image-2',
+        prompt: 'PRIVATE_USER_PROMPT_MUST_NOT_LEAK',
+        scopeKey: 'u_42',
+        plan: 'pro',
+      });
+      assert.equal(ok.taskId, 'mit_tel_1');
+
+      await assert.rejects(() =>
+        client.images.generate({
+          model: 'gpt-image-2',
+          prompt: 'ANOTHER_PRIVATE_PROMPT',
+          size: 'BAD_SIZE',
+          scopeKey: 'u_42',
+          plan: 'pro',
+        }),
+      );
+
+      assert.equal(events.length, 3);
+      assert.equal(events[0].event, 'task_submitted');
+      assert.equal(events[0].taskId, 'mit_tel_1');
+      assert.equal(events[0].hasRemoteTaskId, true);
+
+      assert.equal(events[1].event, 'task_finished');
+      assert.equal(events[1].outcome, 'succeeded');
+      assert.equal(events[1].assetCount, 1);
+      assert.equal(events[1].requestId, 'req_tel_1');
+      assert.equal(events[1].remoteTerminal, true);
+      assert.ok(events[1].endToEndMs >= 0);
+
+      assert.equal(events[2].event, 'task_finished');
+      assert.equal(events[2].outcome, 'failed');
+      assert.equal(events[2].failurePhase, 'submit');
+      assert.equal(events[2].httpStatus, 400);
+      assert.equal(events[2].errorCode, 'invalid_request');
+      assert.equal(events[2].invalidParam, 'size');
+
+      // Verify zero prompts or credentials ever appear anywhere in telemetry payloads
+      const serialized = JSON.stringify(events);
+      assert.ok(!serialized.includes('PRIVATE_USER_PROMPT'));
+      assert.ok(!serialized.includes('sk_super_secret_token'));
+    } finally {
+      server.close();
+    }
+  });
 });

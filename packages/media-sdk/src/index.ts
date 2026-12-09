@@ -147,6 +147,8 @@ export type {
   MediaSpatialParameter,
   MediaSpeechVoice,
   MediaTaskCheckpoint,
+  MediaTelemetryEvent,
+  MediaTelemetryFailurePhase,
   MediaTimeouts,
   MediaVideoAudioFallback,
   OmniReferenceTaskType,

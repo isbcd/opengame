@@ -58,6 +58,48 @@ export type MediaTaskCheckpoint = {
   readonly submittedAt: number;
 };
 
+export type MediaTelemetryFailurePhase =
+  | 'queue'
+  | 'upload'
+  | 'submit'
+  | 'poll'
+  | 'download'
+  | 'unknown';
+
+/**
+ * Credential-free, structured lifecycle metrics emitted via `onTelemetry`.
+ * Host products (e.g. OpenGame v2 tracking / Cloud OpenTelemetry / PostHog) map these
+ * directly into their own telemetry pipeline without duplicating timing or error classification.
+ * Never contains prompts, URLs, file paths, or credentials.
+ */
+export type MediaTelemetryEvent = {
+  readonly event: 'task_submitted' | 'task_finished';
+  readonly modality: MediaModality;
+  readonly model: string;
+  readonly operation: string;
+  readonly outcome?: 'succeeded' | 'failed' | 'cancelled';
+  readonly scopeKey?: string;
+  readonly plan?: string;
+  readonly taskId?: string;
+  readonly requestId?: string;
+  readonly hasRemoteTaskId: boolean;
+  readonly remoteTerminal: boolean;
+  readonly queueWaitMs: number;
+  readonly uploadMs: number;
+  readonly submitMs: number;
+  readonly remoteMs: number;
+  readonly endToEndMs: number;
+  readonly reconnectedCount: number;
+  readonly assetCount: number;
+  readonly failurePhase?: MediaTelemetryFailurePhase;
+  readonly errorCode?: string;
+  readonly errorSource?: string;
+  readonly httpStatus?: number;
+  readonly invalidParam?: string;
+  readonly invalidReason?: string;
+  readonly retryable?: boolean;
+};
+
 export type PreparedUploadCandidate = {
   readonly bytes: Uint8Array;
   readonly mimeType: string;
@@ -335,6 +377,8 @@ export type RequestControlOptions = {
   readonly priority?: number;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
   readonly onTaskSubmitted?: (checkpoint: MediaTaskCheckpoint) => void | Promise<void>;
+  /** Credential-free structured lifecycle metrics hook for host telemetry (e.g. OpenGame v2 tracking / Cloud OTel). */
+  readonly onTelemetry?: (event: MediaTelemetryEvent) => void | Promise<void>;
 };
 
 export type TaskSubmissionReceipt = {
@@ -562,4 +606,6 @@ export type MediaClientOptions = {
   readonly concurrency?: boolean | MediaConcurrencyOptions;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
   readonly onTaskSubmitted?: (checkpoint: MediaTaskCheckpoint) => void | Promise<void>;
+  /** Credential-free structured lifecycle metrics hook for host telemetry (e.g. OpenGame v2 tracking / Cloud OTel). */
+  readonly onTelemetry?: (event: MediaTelemetryEvent) => void | Promise<void>;
 };
