@@ -282,6 +282,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     const reqUrl = new URL(c.req.url);
     const segments = playPath.split('/');
     const versioned = segments[0] === '.publication';
+    const revisionVersioned = segments[0] === '.revision';
     const selected = reqUrl.searchParams.get('templatePublicationId');
     const pin = versioned ? segments[1] : selected;
     if ((versioned || selected !== null) && (!isGamePublicationId(pin) || (selected !== null && pin !== selected))) {
@@ -290,7 +291,29 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     if (pin && verifiedToken && verifiedToken.kind !== 'template') {
       throw new CloudError('FORBIDDEN', 'Preview token does not match the template publication', { status: 403, applied: false });
     }
-    const relativePath = versioned ? segments.slice(2).join('/') || 'index.html' : playPath;
+
+    const isSafeRevisionSegment = (value: string | undefined | null): value is string =>
+      Boolean(value && value.length <= 128 && /^[A-Za-z0-9._:@-]+$/.test(value) && value !== '.' && value !== '..');
+
+    let pathRevision: string | undefined;
+    if (revisionVersioned) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(segments[1] ?? '');
+      } catch {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+      }
+      if (!isSafeRevisionSegment(decoded)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+      }
+      const queryRev = reqUrl.searchParams.get('revision') ?? reqUrl.searchParams.get('rev');
+      if (queryRev !== null && queryRev !== decoded) {
+        throw new CloudError('INVALID_ARGUMENT', 'Conflicting revision query parameter', { status: 400, applied: false });
+      }
+      pathRevision = decoded;
+    }
+
+    const relativePath = versioned || revisionVersioned ? segments.slice(2).join('/') || 'index.html' : playPath;
 
     if (pin && !versioned && relativePath === 'index.html') {
       // Keep the frame on its original host. Relative requests inherit both the pin and any preview token.
@@ -299,6 +322,22 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       reqUrl.pathname = `${base}/${credential}.publication/${pin}/index.html`;
       reqUrl.searchParams.delete('templatePublicationId');
       reqUrl.searchParams.delete('gpt');
+      c.header('Cache-Control', 'no-store');
+      if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
+      c.header('Referrer-Policy', 'no-referrer');
+      return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+    }
+
+    const explicitRevisionQuery = reqUrl.searchParams.get('revision');
+    if (explicitRevisionQuery !== null && !pin && !revisionVersioned && !verifiedToken && relativePath === 'index.html') {
+      if (!isSafeRevisionSegment(explicitRevisionQuery)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+      }
+      // Pin untokenized ?revision=<rev> entry loads into a /.revision/<rev>/ path prefix so
+      // relative subresources inherit the same revision and cannot tear across concurrent writes.
+      reqUrl.pathname = `${base}/.revision/${encodeURIComponent(explicitRevisionQuery)}/index.html`;
+      reqUrl.searchParams.delete('revision');
+      reqUrl.searchParams.delete('rev');
       c.header('Cache-Control', 'no-store');
       if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
       c.header('Referrer-Policy', 'no-referrer');
@@ -316,7 +355,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
         ifNoneMatch: c.req.header('if-none-match') ?? null,
         rangeHeader: c.req.header('range') ?? null,
         query: {
-          rev: reqUrl.searchParams.get('revision') || reqUrl.searchParams.get('rev') || undefined,
+          rev: pathRevision || reqUrl.searchParams.get('revision') || reqUrl.searchParams.get('rev') || undefined,
           gameStartup: reqUrl.searchParams.get('gameStartup') === '1',
           omBridge: reqUrl.searchParams.get('omBridge'),
           audioBridge: reqUrl.searchParams.get('audioBridge') === '1',
@@ -332,7 +371,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       });
     } catch (error) {
       const mapped = shelfErrorToCloudError(error) ?? error;
-      if (!pin && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
+      if (!pin && !pathRevision && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
         await next();
         return;
       }
