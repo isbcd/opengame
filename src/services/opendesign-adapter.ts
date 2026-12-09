@@ -76,6 +76,8 @@ export interface OpenDesignGatewayOptions {
   cache?: ModelCatalogCache;
   /** Optional base backoff delay for transient catalog read retries (defaults to 2000ms). */
   retryBaseDelayMs?: number;
+  /** Optional per-request JSON timeout in milliseconds (defaults to 30000ms). */
+  requestTimeoutMs?: number;
 }
 
 function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
@@ -175,6 +177,16 @@ function normalizePlanTier(
   return { plan: tier, mediaEntitlement: 'unknown' };
 }
 
+function isTimeoutErrorLike(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 3 && current && typeof current === 'object'; depth++) {
+    const candidate = current as { name?: unknown; cause?: unknown };
+    if (candidate.name === 'TimeoutError') return true;
+    current = candidate.cause;
+  }
+  return false;
+}
+
 function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
@@ -224,6 +236,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly mediaStreamer: (url: string, init: RequestInit) => Promise<Response>;
   private readonly cache?: ModelCatalogCache;
   private readonly retryBaseDelayMs?: number;
+  private readonly requestTimeoutMs: number;
   private readonly allowHttpTargets: boolean;
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
@@ -248,6 +261,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         : (url, init) => streamMedia(url, init));
     this.cache = options.cache;
     this.retryBaseDelayMs = options.retryBaseDelayMs;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
   }
 
   /**
@@ -288,19 +302,36 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private async requestJson(
     url: string,
     init: RequestInit,
-    timeoutMs = 30_000,
+    timeoutMs = this.requestTimeoutMs,
   ): Promise<Record<string, unknown>> {
-    const signal = init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
+    const callerSignal = init.signal;
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, timeoutSignal])
+      : timeoutSignal;
 
-    const response = await this.fetcher(url, {
-      ...init,
-      redirect: 'error',
-      signal,
-    });
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(url, {
+        ...init,
+        redirect: 'error',
+        signal,
+      });
+      rawText = await readCappedText(response, MAX_JSON_BYTES);
+    } catch (error) {
+      // Node's https.request (used by publicProviderFetch) reports AbortSignal.timeout expiry
+      // as AbortError (code: ABORT_ERR) with a TimeoutError cause. Normalize per-request
+      // deadlines into TimeoutError while preserving genuine caller cancellation.
+      if (!callerSignal?.aborted && (timeoutSignal.aborted || isTimeoutErrorLike(error))) {
+        throw new DOMException(
+          `OpenDesign gateway request timed out after ${timeoutMs}ms`,
+          'TimeoutError',
+        );
+      }
+      throw error;
+    }
 
-    const rawText = await readCappedText(response, MAX_JSON_BYTES);
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
       const code =
@@ -576,7 +607,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       try {
         return await this.listMediaModels(ctx, refresh ? { refresh: true } : undefined);
       } catch (error) {
-        if (ctx.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        if (ctx.signal?.aborted) {
           throw error;
         }
         if (error instanceof GatewayError) {
@@ -593,7 +624,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             retryable: status === 429 || status >= 500,
           });
         }
-        const retryable = isTransientNetworkError(error);
+        const retryable = isTransientNetworkError(error) || isTimeoutErrorLike(error);
         throw new GatewayError(
           'provider_error',
           retryable

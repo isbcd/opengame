@@ -1161,6 +1161,234 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     });
     assert.equal(fixedFlareOk.remoteTaskId, 'task_3');
   });
+
+  it('retries wrapped HTTPS catalog timeouts into retryable GatewayError while preserving genuine caller cancellation (OPEND-6733 CR-1)', async () => {
+    // Helper mirroring Node https.request abort semantics: signal expiry rejects with
+    // AbortError (code: ABORT_ERR) wrapping signal.reason (DOMException TimeoutError).
+    const waitForSignalAbortAsNodeHttps = (signal?: AbortSignal | null) =>
+      new Promise<Response>((_resolve, reject) => {
+        const makeNodeHttpsAbort = () =>
+          Object.assign(new Error('The operation was aborted', { cause: signal?.reason }), {
+            name: 'AbortError',
+            code: 'ABORT_ERR',
+          });
+        if (signal?.aborted) {
+          reject(makeNodeHttpsAbort());
+          return;
+        }
+        signal?.addEventListener('abort', () => reject(makeNodeHttpsAbort()), { once: true });
+      });
+
+    const seedreamCatalog = {
+      models: [
+        {
+          model: 'seedream-5.5',
+          label: 'Seedream 5.5',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    // 1. Single stalled catalog GET past requestTimeoutMs retries and succeeds on attempt 2.
+    let transientAttempts = 0;
+    let transientPosts = 0;
+    const callerActive = new AbortController();
+    const recoveringGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      requestTimeoutMs: 25,
+      retryBaseDelayMs: 1,
+      fetcher: async (input, init = {}) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+          transientAttempts += 1;
+          if (transientAttempts === 1) {
+            return waitForSignalAbortAsNodeHttps(init.signal);
+          }
+          return Response.json(seedreamCatalog);
+        }
+        transientPosts += 1;
+        return Response.json({ task_id: 'task_after_timeout_retry' }, { status: 202 });
+      },
+    });
+
+    const recovered = await recoveringGateway.submitTask(
+      { workspaceId: randomUUID(), externalWorkspaceId: 'ws-cr1-ok', appUserId: 'user-cr1-ok', signal: callerActive.signal },
+      {
+        jobId: 'job-cr1-recover',
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'A red ceramic mug',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        inputs: [],
+      },
+    );
+    assert.equal(recovered.remoteTaskId, 'task_after_timeout_retry');
+    assert.equal(transientAttempts, 2, 'single wrapped HTTPS timeout should retry and recover');
+    assert.equal(transientPosts, 1);
+
+    // 2. Exhausted wrapped HTTPS catalog timeouts return retryable GatewayError (never raw ABORT_ERR).
+    let exhaustedAttempts = 0;
+    let exhaustedPosts = 0;
+    const exhaustedGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      requestTimeoutMs: 20,
+      retryBaseDelayMs: 1,
+      fetcher: async (input, init = {}) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+          exhaustedAttempts += 1;
+          return waitForSignalAbortAsNodeHttps(init.signal);
+        }
+        exhaustedPosts += 1;
+        return Response.json({ task_id: 'must_not_submit' }, { status: 202 });
+      },
+    });
+
+    await assert.rejects(
+      () =>
+        exhaustedGateway.submitTask(
+          { workspaceId: randomUUID(), externalWorkspaceId: 'ws-cr1-timeout', appUserId: 'user-cr1-timeout', signal: callerActive.signal },
+          {
+            jobId: 'job-cr1-exhausted',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'A red ceramic mug',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true,
+    );
+    assert.equal(exhaustedAttempts, 3, 'wrapped HTTPS timeout must be retried 3 times by retryRead');
+    assert.equal(exhaustedPosts, 0, 'must not submit paid task when catalog hydration times out');
+
+    // 3. Genuine caller cancellation during initial catalog hydration preserves cancellation without wrapping or retrying.
+    const cancelInitController = new AbortController();
+    const cancelInitGate = Promise.withResolvers<void>();
+    let cancelInitPosts = 0;
+    const cancelInitGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      requestTimeoutMs: 5_000,
+      retryBaseDelayMs: 1,
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+          queueMicrotask(() => cancelInitController.abort(new Error('COMMAND_CANCELLED')));
+          await cancelInitGate.promise;
+          return Response.json(seedreamCatalog);
+        }
+        cancelInitPosts += 1;
+        return Response.json({ task_id: 'must_not_submit' }, { status: 202 });
+      },
+    });
+    try {
+      await assert.rejects(
+        () =>
+          cancelInitGateway.submitTask(
+            { workspaceId: randomUUID(), externalWorkspaceId: 'ws-cr1-cancel-init', appUserId: 'user-cr1-cancel', signal: cancelInitController.signal },
+            {
+              jobId: 'job-cr1-cancel-init',
+              modality: 'image',
+              mode: 'text-to-image',
+              modelId: 'seedream-5.5',
+              prompt: 'Cancelled initial load',
+              parameters: { aspect_ratio: '16:9', resolution: '2K' },
+              inputs: [],
+            },
+          ),
+        (err: unknown) => !(err instanceof GatewayError) && err instanceof Error && err.message === 'COMMAND_CANCELLED',
+      );
+      assert.equal(cancelInitPosts, 0);
+    } finally {
+      cancelInitGate.resolve();
+    }
+
+    // 4. Genuine caller cancellation during cache-miss refresh stops immediately (1 refresh attempt, no retries).
+    const cancelRefreshController = new AbortController();
+    let refreshAttempts = 0;
+    let cancelRefreshPosts = 0;
+    const staleCacheStore = new Map<string, string>([
+      [
+        'om:gateway:models:ws-cr1-cancel-ref:user-cr1-cancel',
+        JSON.stringify([
+          {
+            id: 'opendesign:other-model',
+            provider: 'opendesign',
+            modelId: 'other-model',
+            label: 'Other',
+            modality: 'image',
+            mode: 'text-to-image',
+            source: 'live',
+          },
+        ]),
+      ],
+    ]);
+    const cancelRefreshGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      requestTimeoutMs: 5_000,
+      retryBaseDelayMs: 1,
+      cache: {
+        async get(key) { return staleCacheStore.get(key) ?? null; },
+        async set(key, value) { staleCacheStore.set(key, value); },
+        async del(key) { staleCacheStore.delete(key); },
+      },
+      fetcher: async (input, init = {}) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+          refreshAttempts += 1;
+          queueMicrotask(() => cancelRefreshController.abort(new Error('COMMAND_CANCELLED')));
+          return waitForSignalAbortAsNodeHttps(init.signal);
+        }
+        cancelRefreshPosts += 1;
+        return Response.json({ task_id: 'must_not_submit' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        cancelRefreshGateway.submitTask(
+          { workspaceId: randomUUID(), externalWorkspaceId: 'ws-cr1-cancel-ref', appUserId: 'user-cr1-cancel', signal: cancelRefreshController.signal },
+          {
+            jobId: 'job-cr1-cancel-refresh',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'Cancelled refresh load',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) => !(err instanceof GatewayError) && err instanceof Error && err.name === 'AbortError',
+    );
+    assert.equal(refreshAttempts, 1, 'caller cancellation must not be retried by retryRead');
+    assert.equal(cancelRefreshPosts, 0);
+  });
 });
 
 describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {

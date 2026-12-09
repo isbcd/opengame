@@ -1777,6 +1777,174 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal((fixedAccept.result as { state: string }).state, 'completed');
       assert.equal(submittedRequests.length, 6);
       assert.equal(submittedRequests[5].payload.size, '2K');
+
+      // 7. Wrapped HTTPS catalog timeout exhausts retries and records retryable provider_error (never raw ABORT_ERR),
+      // while genuine Redis cancel during catalog hydration transitions cleanly to cancelled.
+      let timeoutCatalogCalls = 0;
+      let timeoutPosts = 0;
+      const timeoutGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        requestTimeoutMs: 20,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = String(input);
+          if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+            timeoutCatalogCalls += 1;
+            return new Promise<Response>((_resolve, reject) => {
+              const onAbort = () =>
+                reject(
+                  Object.assign(new Error('The operation was aborted', { cause: init.signal?.reason }), {
+                    name: 'AbortError',
+                    code: 'ABORT_ERR',
+                  }),
+                );
+              if (init.signal?.aborted) onAbort();
+              else init.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          timeoutPosts += 1;
+          return Response.json({ task_id: 'must_not_submit' }, { status: 202 });
+        },
+      });
+
+      const timeoutJobId = randomUUID();
+      const timeoutFailedUpdates: Array<Record<string, unknown>> = [];
+      let timeoutClaimToken = '';
+      const timeoutDb = createFakeDb({
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            timeoutClaimToken = v.claimToken;
+            return [
+              {
+                id: timeoutJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: timeoutClaimToken,
+                remoteId: null,
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'seedream-5.5',
+                  prompt: 'Timeout test',
+                  parameters: { aspect_ratio: '16:9', resolution: '2K' },
+                  assetName: 'Timeout Test',
+                  ...actorScope,
+                },
+              },
+            ];
+          }
+          if (table === jobs && v.state === 'failed') timeoutFailedUpdates.push(v);
+          return [{ id: timeoutJobId }];
+        },
+      });
+      await assert.rejects(
+        () =>
+          processMediaGenerateJob(
+            {
+              db: timeoutDb,
+              storage,
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-6733',
+              gateway: timeoutGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              library: new FakeLibraryFileStore(),
+            },
+            'generate_media',
+            { jobId: timeoutJobId, workspaceId: WID_A },
+          ),
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.code === 'provider_error' &&
+          err.status === 503 &&
+          err.retryable === true,
+      );
+      assert.equal(timeoutCatalogCalls, 3, 'worker catalog timeout must retry 3 times via retryRead');
+      assert.equal(timeoutPosts, 0);
+      assert.equal(timeoutFailedUpdates[0]?.errorCode, 'provider_error');
+
+      // Genuine worker cancel via Redis cancel channel during slow catalog hydration records cancelled, not failed.
+      const cancelJobId = randomUUID();
+      const cancelStates: Array<unknown> = [];
+      const cancelFetchGate = Promise.withResolvers<void>();
+      let triggerCancel: (() => void) | null = null;
+      let cancelClaimToken = '';
+      const cancelCatalogGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        requestTimeoutMs: 5_000,
+        retryBaseDelayMs: 1,
+        fetcher: async () => {
+          queueMicrotask(() => triggerCancel?.());
+          await cancelFetchGate.promise;
+          return Response.json({ models: multiRatioCatalog });
+        },
+      });
+      const cancelHydrateDb = createFakeDb({
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            cancelClaimToken = v.claimToken;
+            return [
+              {
+                id: cancelJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: cancelClaimToken,
+                remoteId: null,
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'seedream-5.5',
+                  prompt: 'Cancel during catalog hydrate',
+                  parameters: { aspect_ratio: '16:9', resolution: '2K' },
+                  assetName: 'Cancel Hydrate',
+                  ...actorScope,
+                },
+              },
+            ];
+          }
+          if (table === jobs && v.state) cancelStates.push(v.state);
+          return [{ id: cancelJobId }];
+        },
+      });
+      try {
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(
+              {
+                db: cancelHydrateDb,
+                storage,
+                eventBus: {
+                  publish: async () => 1,
+                  subscribe: async (channel, handler) => {
+                    triggerCancel = () => handler({ type: 'cancel' }, channel);
+                    return async () => {};
+                  },
+                },
+                logger: SILENT_LOGGER,
+                workerId: 'media-gen-6733',
+                gateway: cancelCatalogGateway,
+                pollIntervalMs: 1,
+                tmpBaseDir: tmpRoot,
+                library: new FakeLibraryFileStore(),
+              },
+              'generate_media',
+              { jobId: cancelJobId, workspaceId: WID_A },
+            ),
+          /COMMAND_CANCELLED/,
+        );
+        assert.deepEqual(cancelStates, ['cancelled']);
+      } finally {
+        cancelFetchGate.resolve();
+      }
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
