@@ -40,7 +40,7 @@ describe('FirstExportUpsellBar', () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     resetFirstExportUpsellDismissal();
-    mocks.account = { state: 'signed-in', plan: 'free', billingUnavailable: false };
+    mocks.account = { state: 'signed-in', appUserId: 'user-a', plan: 'free', billingUnavailable: false };
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -141,5 +141,39 @@ describe('FirstExportUpsellBar', () => {
       );
     });
     expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+  });
+
+  it('syncs dismissal across multiple mounted bars and isolates dismissal per account', async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <div>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </div>
+        </I18nProvider>,
+      );
+    });
+
+    expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(2);
+
+    const firstDismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+    expect(firstDismiss).not.toBeNull();
+    await act(async () => { firstDismiss!.click(); });
+
+    // Both mounted instances hide immediately for user-a
+    expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(0);
+
+    // Switching to another Free account in the same browser shows the upsell bar again
+    mocks.account = { state: 'signed-in', appUserId: 'user-b', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="motion" pageName="studio" />
+        </I18nProvider>,
+      );
+    });
+
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
   });
 });

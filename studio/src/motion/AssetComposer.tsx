@@ -746,7 +746,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           { studio: effectiveStudioId },
         );
         if (hostedGuest) {
-          if (autoSubmitDraftKey && !draft.target) {
+          const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
+          if (savedDraft && autoSubmitDraftKey) {
             savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
           }
           saveUpgradeIntent(
@@ -758,6 +759,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             hookId: 'model_picker_upgrade',
             entryId,
             preferPopup: true,
+            draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
             returnTo: currentReturnToPath(),
             attribution: { studioId: effectiveStudioId, modality: draft.modality },
           });
@@ -821,6 +823,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         mode: 'guest',
         hookId: 'studio_generate',
         returnTo: currentReturnToPath(),
+        draftPreserved: canPersistAndAutoSubmit && Boolean(draft.prompt.trim()),
         attribution: { studioId: effectiveStudioId, modality: draft.modality },
         ...(canPersistAndAutoSubmit && autoSubmitDraftKey
           ? { onAuthCancel: () => clearGuestStudioAutoSubmit(autoSubmitDraftKey) }

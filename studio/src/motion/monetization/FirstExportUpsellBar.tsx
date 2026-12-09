@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
+import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -13,35 +14,52 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { openBalanceGate } from './monetizationGateBus';
 
-const DISMISSED_KEY = 'opengame.first-export-upsell.dismissed.v1';
-let dismissedInMemory = false;
+const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
+const dismissedAccountsInMemory = new Set<string>();
+const dismissalListeners = new Set<() => void>();
 
-function readDismissed(): boolean {
-  if (dismissedInMemory) return true;
+function accountDismissalKey(account?: AccountSummary | null): string {
+  if (!account || account.state !== 'signed-in') return 'anonymous';
+  const appUserId = (account as AccountSummary & { appUserId?: string | null }).appUserId?.trim();
+  const raw = appUserId || account.user?.email?.trim().toLowerCase() || account.user?.name?.trim().toLowerCase();
+  return raw || 'signed-in';
+}
+
+function readDismissed(accountKey: string): boolean {
+  if (dismissedAccountsInMemory.has(accountKey)) return true;
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(DISMISSED_KEY) === '1';
+    return typeof window !== 'undefined' && window.localStorage.getItem(`${DISMISSED_KEY_PREFIX}${accountKey}`) === '1';
   } catch {
     return false;
   }
 }
 
-function writeDismissed(): void {
-  dismissedInMemory = true;
+function writeDismissed(accountKey: string): void {
+  dismissedAccountsInMemory.add(accountKey);
   try {
-    if (typeof window !== 'undefined') window.localStorage.setItem(DISMISSED_KEY, '1');
+    if (typeof window !== 'undefined') window.localStorage.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
   } catch {
     // Keep in-memory dismissal when storage is unavailable.
   }
+  for (const listener of dismissalListeners) listener();
 }
 
-/** Test hook: reset once-per-account dismissal state. */
+/** Test hook: reset all per-account dismissal state. */
 export function resetFirstExportUpsellDismissal(): void {
-  dismissedInMemory = false;
+  dismissedAccountsInMemory.clear();
   try {
-    if (typeof window !== 'undefined') window.localStorage.removeItem(DISMISSED_KEY);
+    if (typeof window !== 'undefined') {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(DISMISSED_KEY_PREFIX)) keysToRemove.push(key);
+      }
+      for (const key of keysToRemove) window.localStorage.removeItem(key);
+    }
   } catch {
     // Ignore storage failures in restricted environments.
   }
+  for (const listener of dismissalListeners) listener();
 }
 
 const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
@@ -66,8 +84,8 @@ export interface FirstExportUpsellBarProps {
 }
 
 /**
- * Lightweight inline bar shown once after a Free/Go user's first export or deliverable.
- * Never blocks download/play actions and stays silent for Plus+ accounts.
+ * Lightweight inline bar shown once per account after a Free/Go user's first export or deliverable.
+ * Never blocks download/play actions, stays silent for Plus+ accounts, and syncs dismissal across mounted bars.
  */
 export function FirstExportUpsellBar({
   studioId,
@@ -76,9 +94,19 @@ export function FirstExportUpsellBar({
 }: FirstExportUpsellBarProps) {
   const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
-  const [dismissed, setDismissed] = useState(readDismissed);
+  const accountKey = accountDismissalKey(account);
+  const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const viewedRef = useRef(false);
+  const viewedAccountRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => setDismissed(readDismissed(accountKey));
+    sync();
+    dismissalListeners.add(sync);
+    return () => {
+      dismissalListeners.delete(sync);
+    };
+  }, [accountKey]);
 
   const eligible = Boolean(
     !dismissed
@@ -88,8 +116,8 @@ export function FirstExportUpsellBar({
   );
 
   useEffect(() => {
-    if (!eligible || viewedRef.current) return;
-    viewedRef.current = true;
+    if (!eligible || viewedAccountRef.current === accountKey) return;
+    viewedAccountRef.current = accountKey;
     reportEntitlementGateView(pageName, 'export_done_upsell', {
       studio_id: studioId,
       entry_id: entryId,
@@ -105,7 +133,7 @@ export function FirstExportUpsellBar({
       },
       { studio: studioId },
     );
-  }, [eligible, pageName, studioId, entryId]);
+  }, [eligible, accountKey, pageName, studioId, entryId]);
 
   if (!eligible) return null;
 
@@ -151,8 +179,7 @@ export function FirstExportUpsellBar({
       },
       { studio: studioId },
     );
-    writeDismissed();
-    setDismissed(true);
+    writeDismissed(accountKey);
   }
 
   return (
