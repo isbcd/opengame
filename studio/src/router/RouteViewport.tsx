@@ -408,6 +408,7 @@ export function RouteViewport({
               active={!connectionsOpen}
               onOpenEditor={() => void openMotionEditor('first')}
               editorDisabled={motionEditorDisabled}
+              onOpenSkill={openSkill}
               onBackToExplore={fromExplore ? returnToExplore : undefined}
               onStartScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
               onOpenAgent={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', templates: false })}
@@ -606,13 +607,13 @@ export function RouteViewport({
             browseGameTemplates={page.gameTemplates}
             browseGameNews={page.gameNews}
             isGameStudioRoute={gameStudioActive}
-            onChangeRequestedMode={mode => {
+            onChangeRequestedMode={(mode, designModule) => {
               navigatePage(
                 {
                   superAgent: true,
                   superAgentChat: gameStudioActive ? null : page.superAgentChat,
                   superAgentMode: mode,
-                  superAgentDesignModule: mode === 'design' ? page.superAgentDesignModule ?? null : null,
+                  superAgentDesignModule: mode === 'design' ? (designModule ?? page.superAgentDesignModule ?? null) : null,
                   templates: false,
                 },
                 !gameStudioActive && mode === null,
@@ -638,6 +639,9 @@ export function RouteViewport({
             }
             onOpenDesignProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
             onOpenMotionProject={id => { void openMotionProject(id); }}
+            onOpenMotionEditor={() => void openMotionEditor('first')}
+            motionEditorDisabled={motionEditorDisabled}
+            onStartMotionScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
             externalGameRemixSeed={externalGameRemixSeed}
             externalSelectionSeed={externalSelectionSeed}
             onOpenAsset={(assetId, assetVersion) => navigatePage(
@@ -653,6 +657,7 @@ export function RouteViewport({
             onOpenMcp={() => openMcp(undefined, undefined, true)}
             // "Play while you wait" opens a community game on the game templates page.
             onPlayCommunityGame={gameStudioEnabled ? openGameStudioDetail : undefined}
+            onOpenGameStudio={gameStudioEnabled ? openGameStudioDetail : undefined}
           />
         </RouteSurface>
       </KeepAliveSlot>

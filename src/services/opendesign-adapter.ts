@@ -8,8 +8,6 @@ import {
   type Fetcher,
 } from '../../gateway/network.ts';
 import {
-  extractSchemaSpeechVoices,
-  OPEN_DESIGN_MEDIA_MODELS_LEGACY_PATH,
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
@@ -173,6 +171,31 @@ function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Direct HTTP S2S adapter for the unified OpenDesign Model Gateway (`amr-api` + `amr-link`).
  * Uses ZERO `vela-cli` subprocess spawning and ZERO BYOK secret storage.
@@ -193,6 +216,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly mediaStreamer: (url: string, init: RequestInit) => Promise<Response>;
   private readonly cache?: ModelCatalogCache;
   private readonly allowHttpTargets: boolean;
+  private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
+  private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
 
   constructor(options: OpenDesignGatewayOptions) {
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
@@ -318,85 +343,90 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }
     }
 
-    const signal = ctx.signal ?? new AbortController().signal;
-    const readCatalog = (path: string) => this.requestJson(this.apiUrl + path, {
-      method: 'GET',
-      headers: this.buildHeaders(ctx),
-      signal,
-    });
-    const body = await retryRead(async () => {
-      try {
-        return await readCatalog(OPEN_DESIGN_MEDIA_MODELS_PATH);
-      } catch (error) {
-        if (error instanceof GatewayError && (error.status === 400 || error.status === 422)) {
-          return readCatalog(OPEN_DESIGN_MEDIA_MODELS_LEGACY_PATH);
+    const fetchLiveModels = async (upstreamSignal: AbortSignal): Promise<Model[]> => {
+      const readCatalog = (path: string) => this.requestJson(this.apiUrl + path, {
+        method: 'GET',
+        headers: this.buildHeaders(ctx),
+        signal: upstreamSignal,
+      });
+      const body = await retryRead(async () => readCatalog(OPEN_DESIGN_MEDIA_MODELS_PATH), upstreamSignal, 3);
+
+      if (!Array.isArray(body.models)) {
+        throw new GatewayError('provider_error', 'OpenDesign media catalogue format changed');
+      }
+
+      const liveModels: Model[] = [];
+      const seen = new Set<string>();
+
+      for (const raw of body.models) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const row = raw as Record<string, unknown>;
+        if (row.enabled === false) continue;
+        if (typeof row.model !== 'string' || !VALID_MODEL_ID_REGEX.test(row.model)) continue;
+        if (
+          typeof row.kind !== 'string' ||
+          !['image', 'video', 'audio', 'audio_speech', 'audio_music'].includes(row.kind)
+        ) {
+          continue;
         }
-        throw error;
-      }
-    }, signal, 3);
 
-    if (!Array.isArray(body.models)) {
-      throw new GatewayError('provider_error', 'OpenDesign media catalogue format changed');
+        const id = `opendesign:${row.model}`;
+        if (seen.has(id)) continue;
+
+        const modality: Modality = row.kind.startsWith('audio')
+          ? 'audio'
+          : (row.kind as 'image' | 'video');
+        const mode =
+          row.kind === 'audio_music'
+            ? 'text-to-audio'
+            : row.kind.startsWith('audio')
+              ? 'text-to-speech'
+              : `text-to-${row.kind}`;
+
+        const model: Model = {
+          id,
+          provider: 'opendesign',
+          modelId: row.model,
+          label: typeof row.label === 'string' && row.label.trim() ? row.label.trim() : row.model,
+          modality,
+          mode,
+          source: 'live',
+          ...normalizeCapabilities(row),
+        };
+        const opts = generationOptions(model);
+        if (opts) model.generationOptions = opts;
+
+        seen.add(id);
+        liveModels.push(model);
+      }
+
+      if (this.cache) {
+        if (liveModels.length > 0) {
+          await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
+        } else {
+          await this.cache.del?.(cacheKey);
+        }
+      }
+
+      return liveModels;
+    };
+
+    if (options.refresh) {
+      return fetchLiveModels(ctx.signal ?? new AbortController().signal);
     }
 
-    const liveModels: Model[] = [];
-    const seen = new Set<string>();
-
-    for (const raw of body.models) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-      const row = raw as Record<string, unknown>;
-      if (row.enabled === false) continue;
-      if (typeof row.model !== 'string' || !VALID_MODEL_ID_REGEX.test(row.model)) continue;
-      if (
-        typeof row.kind !== 'string' ||
-        !['image', 'video', 'audio', 'audio_speech', 'audio_music'].includes(row.kind)
-      ) {
-        continue;
-      }
-
-      const id = `opendesign:${row.model}`;
-      if (seen.has(id)) continue;
-
-      const modality: Modality = row.kind.startsWith('audio')
-        ? 'audio'
-        : (row.kind as 'image' | 'video');
-      const mode =
-        row.kind === 'audio_music'
-          ? 'text-to-audio'
-          : row.kind.startsWith('audio')
-            ? 'text-to-speech'
-            : `text-to-${row.kind}`;
-
-      const schemaVoices = mode === 'text-to-speech'
-        ? extractSchemaSpeechVoices(row.model, 'speech', row.input_schema)
-        : undefined;
-      const model: Model = {
-        id,
-        provider: 'opendesign',
-        modelId: row.model,
-        label: typeof row.label === 'string' && row.label.trim() ? row.label.trim() : row.model,
-        modality,
-        mode,
-        source: 'live',
-        ...normalizeCapabilities(row),
-        ...(schemaVoices ? { schemaVoices } : {}),
-      };
-      const opts = generationOptions(model);
-      if (opts) model.generationOptions = opts;
-
-      seen.add(id);
-      liveModels.push(model);
+    let pending = this.inFlightModelCatalog.get(cacheKey);
+    if (!pending) {
+      pending = fetchLiveModels(new AbortController().signal).finally(() => {
+        if (this.inFlightModelCatalog.get(cacheKey) === pending) {
+          this.inFlightModelCatalog.delete(cacheKey);
+        }
+      });
+      // Prevent unhandled rejection if every waiting caller aborts before upstream settles.
+      pending.catch(() => {});
+      this.inFlightModelCatalog.set(cacheKey, pending);
     }
-
-    if (this.cache) {
-      if (liveModels.length > 0) {
-        await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
-      } else {
-        await this.cache.del?.(cacheKey);
-      }
-    }
-
-    return liveModels;
+    return raceWithAbort(pending, ctx.signal);
   }
 
   async listLinkModels(ctx: GatewayCallContext): Promise<LinkModelEntry[]> {
@@ -816,7 +846,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
   async getBillingSummary(
     ctx: GatewayCallContext,
-    _options?: { refresh?: boolean },
+    options?: { refresh?: boolean },
   ): Promise<GatewayBillingSummary> {
     if (!this.billingSyncEnabled) {
       return {
@@ -826,46 +856,71 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     }
 
-    const signal = ctx.signal ?? new AbortController().signal;
     const path = ctx.appUserId
       ? `/api/internal/billing/summary/${encodeURIComponent(ctx.appUserId)}`
       : ctx.externalWorkspaceId
         ? `/api/v1/workspaces/${encodeURIComponent(ctx.externalWorkspaceId)}/billing/snapshot`
         : '/api/v1/billing/summary';
+    const fetchBilling = async (upstreamSignal: AbortSignal): Promise<GatewayBillingSummary> => {
+      try {
+        const body = await this.requestJson(`${this.apiUrl}${path}`, {
+          method: 'GET',
+          headers: this.buildHeaders(ctx),
+          signal: upstreamSignal,
+        });
+        const rawBalance =
+          body.totalAvailableCreditsUsd ??
+          body.balanceUsd ??
+          (body.wallet && typeof body.wallet === 'object'
+            ? (body.wallet as Record<string, unknown>).balanceUsd
+            : undefined);
+        const balanceStr =
+          typeof rawBalance === 'number' || typeof rawBalance === 'string'
+            ? String(rawBalance)
+            : null;
+        const numericBalance = balanceStr !== null ? Number(balanceStr) : NaN;
+        const tier = normalizePlanTier(body.membershipTier ?? body.plan, {
+          hasKnownBalance: balanceStr !== null,
+          subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
+        });
+        return {
+          plan: tier.plan,
+          mediaEntitlement: tier.mediaEntitlement,
+          hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
+          balanceUsd: balanceStr,
+        };
+      } catch (error) {
+        const errorStatus = error instanceof GatewayError ? error.status : undefined;
+        return {
+          plan: 'unknown',
+          mediaEntitlement: 'unknown',
+          unavailable: true,
+          ...(errorStatus ? { errorStatus } : {}),
+        };
+      }
+    };
+
+    if (options?.refresh) {
+      return fetchBilling(ctx.signal ?? new AbortController().signal);
+    }
+
+    const billingKey = `${modelCatalogCacheKey(ctx)}:${path}`;
+    let pending = this.inFlightBillingSummary.get(billingKey);
+    if (!pending) {
+      pending = fetchBilling(new AbortController().signal).finally(() => {
+        if (this.inFlightBillingSummary.get(billingKey) === pending) {
+          this.inFlightBillingSummary.delete(billingKey);
+        }
+      });
+      this.inFlightBillingSummary.set(billingKey, pending);
+    }
     try {
-      const body = await this.requestJson(`${this.apiUrl}${path}`, {
-        method: 'GET',
-        headers: this.buildHeaders(ctx),
-        signal,
-      });
-      const rawBalance =
-        body.totalAvailableCreditsUsd ??
-        body.balanceUsd ??
-        (body.wallet && typeof body.wallet === 'object'
-          ? (body.wallet as Record<string, unknown>).balanceUsd
-          : undefined);
-      const balanceStr =
-        typeof rawBalance === 'number' || typeof rawBalance === 'string'
-          ? String(rawBalance)
-          : null;
-      const numericBalance = balanceStr !== null ? Number(balanceStr) : NaN;
-      const tier = normalizePlanTier(body.membershipTier ?? body.plan, {
-        hasKnownBalance: balanceStr !== null,
-        subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
-      });
-      return {
-        plan: tier.plan,
-        mediaEntitlement: tier.mediaEntitlement,
-        hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
-        balanceUsd: balanceStr,
-      };
-    } catch (error) {
-      const errorStatus = error instanceof GatewayError ? error.status : undefined;
+      return await raceWithAbort(pending, ctx.signal);
+    } catch {
       return {
         plan: 'unknown',
         mediaEntitlement: 'unknown',
         unavailable: true,
-        ...(errorStatus ? { errorStatus } : {}),
       };
     }
   }
