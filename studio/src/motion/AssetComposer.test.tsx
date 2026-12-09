@@ -2963,3 +2963,79 @@ it('places the Image dock reference tray between mode tabs and prompt card and o
   await act(async () => mentionOption.click());
   expect(latestDraft.prompt).toContain('@1 ');
 });
+
+it('passes frames upload target on drop and paste in video frames mode and submits both frame roles', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const dualFrameVideo: Model = {
+    id: 'opendesign:seedance-2.5', provider: 'opendesign', modelId: 'seedance-2.5',
+    label: 'Seedance 2.5', modality: 'video', mode: 'image-to-video', source: 'live',
+    supportsImageReference: true, maxInputImages: 4,
+    capabilities: { video: { firstFrame: true, lastFrame: true, referenceImages: true, maxReferenceImages: 4 } },
+  };
+  const onUploadFiles = vi.fn();
+  const studio = {
+    catalog: {
+      catalog: { models: [dualFrameVideo], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+    chooseModel: vi.fn(), remember: vi.fn(),
+    destination: mediaEditorDestination('image-to-video', dualFrameVideo.id),
+  };
+
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    onUploadFiles={onUploadFiles}
+    draft={{ modality: 'video', prompt: 'Orbit reveal', model: dualFrameVideo.id, references: [] }}
+    studio={studio}
+  />));
+
+  const sourceSection = container.querySelector<HTMLElement>('.om-video-media-wrap')!;
+  const imgA = new File(['a'], 'start.png', { type: 'image/png' });
+  const imgB = new File(['b'], 'end.png', { type: 'image/png' });
+  const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(dropEvent, 'dataTransfer', { value: { types: ['Files'], files: [imgA, imgB] } });
+  await act(async () => sourceSection.dispatchEvent(dropEvent));
+  expect(onUploadFiles).toHaveBeenCalledWith([imgA, imgB], 'drop', { mode: 'frames', supportsEndFrame: true });
+
+  onUploadFiles.mockClear();
+  const pasted = new File(['clip'], 'clip.png', { type: 'image/png' });
+  const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(pasteEvent, 'clipboardData', {
+    value: {
+      getData: () => '',
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => pasted }],
+      files: [pasted],
+    },
+  });
+  await act(async () => document.body.dispatchEvent(pasteEvent));
+  expect(onUploadFiles).toHaveBeenCalledWith([pasted], 'paste', { mode: 'frames', supportsEndFrame: true });
+
+  // Once both frames are attached, dragging signals drop-blocked and submit sends both roles.
+  generate.mockResolvedValueOnce({ job: { id: 'frames-job-1' } });
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    onUploadFiles={onUploadFiles}
+    draft={{
+      modality: 'video',
+      prompt: 'Orbit reveal',
+      model: dualFrameVideo.id,
+      references: [
+        { name: 'Start', reference: { assetId: 'frame-1', versionId: 'v1', role: 'first_frame' } },
+        { name: 'End', reference: { assetId: 'frame-2', versionId: 'v1', role: 'last_frame' } },
+      ],
+    }}
+    studio={studio}
+  />));
+  const dragEnter = new Event('dragenter', { bubbles: true, cancelable: true });
+  Object.defineProperty(dragEnter, 'dataTransfer', { value: { types: ['Files'], files: [imgA] } });
+  await act(async () => container.querySelector<HTMLElement>('.om-video-media-wrap')!.dispatchEvent(dragEnter));
+  expect(container.querySelector('.om-video-media-wrap')?.getAttribute('data-drop-blocked')).toBe('true');
+
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  expect(generate).toHaveBeenCalledWith(expect.objectContaining({
+    references: [
+      { assetId: 'frame-1', versionId: 'v1', role: 'first_frame' },
+      { assetId: 'frame-2', versionId: 'v1', role: 'last_frame' },
+    ],
+  }));
+});
