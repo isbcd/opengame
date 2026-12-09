@@ -217,8 +217,9 @@ import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delive
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
+import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
@@ -255,15 +256,15 @@ import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import {
   build3dBudgetCapResponse,
-  commit3dSpendSlot,
+  commit3dSpendSlotAsync,
   compute3dSpendWeight,
-  is3dSpendSlotCommitted,
+  is3dSpendSlotCommittedAsync,
   loadCapabilityCatalog,
-  reserve3dSpendSlot,
-  reset3dSpendLedger,
+  reserve3dSpendSlotAsync,
+  reset3dSpendLedgerAsync,
   resolve3dBudgetCapUnits,
   resolve3dBudgetScopeId,
-  rollback3dSpendSlot,
+  rollback3dSpendSlotAsync,
   subscribeCapabilityProgress,
 } from './capability-center.ts';
 import { resolveLocalAgent } from './local-agents.ts';
@@ -1303,6 +1304,9 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
+    throw new Error('Invalid activeArtifactId');
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1327,6 +1331,7 @@ function queuedItemToTurnInput(
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -3440,6 +3445,48 @@ export class SuperAgentConversations {
     return this.createChat(input, randomUUID(), evalSkillsVersion);
   }
 
+  /**
+   * Creates a conversation and starts its first turn in one request, so a first send that fails never leaves an
+   * empty conversation behind (OPEND-6641). Retrying with the same request IDs returns the conversation and turn
+   * the first attempt started. When the turn cannot start, the conversation is deleted if it still has no messages
+   * and no turn is running in it, and the turn's error is passed on.
+   */
+  async createAndStart(
+    input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
+    turn: SuperAgentTurnInput,
+    runtime: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    // A malformed message fails before a conversation is written.
+    validateTurnInput(turn);
+    const created = await this.create(input);
+    try {
+      return await this.start(created.id, turn, runtime);
+    } catch (error) {
+      await this.removeIfUnstarted(created.id, runtime.pilotAccess);
+      throw error;
+    }
+  }
+
+  private async removeIfUnstarted(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    // An earlier attempt of the same request may still be starting this conversation's turn.
+    if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
+    const chat = await this.readChat(id, false).catch(error => {
+      // Another attempt of the same request may already have removed it.
+      if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') {
+        console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      }
+      return null;
+    });
+    if (!chat || chat.messages.length || chat.queuedMessages?.length) return;
+    if (await this.turns.heldElsewhere(id).catch(() => true)) {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: another process may be starting it`);
+      return;
+    }
+    await this.remove(id, pilotAccess).catch(error => {
+      console.warn(`[super-agent] Could not remove conversation ${id} after its first turn failed:`, error);
+    });
+  }
+
   private async createChat(
     input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
     id: string,
@@ -3704,7 +3751,7 @@ export class SuperAgentConversations {
       clearTimeout(timer);
       this.emitTimers.delete(id);
     }
-    reset3dSpendLedger(this.store.directory, `conv:${id}`);
+    void reset3dSpendLedgerAsync(this.store.directory, `conv:${id}`).catch(() => {});
     await this.stores.chats.remove(id);
     if (existingBeforeDelete) {
       const handoffGameId = existingBeforeDelete.externalHandoff?.projectId;
@@ -4816,11 +4863,21 @@ export class SuperAgentConversations {
         if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
         throw new Error(PILOT_MESSAGES.previousTurnRunning);
       }
+      const hasExplicitProjectAttachment = Boolean(
+        input.attachments?.some(
+          item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+        ),
+      );
+      if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
+        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
       let pilotAttachmentList: PilotTurnDeps['attachments'];
+      let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
         const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
@@ -4860,6 +4917,7 @@ export class SuperAgentConversations {
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
           pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          motionTitles = preparedAttachments.motionTitles;
         }
       } else {
         const rawRuntimeId = typeof input.runtimeId === 'string' && input.runtimeId.trim()
@@ -5152,7 +5210,8 @@ export class SuperAgentConversations {
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
       const sanitizedSegments = sanitizePromptSegments(input.segments);
-      const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
+      // An attached Motion project is stored under its workspace title, which the turn context lists (OPEND-6673).
+      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(input.attachments), motionTitles);
       const runInput = sanitizedAttachments ? { ...input, attachments: sanitizedAttachments } : input;
       this.pushMessage(active, {
         id: userMessageId,
@@ -5273,6 +5332,7 @@ export class SuperAgentConversations {
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+          ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
           createdAt: now,
           updatedAt: now,
         };
@@ -6715,6 +6775,7 @@ export class SuperAgentConversations {
       ...(libraryAccessFor(this.store.directory)
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
+      ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -8979,7 +9040,7 @@ export class SuperAgentConversations {
         const scopeId = resolve3dBudgetScopeId(args) ?? `conv:${active.chat.id}`;
         const requestId = String(args.requestId);
         const capUnits = resolve3dBudgetCapUnits(this.options.budget3dCapUnits);
-        const slot = reserve3dSpendSlot({
+        const slot = await reserve3dSpendSlotAsync({
           workspaceDir,
           scopeId,
           requestId,
@@ -9031,7 +9092,10 @@ export class SuperAgentConversations {
       );
       if (decision.accepted === false) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] approval-denied rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         if (decision.reason === 'budget_cap_fail_fast' && budget3dCapExceeded) {
           return build3dBudgetCapResponse({
@@ -9063,12 +9127,15 @@ export class SuperAgentConversations {
       }
       if (active.stopped) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] stopped rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         throw new Error('Conversation stopped');
       }
       if (budget3dCapExceeded) {
-        const approvedSlot = reserve3dSpendSlot({
+        const approvedSlot = await reserve3dSpendSlotAsync({
           workspaceDir: budget3dCapExceeded.workspaceDir,
           scopeId: budget3dCapExceeded.scopeId,
           requestId: budget3dCapExceeded.requestId,
@@ -9362,13 +9429,25 @@ export class SuperAgentConversations {
               },
             );
           }
-          if (reserved3dBudget) {
-            commit3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          const isBudgetCapResult = Boolean(
+            result && typeof result === 'object' && (result as { code?: unknown }).code === 'BUDGET_3D_CAP_REACHED',
+          );
+          if (reserved3dBudget && !isBudgetCapResult) {
+            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent commit failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
           }
         }
       } catch (error) {
-        if (reserved3dBudget?.owned && !is3dSpendSlotCommitted(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId)) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+        if (reserved3dBudget?.owned) {
+          const committed = await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(() => false);
+          if (!committed) {
+            await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent rollback failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
+          }
         }
         if (isKernelTool && error && typeof error === 'object' && 'settingsHandoff' in error) {
           const rewritten = rewriteKernelSettingsHandoff({ settingsHandoff: (error as { settingsHandoff?: unknown }).settingsHandoff }) as { settingsHandoff?: unknown };

@@ -95,6 +95,8 @@
   "Attach workspace resources": "Çalışma alanı kaynakları ekle",
   "Attached \"{title}\" to prompt": "Attached \"{title}\" to prompt",
   "Auto-approve tool runs": "Auto-approve tool runs",
+  "Paid media generation is disabled for this message. No paid media request was sent.": "Bu mesaj için ücretli medya oluşturma devre dışıdır. Ücretli medya isteği gönderilmedi.",
+  "Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.": "Ücretli medya onayı geçici olarak kullanılamıyor. Ücretli medya isteği gönderilmedi. Ücretleri kabul ediyorsanız otomatik medya oluşturmayı etkinleştirin ve araç çalıştırmalarını otomatik onaylamayı (Her zaman izin ver) seçin veya daha sonra tekrar deneyin.",
   "Auto-selects workspace resources": "Auto-selects workspace resources",
   "Brand Kit could not be found": "Brand Kit could not be found",
   "Brand Kit identity is missing": "Brand Kit identity is missing",
@@ -1339,6 +1341,5 @@
   "Anyone with the link can watch the video preview in a browser.": "Bağlantıya sahip herkes video önizlemesini tarayıcıda izleyebilir.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Video önizlemesini yayımlamak ve paylaşım bağlantısı almak için OpenDesign’da oturum açın.",
   "Publish preview & copy link": "Önizlemeyi yayımla ve bağlantıyı kopyala",
-  "Paid media generation is disabled for this message. No paid media request was sent.": "Bu mesaj için ücretli medya oluşturma devre dışıdır. Ücretli medya isteği gönderilmedi.",
-  "Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.": "Ücretli medya onayı geçici olarak kullanılamıyor. Ücretli medya isteği gönderilmedi. Ücretleri kabul ediyorsanız otomatik medya oluşturmayı etkinleştirin ve araç çalıştırmalarını otomatik onaylamayı (Her zaman izin ver) seçin veya daha sonra tekrar deneyin."
+  "Finish an active conversation before starting another": "Devam eden çok fazla konuşma var. Yeni bir konuşma başlatmadan önce birinin bitmesini bekleyin"
 }
