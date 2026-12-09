@@ -52,7 +52,7 @@ import {
   isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
-import { ORIGINAL_SKIN_ID, buildRemixStateInput, claimAgentEdit, clearAgentEdit, getRemixState, recordGameCopy, remixTemplateFor, startAgentEdit } from '../motion/game/gameSkins';
+import { ORIGINAL_SKIN_ID, buildRemixStateInput, claimAgentEdit, clearAgentEdit, getRemixState, recordGameCopy, remixCopySelection, remixTemplateFor, startAgentEdit } from '../motion/game/gameSkins';
 import type { GameRemixOverrides } from './GameRemixHost';
 import { useGameFeedController } from '../motion/game/gameFeedEngine';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
@@ -2512,13 +2512,7 @@ export function SuperAgentWorkspace({
       const remixState = getRemixState();
       const template = remixTemplateFor(game.id);
       const savedPick = remixState.selections[game.id];
-      const effectiveSelection = overrides
-        ? {
-            skinId: overrides.skinId ?? ORIGINAL_SKIN_ID,
-            params: overrides.params ?? {},
-            ...(overrides.hero ?? savedPick?.hero ? { hero: overrides.hero ?? savedPick?.hero } : {}),
-          }
-        : savedPick;
+      const effectiveSelection = remixCopySelection(overrides, savedPick, Boolean(agentPrompt));
       const persistedPayload = effectiveSelection
         ? buildRemixStateInput(template, effectiveSelection, { aiThemes: remixState.aiThemes })
         : undefined;

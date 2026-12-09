@@ -345,6 +345,21 @@ export function requestRemixPanelOpen(gameId: string) {
   state = { ...state, panelOpenRequest: { gameId, seq: panelOpenSeq } };
   emit();
 }
+/**
+ * The pick a new copy is made from. Explicit overrides win; a plain "make mine" still falls back to the hero saved
+ * for the template. A copy handed to the Super Agent to draw in carries its whole pick, since a theme drawing
+ * leaves the hero out on purpose.
+ */
+export function remixCopySelection(
+  overrides: { skinId?: string; params?: Record<string, number>; hero?: string } | undefined,
+  saved: GameSkinSelection | undefined,
+  handedToAgent: boolean,
+): GameSkinSelection | undefined {
+  if (!overrides) return saved;
+  const hero = handedToAgent ? overrides.hero : overrides.hero ?? saved?.hero;
+  return { skinId: overrides.skinId ?? ORIGINAL_SKIN_ID, params: overrides.params ?? {}, ...(hero ? { hero } : {}) };
+}
+
 export function setPendingMakeMine(templateId: string | null, agentDraw: RemixAgentDraw | null = null) {
   const draw = templateId ? agentDraw : null;
   if (state.pendingMakeMine !== templateId || state.pendingAgentDraw !== draw) setState({ ...state, pendingMakeMine: templateId, pendingAgentDraw: draw });
