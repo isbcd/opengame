@@ -1,6 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { GameCard } from '../../../shared/game-contract';
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { useToast } from '../hooks/useToast';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -8,19 +7,19 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
-import { modelHubs } from './modelHubs';
+import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useAccountSignIn } from './AccountSettings';
 import { useRotatingIndex } from './HomePromptBox';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
-import { sortHomeGames } from './HomeGameShelf';
 import { HorizontalRail } from './HorizontalRail';
-import { bundledGames, communityGames, coverUrl, gameApi, isMarketGame } from './game/gameCatalog';
-import { LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
-import { detectDefaultTrendRegion } from './game/gameMarketTrends';
-import { localizedGameTitle } from './game/gameSuperAgent';
 import type { StudioDestination } from './creativeStudios';
 import happyWanPreviewVideo from './model-hubs/hellowan/preview.mp4?no-inline';
+import happyWanWordmark from './model-hubs/hellowan/wordmark.webp';
+import nanoBananaHeroVideo from './model-hubs/nano-banana-3/hero-5s.mp4?no-inline';
+import nanoBananaHeroPoster from './model-hubs/nano-banana-3/hero-car.webp';
+import seedancePreviewVideo from './model-hubs/seedance-2-5/preview.mp4?no-inline';
+import seedanceWordmark from './model-hubs/seedance-2-5/wordmark.webp';
 import './homeLanding.css';
 
 /** Rotating hint words in the Agent box, one per kind of work, like a search box's placeholder. */
@@ -45,8 +44,8 @@ function AgentCard({ onSubmit }: { onSubmit: (handoff: SuperAgentHandoffPayload)
     event?.preventDefault();
     const prompt = draft.trim();
     onSubmit(prompt
-      ? { prompt, newChat: true, autoSend: true }
-      : { prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false });
+      ? { prompt, newChat: true, autoSend: true, interactionTrack: 'creative-align', supportsChoiceCard: true }
+      : { prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     setDraft('');
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -72,43 +71,16 @@ const NANO_BANANA_CARD_COPY = {
   subtitle: 'Native 8K game characters with real layer split & clean Alpha',
 } as const;
 
-const NANO_BANANA_SHOWCASE_URLS = [
-  'https://banana3.live/showcase/aesthetic/nb3-159.webp',
-  'https://banana3.live/showcase/aesthetic/nb3-210.webp',
-  'https://banana3.live/showcase/aesthetic/nb3-174.webp',
-  'https://banana3.live/showcase/aesthetic/nb3-213.webp',
-  'https://banana3.live/showcase/aesthetic/nb3-231.webp',
-  'https://banana3.live/showcase/aesthetic/nb3-166.webp',
-] as const;
-const NANO_BANANA_INTERVAL_MS = 3800;
-
-function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: typeof modelHubs[number]; active: boolean; onOpen: () => void }) {
+function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const accountSignIn = useAccountSignIn('account', toast.showToast);
   const showSignUpPromo = accountSignIn.state.account?.state === 'signed-out';
-  const slides = useMemo(() => [hub.poster, ...NANO_BANANA_SHOWCASE_URLS], [hub.poster]);
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
 
-  useEffect(() => {
-    if (!active || paused || slides.length <= 1) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
-      setIndex(prev => (prev + 1) % slides.length);
-    }, NANO_BANANA_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [active, paused, slides.length]);
-
-  const safeIndex = index % slides.length;
   return (
     <div
       className="om-home-card om-home-studio om-home-model om-home-model-featured"
       data-hub={hub.id}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
     >
       <Button
         variant="plain"
@@ -117,17 +89,25 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: typeof modelHubs
         aria-label={hub.title}
         onClick={onOpen}
       >
-        {slides.map((src, slideIndex) => (
-          <img
-            key={src}
+        <img
+          className="om-home-model-featured-art"
+          src={nanoBananaHeroPoster}
+          alt=""
+          loading="eager"
+        />
+        {active && (
+          <video
             className="om-home-model-featured-art"
-            src={src}
-            alt=""
-            loading={slideIndex === 0 ? 'eager' : 'lazy'}
-            data-active={slideIndex === safeIndex || undefined}
-            data-hero={slideIndex === 0 || undefined}
+            src={nanoBananaHeroVideo}
+            poster={nanoBananaHeroPoster}
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
           />
-        ))}
+        )}
         <span className="om-home-model-featured-body">
           <strong className="om-home-model-featured-title" lang="en">{hub.title}</strong>
           <span className="om-home-model-featured-subtitle">{t(NANO_BANANA_CARD_COPY.subtitle)}</span>
@@ -156,7 +136,7 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: typeof modelHubs
   );
 }
 
-function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: typeof modelHubs[number]; active: boolean; onOpen: () => void }) {
+function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   return (
     <Button
       variant="plain"
@@ -184,27 +164,58 @@ function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: typeof modelHubs[n
         <span className="om-home-hellowan-brand">
           <BrandLogo variant="editor" compact />
         </span>
-        <span className="om-home-hellowan-title" lang="en">
-          <svg className="om-home-hellowan-bars" width="34" height="34" viewBox="0 0 36 36" fill="none">
-            <path
-              fill="currentColor"
-              d="M19.8 17.1 L14.4 5.2 C14.1 4.5 14.7 3.8 15.5 4.0 L19.6 4.9 C20.3 5.1 20.8 5.7 20.8 6.4 L20.9 16.5 Z M21.4 16.5 L26.2 9.9 C26.6 9.3 27.5 9.3 28.0 9.8 L30.0 12.1 C30.5 12.7 30.3 13.6 29.6 14.0 L22.2 17.6 Z M22.5 18.4 L31.2 18.8 C31.9 18.8 32.5 19.5 32.4 20.2 L31.9 22.9 C31.8 23.6 31.0 24.0 30.3 23.7 L22.0 19.6 Z M21.0 20.1 L25.5 29.8 C25.8 30.5 25.3 31.3 24.5 31.4 L20.2 32.0 C19.5 32.1 18.8 31.5 18.8 30.8 L19.5 20.2 Z M18.3 19.9 L10.6 29.8 C10.1 30.5 9.1 30.6 8.5 30.1 L4.8 27.1 C4.2 26.6 4.2 25.6 4.9 25.1 L17.3 18.8 Z M17.5 17.7 L4.7 16.2 C3.9 16.1 3.4 15.3 3.6 14.6 L4.9 10.6 C5.2 9.8 6.1 9.5 6.8 9.8 L18.3 16.5 Z"
-            />
-          </svg>
-          <span>{hub.title}</span>
-        </span>
+        <img className="om-home-hellowan-wordmark" src={happyWanWordmark} alt="" />
       </span>
     </Button>
   );
 }
 
-function ModelHubCard({ hub, active, onOpen }: { hub: typeof modelHubs[number]; active: boolean; onOpen: () => void }) {
+const SEEDANCE_CARD_POSTER = 'https://static-public-media.higgsfield.ai/katana-presets/ca5b7b18-27be-487c-9cd2-f31a745e7973.webp';
+
+function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
+  return (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-home-card om-home-studio om-home-model om-home-model-seedance"
+      data-hub={hub.id}
+      aria-label={hub.title}
+      onClick={onOpen}
+    >
+      <img className="om-home-seedance-art" src={SEEDANCE_CARD_POSTER} alt="" loading="lazy" />
+      {active && (
+        <video
+          className="om-home-seedance-video"
+          src={seedancePreviewVideo}
+          poster={SEEDANCE_CARD_POSTER}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          aria-hidden="true"
+        />
+      )}
+      <span className="om-home-seedance-lockup" aria-hidden="true">
+        <span className="om-home-seedance-brand">
+          <BrandLogo variant="editor" compact />
+        </span>
+        <img className="om-home-seedance-wordmark" src={seedanceWordmark} alt="" />
+      </span>
+    </Button>
+  );
+}
+
+function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   const { t } = useI18n();
-  if (hub.kind === 'nano-banana-3') {
+  if (hub.id === 'nano-banana-3') {
     return <NanoBananaFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
-  if (hub.id === 'happy-wan') {
+  if (hub.id === 'happywan') {
     return <HappyWanFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
+  }
+  if (hub.id === 'seedance-2-5') {
+    return <SeedanceFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
   return (
     <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={onOpen}>
@@ -217,110 +228,12 @@ function ModelHubCard({ hub, active, onOpen }: { hub: typeof modelHubs[number]; 
   );
 }
 
-const GAME_SPOTLIGHT_LIMIT = 6;
-const GAME_SPOTLIGHT_INTERVAL_MS = 3600;
-
-function GameTemplateCarouselCard({ active, onOpenGame, onRemixGame }: {
-  active: boolean;
-  onOpenGame: (gameId: string) => void;
-  onRemixGame: (game: GameCard, localizedTitle: string) => void;
-}) {
-  const { t, locale } = useI18n();
-  const [catalog, setCatalog] = useState<GameCard[]>(() => [...communityGames, ...bundledGames]);
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-
-  useEffect(() => {
-    let mounted = true;
-    void gameApi.catalog()
-      .then(({ games }) => {
-        if (mounted && games.length) setCatalog([...communityGames, ...games]);
-      })
-      .catch(() => {});
-    return () => { mounted = false; };
-  }, []);
-
-  const region = useMemo(() => detectDefaultTrendRegion(locale), [locale]);
-  const slides = useMemo(() => {
-    const eligible = catalog.filter(game => isMarketGame(game) && Boolean(coverUrl(game)) && !LEADERBOARD_IP_EXCLUDED.has(game.id));
-    return sortHomeGames(eligible, region).ordered.slice(0, GAME_SPOTLIGHT_LIMIT);
-  }, [catalog, region]);
-
-  const count = slides.length;
-  const safeIndex = count ? index % count : 0;
-  const current = slides[safeIndex];
-
-  useEffect(() => {
-    if (!active || paused || count <= 1) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
-      setIndex(prev => (prev + 1) % count);
-    }, GAME_SPOTLIGHT_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [active, paused, count]);
-
-  if (!current) return null;
-
-  const currentTitle = localizedGameTitle(current, locale);
-
-  return (
-    <div
-      className="om-home-card om-home-studio om-home-game-spotlight"
-      data-game-id={current.id}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
-    >
-      <Button
-        variant="plain"
-        type="button"
-        className="om-home-game-spotlight-trigger"
-        onClick={() => onOpenGame(current.id)}
-      >
-        {slides.map((game, slideIndex) => {
-          const src = coverUrl(game);
-          if (!src) return null;
-          return (
-            <img
-              key={game.id}
-              className="om-home-game-spotlight-art"
-              src={src}
-              alt=""
-              loading={slideIndex === 0 ? 'eager' : 'lazy'}
-              data-active={slideIndex === safeIndex || undefined}
-              data-portrait={game.orientation === 'portrait' ? 'true' : undefined}
-            />
-          );
-        })}
-        <span className="om-home-game-spotlight-badge">
-          <RemixIcon name="gamepad-line" size={12} />
-          <span>{t('Game templates')}</span>
-        </span>
-        <span className="om-home-studio-label om-home-model-label om-home-game-spotlight-label">
-          <span>{currentTitle}</span>
-        </span>
-      </Button>
-      <Button
-        variant="plain"
-        type="button"
-        className="om-home-game-spotlight-remix"
-        onClick={event => {
-          event.stopPropagation();
-          onRemixGame(current, currentTitle);
-        }}
-      >
-        <RemixIcon name="sparkling-line" size={13} />
-        <span>{t('Remix')}</span>
-      </Button>
-    </div>
-  );
-}
-
-/** The landscape home page: the campaign hero beside the Agent entry, the model hubs, then the model grid. */
-export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel, onOpenGame }: {
+/** The landscape home page: the campaign hero beside the Agent entry, the model hubs, optional editorial slot, then the model grid. */
+export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel, afterModelsSlot }: {
   /** The Black Friday hero shows while the campaign runs and the visitor has not dismissed it. */
   showCampaignHero: boolean;
+  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
+  heroRenderedExternally?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
   onMarkHeroCheckoutReturn?: (entryId: string) => void;
@@ -329,8 +242,8 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
   onOpenAgent: () => void;
   /** Opens the image or video editor with a model already picked. */
   onOpenModel: (target: StudioDestination) => void;
-  /** Opens a playable game template's detail & live trial view. */
-  onOpenGame?: (gameId: string) => void;
+  /** Optional shelf rendered directly below the featured model strip (e.g. PR #747 Hot Games remix rail). */
+  afterModelsSlot?: ReactNode;
 }) {
   const { t } = useI18n();
   const track = (extra: Record<string, string>) =>
@@ -338,43 +251,27 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
 
   return (
     <div className="om-home-landing">
-      <div className="om-home-row om-home-row-hero" data-campaign={showCampaignHero || undefined}>
-        {showCampaignHero && <div className="om-home-campaign">
-          <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
-        </div>}
-        <AgentCard onSubmit={handoff => {
-          // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
-          track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
-          queueSuperAgentHandoff(handoff);
-          onOpenAgent();
-        }} />
-      </div>
+      {!heroRenderedExternally && (
+        <div className="om-home-row om-home-row-hero" data-campaign={showCampaignHero || undefined}>
+          {showCampaignHero && <div className="om-home-campaign">
+            <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
+          </div>}
+          <AgentCard onSubmit={handoff => {
+            // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
+            track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
+            queueSuperAgentHandoff(handoff);
+            onOpenAgent();
+          }} />
+        </div>
+      )}
       <section className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
-          {onOpenGame && (
-            <GameTemplateCarouselCard
-              active={active}
-              onOpenGame={gameId => {
-                track({ studio_id: 'game', nav_target: 'game-template', ...slugField('template_id', gameId) } as Record<string, string>);
-                onOpenGame(gameId);
-              }}
-              onRemixGame={(game, localizedTitle) => {
-                track({ studio_id: 'game', nav_target: 'super-agent', ...slugField('template_id', game.id) } as Record<string, string>);
-                queueSuperAgentHandoff({
-                  prompt: `${t('Remix')}：${localizedTitle}${game.description ? ` — ${game.description}` : ''}`,
-                  mode: 'game',
-                  newChat: true,
-                  autoSend: false,
-                });
-                onOpenAgent();
-              }}
-            />
-          )}
-          {modelHubs.map(hub => (
+          {modelHubCards.map(hub => (
             <ModelHubCard key={hub.id} hub={hub} active={active} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
           ))}
         </HorizontalRail>
       </section>
+      {afterModelsSlot}
       <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );

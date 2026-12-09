@@ -331,7 +331,7 @@ jobs:
             tests/onboarding-workspace.test.ts tests/source-marketplace.test.ts \
             tests/byok.test.ts tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts tests/asset-library.test.ts \
             tests/gateway.test.ts tests/capability-center.test.ts tests/3d-dynamic-routing-and-budget-guard.test.ts tests/media-wait-timeout-policy.test.ts tests/mcp-onboarding.test.ts tests/media-use.test.ts tests/product-identity.test.ts \
-            tests/provider-settings.test.ts tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts \
+            tests/account-storage-error.test.ts tests/provider-settings.test.ts tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts tests/super-agent-dual-track.test.ts \
             tests/web-publish.test.ts tests/publish-approval.test.ts tests/game-publish-bundler.test.ts tests/game-remix-persist.test.ts tests/content-batch.test.ts tests/design-deploy.test.ts tests/e2e-deploy-game-chain.test.ts tests/mcp-http.test.ts tests/mcp-http-authorization.test.ts \
             tests/wechat-minigame.test.ts tests/original-remake.test.ts tests/game-community.test.ts tests/game-community-mcp.test.ts tests/local-game-preview.test.ts tests/game-playtest-reliability.test.ts tests/visual-self-verification.test.ts tests/game-tuning.test.ts tests/game-mechanics.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-compiled-template-and-gates.test.ts tests/game-asset-manifest-and-preservation.test.ts tests/workspace-json-preview.test.ts \
             tests/model-catalog.test.ts tests/model-catalog-pagination.test.ts tests/catalog-download-guide.test.ts tests/prop-kit-skill.test.ts \
@@ -367,7 +367,7 @@ jobs:
       - name: Super Agent regression
         if: steps.scope.outputs.full == 'true' && matrix.suite == 'runtime'
         timeout-minutes: 2
-        run: node --test tests/super-agent.test.ts tests/redaction-super-agent-attribution.test.ts tests/super-agent-telemetry-and-resources.test.ts tests/super-agent-codex-runtime.test.ts tests/external-mcp-mirror.test.ts
+        run: node --test tests/super-agent.test.ts tests/super-agent-2-0-align.test.ts tests/agent-turn-context.test.ts tests/redaction-super-agent-attribution.test.ts tests/super-agent-telemetry-and-resources.test.ts tests/super-agent-codex-runtime.test.ts tests/external-mcp-mirror.test.ts
       - name: Related template preview browser regression
         if: steps.scope.outputs.full == 'true' && matrix.suite == 'runtime'
         run: node --experimental-strip-types tests/related-template-preview-browser.mjs "$RUNNER_TEMP/related-template-preview"

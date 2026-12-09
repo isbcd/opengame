@@ -1,31 +1,331 @@
-/* Nano Banana 3 Model Hub — top header and masonry hover match GPT Image 2.0, accents use --motion-brand. */
+/* Nano Banana 3 Model Hub — promo hero banner, interactive core showcase, and masonry gallery. */
 
-.om-nb3-hub-badge {
+.om-nb3-hero-banner {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(290px, 384px);
+  align-items: stretch;
+  gap: 28px;
+  padding: 24px 24px 24px 36px;
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse 56% 120% at 74% 46%,
+      color-mix(in srgb, var(--motion-game-hero-coin) 22%, transparent) 0%,
+      color-mix(in srgb, var(--motion-game-hero-orange) 9%, transparent) 44%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 46% 88% at 10% 0%,
+      color-mix(in srgb, var(--motion-game-hero-coin) 12%, transparent) 0%,
+      transparent 66%
+    ),
+    linear-gradient(
+      135deg,
+      var(--motion-neutral-n11) 0%,
+      color-mix(in srgb, var(--motion-neutral-n11) 86%, var(--motion-black-friday-night)) 55%,
+      var(--motion-neutral-n11) 100%
+    );
+  border: 1px solid color-mix(in srgb, var(--motion-game-hero-coin) 28%, var(--motion-border-subtle));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--motion-game-hero-coin) 26%, transparent),
+    var(--motion-shadow-md);
+}
+
+.om-nb3-hero-copy {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  padding-block: 4px;
+}
+
+.om-nb3-hero-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 14px;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  background: color-mix(in srgb, var(--motion-gold) 10%, var(--motion-raised));
-  border: 1px solid color-mix(in srgb, var(--motion-gold) 42%, transparent);
-  color: var(--motion-strong);
-  white-space: nowrap;
-  transition: background .15s ease, border-color .15s ease;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--motion-game-hero-coin);
+  background: color-mix(in srgb, var(--motion-game-hero-coin) 13%, var(--motion-neutral-n11));
+  border: 1px solid color-mix(in srgb, var(--motion-game-hero-coin) 38%, transparent);
 }
 
-.om-nb3-hub-badge:hover,
-.om-nb3-hub-badge:focus-visible {
-  background: color-mix(in srgb, var(--motion-gold) 16%, var(--motion-raised));
-  border-color: color-mix(in srgb, var(--motion-gold) 65%, transparent);
-}
-
-.om-nb3-hub-badge-icon {
-  color: var(--motion-gold);
+.om-nb3-hero-eyebrow-icon {
+  color: var(--motion-game-hero-coin);
   flex: none;
+}
+
+.om-nb3-hero-title {
+  margin: 0;
+  font-family: var(--motion-font-display);
+  font-size: clamp(32px, 3vw, 44px);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  color: var(--motion-overlay-ink);
+}
+
+.om-nb3-hero-title-version {
+  background: linear-gradient(
+    180deg,
+    var(--motion-neutral-n0) 0%,
+    var(--motion-game-hero-coin) 52%,
+    var(--motion-game-hero-orange) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.om-nb3-hero-offer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 620px;
+  padding: 13px 18px 13px 16px;
+  border-radius: 16px;
+  background: linear-gradient(
+    95deg,
+    color-mix(in srgb, var(--motion-game-hero-coin) 16%, var(--motion-neutral-n11)) 0%,
+    color-mix(in srgb, var(--motion-game-hero-coin) 5%, var(--motion-neutral-n11)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--motion-game-hero-coin) 34%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--motion-game-hero-coin) 20%, transparent),
+    0 8px 24px color-mix(in srgb, var(--motion-neutral-n11) 42%, transparent);
+}
+
+.om-nb3-hero-offer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--motion-game-hero-coin) 0%, var(--motion-game-hero-orange) 100%);
+}
+
+.om-nb3-hero-offer-stamp {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 70px;
+  padding-left: 4px;
+}
+
+.om-nb3-hero-offer-num {
+  font-family: var(--motion-font-display);
+  font-size: clamp(30px, 2.5vw, 38px);
+  font-weight: 800;
+  line-height: 0.94;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(
+    180deg,
+    var(--motion-neutral-n0) 0%,
+    var(--motion-game-hero-coin) 55%,
+    var(--motion-game-hero-orange) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--motion-game-hero-coin) 36%, transparent));
+}
+
+.om-nb3-hero-offer-unit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  background: var(--motion-game-hero-coin);
+  color: var(--motion-neutral-n11);
+}
+
+.om-nb3-hero-offer-divider {
+  flex: none;
+  width: 1px;
+  align-self: stretch;
+  margin-block: 2px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--motion-game-hero-coin) 34%, transparent) 50%,
+    transparent 100%
+  );
+}
+
+.om-nb3-hero-offer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.om-nb3-hero-offer-headline {
+  margin: 0;
+  font-size: clamp(15px, 1.3vw, 17px);
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--motion-overlay-ink);
+}
+
+.om-nb3-hero-offer-highlight {
+  font-weight: 800;
+  color: var(--motion-game-hero-coin);
+}
+
+.om-nb3-hero-offer-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--motion-overlay-ink) 64%, transparent);
+}
+
+.om-nb3-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding-top: 2px;
+}
+
+.om-nb3-hero-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--motion-neutral-n11);
+  background: linear-gradient(135deg, var(--motion-game-hero-coin) 0%, var(--motion-game-hero-coin-glow) 100%);
+  border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 32%, transparent);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--motion-game-hero-coin) 28%, transparent);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out), filter var(--motion-duration-fast) var(--motion-ease-out), box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-nb3-hero-cta-primary:hover,
+.om-nb3-hero-cta-primary:focus-visible {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--motion-game-hero-coin) 38%, transparent);
+}
+
+.om-nb3-hero-cta-icon {
+  flex: none;
+}
+
+.om-nb3-hero-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--motion-overlay-ink);
+  background: color-mix(in srgb, var(--motion-overlay-ink) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 22%, transparent);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-nb3-hero-cta-secondary:hover,
+.om-nb3-hero-cta-secondary:focus-visible {
+  background: color-mix(in srgb, var(--motion-overlay-ink) 16%, transparent);
+  border-color: color-mix(in srgb, var(--motion-overlay-ink) 38%, transparent);
+}
+
+.om-nb3-hero-cta-note {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--motion-overlay-ink) 56%, transparent);
+}
+
+.om-nb3-hero-media {
+  position: relative;
+  z-index: 1;
+  border-radius: 16px;
+  overflow: hidden;
+  aspect-ratio: 5 / 4;
+  min-height: 244px;
+  background: var(--motion-neutral-n11);
+  border: 1px solid color-mix(in srgb, var(--motion-game-hero-coin) 30%, transparent);
+  box-shadow:
+    0 14px 32px color-mix(in srgb, var(--motion-neutral-n11) 62%, transparent),
+    0 0 32px color-mix(in srgb, var(--motion-game-hero-coin) 12%, transparent);
+}
+
+.om-nb3-hero-media::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    transparent 68%,
+    color-mix(in srgb, var(--motion-neutral-n11) 36%, transparent) 100%
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 14%, transparent);
+}
+
+.om-nb3-hero-media-asset {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 34%;
+  display: block;
+  transition: transform 420ms var(--motion-ease-out);
+}
+
+.om-nb3-hero-media-video {
+  z-index: 1;
+}
+
+.om-nb3-hero-banner:hover .om-nb3-hero-media-asset {
+  transform: scale(1.025);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-nb3-hero-cta-primary,
+  .om-nb3-hero-media-asset {
+    transition: none;
+  }
+  .om-nb3-hero-banner:hover .om-nb3-hero-media-asset {
+    transform: none;
+  }
 }
 
 .om-nb3-section {
@@ -194,6 +494,12 @@
   height: 440px;
   background: var(--motion-inset);
   border: 1px solid var(--motion-border-subtle);
+}
+
+.om-nb3-stage-compare,
+.om-nb3-stage-poster,
+.om-nb3-stage-zoom {
+  isolation: isolate;
 }
 
 .om-nb3-stage-checker {
@@ -509,10 +815,37 @@
 }
 
 @media (max-width: 960px) {
+  .om-nb3-hero-banner {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 20px;
+    gap: 18px;
+  }
+  .om-nb3-hero-media {
+    aspect-ratio: 16 / 10;
+    min-height: 210px;
+    max-height: 280px;
+  }
   .om-nb3-core-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .om-nb3-stage {
     height: 260px;
+  }
+}
+
+@media (max-width: 600px) {
+  .om-nb3-hero-offer {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .om-nb3-hero-offer-stamp {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .om-nb3-hero-offer-divider {
+    display: none;
   }
 }

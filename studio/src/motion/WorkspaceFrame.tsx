@@ -700,17 +700,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
   const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
   const showTopHeaderBase = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));
-  // Unified Option 1 navigation: persistent top bar across all desktop pages.
-  // Browse pages (Explore home, Community, MCP, Skills) and standalone media generators
-  // (Image, Video, Audio) keep full-bleed width; only Studios, Agent tasks, and Library
-  // dock the left workspace rail directly below the top bar.
-  const unifiedTopNav = !hostChrome && !narrow;
+  // Browse pages (Explore home, Model hubs, Community, MCP, Skills) and standalone media generators
+  // (Image, Video, Audio) show the global horizontal top bar with full-bleed width.
+  // Entering Studios, Super Agent, Library, or Settings switches to Studio Mode: hides the top bar
+  // and docks the full-height left workspace panel.
+  const desktopShell = !hostChrome && !narrow;
   const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
     && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
   const isExploreBrowseTemplateLibrary = navTemplatesPage
-    && !navPage.community
-    && !navPage.medium
-    && !navPage.creators
     && !navPage.motion
     && !navPage.superAgent
     && !navPage.specialty
@@ -722,12 +719,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     && !navSettings;
   const isBrowseFullWidth = isExploreBrowseTemplateLibrary
     || (!navTemplatesPage
-      && ((navPage.explore && !navPage.community && !navPage.medium && !navSettings)
+      && ((navPage.explore && !navSettings)
         || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings)
+        || (navPage.cinemaLanding && !navSettings)
         || navCurrentPage === 'mcp'
         || (navPage.skills && !navSettings)
         || isMediaToolPage));
-  const dockWorkspaceRail = unifiedTopNav && !isBrowseFullWidth;
+  const dockWorkspaceRail = desktopShell && !isBrowseFullWidth;
+  const showHomeTopNav = desktopShell && !dockWorkspaceRail;
   const prevDockWorkspaceRailRef = useRef(dockWorkspaceRail);
   useEffect(() => {
     const wasDocked = prevDockWorkspaceRailRef.current;
@@ -738,7 +737,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
-  const showTopHeader = (showTopHeaderBase && !unifiedTopNav) || showCollapsedWorkspaceBar;
+  const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -794,8 +793,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {archives.manager}
     <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-navigation-collapsed={navigationCollapsed}>
-      <div className="om-app-shell" data-unified-nav={unifiedTopNav || undefined}>
-        {unifiedTopNav && (
+      <div className="om-app-shell" data-unified-nav={showHomeTopNav || undefined}>
+        {showHomeTopNav && (
           <Suspense fallback={<div className="om-home-topnav-placeholder" aria-hidden="true" />}>
             <LazyHomeTopNav
               {...appNavProps}
@@ -808,7 +807,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />
           </Suspense>
         )}
-        {unifiedTopNav && bfBannerVisible && (
+        {showHomeTopNav && bfBannerVisible && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
         <div className="om-app-shell-body">
@@ -839,7 +838,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <AppSidebar
                     {...appNavProps}
                     inDrawer
-                    workspaceOnly={unifiedTopNav}
+                    workspaceOnly={showHomeTopNav}
                     onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
@@ -849,18 +848,18 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             </Dialog.Root>
           )}
           <div className="om-app-stage">
-            {!unifiedTopNav && bfBannerVisible && (
+            {!showHomeTopNav && bfBannerVisible && (
               <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
             )}
             <div className="om-app-stage-body">
-              {!hostChrome && !showTopHeader && !unifiedTopNav && <DesktopWindowControls floating />}
+              {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
-                  underTopNav={unifiedTopNav}
+                  underTopNav={showHomeTopNav}
                   sidebarCollapsed={!appSidebarOpen || narrow}
-                  variant={exploreShowsHero && !unifiedTopNav ? 'overlay' : 'bar'}
-                  overDarkHero={exploreShowsHero && !unifiedTopNav}
+                  variant={exploreShowsHero && !showHomeTopNav ? 'overlay' : 'bar'}
+                  overDarkHero={exploreShowsHero && !showHomeTopNav}
                   onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
                   pageTitle={collapsedPageTitle}
                 />

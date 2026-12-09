@@ -4,7 +4,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
+vi.mock('./AccountSettings', () => ({
+  useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }),
+  useAccountSignIn: () => ({
+    state: { account: account.state === null ? null : { state: account.state }, error: false },
+    busy: false,
+    action: vi.fn(async () => {}),
+  }),
+}));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] } }, failed: false, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { ModelHub } from './ModelHub';
@@ -264,6 +271,96 @@ it('only mounts showcase card video playback on hover/focus and stops when leavi
     firstCase.video = originalVideo;
     playSpy.mockRestore();
     pauseSpy.mockRestore();
+  }
+});
+
+it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
+  const { modelHubs } = await import('./modelHubs');
+  expect(modelHubs[0].id).toBe('nano-banana-3');
+  expect(modelHubs[1].id).toBe('happywan');
+
+  // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={vi.fn()} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  // Happywan uses the showcase masonry hub with lightbox duration remix handoff and empty-state fallback.
+  for (const hubId of ['happywan'] as const) {
+    const hub = findModelHub(hubId)!;
+    expect(hub.cases!.length).toBeGreaterThan(0);
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    expect(container.querySelector('h1')?.textContent).toBe(hub.latestModel);
+    const cards = container.querySelectorAll<HTMLElement>('.om-hub-showcase-card');
+    expect(cards.length).toBe(hub.cases!.length);
+    const kindBadge = cards[0].querySelector<HTMLElement>('.om-hub-showcase-kind')!;
+    const expectedModality = hubId === 'nano-banana-3' ? 'image' : 'video';
+    expect(kindBadge.dataset.kind).toBe(expectedModality);
+
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const promptBox = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(promptBox.value.length).toBeGreaterThan(0);
+    if (hubId === 'happywan') {
+      const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
+      expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('video');
+      expect(draft).toMatchObject({
+        modality: 'video',
+        prompt: promptBox.value,
+        references: [],
+        shotPreferences: { duration: expectedDuration },
+      });
+    } else {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('image');
+      expect(draft).toMatchObject({ modality: 'image', prompt: promptBox.value, references: [] });
+    }
+
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+
+    // Empty showcase array still stays on the showcase layout with a clean empty state instead of falling back to Gemini 4.
+    const originalCases = hub.cases;
+    hub.cases = [];
+    try {
+      container = document.createElement('div'); document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+        </I18nProvider>,
+      ));
+      expect(container.querySelector('.om-model-hub-showcase')).not.toBeNull();
+      expect(container.querySelector('.om-hub-showcase-empty')?.textContent).toContain('模板持续上新中');
+    } finally {
+      hub.cases = originalCases;
+    }
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
   }
 });
 
