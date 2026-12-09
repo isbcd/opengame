@@ -1303,6 +1303,9 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
+    throw new Error('Invalid activeArtifactId');
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1324,6 +1327,7 @@ function queuedItemToTurnInput(
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -3435,6 +3439,48 @@ export class SuperAgentConversations {
     return this.createChat(input, randomUUID(), evalSkillsVersion);
   }
 
+  /**
+   * Creates a conversation and starts its first turn in one request, so a first send that fails never leaves an
+   * empty conversation behind (OPEND-6641). Retrying with the same request IDs returns the conversation and turn
+   * the first attempt started. When the turn cannot start, the conversation is deleted if it still has no messages
+   * and no turn is running in it, and the turn's error is passed on.
+   */
+  async createAndStart(
+    input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
+    turn: SuperAgentTurnInput,
+    runtime: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    // A malformed message fails before a conversation is written.
+    validateTurnInput(turn);
+    const created = await this.create(input);
+    try {
+      return await this.start(created.id, turn, runtime);
+    } catch (error) {
+      await this.removeIfUnstarted(created.id, runtime.pilotAccess);
+      throw error;
+    }
+  }
+
+  private async removeIfUnstarted(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    // An earlier attempt of the same request may still be starting this conversation's turn.
+    if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
+    const chat = await this.readChat(id, false).catch(error => {
+      // Another attempt of the same request may already have removed it.
+      if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') {
+        console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      }
+      return null;
+    });
+    if (!chat || chat.messages.length || chat.queuedMessages?.length) return;
+    if (await this.turns.heldElsewhere(id).catch(() => true)) {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: another process may be starting it`);
+      return;
+    }
+    await this.remove(id, pilotAccess).catch(error => {
+      console.warn(`[super-agent] Could not remove conversation ${id} after its first turn failed:`, error);
+    });
+  }
+
   private async createChat(
     input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
     id: string,
@@ -4811,6 +4857,15 @@ export class SuperAgentConversations {
         if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
         throw new Error(PILOT_MESSAGES.previousTurnRunning);
       }
+      const hasExplicitProjectAttachment = Boolean(
+        input.attachments?.some(
+          item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+        ),
+      );
+      if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
+        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
@@ -5256,6 +5311,7 @@ export class SuperAgentConversations {
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+          ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
           createdAt: now,
           updatedAt: now,
         };
