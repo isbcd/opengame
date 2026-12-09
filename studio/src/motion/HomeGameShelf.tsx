@@ -527,7 +527,7 @@ function HomeGameCard({
 
 /**
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
- * fine-grained genre chips, a count, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
+ * fine-grained genre chips, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
 export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: string) => void; onOpenAll: () => void }) {
   const { t, locale } = useI18n();
@@ -560,7 +560,6 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
   return <ExploreShelf<HomeGameCategoryId> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={category}
     onCategory={next => { setCategory(next); send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) }); }}
     action="All templates" onOpen={() => { send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' }); onOpenAll(); }}>
-    {catalog && <span className="om-muted" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
         <HomeGameLeaderboardCard catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />

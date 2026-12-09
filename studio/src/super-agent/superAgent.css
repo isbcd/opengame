@@ -11972,6 +11972,12 @@
   padding-block-start: var(--motion-space-24);
 }
 
+@container sa-stream (min-width: 600px) {
+  .om-sa-stream:is([data-mode='design'], [data-mode='motion']) .om-sa-mode-showcase {
+    padding-block-start: clamp(var(--motion-space-24), 11svh, calc(var(--motion-space-24) + var(--motion-space-56)));
+  }
+}
+
 .om-sa-stream[data-mode='design'] .om-sa-mode-hero,
 .om-sa-stream[data-mode='motion'] .om-sa-mode-hero {
   gap: var(--motion-space-6);
@@ -14946,7 +14952,7 @@
   /* Height of the genre figures at the bottom of the hero; the art background stops above them. */
   --hero-figures: 112px;
   isolation: isolate;
-  /* The switch and headline sit below the top row of cards; the genre figures close the hero right
+  /* The headline sits below the top row of cards; the genre figures close the hero right
      on top of the composer, so figures, toolbar and input read as one group. */
   justify-content: flex-start;
   gap: var(--motion-space-18);
@@ -15142,91 +15148,6 @@
   font-weight: var(--motion-weight-semibold);
 }
 
-/* Mode switch above the headline: no outline; the active side is a glowing gradient pill with a light sweep. */
-.om-sa-game-mode-switch {
-  order: 0;
-  position: relative;
-  z-index: 2;
-  display: inline-grid;
-  grid-template-columns: 1fr 1fr;
-  padding: 5px;
-  overflow: hidden;
-  border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-game-hero-night) 70%, var(--motion-panel));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--motion-game-hero-ink) 8%, transparent),
-    0 12px 32px color-mix(in srgb, var(--motion-game-hero-night) 60%, transparent),
-    0 0 40px color-mix(in srgb, var(--hero-b) 22%, transparent);
-}
-
-.om-sa-game-mode-thumb {
-  position: absolute;
-  inset-block: 5px;
-  inset-inline-start: 5px;
-  width: calc(50% - 5px);
-  overflow: hidden;
-  border-radius: inherit;
-  background: linear-gradient(120deg, var(--motion-game-hero-coin), var(--motion-game-hero-orange));
-  box-shadow:
-    0 0 18px color-mix(in srgb, var(--motion-game-hero-coin-glow) 60%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--motion-game-hero-ink) 40%, transparent);
-  transition: transform 360ms cubic-bezier(0.65, 0, 0.35, 1), box-shadow 360ms var(--motion-ease-out);
-}
-
-/* The money and AAA gradients cross-fade instead of jumping. */
-.om-sa-game-mode-thumb::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(120deg, var(--motion-game-hero-red), var(--motion-game-hero-blue));
-  opacity: 0;
-  transition: opacity 360ms var(--motion-ease-out);
-}
-
-/* Light sweep across the active pill (compositor-only transform to avoid 60Hz repaints). */
-.om-sa-game-mode-thumb::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(105deg, transparent 28%, color-mix(in srgb, var(--motion-game-hero-ink) 55%, transparent) 50%, transparent 72%);
-  transform: translate3d(-120%, 0, 0);
-  animation: om-sa-card-shine 3.2s ease-in-out 600ms infinite;
-}
-
-.om-sa-game-mode-switch[data-theme='epic'] .om-sa-game-mode-thumb {
-  transform: translateX(100%);
-  box-shadow:
-    0 0 20px color-mix(in srgb, var(--motion-game-hero-blue) 65%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--motion-game-hero-ink) 40%, transparent);
-}
-
-.om-sa-game-mode-switch[data-theme='epic'] .om-sa-game-mode-thumb::before { opacity: 1; }
-
-.om-sa-game-mode-option {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 144px;
-  height: 42px;
-  padding: 0 18px;
-  border-radius: inherit;
-  background: transparent;
-  color: var(--motion-muted);
-  font-size: var(--motion-text-body);
-  font-weight: var(--motion-weight-semibold);
-  transition: color 240ms var(--motion-ease-out);
-}
-
-.om-sa-game-mode-option:is(:hover, :active) { background: transparent; color: var(--motion-text); }
-.om-sa-game-mode-option[data-active] {
-  color: var(--motion-game-hero-ink);
-  text-shadow: 0 1px 8px color-mix(in srgb, var(--motion-game-hero-night) 40%, transparent);
-}
-.om-sa-game-mode-option:focus-visible { outline: 2px solid var(--motion-accent); outline-offset: -3px; }
-
 /* Large headline with a light sweep across the letters. */
 .om-sa-mode-hero:has(.om-sa-game-stage) .om-sa-mode-hero-copy h2 {
   font-size: clamp(30px, calc(44 * var(--hero-u)), 56px);
@@ -15263,14 +15184,6 @@
   opacity: 0.24;
 }
 
-:where([data-theme='paper']) .om-sa-game-mode-switch {
-  background: var(--motion-panel);
-  box-shadow:
-    inset 0 0 0 1px var(--motion-border),
-    0 12px 32px color-mix(in srgb, var(--motion-game-hero-night) 12%, transparent),
-    0 0 40px color-mix(in srgb, var(--hero-b) 16%, transparent);
-}
-
 @keyframes om-sa-title-in {
   0% { opacity: 0; transform: translateY(12px) scale(0.96); }
   100% { opacity: 1; transform: none; }
@@ -15281,7 +15194,7 @@
   75%, 100% { background-position: 0 0; }
 }
 
-/* Reserve the same space for either gallery so the switch stays under the pointer. */
+/* Give each cover gallery the same space above the headline. */
 .om-sa-game-cover-slot {
   order: -1;
   margin-block-end: calc(0px - var(--motion-space-24) - var(--motion-space-6));
@@ -15292,6 +15205,13 @@
   min-height: 15cqi;
   aspect-ratio: 4.4;
   pointer-events: none;
+}
+
+@container sa-stream (min-width: 600px) {
+  .om-sa-game-cover-slot {
+    min-height: 0;
+    max-height: clamp(96px, calc(100svh / 6), 128px);
+  }
 }
 
 .om-sa-game-cover-grid,
@@ -15468,11 +15388,6 @@
 .om-sa-game-cover-stage > :nth-child(6) { --cover-yaw: -10deg; }
 .om-sa-game-cover-stage > :nth-child(7) { --cover-yaw: -14deg; }
 
-@keyframes om-sa-card-shine {
-  0%, 60% { transform: translate3d(-120%, 0, 0); }
-  100% { transform: translate3d(120%, 0, 0); }
-}
-
 @container sa-stream (max-width: 820px) {
   .om-sa-game-cover-slot { width: 91%; }
   .om-sa-mode-hero:has(.om-sa-game-stage)::before {
@@ -15528,16 +15443,6 @@
   .om-sa-mode-hero:has(.om-sa-game-stage)::before {
     opacity: 0.72;
   }
-  .om-sa-game-mode-switch {
-    width: 100%;
-    max-width: 280px;
-  }
-  .om-sa-game-mode-option {
-    min-width: 0;
-    height: 36px;
-    padding: 0 var(--motion-space-10);
-    font-size: var(--motion-text-sm);
-  }
   .om-sa-mode-hero:has(.om-sa-game-stage) .om-sa-mode-hero-copy h2 {
     font-size: clamp(20px, 6.2cqi, 26px);
   }
@@ -15554,11 +15459,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .om-sa-game-mode-thumb,
-  .om-sa-game-mode-thumb::before { transition: none; }
-  .om-sa-game-mode-thumb,
-  .om-sa-game-mode-thumb::before,
-  .om-sa-game-mode-thumb::after { animation: none; }
   .om-sa-mode-hero:has(.om-sa-game-stage)::before,
   .om-sa-mode-hero:has(.om-sa-game-stage)::after,
   .om-sa-mode-hero:has(.om-sa-game-stage) .om-sa-mode-hero-copy h2 { animation: none; }
