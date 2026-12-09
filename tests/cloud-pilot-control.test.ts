@@ -2198,6 +2198,7 @@ async function withTwoCloudPods(
     runtimeFor: (sessionKey: string) => any;
     grants: PilotGrants & { openedSessions: string[]; adoptedSessions: string[] };
   }) => Promise<void>,
+  options: SuperAgentConversations['options'] = {},
 ) {
   const savedEnv = { ...process.env };
   process.env.APP_DEPLOYMENT_MODE = 'cloud';
@@ -2255,8 +2256,8 @@ async function withTwoCloudPods(
   setSuperAgentCluster(storeB.directory, clusterB.forOwner(CLUSTER_TEST_OWNER));
   setSuperAgentPilotAccessResolver(storeB.directory, accessFor);
 
-  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60 });
-  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60 });
+  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60, ...options });
+  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60, ...options });
   try {
     await run({ replicaA, replicaB, clusterA, clusterB, turns, conversations, runtimeFor, grants });
   } finally {
@@ -2328,6 +2329,38 @@ test('multi-replica (OPEND-6159): single Pilot stream, live cross-replica SSE ch
       subMidTurn.res.end();
       assert.equal((replicaB as any).remoteMirrors.size, 0, 'closing all local SSE listeners releases the Redis stream subscription');
     });
+  })));
+
+test('multi-replica (OPEND-6672): a subscriber that joined while idle learns how the turn ended after the holder\'s packets stop', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      // The browser subscribes on Replica B while the conversation is idle.
+      const sub = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sub.res as any);
+
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a maze' }, runtimeFor('sess-a'));
+      const req = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req), 'Replica A holds the turn');
+      pilot.emit(reply('1', 'Maze ready.'));
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'running' && sub.frames.some(frame => frame.data.includes('Maze ready.')),
+        'Replica B mirrors the running turn',
+      );
+
+      // The Redis subscription drops: Replica A's later packets, including the final one, never reach Replica B.
+      const mirror = (replicaB as any).remoteMirrors.get(chat.id);
+      await (await mirror.unsubscribePromise)();
+      pilot.finish(req, 'completed');
+      assert.equal((await replicaA.waitForChat(chat.id)).state, 'idle');
+
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'idle',
+        'Replica B reads the finished turn from the stored conversation instead of showing it running forever',
+      );
+      sub.res.end();
+    }, { clusterReconcileMs: 100 });
   })));
 
 test('multi-replica (OPEND-6159): 20 mid-turn queued messages across replicas lose zero items and auto-drain with cross-replica session keys', () =>
