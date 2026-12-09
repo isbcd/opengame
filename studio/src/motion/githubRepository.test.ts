@@ -23,7 +23,7 @@ it('reads the OpenDesign count from the site relay once and shares it across rea
   expect(await Promise.all([read(), read()])).toEqual([111646, 111646]);
   expect(await createRepositoryStarsReader()()).toBe(111646);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(fetcher).toHaveBeenCalledWith(RELAY, expect.objectContaining({ credentials: 'omit' }));
+  expect(fetcher).toHaveBeenCalledWith(RELAY, expect.objectContaining({ credentials: 'same-origin' }));
 });
 
 it('falls back to GitHub directly when the relay is unavailable', async () => {

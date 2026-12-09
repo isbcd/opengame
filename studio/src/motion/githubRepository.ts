@@ -26,7 +26,7 @@ export function templateRepositoryUrl(template: GalleryTemplate): string {
 
 async function readRelayStars(): Promise<number> {
   // This site's server reads GitHub once per refresh for every visitor, so shared office IPs never hit GitHub's per-IP limit.
-  const response = await fetch(STARS_RELAY, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+  const response = await fetch(STARS_RELAY, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('Star relay unavailable');
   return validStars((await response.json())?.stars);
 }
