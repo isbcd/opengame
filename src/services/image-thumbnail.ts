@@ -6,17 +6,22 @@ import {
 
 export type ThumbnailFormat = 'jpeg' | 'webp';
 
-/** Maximum source image size allowed for synchronous inline thumbnail generation in the API process. */
+/**
+ * Inline thumbnail resource envelope for one API replica:
+ * - Up to 2 concurrent renders (`MAX_INLINE_THUMBNAIL_CONCURRENCY = 2`)
+ * - Up to 25 MiB compressed source + 16 Mi decoded pixels (4096×4096 ≈ 64 MiB RGBA in libvips) per slot
+ * - Peak transient memory stays bounded around ~178 MiB per replica; larger/burst sources shed to `worker-media`.
+ */
 export const MAX_INLINE_THUMBNAIL_SOURCE_BYTES = 25 * 1024 * 1024;
 
-/** Maximum decoded pixel count allowed for synchronous inline thumbnail rendering in the API process (~40 MP). */
-export const MAX_INLINE_THUMBNAIL_INPUT_PIXELS = 40_000_000;
+/** Maximum decoded pixel count allowed for synchronous inline thumbnail rendering in the API process (4096×4096 = 16 Mi pixels ≈ 64 MiB RGBA). */
+export const MAX_INLINE_THUMBNAIL_INPUT_PIXELS = 4096 * 4096;
 
 /** Upper bound (seconds) on synchronous inline `sharp` thumbnail execution in the API process. */
 export const INLINE_THUMBNAIL_TIMEOUT_SECONDS = 5;
 
 /** Upper bound on concurrent `sharp` thumbnail renders inside one API process. */
-export const MAX_INLINE_THUMBNAIL_CONCURRENCY = 3;
+export const MAX_INLINE_THUMBNAIL_CONCURRENCY = 2;
 
 /** Maximum queued inline thumbnail requests waiting for a concurrency slot before shedding load to worker-media. */
 export const MAX_INLINE_THUMBNAIL_WAITERS = 6;

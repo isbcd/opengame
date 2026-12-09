@@ -32,6 +32,10 @@ import {
   uploadStagingKey,
   workspaceBlobKey,
 } from '../../src/infra/storage.ts';
+import {
+  MAX_INLINE_THUMBNAIL_CONCURRENCY,
+  MAX_INLINE_THUMBNAIL_WAITERS,
+} from '../../src/services/image-thumbnail.ts';
 import { createAssetRoutes } from '../../src/routes/assets.ts';
 import { createExportRoutes } from '../../src/routes/exports.ts';
 import {
@@ -1125,12 +1129,58 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     };
 
     const bounded = await runBurst('bounded', 6);
-    assert.ok(bounded.maxActiveReads <= 3, `Expected peak inline concurrency <= 3, got ${bounded.maxActiveReads}`);
+    assert.ok(
+      bounded.maxActiveReads <= MAX_INLINE_THUMBNAIL_CONCURRENCY,
+      `Expected peak inline concurrency <= ${MAX_INLINE_THUMBNAIL_CONCURRENCY}, got ${bounded.maxActiveReads}`,
+    );
     assert.equal(bounded.enqueuedCount, 0);
 
-    // 3b. 12 concurrent cold misses (> 3 active + 6 waiters = 9) shed excess requests to worker-media + original stream.
-    const shed = await runBurst('shed', 12);
+    // 3b. Requests above active + waiter capacity shed excess work to worker-media + original stream.
+    const burstTotal = MAX_INLINE_THUMBNAIL_CONCURRENCY + MAX_INLINE_THUMBNAIL_WAITERS + 3;
+    const shed = await runBurst('shed', burstTotal);
     assert.ok(shed.enqueuedCount >= 3, `Expected >=3 shed requests enqueued to worker, got ${shed.enqueuedCount}`);
+
+    // 4. An image exceeding the 16 Mi pixel inline cap (e.g. 5000x4000 flat PNG < 1 MiB) sheds cleanly to worker-media
+    // without re-reading Shelf or crashing the API process.
+    const hugeFlatPng = await sharp({
+      create: { width: 5000, height: 4000, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
+    }).png({ compressionLevel: 9 }).toBuffer();
+    const hugeSha = createHash('sha256').update(hugeFlatPng).digest('hex');
+    const hugeLoc = await library.put({
+      workspaceId: WID_A,
+      assetId: AID_A,
+      versionId: VID_A,
+      filename: 'huge-flat.png',
+      body: hugeFlatPng,
+      contentType: 'image/png',
+    });
+    const hugeRow = {
+      ...goneRow,
+      filename: 'huge-flat.png',
+      sizeBytes: hugeFlatPng.byteLength,
+      sha256: hugeSha,
+      shelfProjectId: hugeLoc.projectId,
+      shelfPath: hugeLoc.path,
+      shelfRevision: hugeLoc.revision,
+      shelfEtag: hugeLoc.etag,
+    };
+    const hugeEnqueued: string[] = [];
+    shelfReads = 0;
+    const { db: hugeDb } = createScriptedDb({ selectQueue: [[hugeRow]] });
+    const hugeService = new AssetLibraryService({
+      db: hugeDb,
+      storage: new MemoryStorage(),
+      library,
+      queues: { enqueueMediaIngest: async (name) => { hugeEnqueued.push(name); return {} as never; } },
+    });
+    const hugeApp = createAssetRoutes({ assetService: hugeService, getAuth: () => authFor() });
+    const hugeRes = await hugeApp.request(thumbUrl);
+    assert.equal(hugeRes.status, 200);
+    assert.equal(hugeRes.headers.get('content-type'), 'image/png');
+    assert.equal(hugeRes.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await hugeRes.arrayBuffer()), hugeFlatPng);
+    assert.equal(shelfReads, 1, 'Over-pixel-budget fallback must reuse prefetched bytes instead of re-reading Shelf');
+    assert.deepEqual(hugeEnqueued, ['image_thumbnail']);
   });
 
   it('moves a version still in S3 to Shelf before handing it to an Agent turn, and not from the thumbnail fallback', async () => {
