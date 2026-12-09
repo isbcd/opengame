@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
+import type { PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
@@ -66,6 +67,7 @@ type Held = {
 class FakePilot {
   readonly inputs = new Map<string, Held>();
   readonly sent: string[] = [];
+  readonly mediaPolicies: Array<PilotSendInputOptions['mediaPolicy']> = [];
   readonly texts: string[] = [];
   sessionConfig?: unknown;
   readonly streamsFrom: (string | null)[] = [];
@@ -129,12 +131,13 @@ class FakePilot {
     return { requestId, execute: async () => { this.ask(); return { sessionId: 's-1' }; } };
   }
 
-  sendInput(_sessionId: string, text: string, requestId = 'input') {
+  sendInput(_sessionId: string, text: string, requestId = 'input', options?: PilotSendInputOptions) {
     return {
       requestId,
       execute: async () => {
         this.ask();
         this.sent.push(requestId);
+        this.mediaPolicies.push(options?.mediaPolicy);
         this.texts.push(text);
         if (!this.inputs.has(requestId)) this.inputs.set(requestId, { state: this.initialInputState, reason: null, finalCursor: null });
         return { commandId: `cmd-${requestId}` };
@@ -306,7 +309,7 @@ test('pilot turn: send retries and reconciliation do not consume the accepted in
   });
   const running = runPilotTurn({ chat }, input, deps);
   await following.promise;
-  assert.deepEqual(writes[0], { requestId: sendId, sessionId: 's-1', startedAt: 1_000 });
+  assert.deepEqual(writes[0], { requestId: sendId, sessionId: 's-1', startedAt: 1_000, mediaPolicy: { version: 1, mode: 'forbid' } });
   assert.equal(writes.at(-1)?.acceptedAt, 136_000, 'confirmed acceptance is durable before following the input');
   assert.equal(writes.at(-1)?.startedAt, 1_000, 'the overall turn start is unchanged');
   await delay(20);
@@ -843,12 +846,21 @@ test('cloud turn: when Pilot does not answer Stop in time, the turn ends here an
 test('cloud turn: a restart leaves the turn running and the next request picks it up to its end', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime, grants }) => {
-    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'auto' });
     await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
     await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'req-1')), 'Pilot holds the first input');
     pilot.emit(reply('1', 'Building the runner.'));
     await until(() => service().active.get(chat.id)?.chat.remote?.cursor?.value === '1', 'the first reply is shown');
-    await service().enqueueMessage(chat.id, { requestId: 'req-2', text: 'Add a boss wave' }, runtime.pilotAccess);
+    const queued = await service().enqueueMessage(chat.id, {
+      requestId: 'req-2', text: 'Add a boss wave', paidGenerationPolicy: 'forbid',
+      approvalTimeoutMs: 1500, failFastOnApproval: true,
+    }, runtime.pilotAccess);
+    const queueId = queued.queuedMessages![0].id;
+    await service().updateQueuedMessage(chat.id, queueId, { text: 'Add a boss wave', approvalTimeoutMs: 2000, failFastOnApproval: false });
+    const item = (await onDisk(service(), chat.id)).queuedMessages![0];
+    assert.equal(item.paidGenerationPolicy, 'forbid');
+    assert.equal(item.approvalTimeoutMs, 2000);
+    assert.equal(item.failFastOnApproval, false);
 
     await restart();
     const first = pilotInputRequestId(chat.id, 'req-1');
@@ -874,6 +886,9 @@ test('cloud turn: a restart leaves the turn running and the next request picks i
     const second = pilotInputRequestId(chat.id, 'req-2');
     await until(() => pilot.sent.length === 2, 'the queued message is sent');
     assert.deepEqual(pilot.sent, [first, second]);
+    assert.deepEqual(pilot.mediaPolicies, [{ version: 1, mode: 'auto' }, { version: 1, mode: 'forbid' }]);
+    assert.equal(service().active.get(chat.id)?.approvalTimeoutMs, 2000);
+    assert.equal(service().active.get(chat.id)?.failFastOnApproval, false);
     pilot.finish(second, 'completed');
     const done = await service().waitForChat(chat.id);
     assert.equal(done.state, 'idle', done.error);

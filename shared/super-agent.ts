@@ -163,6 +163,9 @@ export type SuperAgentFollowUpMode = 'steer' | 'queue';
 
 export type PaidGenerationPolicy = 'auto' | 'ask' | 'forbid';
 
+/** Versioned, per-input paid media policy understood by Pilot. */
+export type PilotMediaPolicy = { version: 1; mode: PaidGenerationPolicy };
+
 export const DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const MIN_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 100;
 export const MAX_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -587,7 +590,7 @@ export type SuperAgentToolEvent = {
   callId: string;
   tool: string;
   label: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'completed' | 'failed' | 'blocked';
   category?: SuperAgentToolCategory;
   /** Structured UI semantics emitted by backend so timeline rendering does not parse tool names. */
   domain?: string;
@@ -716,6 +719,9 @@ export type SuperAgentQueuedMessage = {
   model?: string;
   reasoning?: string;
   permissionMode?: SuperAgentPermissionMode;
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  approvalTimeoutMs?: number;
+  failFastOnApproval?: boolean;
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
@@ -804,6 +810,8 @@ export type SuperAgentPilotInput = {
   requestId: string;
   sessionId: string;
   startedAt: number;
+  /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
+  mediaPolicy?: PilotMediaPolicy;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */

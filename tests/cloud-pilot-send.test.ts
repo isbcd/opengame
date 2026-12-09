@@ -26,7 +26,7 @@ import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+import type { PilotMediaPolicy, SuperAgentChat } from '../shared/super-agent.ts';
 
 class FakeSdkError extends Error {
   readonly code: string;
@@ -81,7 +81,7 @@ class FakePilot implements PilotInputClient {
   readonly held = new Map<string, Map<string, string>>(); // sessionId -> requestId -> text
   readonly sends: {
     sessionId: string; requestId: string; text: string; persisted: unknown; attachments?: readonly AttachmentRef[];
-    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number;
+    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy;
   }[] = [];
   readonly sessions = new Set<string>(['s-1']);
   steps: Step[] = [];
@@ -110,7 +110,7 @@ class FakePilot implements PilotInputClient {
     sessionId: string,
     text: string,
     requestId = 'generated',
-    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number },
+    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy },
   ) {
     return {
       requestId,
@@ -120,6 +120,7 @@ class FakePilot implements PilotInputClient {
           requestId,
           text,
           persisted: this.persisted(),
+          mediaPolicy: options?.mediaPolicy,
           ...(options?.attachments ? { attachments: options.attachments } : {}),
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
           ...(options?.mcpRefreshToken ? { mcpRefreshToken: options.mcpRefreshToken } : {}),
@@ -542,6 +543,7 @@ test('pilot turn: an uncertain send is resent with the same ID and Pilot holds t
   assert.equal(pilot.sends.length, 2);
   assert.deepEqual(pilot.sends.map(send => send.requestId), [sendId, sendId]);
   assert.equal(pilot.sends[0].text, pilot.sends[1].text);
+  assert.deepEqual(pilot.sends.map(send => send.mediaPolicy), [{ version: 1, mode: 'forbid' }, { version: 1, mode: 'forbid' }]);
   assert.equal(pilot.held.get('s-1')?.size, 1);
   assert.equal(record.remote?.activeInput, undefined);
 });
@@ -589,6 +591,25 @@ test('pilot turn: a missing session is rebuilt and the same ID is sent to it wit
   assert.equal((pilot.sends[1].persisted as any).activeInput.sessionId, 's-2');
   assert.match(pilot.sends[1].text, /<opendesign_compacted_history>/);
   assert.ok(writes.length >= 2);
+  assert.equal(record.remote?.activeInput, undefined);
+});
+
+test('pilot media policy snapshot survives session rebuild and uncertain retry', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'ask' as const } };
+  pilot.steps = ['not_found', 'uncertain', 'ok'];
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    turn.chat.permissionMode = 'auto';
+    turn.chat.generationAutoApproved = true;
+    return rebuild(turn);
+  };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 3);
+  for (const send of pilot.sends) {
+    assert.deepEqual(send.mediaPolicy, { version: 1, mode: 'ask' });
+    assert.deepEqual((send.persisted as any).activeInput.mediaPolicy, send.mediaPolicy);
+  }
   assert.equal(record.remote?.activeInput, undefined);
 });
 

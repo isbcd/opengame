@@ -1344,5 +1344,7 @@
   "Editable project open": "Bearbeitbares Projekt geöffnet",
   "Anyone with the link can watch the video preview in a browser.": "Alle mit dem Link können die Videovorschau im Browser ansehen.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Melden Sie sich bei OpenDesign an, um die Videovorschau zu veröffentlichen und einen Freigabelink zu erhalten.",
-  "Publish preview & copy link": "Vorschau veröffentlichen und Link kopieren"
+  "Publish preview & copy link": "Vorschau veröffentlichen und Link kopieren",
+  "Paid media generation is disabled for this message. No paid media request was sent.": "Die kostenpflichtige Mediengenerierung ist für diese Nachricht deaktiviert. Es wurde keine kostenpflichtige Medienanfrage gesendet.",
+  "Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.": "Die Freigabe kostenpflichtiger Medien ist vorübergehend nicht verfügbar. Es wurde keine kostenpflichtige Medienanfrage gesendet. Wenn Sie die Kosten akzeptieren, aktivieren Sie die automatische Mediengenerierung und die automatische Tool-Freigabe (Immer erlauben) oder versuchen Sie es später erneut."
 }

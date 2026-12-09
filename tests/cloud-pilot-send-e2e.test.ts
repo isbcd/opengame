@@ -23,7 +23,7 @@ const testPilotAccess = (client: unknown) => {
   return { sessionKey: 'session-test', open: async () => lease(), adopt: async () => lease(), discard: async () => {} };
 };
 
-type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any };
+type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any; mediaPolicy?: unknown };
 type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
 type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
 type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
@@ -123,7 +123,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (typeof body.text !== 'string' || body.text.includes('\0')) return reply(res, 400, { error: { code: 'invalid_request' } });
-      received.push({ sessionId, requestId: body.requestId, text: body.text, recordOnDisk: await readRecord() });
+      received.push({ sessionId, requestId: body.requestId, text: body.text, mediaPolicy: body.mediaPolicy, recordOnDisk: await readRecord() });
       if (!inputs.has(body.requestId)) inputs.set(body.requestId, body.text);
       return reply(res, 200, { commandId: `cmd-${body.requestId}` });
     }
@@ -243,6 +243,63 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
   } finally {
     await service.close();
     process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud paid media policy reaches the real SDK HTTP body and policy denials are persisted as blocked tools', () => fixture(async store => {
+  const env = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  let chatFile = '';
+  const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')), () => true, mountsOf, requestId => {
+    const mode = requestId.split(':').at(-1);
+    if (mode === 'auto' || mode === 'always-allow') return [];
+    const code = mode === 'forbid' || mode === 'always-allow-forbid' ? 'paid_media_forbidden' : 'paid_media_approval_unavailable';
+    return [{ type: 'tool', callId: 'media-' + mode, name: 'generate_media', outcome: 'failed',
+      text: `[media_error:permission_denied] ${code}: Media generation denied.` }];
+  });
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ permissionMode: 'auto' });
+    chatFile = await service.file(chat.id);
+    for (const [requestId, policy, permissionMode, mode] of [
+      ['forbid', 'forbid', 'auto', 'forbid'],
+      ['ask', 'ask', 'auto', 'ask'],
+      ['on-request', 'auto', 'on-request', 'ask'],
+      ['auto', 'auto', 'auto', 'auto'],
+      ['always-allow', 'ask', 'on-request', 'auto'],
+      ['always-allow-forbid', 'forbid', 'auto', 'forbid'],
+    ] as const) {
+      if (requestId === 'always-allow') {
+        // Simulate a conversation in which the user previously selected Always allow.
+        const recorded = JSON.parse(await readFile(chatFile, 'utf8'));
+        recorded.generationAutoApproved = true;
+        await writeFile(chatFile, JSON.stringify(recorded));
+      }
+      await service.start(chat.id, { requestId, text: 'Create an icon.', paidGenerationPolicy: policy, permissionMode }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+      const sent = pilot.received.at(-1)!;
+      assert.deepEqual(sent.mediaPolicy, { version: 1, mode });
+      assert.deepEqual(sent.recordOnDisk.remote.activeInput.mediaPolicy, sent.mediaPolicy);
+      if (mode !== 'auto') {
+        const tool = finished.messages.find(message => message.id === 'tool:media-' + requestId)?.toolEvent;
+        assert.equal(tool?.status, 'blocked');
+        assert.match(tool?.summary ?? '', /No paid media request was sent/);
+        if (mode === 'ask') assert.match(tool?.summary ?? '', /Always allow/);
+        assert.equal(tool?.fileOp, undefined);
+      }
+    }
+  } finally {
+    await service.close();
+    process.env = env;
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
 }));

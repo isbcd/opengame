@@ -22,11 +22,12 @@
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, InputStatus, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, InputStatus, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
+import type { PilotSendInputOptions } from './client.ts';
 import type { PilotHandover } from './attachments.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
@@ -156,7 +157,7 @@ export type PilotTurnDeps = {
   log?: (message: string, detail?: Record<string, unknown>) => void;
 };
 
-export type PilotTurnInput = { requestId: string; text: string };
+export type PilotTurnInput = { requestId: string; text: string; mediaPolicy?: PilotMediaPolicy };
 
 export type PilotTurnOutcome =
   /**
@@ -749,16 +750,18 @@ export async function runPilotTurn(
     text: string,
     requestId: string,
     attachments: readonly AttachmentRef[],
+    mediaPolicy: PilotMediaPolicy,
   ): Promise<SendResult> => {
     const { sessionId } = session;
     const tokens = await mcpTokens();
-    const options: SendInputOptions = {
+    const options: PilotSendInputOptions = {
+      mediaPolicy,
       ...(attachments.length ? { attachments } : {}),
       ...(tokens
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
     };
-    const command = client.sendInput(sessionId, text, requestId, Object.keys(options).length ? options : undefined);
+    const command = client.sendInput(sessionId, text, requestId, options);
     let result = await attempt(command);
     if (result.kind !== 'uncertain') return result;
     result = await attempt(command);
@@ -804,6 +807,14 @@ export async function runPilotTurn(
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
       await clearActiveInput(earlier.requestId);
     }
+
+    // Preserve the same authorization if this request is retried. Legacy or invalid
+    // snapshots must not acquire permission from a later preference change.
+    const proposed = earlier?.requestId === requestId ? earlier.mediaPolicy : input.mediaPolicy;
+    const mediaPolicy: PilotMediaPolicy = {
+      version: 1,
+      mode: proposed?.version === 1 && isPaidGenerationPolicy(proposed.mode) ? proposed.mode : 'forbid',
+    };
 
     // Step 1: the session and the conversation's game.
     let session: PilotSession;
@@ -916,7 +927,7 @@ export async function runPilotTurn(
     checkStopped();
 
     // Step 3: record the send ID and where the turn's events start, then send.
-    const record: SuperAgentPilotInput = { requestId, sessionId: session.sessionId, startedAt: Date.now() };
+    const record: SuperAgentPilotInput = { requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy };
     chat.remote = {
       ...chat.remote,
       activeInput: record,
@@ -924,7 +935,7 @@ export async function runPilotTurn(
     };
     await deps.persist();
 
-    let result = await deliver(client, session, built.text, requestId, built.attachments);
+    let result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
     if (result.kind === 'session-missing') {
       log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
       try {
@@ -944,7 +955,7 @@ export async function runPilotTurn(
         return fail(handOverErrorMessage(error), true);
       }
       checkStopped();
-      result = await deliver(client, session, built.text, requestId, built.attachments);
+      result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
     switch (result.kind) {

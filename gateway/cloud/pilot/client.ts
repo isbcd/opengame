@@ -10,7 +10,36 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import type { PilotClient, ClientOptions } from '@powerformer-internal/pilot-sdk';
+import type { PilotClient, ClientOptions, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { PilotMediaPolicy } from '../../../shared/super-agent.ts';
+
+export type PilotSendInputOptions = SendInputOptions & { mediaPolicy?: PilotMediaPolicy };
+
+/**
+ * Compatibility for the locked SDK 0.6.0, whose sendInput whitelist drops mediaPolicy.
+ * Reuse its command builder (including authentication, receipts, retries and failover)
+ * rather than duplicating its HTTP transport. Remove this shim when adopting a SDK
+ * release that serializes mediaPolicy itself. Never fall back to an unprotected send.
+ */
+function withMediaPolicy(client: PilotClient): PilotClient {
+  const original = client.sendInput.bind(client);
+  const wire = client as unknown as {
+    command(path: string, fields: object, receiptKey: 'commandId', requestId?: string): ReturnType<PilotClient['sendInput']>;
+  };
+  client.sendInput = (id: string, text: string, requestId?: string, options?: PilotSendInputOptions) => {
+    if (!options?.mediaPolicy) return original(id, text, requestId, options);
+    return wire.command(`/v1/sessions/${encodeURIComponent(id)}/inputs`, {
+      text,
+      model: options.model,
+      attachments: options.attachments,
+      mcpToken: options.mcpToken,
+      mcpRefreshToken: options.mcpRefreshToken,
+      mcpTokenExpiresIn: options.mcpTokenExpiresIn,
+      mediaPolicy: options.mediaPolicy,
+    }, 'commandId', requestId);
+  };
+  return client;
+}
 
 const require = createRequire(import.meta.url);
 
@@ -38,7 +67,7 @@ export function createPilotClient(
 ): PilotClient | null {
   if (!addresses.length) return null;
   const { PilotClient } = require(fileURLToPath(import.meta.resolve('@powerformer-internal/pilot-sdk'))) as typeof import('@powerformer-internal/pilot-sdk');
-  return new PilotClient({ getTicket: ticketSource(env), ...options, addresses });
+  return withMediaPolicy(new PilotClient({ getTicket: ticketSource(env), ...options, addresses }));
 }
 
 let shared: PilotClient | null | undefined;

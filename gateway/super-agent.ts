@@ -1315,6 +1315,9 @@ function queuedItemToTurnInput(
     ...(item.model ? { model: item.model } : {}),
     ...(item.reasoning ? { reasoning: item.reasoning } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+    ...(item.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: item.paidGenerationPolicy } : {}),
+    ...(item.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: item.approvalTimeoutMs } : {}),
+    ...(item.failFastOnApproval !== undefined ? { failFastOnApproval: item.failFastOnApproval } : {}),
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
@@ -5125,6 +5128,7 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const unboundUploads = await this.validateUploadAttachmentsForChat(id, sanitizedAttachments);
     if (!this.cluster) await this.assertNotOwnedExternally(id);
+    const queuedPaidPolicy = input.paidGenerationPolicy ?? this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
     const nextQueuedId = randomUUID();
     let recordedQueued = false;
     if (pilotAccess?.sessionKey && this.cluster) {
@@ -5153,7 +5157,12 @@ export class SuperAgentConversations {
           ...(input.engine ? { engine: input.engine } : {}),
           ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
-          ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
+          ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto'
+            ? { permissionMode: input.permissionMode }
+            : { permissionMode: chat.permissionMode }),
+          paidGenerationPolicy: queuedPaidPolicy,
+          ...(input.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),
+          ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
@@ -5259,6 +5268,9 @@ export class SuperAgentConversations {
       if (patch.permissionMode === 'on-request' || patch.permissionMode === 'auto') {
         item.permissionMode = patch.permissionMode;
       }
+      if (patch.paidGenerationPolicy !== undefined) item.paidGenerationPolicy = patch.paidGenerationPolicy;
+      if (patch.approvalTimeoutMs !== undefined) item.approvalTimeoutMs = patch.approvalTimeoutMs;
+      if (patch.failFastOnApproval !== undefined) item.failFastOnApproval = patch.failFastOnApproval;
       item.updatedAt = Date.now();
       if (unboundUploads.length) written = structuredClone(item);
     });
@@ -6512,7 +6524,15 @@ export class SuperAgentConversations {
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
-    await this.endPilotTurn(active, await runPilotTurn(active, input, this.pilotTurnDeps(active, runtime)));
+    const prefs = await this.getPreferences();
+    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+    const hardForbid = this.options.paidGenerationPolicy === 'forbid' || resolvePaidGenerationPolicy(prefs, process.env) === 'forbid';
+    const mode = paidPolicy === 'forbid' || hardForbid ? 'forbid'
+      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : 'ask';
+    await this.endPilotTurn(active, await runPilotTurn(active, {
+      ...input, mediaPolicy: { version: 1, mode },
+    }, this.pilotTurnDeps(active, runtime)));
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
@@ -7245,7 +7265,7 @@ export class SuperAgentConversations {
             callId: ev.callId,
             tool: ev.tool,
             label,
-            status: ev.ok ? 'completed' : 'failed',
+            status: ev.ok ? 'completed' : ev.policyBlocked ? 'blocked' : 'failed',
             category,
             ...buildStructuredToolFields(classified, validated, toolArgs),
             ...(command ? { command } : {}),
