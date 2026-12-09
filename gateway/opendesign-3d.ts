@@ -449,8 +449,22 @@ export async function discoverOpenDesignSpatial(
   };
 }
 
-function sleep(ms: number) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new Error('Aborted'));
+  }
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('Aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function checkpointFileFor(store: WorkspaceStore, domain: '3d' | 'world', requestId: string): string {
@@ -820,6 +834,11 @@ async function submitAndWaitTask(
     baseUrl: config.baseUrl,
     auth: config.apiKey,
     fetcher,
+    submitRetry: {
+      maxTransportRetries: 3,
+      maxBusyRetries: 3,
+      ...(retryBaseDelayMs !== undefined ? { baseDelayMs: retryBaseDelayMs } : {}),
+    },
     verifyBeforeRetry: options.verifyBeforeRetry,
     onProgress: async event => {
       if (event.phase === 'reconnecting') {
@@ -836,7 +855,6 @@ async function submitAndWaitTask(
     if (options.deadlineMs !== undefined && Date.now() >= deadline) {
       throw createTimeoutError();
     }
-    config.telemetry?.report('submitting', { pipelineStep, mode });
     const submissionJobId = deterministicAttributionUuid(idempotencyKey);
     const submitHeaders = mediaSubmitHeaders(config.baseUrl, submissionJobId);
     const imageAssetIds = Array.isArray(payload.image_asset_ids)
@@ -857,10 +875,11 @@ async function submitAndWaitTask(
         idempotencyKey: submissionJobId,
         headers: submitHeaders,
         timeoutMs: SUBMIT_TIMEOUT_MS,
+        deadlineAt: deadline,
       });
       submittedTaskId = receipt.taskId;
     } catch (rawError) {
-      const error = toOpenGameProviderError(rawError);
+      const error = toOpenGameProviderError(rawError, { label: '3D gateway' });
       if (error instanceof ProviderError && error.status === 404 && error.upstreamCode === 'asset_not_found') {
         await options.onAssetNotFound?.();
       }
@@ -875,59 +894,103 @@ async function submitAndWaitTask(
 
   config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId });
   const pollController = new AbortController();
+  let deadlineExceeded = false;
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const triggerDeadlineAbort = () => {
+    deadlineExceeded = true;
+    if (!pollController.signal.aborted) {
+      pollController.abort(createTimeoutError(taskId));
+    }
+  };
+  const initialRemainingMs = deadline - Date.now();
+  if (initialRemainingMs <= 0) {
+    triggerDeadlineAbort();
+  } else {
+    deadlineTimer = setTimeout(triggerDeadlineAbort, initialRemainingMs);
+    deadlineTimer.unref?.();
+  }
   let lastReportedProgress: number | undefined;
-  for (;;) {
-    const polledState = await retryRead(
-      async () => {
-        try {
-          return await spatialNamespace.getTask(taskId!);
-        } catch (error) {
-          throw toOpenGameProviderError(error);
-        }
-      },
-      pollController.signal,
-      4,
-      async () => { config.telemetry?.report('reconnecting', { pipelineStep, mode, remoteId: taskId }); },
-      async () => { config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId }); },
-      retryBaseDelayMs !== undefined ? { baseDelayMs: retryBaseDelayMs } : undefined,
-    );
-    const polled = polledState.raw as any;
-    const rawProgress = typeof polled.progress === 'number' ? polled.progress : Number(polled.progress);
-    if (Number.isFinite(rawProgress) && rawProgress >= 0 && rawProgress <= 100) {
-      const normalizedProgress = Math.round(rawProgress);
-      if (normalizedProgress !== lastReportedProgress) {
-        lastReportedProgress = normalizedProgress;
-        config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId, progress: normalizedProgress });
+  try {
+    for (;;) {
+      const remainingBeforePoll = deadline - Date.now();
+      if (deadlineExceeded || pollController.signal.aborted || remainingBeforePoll <= 0) {
+        triggerDeadlineAbort();
+        break;
       }
-    }
-    const status = String(polled.status ?? polled.state ?? '').toLowerCase();
-    if (status === 'succeeded' || status === 'completed' || status === 'success') {
-      const artifacts = Array.isArray(polled.artifacts) ? polled.artifacts : [];
-      return { taskId, status, artifacts, raw: polled };
-    }
-    if (status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'canceled' || status === 'error') {
-      const errMsg = polled?.error?.message || polled?.error || polled?.message || status;
-      const explicitCode = boundedUpstreamCode(polled?.error?.code)
-        ?? boundedUpstreamCode(polled?.error?.error_code)
-        ?? boundedUpstreamCode(polled?.error_code)
-        ?? boundedUpstreamCode(polled?.code)
-        ?? boundedUpstreamCode(polled?.error);
-      const upstreamCode = resolveRemoteTaskUpstreamCode(
-        status,
-        { code: explicitCode, message: typeof errMsg === 'string' ? errMsg : undefined },
-        'expired',
+      const polledState = await retryRead(
+        async () => {
+          const remaining = deadline - Date.now();
+          if (deadlineExceeded || pollController.signal.aborted || remaining <= 0) {
+            triggerDeadlineAbort();
+            throw createTimeoutError(taskId);
+          }
+          try {
+            return await spatialNamespace.getTask(taskId!, {
+              signal: pollController.signal,
+              timeoutMs: Math.min(REQUEST_TIMEOUT_MS, remaining),
+              deadlineAt: deadline,
+            });
+          } catch (error) {
+            if (deadlineExceeded || pollController.signal.aborted) {
+              throw createTimeoutError(taskId);
+            }
+            throw toOpenGameProviderError(error, { label: '3D gateway' });
+          }
+        },
+        pollController.signal,
+        4,
+        async () => { config.telemetry?.report('reconnecting', { pipelineStep, mode, remoteId: taskId }); },
+        async () => { config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId }); },
+        retryBaseDelayMs !== undefined ? { baseDelayMs: retryBaseDelayMs } : undefined,
       );
-      config.telemetry?.report('remote_failed', { pipelineStep, mode, remoteId: taskId, remoteTerminal: true });
-      // Best-effort checkpoint update: never mask the remote terminal failure or telemetry if disk/lock write fails.
-      await options.onTerminalFailure?.({ taskId, step: pipelineStep, status, upstreamCode }).catch(() => {});
-      throw withErrorMeta(
-        new Error(`3D task ${taskId} (${String(payload.operation ?? 'unknown')}) ${status}; the remote task is terminal`),
-        { ...(upstreamCode ? { upstreamCode } : {}), errorSource: 'api' },
-      );
+      const polled = polledState.raw as any;
+      const rawProgress = typeof polled.progress === 'number' ? polled.progress : Number(polled.progress);
+      if (Number.isFinite(rawProgress) && rawProgress >= 0 && rawProgress <= 100) {
+        const normalizedProgress = Math.round(rawProgress);
+        if (normalizedProgress !== lastReportedProgress) {
+          lastReportedProgress = normalizedProgress;
+          config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId, progress: normalizedProgress });
+        }
+      }
+      const status = String(polled.status ?? polled.state ?? '').toLowerCase();
+      if (status === 'succeeded' || status === 'completed' || status === 'success') {
+        const artifacts = Array.isArray(polled.artifacts) ? polled.artifacts : [];
+        return { taskId, status, artifacts, raw: polled };
+      }
+      if (status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'canceled' || status === 'error') {
+        const errMsg = polled?.error?.message || polled?.error || polled?.message || status;
+        const explicitCode = boundedUpstreamCode(polled?.error?.code)
+          ?? boundedUpstreamCode(polled?.error?.error_code)
+          ?? boundedUpstreamCode(polled?.error_code)
+          ?? boundedUpstreamCode(polled?.code)
+          ?? boundedUpstreamCode(polled?.error);
+        const upstreamCode = resolveRemoteTaskUpstreamCode(
+          status,
+          { code: explicitCode, message: typeof errMsg === 'string' ? errMsg : undefined },
+          'expired',
+        );
+        config.telemetry?.report('remote_failed', { pipelineStep, mode, remoteId: taskId, remoteTerminal: true });
+        // Best-effort checkpoint update: never mask the remote terminal failure or telemetry if disk/lock write fails.
+        await options.onTerminalFailure?.({ taskId, step: pipelineStep, status, upstreamCode }).catch(() => {});
+        throw withErrorMeta(
+          new Error(`3D task ${taskId} (${String(payload.operation ?? 'unknown')}) ${status}; the remote task is terminal`),
+          { ...(upstreamCode ? { upstreamCode } : {}), errorSource: 'api' },
+        );
+      }
+      const remainingMs = deadline - Date.now();
+      if (deadlineExceeded || pollController.signal.aborted || remainingMs <= 0) {
+        triggerDeadlineAbort();
+        break;
+      }
+      await sleep(Math.min(pollMs, remainingMs), pollController.signal);
     }
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) break;
-    await sleep(Math.min(pollMs, remainingMs));
+  } catch (error) {
+    if (deadlineExceeded || (error as { code?: unknown })?.code === 'GENERATION_TIMED_OUT') {
+      throw createTimeoutError(taskId);
+    }
+    throw error;
+  } finally {
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
   }
   throw createTimeoutError(taskId);
 }

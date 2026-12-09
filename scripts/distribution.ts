@@ -852,6 +852,32 @@ export async function distributionFiles(profile: string, include: (file: string)
   }
   for (const directory of ['shared', 'gateway', 'packages/opengame-sdk/src', 'packages/media-sdk/src']) await walk(directory, /\.(?:ts|mjs|json)$/);
   files.push('packages/opengame-sdk/package.json', 'packages/media-sdk/package.json');
+  const mediaSdkPkg = JSON.parse(await readFile(path.join(root, 'packages/media-sdk/package.json'), 'utf8')) as {
+    main?: string;
+    module?: string;
+    types?: string;
+    exports?: Record<string, string | Record<string, string>>;
+  };
+  const declaredMediaSdkDist = new Set<string>();
+  const recordMediaSdkDistTarget = (rel: unknown) => {
+    if (typeof rel !== 'string') return;
+    const clean = rel.replace(/^\.\//, '');
+    if (clean.startsWith('dist/')) declaredMediaSdkDist.add('packages/media-sdk/' + clean);
+  };
+  recordMediaSdkDistTarget(mediaSdkPkg.main);
+  recordMediaSdkDistTarget(mediaSdkPkg.module);
+  recordMediaSdkDistTarget(mediaSdkPkg.types);
+  for (const target of Object.values(mediaSdkPkg.exports ?? {})) {
+    if (typeof target === 'string') recordMediaSdkDistTarget(target);
+    else if (target && typeof target === 'object') {
+      for (const nested of Object.values(target)) recordMediaSdkDistTarget(nested);
+    }
+  }
+  const hasMediaSdkDist = await lstat(path.join(root, 'packages/media-sdk/dist')).then(info => info.isDirectory(), () => false);
+  if (hasMediaSdkDist) {
+    await walk('packages/media-sdk/dist', /\.(?:mjs|cjs|ts|json)$/);
+  }
+  files.push(...declaredMediaSdkDist);
   // Public, pinned design-system references; generated local kits stay outside the checkout.
   const brandRoot = 'library/brand-kits';
   files.push(...['catalog.json', 'websites.json', 'NOTICE.md', 'OPENDESIGN-LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'assets/gsap.min.js'].map(file => brandRoot + '/' + file));
@@ -875,6 +901,9 @@ export async function distributionFiles(profile: string, include: (file: string)
   const selected = selectDistributionFiles(files, include);
   for (const file of selected) {
     const info = await lstat(path.join(root, file)).catch(error => {
+      if (error.code === 'ENOENT' && file.startsWith('packages/media-sdk/dist/')) {
+        throw new Error(`Missing built media-sdk artifact: ${file}. Run npm run media-sdk:build before packaging.`);
+      }
       if (error.code === 'ENOENT' && /\.(?:mp4|motion|gif|png|jpe?g|webp)$/i.test(file)) throw new Error(`Optional media is missing: ${file}. Run npm run media:pull for transferred files, or the scoped LFS pull in docs/repository-storage.md.`);
       throw error;
     });

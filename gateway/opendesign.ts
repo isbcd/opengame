@@ -14,6 +14,7 @@ import {
 } from '../shared/amr-media-contract.ts';
 import {
   createOpenGameMediaSdkClient,
+  deterministicAttributionUuid,
   isMediaSdkError,
   OFFICIAL_AMR_ORIGIN,
   toOpenGameProviderError,
@@ -34,6 +35,26 @@ export const OPEN_DESIGN_MEDIA_MODELS_PATH = '/api/v1/media/models?include_audio
 const CLOUD_MODEL_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const ACCOUNT_MODEL_ID_PATTERN = /^[\w./:-]{1,180}$/;
 
+const CANONICAL_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isOfficialProductionBaseUrl(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (trimmed === productionApi) return true;
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return parsed.origin === productionApi && (cleanPath === '' || cleanPath === '/api/v1/media');
+  } catch {
+    return false;
+  }
+}
+
+function normalizeAttributionJobId(jobId: string): string {
+  const trimmed = jobId.trim();
+  if (CANONICAL_UUID_PATTERN.test(trimmed)) return trimmed;
+  return deterministicAttributionUuid(trimmed);
+}
+
 /** Fetch the native ADR 0005 `/api/v1/media/models` catalogue via `@opendesignai/media-sdk`. */
 export async function fetchOpenDesignMediaModels(
   baseUrl: string,
@@ -41,10 +62,21 @@ export async function fetchOpenDesignMediaModels(
   fetcher: Fetcher = publicProviderFetch,
   options: { signal?: AbortSignal; timeoutMs?: number; maxBytes?: number } = {},
 ): Promise<{ models: unknown[] }> {
+  const effectiveFetcher: Fetcher =
+    options.maxBytes !== undefined && (fetcher === publicProviderFetch || fetcher === fetch)
+      ? (input, requestInit) =>
+          publicProviderFetch(
+            input,
+            requestInit ?? {},
+            Math.max(60_000, options.timeoutMs ?? 20_000),
+            options.maxBytes,
+          )
+      : fetcher;
   const sdk = createOpenGameMediaSdkClient({
     baseUrl,
     auth: bearer,
-    fetcher,
+    fetcher: effectiveFetcher,
+    ...(options.maxBytes !== undefined ? { maxResponseBytes: options.maxBytes } : {}),
   });
   try {
     const models = await sdk.models.list({
@@ -54,6 +86,7 @@ export async function fetchOpenDesignMediaModels(
       maxAttempts: 1,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
+      ...(options.maxBytes !== undefined ? { maxResponseBytes: options.maxBytes } : {}),
     });
     return { models };
   } catch (error) {
@@ -68,7 +101,9 @@ export async function fetchOpenDesignMediaModels(
 export function mediaSubmitHeaders(baseUrl: string, jobId: string, idempotencyKey = jobId): Record<string, string> {
   return {
     'Idempotency-Key': idempotencyKey,
-    ...(baseUrl === productionApi ? { 'X-Source-Product': 'openmotion', 'X-OpenMotion-Job-Id': jobId } : {}),
+    ...(isOfficialProductionBaseUrl(baseUrl)
+      ? { 'X-Source-Product': 'openmotion', 'X-OpenMotion-Job-Id': normalizeAttributionJobId(jobId) }
+      : {}),
   };
 }
 
@@ -430,15 +465,54 @@ export async function uploadInputs(
       extraHeaders[k] = v;
     }
   }
+  const baseFetcher: Fetcher = fetcher === fetch ? publicProviderFetch : fetcher;
+  let currentAttemptUploadCreated = false;
+  let skipNextInitialUploading = false;
+  let retryUploadingEmitted = false;
+  const trackedFetcher: Fetcher = async (url, init) => {
+    const response = await baseFetcher(url, init);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && response.ok) {
+      try {
+        const pathname = new URL(String(url)).pathname.replace(/\/+$/, '');
+        if (pathname.endsWith('/uploads')) {
+          currentAttemptUploadCreated = true;
+        }
+      } catch {
+        // Leave currentAttemptUploadCreated unchanged if URL cannot be parsed.
+      }
+    }
+    return response;
+  };
   const sdk = createOpenGameMediaSdkClient({
     baseUrl: origin,
     auth: bearerFromHeaders(headers),
-    fetcher,
+    fetcher: trackedFetcher,
     headers: Object.keys(extraHeaders).length ? extraHeaders : undefined,
-    verifyBeforeRetry: retryOptions?.verifyBeforeRetry,
+    submitRetryPolicy: 'conservative',
+    ...(retryOptions?.baseDelayMs !== undefined
+      ? { submitRetry: { policy: 'conservative', baseDelayMs: retryOptions.baseDelayMs } }
+      : {}),
+    verifyBeforeRetry: async () => {
+      retryUploadingEmitted = true;
+      await ctx.progress('uploading');
+      await retryOptions?.verifyBeforeRetry?.();
+    },
     onProgress: async event => {
-      if (event.phase === 'reconnecting') await ctx.progress('reconnecting');
-      else if (event.phase === 'uploading') await ctx.progress('uploading');
+      if (event.phase === 'reconnecting') {
+        retryUploadingEmitted = false;
+        await ctx.progress('reconnecting');
+      } else if (event.phase === 'uploading') {
+        if (event.attempt !== undefined && event.attempt > 1 && retryUploadingEmitted) {
+          retryUploadingEmitted = false;
+          return;
+        }
+        if (event.attempt === undefined && skipNextInitialUploading) {
+          skipNextInitialUploading = false;
+          return;
+        }
+        await ctx.progress('uploading');
+      }
     },
   });
 
@@ -457,8 +531,12 @@ export async function uploadInputs(
         uploadAttempt: async (prepared, keySuffix) => {
           const maxCreateAttempts = 3;
           for (let createAttempt = 1; ; createAttempt++) {
+            currentAttemptUploadCreated = false;
+            retryUploadingEmitted = false;
+            skipNextInitialUploading = false;
             try {
               if (createAttempt > 1) {
+                skipNextInitialUploading = true;
                 await ctx.progress('uploading');
                 await retryOptions?.verifyBeforeRetry?.();
               }
@@ -479,6 +557,7 @@ export async function uploadInputs(
             } catch (error) {
               const cause = isMediaSdkError(error) ? (error.cause ?? error) : error;
               if (
+                !currentAttemptUploadCreated &&
                 !ctx.signal.aborted &&
                 isPreConnectNetworkError(cause) &&
                 createAttempt < maxCreateAttempts &&
@@ -514,6 +593,7 @@ export const opendesign: ProviderAdapter = {
       auth: ctx.key,
       fetcher,
       pollIntervalMs: ctx.pollMs ?? 2000,
+      submitRetryPolicy: 'conservative',
       onProgress: async event => {
         if (event.phase === 'reconnecting') await ctx.progress('reconnecting');
         else if (event.phase === 'submitting') await ctx.progress('submitting');
@@ -539,7 +619,6 @@ export const opendesign: ProviderAdapter = {
         ctx,
         resolveOpenDesignUploadConstraints(job, parameters),
       );
-      await ctx.progress('submitting');
       const submitHeaders = mediaSubmitHeaders(ctx.baseUrl, job.id, submitKey);
 
       try {
@@ -647,7 +726,7 @@ export const opendesign: ProviderAdapter = {
         }
       } catch (rawError) {
         const error = toOpenGameProviderError(rawError);
-        if (ctx.baseUrl === productionApi && error instanceof ProviderError && error.status === 400 && error.upstreamCode === 'invalid_request') {
+        if (isOfficialProductionBaseUrl(ctx.baseUrl) && error instanceof ProviderError && error.status === 400 && error.upstreamCode === 'invalid_request') {
           if (error.invalidReason === 'model_unavailable') {
             throw new ProviderError(
               'This model is no longer available on OpenDesign Cloud. Refresh models or choose another model.',

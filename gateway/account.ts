@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { connect as netConnect } from 'node:net';
@@ -35,7 +35,7 @@ import {
   productionApi,
   uploadInputs,
 } from './opendesign.ts';
-import { createOpenGameMediaSdkClient, toOpenGameProviderError } from './media-sdk-bridge.ts';
+import { createOpenGameMediaSdkClient, toOpenGameProviderError, type MediaClient } from './media-sdk-bridge.ts';
 import type { ProviderContext } from './providers.ts';
 import {
   detectReferenceImageMime,
@@ -512,6 +512,12 @@ export class OpenDesignAccount {
   private cachedModels: DirectoryModel[] = [];
   private cachedIdentity?: string;
   private cachedCatalogRevision?: string;
+  private cachedMediaSdk?: {
+    readonly baseUrl: string;
+    readonly keyFingerprint: string;
+    readonly fetcher: Fetcher;
+    readonly client: MediaClient;
+  };
   private catalogPlan?: string;
   private catalogSyncedKeyId?: string;
   private catalogBindNextBilling = false;
@@ -1105,7 +1111,7 @@ export class OpenDesignAccount {
       if (this.errorCode !== 'local_storage_unavailable') this.error = rapidRetryBackoffMessage;
       return this.summary();
     }
-    this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
+    this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.clearMediaSdkCache(); this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
     this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.mediaCatalogRefresh = undefined; this.mediaCatalogFailedUntil = 0; this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
     this.authorizationUrl = undefined; this.userCode = undefined; this.syncing = false;
     const generation = ++this.generation;
@@ -1437,6 +1443,7 @@ export class OpenDesignAccount {
   }
   async cancel() {
     const connecting = this.connecting, attempt = this.attempt, generation = ++this.generation;
+    this.clearMediaSdkCache();
     this.retryAbort?.abort(); this.retryAbort = undefined;
     if (connecting && attempt) this.finish(attempt, 'cancelled', undefined, undefined, undefined, 'app');
     const child = this.child; this.child = undefined;
@@ -1465,6 +1472,7 @@ export class OpenDesignAccount {
     this.signingOut = true;
     try {
       await this.cancel();
+      this.clearMediaSdkCache();
       this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.mediaCatalogRefresh = undefined; this.mediaCatalogFailedUntil = 0; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.attempt = undefined;
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
       await this.commit(this.generation, async () => {
@@ -2048,6 +2056,33 @@ export class OpenDesignAccount {
     if (kind === 'video') return [await this.videoTaskResult(job, taskId, signal, progress, onResult)];
     return [await this.audioTaskResult(job, taskId, directory, signal, progress, onResult)];
   }
+  private clearMediaSdkCache() {
+    this.cachedMediaSdk = undefined;
+  }
+  private getMediaSdkClient(access: { baseUrl: string; key: string }): MediaClient {
+    const fetcher = this.options.fetcher ?? fetch;
+    const keyFingerprint = createHash('sha256').update(access.key).digest('hex');
+    if (
+      this.cachedMediaSdk
+      && this.cachedMediaSdk.baseUrl === access.baseUrl
+      && this.cachedMediaSdk.keyFingerprint === keyFingerprint
+      && this.cachedMediaSdk.fetcher === fetcher
+    ) {
+      return this.cachedMediaSdk.client;
+    }
+    const client = createOpenGameMediaSdkClient({
+      baseUrl: access.baseUrl,
+      auth: access.key,
+      fetcher,
+    });
+    this.cachedMediaSdk = {
+      baseUrl: access.baseUrl,
+      keyFingerprint,
+      fetcher,
+      client,
+    };
+    return client;
+  }
   private async videoTaskResult(
     job: GenerationJob,
     taskId: string,
@@ -2060,11 +2095,7 @@ export class OpenDesignAccount {
       const access = await this.mediaAccess();
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       try {
-        const sdk = createOpenGameMediaSdkClient({
-          baseUrl: access.baseUrl,
-          auth: access.key,
-          fetcher: this.options.fetcher ?? fetch,
-        });
+        const sdk = this.getMediaSdkClient(access);
         const task = (await retryRead(async () => {
           try {
             return (await sdk.videos.getTask(taskId, { signal, timeoutMs: 30_000 })).raw;
@@ -2160,11 +2191,7 @@ export class OpenDesignAccount {
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       lastSecret = access.key;
       try {
-        const sdk = createOpenGameMediaSdkClient({
-          baseUrl: access.baseUrl,
-          auth: access.key,
-          fetcher: this.options.fetcher ?? fetch,
-        });
+        const sdk = this.getMediaSdkClient(access);
         const task = (await retryRead(async () => {
           try {
             return (await sdk.audio.getTask(taskId, { signal, timeoutMs: 15_000 })).raw;
@@ -2251,11 +2278,7 @@ export class OpenDesignAccount {
       const access = await this.mediaAccess();
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       try {
-        const sdk = createOpenGameMediaSdkClient({
-          baseUrl: access.baseUrl,
-          auth: access.key,
-          fetcher: this.options.fetcher ?? fetch,
-        });
+        const sdk = this.getMediaSdkClient(access);
         const task = (await retryRead(async () => {
           try {
             return (await sdk.images.getTask(taskId, { signal, timeoutMs: 15_000 })).raw;
@@ -2317,6 +2340,7 @@ export class OpenDesignAccount {
   close() {
     const connecting = this.connecting, attempt = this.attempt;
     this.generation++;
+    this.clearMediaSdkCache();
     this.retryAbort?.abort(); this.retryAbort = undefined;
     const child = this.child; this.child = undefined;
     if (connecting && attempt) this.finish(attempt, 'cancelled', undefined, undefined, undefined, 'shutdown');

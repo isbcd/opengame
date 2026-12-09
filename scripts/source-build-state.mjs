@@ -6,7 +6,7 @@ import { lstat, mkdir, readFile, readdir, readlink, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const SOURCE_BUILD_INPUTS = ['package.json', 'package-lock.json', 'studio', 'shared', 'tracking', 'packages/design-system', 'packages/open-design-ui', 'packages/media-sdk/src', 'mcp-ui', 'web',
+export const SOURCE_BUILD_INPUTS = ['package.json', 'package-lock.json', 'studio', 'shared', 'tracking', 'packages/design-system', 'packages/open-design-ui', 'packages/media-sdk/package.json', 'packages/media-sdk/src', 'packages/media-sdk/dist', 'mcp-ui', 'web',
   'scripts/diagnostic-redaction.mjs',
   'scripts/build-inline-ui.mjs', 'scripts/build-template-cards.mjs', 'scripts/build-template-guide.mjs', 'scripts/source-build-state.mjs'];
 export const SOURCE_BUILD_OUTPUTS = ['studio/build', 'mcp-ui/template-recommendations/build', 'web/inline-video.html'];

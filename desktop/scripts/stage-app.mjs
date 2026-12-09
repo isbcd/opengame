@@ -57,6 +57,7 @@ export const RUNTIME_DIRECTORIES = [
   'packages/motion-package',
   'packages/multimodal-models',
   'packages/media-sdk/src',
+  'packages/media-sdk/dist',
   'mcp-ui/storyboard',
   'mcp-ui/template-recommendations/build',
   'mcp-ui/template-recommendations/assets',
@@ -104,6 +105,34 @@ export function stageDesktopApp({
     mkdirSync(path.dirname(dest), { recursive: true });
     cpSync(src, dest, { recursive: true, filter: shouldIncludePath });
     copied.push(dir);
+  }
+
+  const stagedMediaSdkPkgPath = path.join(targetDir, 'packages', 'media-sdk', 'package.json');
+  if (existsSync(stagedMediaSdkPkgPath)) {
+    const mediaSdkPkg = JSON.parse(readFileSync(stagedMediaSdkPkgPath, 'utf8'));
+    const requiredTargets = new Set();
+    const recordTarget = rel => {
+      if (typeof rel !== 'string') return;
+      const clean = rel.replace(/^\.\//, '');
+      if (clean.startsWith('dist/')) requiredTargets.add(clean);
+    };
+    recordTarget(mediaSdkPkg.main);
+    recordTarget(mediaSdkPkg.module);
+    recordTarget(mediaSdkPkg.types);
+    for (const target of Object.values(mediaSdkPkg.exports ?? {})) {
+      if (typeof target === 'string') recordTarget(target);
+      else if (target && typeof target === 'object') {
+        for (const nested of Object.values(target)) recordTarget(nested);
+      }
+    }
+    const missingExports = [...requiredTargets]
+      .filter(rel => !existsSync(path.join(targetDir, 'packages', 'media-sdk', rel)))
+      .sort();
+    if (missingExports.length > 0) {
+      throw new Error(
+        `Staged packages/media-sdk is missing built export artifacts (${missingExports.join(', ')}). Run \`npm run media-sdk:build\` before staging desktop resources.`,
+      );
+    }
   }
 
   const buildInfoPath = path.join(targetDir, 'shared', 'build-info.json');

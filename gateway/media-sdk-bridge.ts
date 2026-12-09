@@ -8,6 +8,7 @@
 
 import {
   createMediaClient,
+  deterministicAttributionUuid,
   isMediaSdkError,
   normalizeMediaBaseUrl,
   OFFICIAL_AMR_ORIGIN,
@@ -26,15 +27,20 @@ import {
   type Fetcher,
 } from './network.ts';
 
-export { OFFICIAL_AMR_ORIGIN, isMediaSdkError };
+export { OFFICIAL_AMR_ORIGIN, deterministicAttributionUuid, isMediaSdkError, type MediaClient };
 
 export type OpenGameMediaSdkClientOptions = {
   readonly auth: AuthProvider;
   readonly baseUrl?: string;
   readonly fetcher?: Fetcher;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly attribution?: MediaClientOptions['attribution'];
+  readonly workspaceId?: MediaClientOptions['workspaceId'];
   readonly pollIntervalMs?: number;
   readonly timeouts?: MediaClientOptions['timeouts'];
+  readonly submitRetryPolicy?: MediaClientOptions['submitRetryPolicy'];
+  readonly submitRetry?: MediaClientOptions['submitRetry'];
+  readonly maxResponseBytes?: MediaClientOptions['maxResponseBytes'];
   readonly verifyBeforeRetry?: MediaClientOptions['verifyBeforeRetry'];
   readonly prepareUpload?: MediaClientOptions['prepareUpload'];
   readonly concurrency?: MediaClientOptions['concurrency'];
@@ -57,9 +63,14 @@ export function createOpenGameMediaSdkClient(options: OpenGameMediaSdkClientOpti
     baseUrl: normalized.originBase,
     fetcher: effectiveFetcher as typeof fetch,
     headers: options.headers,
+    attribution: options.attribution,
+    workspaceId: options.workspaceId,
     pollIntervalMs: options.pollIntervalMs,
     timeouts: options.timeouts,
     idempotentRetries: isOfficial,
+    submitRetryPolicy: options.submitRetryPolicy,
+    submitRetry: options.submitRetry,
+    maxResponseBytes: options.maxResponseBytes,
     allowPrivateUrls: !isOfficial,
     registry: defaultAmrRegistry,
     verifyBeforeRetry: options.verifyBeforeRetry,
@@ -94,7 +105,11 @@ export function toOpenGameProviderError(
   }
 
   const source = mapSdkErrorSource(error.source);
-  const upstreamCode = boundedUpstreamCode(error.code);
+  const rawUpstreamCode = boundedUpstreamCode(error.code);
+  const upstreamCode =
+    error.status !== undefined && rawUpstreamCode === `http_${error.status}`
+      ? undefined
+      : rawUpstreamCode;
   const invalidParam = boundedInvalidParam(error.invalidParam);
   const firstIssueMsg = error.issues?.[0]?.message;
   const invalidReason =
@@ -116,12 +131,18 @@ export function toOpenGameProviderError(
     );
   }
 
-  if (error.status !== undefined) {
+  if (error.status !== undefined && error.status >= 400) {
+    const label = options.label ?? 'Provider';
+    const effectiveSource = source ?? 'api';
+    const authSuffix =
+      !options.label && effectiveSource === 'api' && (error.status === 401 || error.status === 403)
+        ? ': credentials or permissions rejected'
+        : '';
     const providerErr = new ProviderError(
-      options.label ? `${options.label} HTTP ${error.status}` : error.message,
+      `${label} HTTP ${error.status}${authSuffix}`,
       error.status,
       upstreamCode,
-      source ?? 'api',
+      effectiveSource,
       error.retryAfterMs,
       invalidParam,
       invalidReason,
@@ -129,7 +150,7 @@ export function toOpenGameProviderError(
     return withErrorMeta(providerErr, {
       status: error.status,
       upstreamCode,
-      errorSource: source ?? 'api',
+      errorSource: effectiveSource,
       ...(error.remoteTerminal ? { retryable: false } : {}),
     });
   }
