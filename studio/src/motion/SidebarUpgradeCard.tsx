@@ -239,9 +239,9 @@ export function SidebarUpgradeCard({
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   }
 
-  function toggleCollapsed(event: MouseEvent) {
+  // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.
+  function toggleCollapsed() {
     const next = !collapsed;
-    reportYearEndClick(trackingPage, 'sidebar', 'toggle_options', { ...yearEnd, expanded: !next, interaction_method: interactionMethod(event) });
     saveCollapsed(next);
     setCollapsed(next);
   }
