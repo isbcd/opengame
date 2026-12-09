@@ -4,6 +4,7 @@ import { findMediaStudio } from '../../../shared/studio-catalog';
 import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
+import { buildNanoBanana3ShowcaseCases } from './model-hubs/nanoBanana3Cases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
 import { MODEL_HUB_LATEST_MODELS, MODEL_HUB_MATCHERS } from './modelHubMeta';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
@@ -78,6 +79,25 @@ const cinemaTextToVideo = studioDestination(cinema, 'text-to-video');
 const designTextToImage = studioDestination(design, 'text-to-image');
 
 export const modelHubs: ModelHub[] = [
+  {
+    ...modelHubCardById['nano-banana-3'],
+    modelName: 'Nano Banana 3',
+    latestModel: MODEL_HUB_LATEST_MODELS['nano-banana-3'],
+    eyebrow: 'New model',
+
+    summary: 'Up to 8K photorealistic image generation, layered editing & up to 14 reference images.',
+
+    provider: 'opendesign',
+    modelPattern: MODEL_HUB_MATCHERS['nano-banana-3'].modelPattern,
+    companionPattern: /nano-banana|gpt[\s._/-]*image|seedream|imagen|flux/i,
+    primaryDestination: designTextToImage,
+    primaryCta: 'Create Image',
+
+    casesHeading: 'Featured Image Recipes',
+
+    cases: buildNanoBanana3ShowcaseCases(designTextToImage),
+    videos: [],
+  },
   {
     ...modelHubCardById['happywan'],
     modelName: 'Happywan',

@@ -1,4 +1,5 @@
 export const MODEL_HUB_LATEST_MODELS = {
+  'nano-banana-3': 'Nano Banana 3',
   'happywan': 'Happywan',
   'seedance-2-5': 'Seedance 2.5',
   'gpt-image-2-6': 'GPT Image 2.0',
@@ -8,6 +9,9 @@ export const MODEL_HUB_LATEST_MODELS = {
 export type ModelHubId = keyof typeof MODEL_HUB_LATEST_MODELS;
 
 export const MODEL_HUB_MATCHERS: Record<ModelHubId, { modelPattern: RegExp; preferredPattern?: RegExp }> = {
+  'nano-banana-3': {
+    modelPattern: /nano[\s._/-]*banana[\s._/-]*3(?!\d|\.\d)/i,
+  },
   'happywan': {
     modelPattern: /happy[\s._/-]*wan/i,
   },
