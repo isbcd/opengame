@@ -3555,6 +3555,38 @@ export class SuperAgentConversations {
     return chat;
   }
 
+  /**
+   * Returns the live running/waiting Super Agent turn targeting a Motion project, if any
+   * (local desktop parity for OPEND-6424 soft lock).
+   */
+  findActiveMotionProjectTurn(projectId: string): { chatId: string; state: 'running' | 'waiting' } | null {
+    if (!projectId) return null;
+    for (const active of this.active.values()) {
+      if (active.stopped) continue;
+      const state = active.chat.state;
+      if (state !== 'running' && state !== 'waiting') continue;
+      const hasArtifact = active.chat.artifacts.some(
+        item => item.kind === 'motion-project' && item.projectId === projectId,
+      );
+      let hasLatestUserAttachment = false;
+      if (!hasArtifact) {
+        for (let i = active.chat.messages.length - 1; i >= 0; i -= 1) {
+          const msg = active.chat.messages[i];
+          if (msg.role === 'user') {
+            hasLatestUserAttachment = Boolean(
+              msg.attachments?.some(att => att.kind === 'motion-project' && att.id === projectId),
+            );
+            break;
+          }
+        }
+      }
+      if (hasArtifact || hasLatestUserAttachment) {
+        return { chatId: active.chat.id, state };
+      }
+    }
+    return null;
+  }
+
   private async renameChatGame(chat: SuperAgentChat, title: string) {
     const ids = new Set<string>();
     for (const artifact of chat.artifacts) {
@@ -4965,7 +4997,11 @@ export class SuperAgentConversations {
           // Images are shown to the model only when it takes them; otherwise they stay files the Agent can use.
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
-          pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          pilotAttachmentList = {
+            hasFiles: preparedAttachments.hasFiles,
+            conversationProject: () => this.conversationAttachmentProject(id),
+            handOver: target => preparedAttachments.handOver({ ...(target ? { target } : {}), showImages }),
+          };
           motionTitles = preparedAttachments.motionTitles;
         }
       } else {
@@ -6790,6 +6826,13 @@ export class SuperAgentConversations {
         }
       },
     };
+  }
+
+  /** The Shelf project of a conversation's own attachments, for a cloud conversation without a game (OPEND-6562). */
+  private async conversationAttachmentProject(chatId: string): Promise<string> {
+    const shelf = this.shelfAttachmentStore();
+    if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
+    return shelf.conversationProject(chatId);
   }
 
   /**
