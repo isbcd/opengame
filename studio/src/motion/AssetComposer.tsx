@@ -648,7 +648,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const providerSetupMessage = t('Configure a provider or sign in to use media models.');
   const openDesignSetupMessage = t('This feature uses OpenDesign models. Add an OpenDesign Cloud API key or sign in to continue.');
-  const manageProviders = <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>;
+  // Provider settings are hidden in Cloud Phase 1, so every setup notice omits the entry instead of
+  // routing a gated cloud user into a settings page the deployment does not expose.
+  const manageProviders = modelProvidersEnabled
+    ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
+    : null;
   const configureOpenDesign = <>
     <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
     <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
@@ -711,7 +715,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : <p className="om-muted" role="status">{t('{provider} needs setup before generating.', { provider: providerLabel })}</p>)}
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
-        : <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Configure a provider or sign in to use media models.')}</Button>)}
+        : modelProvidersEnabled
+          ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
+          : <p className="om-muted" role="status">{providerSetupMessage}</p>)}
       {accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;

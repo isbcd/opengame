@@ -9,6 +9,7 @@ import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
@@ -3080,6 +3081,26 @@ it('hides the Model providers settings gear icon in cloud-diskless mode when mod
     expect(container.querySelector('button[aria-label="Model providers"]')).toBeNull();
   } finally {
     setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides the Model providers setup action in the empty model state when modelProviders is disabled (OPEND-6658)', async () => {
+  const falImage: Model = { ...model, id: 'fal:image', provider: 'fal' };
+  loadGateway.mockResolvedValue({ models: [falImage], status: { providers: [{ id: 'fal', available: false }], routes: {} } });
+  const emptyDraft = { ...props.draft, model: falImage.id };
+  const setupActions = () => [...container.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '');
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).toContain('Model providers');
+
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    await act(async () => root.render(<AssetComposer key="gated" {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).not.toContain('Model providers');
+    expect(setupActions()).not.toContain('Model gateway');
+  } finally {
+    setCloudFeatureOverridesForTest(null);
   }
 });
 
