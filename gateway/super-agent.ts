@@ -218,7 +218,7 @@ import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
@@ -4816,6 +4816,7 @@ export class SuperAgentConversations {
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
       let pilotAttachmentList: PilotTurnDeps['attachments'];
+      let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
         const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
@@ -4855,6 +4856,7 @@ export class SuperAgentConversations {
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
           pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          motionTitles = preparedAttachments.motionTitles;
         }
       } else {
         const rawRuntimeId = typeof input.runtimeId === 'string' && input.runtimeId.trim()
@@ -5135,7 +5137,8 @@ export class SuperAgentConversations {
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
       const sanitizedSegments = sanitizePromptSegments(input.segments);
-      const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
+      // An attached Motion project is stored under its workspace title, which the turn context lists (OPEND-6673).
+      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(input.attachments), motionTitles);
       const runInput = sanitizedAttachments ? { ...input, attachments: sanitizedAttachments } : input;
       this.pushMessage(active, {
         id: userMessageId,

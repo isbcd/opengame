@@ -17,6 +17,7 @@ import {
   attachedGameId,
   libraryAttachmentPath,
   preparePilotAttachments,
+  withMotionTitles,
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
@@ -632,8 +633,14 @@ test('a Motion project the workspace does not have, or keeps in the trash, stops
   const withMotion = sources({
     motionProject: async projectId => { asked.push(projectId); return projectId === LIVE ? { title: 'Promo cut' } : null; },
   });
-  const { text } = await handOver([{ id: LIVE, kind: 'motion-project', title: 'Stale title' }], { sources: withMotion });
+  const sent: SuperAgentResourceAttachment[] = [{ id: LIVE, kind: 'motion-project', title: 'Stale title' }, { id: 'game-1', kind: 'game-project', title: 'Game' }];
+  const { text } = await handOver(sent, { sources: withMotion });
   assert.deepEqual(parse(text), [{ type: 'motion-project', studio: 'motion', projectId: LIVE, title: 'Promo cut' }]);
+  // The conversation keeps the workspace title too, so later turn contexts list the same name.
+  const prepared = await preparePilotAttachments(sent, withMotion);
+  assert.deepEqual(withMotionTitles(sent, prepared?.motionTitles), [{ id: LIVE, kind: 'motion-project', title: 'Promo cut' }, sent[1]]);
+  const unchecked = await preparePilotAttachments(sent, sources());
+  assert.deepEqual(withMotionTitles(sent, unchecked?.motionTitles), sent, 'a title nothing checked stays as sent');
   const notFound = (attachment: SuperAgentResourceAttachment) => assert.rejects(
     preparePilotAttachments([attachment], withMotion),
     (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'motion_project_not_found'
@@ -641,7 +648,7 @@ test('a Motion project the workspace does not have, or keeps in the trash, stops
   );
   await notFound({ id: GONE, kind: 'motion-project', title: 'Deleted' });
   await notFound(annotation({ artifactKind: 'motion-project', projectId: GONE, screenshotUrl: undefined }));
-  assert.deepEqual(asked, [LIVE, GONE, GONE]);
+  assert.deepEqual(asked, [LIVE, LIVE, GONE, GONE]);
   const failing = sources({ motionProject: async () => { throw new Error('database down'); } });
   await assert.rejects(preparePilotAttachments([{ id: LIVE, kind: 'motion-project', title: 'x' }], failing),
     (error: unknown) => error instanceof CloudTurnError && error.status === 503 && error.code === 'motion_projects_unavailable');

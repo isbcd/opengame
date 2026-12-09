@@ -114,7 +114,24 @@ export type PilotTurnAttachments = {
    * to the model only when `showImages` is set.
    */
   handOver(input: { projectId?: string; showImages: boolean }): Promise<PilotHandover>;
+  /** The workspace's titles of the attached Motion projects it checked, by project ID (OPEND-6673). */
+  readonly motionTitles: ReadonlyMap<string, string>;
 };
+
+/**
+ * The turn's attachments with each checked Motion project named by its workspace title, so the conversation and
+ * later turn contexts show the title the workspace has, not the one the client sent (OPEND-6673).
+ */
+export function withMotionTitles<T extends SuperAgentResourceAttachment>(
+  attachments: readonly T[] | undefined,
+  titles: ReadonlyMap<string, string> | undefined,
+): T[] | undefined {
+  if (!attachments || !titles?.size) return attachments ? [...attachments] : undefined;
+  return attachments.map(attachment => {
+    const title = attachment.kind === 'motion-project' ? titles.get(attachment.id) : undefined;
+    return title !== undefined && title !== attachment.title ? { ...attachment, title } : attachment;
+  });
+}
 
 /** `/…/annotations/<id>.png` or `/…/preview-annotations/<session>/<id>.png`, as the annotation routes serve them. */
 const SCREENSHOT_URL_RE = /\/(?:chats\/[^/?#]+\/annotations|preview-annotations\/[a-z0-9-]{1,80})\/([a-z0-9-]{1,80})\.png(?:[?#].*)?$/;
@@ -237,7 +254,7 @@ type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
-  | { kind: 'motion-project'; projectId: string; title?: string }
+  | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
 
@@ -256,8 +273,9 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
     }
     if (attachment.kind === 'motion-project') {
       const projectId = motionProjectId(attachment.id);
-      const title = (await checkMotionProject(sources, projectId)) ?? attachment.title;
-      resolved.push({ kind: 'motion-project', projectId, ...(title ? { title } : {}) });
+      const checked = await checkMotionProject(sources, projectId);
+      const title = checked ?? attachment.title;
+      resolved.push({ kind: 'motion-project', projectId, checked: checked !== undefined, ...(title ? { title } : {}) });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
@@ -421,10 +439,12 @@ export async function preparePilotAttachments(
 ): Promise<PilotTurnAttachments | undefined> {
   const resolved = await resolve(attachments ?? [], sources);
   if (!resolved.length) return undefined;
+  const motionTitles = new Map(resolved.flatMap(item => item.kind === 'motion-project' && item.checked && item.title ? [[item.projectId, item.title] as const] : []));
   const stored = resolved.flatMap(item =>
     item.kind === 'upload' || item.kind === 'asset' ? [item.file] : item.kind === 'annotation' && item.screenshot ? [item.screenshot] : []);
   return {
     hasImages: stored.some(file => MODEL_IMAGE_TYPES.has(file.mimeType)),
+    motionTitles,
     async handOver({ projectId, showImages }) {
       const copied = projectId ? stored.filter(file => file.shelf) : [];
       if (projectId && copied.length) {
