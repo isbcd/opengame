@@ -308,19 +308,27 @@ export function ResourcePickerPanel({
     setUploading(true);
     try {
       const added: SuperAgentResourceAttachment[] = [];
+      const failed: string[] = [];
       for (const file of Array.from(files)) {
         if (uploadSessionRef.current !== sessionAtStart) break;
-        const uploaded = await uploadSuperAgentFile(file, undefined, { chatId, signal: controller.signal });
-        if (uploadSessionRef.current !== sessionAtStart) break;
-        added.push(uploaded);
+        try {
+          const uploaded = await uploadSuperAgentFile(file, undefined, { chatId, signal: controller.signal });
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          added.push(uploaded);
+        } catch (error) {
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          failed.push(error instanceof Error && error.message ? error.message : t('Could not upload file'));
+        }
       }
       if (uploadSessionRef.current !== sessionAtStart) return;
-      onAddItems(added);
-      setRetryToken(value => value + 1);
-      onUploaded?.();
-    } catch (error) {
-      if (uploadSessionRef.current !== sessionAtStart) return;
-      onError(error instanceof Error ? error.message : t('Could not upload file'));
+      if (added.length > 0) {
+        onAddItems(added);
+        setRetryToken(value => value + 1);
+        onUploaded?.();
+      }
+      if (failed.length > 0) {
+        onError(failed[0]!);
+      }
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       if (activeUploadIdRef.current === uploadId) {

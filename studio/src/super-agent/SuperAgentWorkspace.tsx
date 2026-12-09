@@ -729,16 +729,41 @@ export function SuperAgentWorkspace({
   const routedChatIdRef = useRef(chatId);
   const catalogComposerRef = useRef<((conversationId: string, prompt: string) => void) | null>(null);
   routedChatIdRef.current = chatId;
-  // Tracks chats materialized in-place from the current blank draft so their initial `null -> id`
-  // route update keeps the same composer upload/draft scope while real task switches reset it.
-  const materializedChatIdsRef = useRef<Set<string>>(new Set());
-  const composerScopeRef = useRef<{ chatId: string | null; key: number }>({ chatId, key: 0 });
-  if (composerScopeRef.current.chatId !== chatId) {
-    const prev = composerScopeRef.current.chatId;
-    const materializedInPlace = prev === null && chatId !== null && materializedChatIdsRef.current.delete(chatId);
+  // Tracks a single chat materialized in-place from the current blank draft so its immediate
+  // `null -> id` route update keeps the same composer upload/draft scope while any real task
+  // switch or blank-task reset (`homeVisit` / New task) bumps the scope key and clears it.
+  const [blankResetSeq, setBlankResetSeq] = useState(0);
+  const pendingMaterializedRef = useRef<{ chatId: string; fromScopeKey: number } | null>(null);
+  const markMaterializedInPlace = (nextChatId: string) => {
+    if (!routedChatIdRef.current) {
+      pendingMaterializedRef.current = { chatId: nextChatId, fromScopeKey: composerScopeRef.current.key };
+    }
+  };
+  const composerScopeRef = useRef<{ chatId: string | null; homeVisit: number | undefined; blankResetSeq: number; key: number }>({
+    chatId,
+    homeVisit,
+    blankResetSeq,
+    key: 0,
+  });
+  if (
+    composerScopeRef.current.chatId !== chatId
+    || composerScopeRef.current.homeVisit !== homeVisit
+    || composerScopeRef.current.blankResetSeq !== blankResetSeq
+  ) {
+    const prev = composerScopeRef.current;
+    const pending = pendingMaterializedRef.current;
+    const materializedInPlace = prev.chatId === null
+      && chatId !== null
+      && prev.homeVisit === homeVisit
+      && prev.blankResetSeq === blankResetSeq
+      && pending?.chatId === chatId
+      && pending.fromScopeKey === prev.key;
+    pendingMaterializedRef.current = null;
     composerScopeRef.current = {
       chatId,
-      key: materializedInPlace ? composerScopeRef.current.key : composerScopeRef.current.key + 1,
+      homeVisit,
+      blankResetSeq,
+      key: materializedInPlace ? prev.key : prev.key + 1,
     };
   }
   const composerScopeKey = composerScopeRef.current.key;
@@ -758,6 +783,8 @@ export function SuperAgentWorkspace({
     peekCachedWorkspaceResources({ limit: 48 }) ?? null,
   );
   const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [draftSeed, setDraftSeed] = useState<{
     id: number;
     text: string;
@@ -1672,7 +1699,7 @@ export function SuperAgentWorkspace({
         .then(created => {
           applyChatSnapshot(created.conversation, true);
           if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-          if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
+          markMaterializedInPlace(created.conversation.id);
           onChatIdChange(created.conversation.id, true);
         })
         .catch(() => { /* composer still holds draft + attachments */ });
@@ -1707,12 +1734,13 @@ export function SuperAgentWorkspace({
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
   }): Promise<SuperAgentChat> => {
+    const createScopeKey = composerScopeRef.current.key;
     if (activeChat) {
       if (init?.initialArtifact && !activeChat.artifacts.some(a => a.id === init.initialArtifact!.id)) {
         try {
           const res = await updateSuperAgentChat(activeChat.id, { addArtifact: init.initialArtifact });
           applyChatSnapshot(res.conversation, false);
-          setViewerOpen(true);
+          if (composerScopeRef.current.key === createScopeKey) setViewerOpen(true);
           return res.conversation;
         } catch { /* fall through and return activeChat */ }
       }
@@ -1728,14 +1756,18 @@ export function SuperAgentWorkspace({
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
       ...(init?.requestId ? { requestId: init.requestId } : {}),
     });
-    applyChatSnapshot(created.conversation, true);
-    if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-    if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
-    onChatIdChange(created.conversation.id, true);
+    if (composerScopeRef.current.key === createScopeKey) {
+      applyChatSnapshot(created.conversation, true);
+      if (created.conversation.artifacts.length > 0) setViewerOpen(true);
+      markMaterializedInPlace(created.conversation.id);
+      onChatIdChange(created.conversation.id, true);
+    }
     return created.conversation;
   }, [activeChat, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange]);
 
   const handleCreateConversation = () => {
+    pendingMaterializedRef.current = null;
+    setBlankResetSeq(seq => seq + 1);
     resetViewerState((activeChat?.artifacts ?? []).filter(item => item.kind === 'game-project').map(item => item.id));
     setActiveChat(null);
     setPermissionMode(savedPermissionMode());
@@ -1859,11 +1891,12 @@ export function SuperAgentWorkspace({
     },
   ): Promise<boolean> => {
     beginSending();
+    const sendScopeKey = composerScopeRef.current.key;
     try {
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-      const outgoingAttachments = meta?.overrideAttachments ?? attachments;
+      const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
       const turnPayload = {
         requestId,
         text,
@@ -1889,7 +1922,7 @@ export function SuperAgentWorkspace({
         if (effectiveBehavior === 'queue') {
           const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
           applyChatSnapshot(result.conversation, false);
-          if (!meta?.keepDraftAttachments) setAttachments([]);
+          if (!meta?.keepDraftAttachments && composerScopeRef.current.key === sendScopeKey) setAttachments([]);
           if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
             showToast(t('Queued for next turn'), 'info', 'feedback');
           }
@@ -1900,7 +1933,7 @@ export function SuperAgentWorkspace({
           followUpBehavior: 'steer',
         });
         applyChatSnapshot(result.conversation, false);
-        if (!meta?.keepDraftAttachments) setAttachments([]);
+        if (!meta?.keepDraftAttachments && composerScopeRef.current.key === sendScopeKey) setAttachments([]);
         return true;
       }
       const targetIntent = modeChatIntent(meta?.mode);
@@ -1916,7 +1949,7 @@ export function SuperAgentWorkspace({
       meta?.onTargetChat?.(target.id);
       const result = await startSuperAgentTurn(target.id, turnPayload);
       applyChatSnapshot(result.conversation, false);
-      if (!meta?.keepDraftAttachments) setAttachments([]);
+      if (!meta?.keepDraftAttachments && composerScopeRef.current.key === sendScopeKey) setAttachments([]);
       return true;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
@@ -2456,10 +2489,16 @@ export function SuperAgentWorkspace({
   const handleAttachBrowserAnnotation = (
     attachment: SuperAgentResourceAttachment,
     sendImmediately = false,
+    sourceChatId?: string | null,
   ) => {
-    const nextAttachments = attachments.some(existing => resourceKey(existing) === resourceKey(attachment))
-      ? attachments
-      : [...attachments, attachment].slice(0, 30);
+    if (sourceChatId !== undefined && sourceChatId !== (routedChatIdRef.current ?? null)) {
+      return;
+    }
+    const currentAttachments = attachmentsRef.current;
+    const nextAttachments = currentAttachments.some(existing => resourceKey(existing) === resourceKey(attachment))
+      ? currentAttachments
+      : [...currentAttachments, attachment].slice(0, 30);
+    attachmentsRef.current = nextAttachments;
     setAttachments(nextAttachments);
     const waitingApproval = activeChat?.state === 'waiting' || Boolean(activeChat?.approvals?.length);
     if (sendImmediately && !waitingApproval && !sending) {
@@ -3034,7 +3073,7 @@ export function SuperAgentWorkspace({
         const copyAttachment = toGameResourceAttachment(copy, title);
         setAttachments([copyAttachment]);
         setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game', remix: !overrides });
-        if (!routedChatIdRef.current) materializedChatIdsRef.current.add(conversation.id);
+        markMaterializedInPlace(conversation.id);
         if (firstPrompt) {
           // AI drawing asked from the trial: the new copy's conversation sends it as its first turn once it is
           // routed (held without announcing, so it is not applied against the conversation being left).
@@ -3140,7 +3179,7 @@ export function SuperAgentWorkspace({
       const gameAttachment = toGameResourceAttachment(game, displayTitle);
       setAttachments([gameAttachment]);
       setViewerOpen(true);
-      if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.id);
+      markMaterializedInPlace(created.id);
       onChatIdChange(created.id);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not start local thread'), 'error', 'feedback');
@@ -3405,7 +3444,7 @@ export function SuperAgentWorkspace({
             applyChatSnapshot(created.conversation, true);
             if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, created.conversation.id);
             if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-            if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
+            markMaterializedInPlace(created.conversation.id);
             onChatIdChange(created.conversation.id, true);
           })
           .catch(() => { /* keep draft seed only */ });
@@ -3438,7 +3477,7 @@ export function SuperAgentWorkspace({
           applyChatSnapshot(target, true);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, target.id);
           if (target.artifacts.length > 0) setViewerOpen(true);
-          if (!routedChatIdRef.current) materializedChatIdsRef.current.add(target.id);
+          markMaterializedInPlace(target.id);
           onChatIdChange(target.id, true);
         }
 

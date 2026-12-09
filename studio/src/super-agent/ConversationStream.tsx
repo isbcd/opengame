@@ -648,6 +648,8 @@ export function ConversationStream({
   const effectiveScopeKey = composerScopeKey !== undefined
     ? `scope:${composerScopeKey}`
     : `chat:${routedChatId !== undefined ? (routedChatId ?? '') : (chat?.id ?? '')}`;
+  const effectiveScopeKeyRef = useRef<string>(effectiveScopeKey);
+  effectiveScopeKeyRef.current = effectiveScopeKey;
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const cancelRenameRef = useRef(false);
@@ -873,6 +875,8 @@ export function ConversationStream({
     if (prevScopeKeyRef.current === effectiveScopeKey) return;
     prevScopeKeyRef.current = effectiveScopeKey;
     invalidatePendingUploads();
+    setPendingSubmission(null);
+    setEditingQueuedId(null);
     if (!seededThisCommitRef.current) {
       setText('');
       setSegments([]);
@@ -1109,7 +1113,7 @@ export function ConversationStream({
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = cloudGuest && !editingQueuedId;
-  const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const [pendingGuestAutoSend, setPendingGuestAutoSend] = useState(false);
   const pendingGuestAutoSendRef = useRef<{ text: string; scopeKey: string; draftIdentity?: string } | null>(null);
@@ -1739,6 +1743,7 @@ export function ConversationStream({
   };
 
   const restoreComposerDraft = (snapshot: {
+    scopeKey: string;
     text: string;
     segments: SuperAgentPromptSegment[];
     mentions: SuperAgentResourceAttachment[];
@@ -1749,8 +1754,14 @@ export function ConversationStream({
     gameTemplate: ModeComposerOptions['gameTemplate'];
     editingQueuedId?: string | null;
   }) => {
+    if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
+      return;
+    }
     const currentSnap = composerRef.current?.getSnapshot();
-    if (currentSnap && (currentSnap.text.trim() || currentSnap.mentions.length > 0)) {
+    if (
+      (currentSnap && (currentSnap.text.trim() || currentSnap.mentions.length > 0))
+      || attachmentsRef.current.length > 0
+    ) {
       return;
     }
     if (snapshot.editingQueuedId !== undefined) {
@@ -1776,11 +1787,13 @@ export function ConversationStream({
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
+    const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedBrief = pendingGameBrief.current;
     pendingGameBrief.current = null;
     try {
       if (pendingSampleUploadRef.current) {
         await pendingSampleUploadRef.current;
+        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
       const activeModeOptions = modeOptionsRef.current;
       const snap = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
@@ -1795,6 +1808,7 @@ export function ConversationStream({
       }
       let cappedAttachments = mergedAttachments.slice(0, 30);
       const draftSnapshot = {
+        scopeKey: scopeAtStart,
         text: snap.text || text,
         segments: snap.segments,
         mentions: snap.mentions,
@@ -1844,6 +1858,7 @@ export function ConversationStream({
         } catch {
           // Offline handoff lookups fall back to a plain in-place edit; the attachment still names the copy.
         }
+        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
         const trimmedInput = snapText.trim();
         const hasCustomInputText = Boolean(trimmedInput) && !matchesDefaultGameDescription(remixCopy, trimmedInput);
         const displayTitle = localizedGameTitle(remixCopy, locale);
@@ -2008,6 +2023,7 @@ export function ConversationStream({
               );
           createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
+          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           const displayTitle = localizedGameTitle(created.game, locale);
           const ready = created.game.status === 'ready' || created.game.status === 'published' || isPlayableRemixDraft(created.game);
           const userVisiblePrompt = snapText.trim()
@@ -2098,12 +2114,12 @@ export function ConversationStream({
             requestId: firstSendId,
           });
           if (ok) {
-            firstSendRef.current = null;
+            if (effectiveScopeKeyRef.current === scopeAtStart) firstSendRef.current = null;
             reportGameCreate(createRoute, { game: created.game, handoff: 'super_agent' }, trackedCreate);
           } else {
             restoreComposerDraft(draftSnapshot);
             if (deleteDraftOnSendFailure) {
-              firstSendRef.current = null;
+              if (effectiveScopeKeyRef.current === scopeAtStart) firstSendRef.current = null;
               void gameApi.delete(created.game.id).catch(() => {});
             }
           }
@@ -2112,12 +2128,13 @@ export function ConversationStream({
           if (pendingGameText || gameScaffoldSent) restoreComposerDraft(draftSnapshot);
           if (gameScaffoldSent) {
             if (createdGameId && deleteDraftOnSendFailure) {
-              firstSendRef.current = null;
+              if (effectiveScopeKeyRef.current === scopeAtStart) firstSendRef.current = null;
               void gameApi.delete(createdGameId).catch(() => {});
             }
             return;
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);
+          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           if (selectedTemplate?.templatePublicationId) {
             onError(error instanceof Error ? error.message : t('Could not remix template'));
             return;
@@ -2130,7 +2147,9 @@ export function ConversationStream({
           // Fall back to prompt prefix when offline or local game service is unavailable.
         } finally {
           setScaffoldingGame(false);
-          if (pendingGameText) setPendingSubmission(null);
+          if (pendingGameText) {
+            setPendingSubmission(prev => (prev?.id === firstSendId ? null : prev));
+          }
         }
       }
 
@@ -2314,6 +2333,7 @@ export function ConversationStream({
       const contextTags = activeMode
         ? buildModeContextTags(activeMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
         : pendingContextTagsRef.current;
+      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       if (editingQueuedId && onUpdateQueued) {
         const targetQueuedId = editingQueuedId;
         const patch = {
@@ -2336,9 +2356,10 @@ export function ConversationStream({
 
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
+      const optimisticId = `optimistic-${Date.now()}`;
       if (isImmediateTurn) {
         setPendingSubmission({
-          id: `optimistic-${Date.now()}`,
+          id: optimisticId,
           text: rawBody,
           ...(bodySegments ? { segments: bodySegments } : {}),
           attachments: outgoingAttachments,
@@ -2364,12 +2385,12 @@ export function ConversationStream({
         });
         if (!ok) {
           restoreComposerDraft(draftSnapshot);
-        } else if (cloudGameFirstSendId) {
+        } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
           firstSendRef.current = null;
         }
       } finally {
         if (isImmediateTurn) {
-          setPendingSubmission(null);
+          setPendingSubmission(prev => (prev?.id === optimisticId ? null : prev));
         }
       }
     } finally {
