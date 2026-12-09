@@ -3,7 +3,10 @@ import { describe, it } from 'node:test';
 import { AmrEmbeddedAuthClient, createEmbeddedAuthRoutes, embeddedAuthConfigured } from '../../src/auth/embedded-auth.ts';
 import { InMemoryAuthCache, InMemoryAuthStore, sha256Hex } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
-import { amrPilotSessionCacheKey, resolveBrowserSession } from '../../src/auth/session.ts';
+import { amrPilotSessionCacheKey, oneTapSessionProofCacheKey, resolveBrowserSession } from '../../src/auth/session.ts';
+import { createAuthRoutes } from '../../src/auth/routes.ts';
+import type { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
+import type { OidcService } from '../../src/auth/oidc.ts';
 
 const origin = 'https://app.example.test';
 const email = 'fixture@example.test';
@@ -116,6 +119,47 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(limited.headers.get('retry-after'), '10');
     await f.assertSession(await f.post('password', { password: 'fixture-password' }));
     assert.equal((await f.post('password', { password: 'fixture-password' })).status, 409);
+  });
+
+  it('requests explicit hosted reauthentication for billing after a v1 embedded email sign-in', async () => {
+    const f = fixture(action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json(result));
+    await f.begin();
+    await f.post('start', { email });
+    const token = await f.assertSession(await f.post('password', { password: 'fixture-password' }));
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), null);
+
+    let ticketRequests = 0;
+    const amrIdentity = {
+      isOneTapConfigured: () => true,
+      verifyAndEnrichAuthContext: async (_store: unknown, auth: object) => ({ ...auth, authUserId: identity.authUserId, appUserId: identity.appUserId }),
+      createOneTapHandoffTicket: async () => { ticketRequests += 1; throw new Error('Unexpected billing ticket request'); },
+    } as unknown as AmrIdentityClient;
+    const app = createAuthRoutes({
+      config: config(), store: f.store, cache: f.cache, amrIdentity,
+      oidc: {} as OidcService,
+    });
+    const url = `${origin}/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1`;
+    const headers = { cookie: `om_session=${token}` };
+    const api = await app.request(url, { headers });
+    assert.equal(api.status, 401);
+    const body = await api.json();
+    assert.equal(body.code, 'REAUTH_REQUIRED');
+    assert.match(body.error, /fresh sign-in before opening billing/);
+    assert.match(body.loginUrl, /^\/auth\/login\?prompt=login&returnTo=/);
+
+    const browser = await app.request(url, { headers: { ...headers, accept: 'text/html' } });
+    assert.equal(browser.status, 302);
+    const login = new URL(browser.headers.get('location')!, origin);
+    assert.equal(login.pathname, '/auth/login');
+    assert.equal(login.searchParams.get('prompt'), 'login');
+    const returnTo = new URL(login.searchParams.get('returnTo')!, origin);
+    assert.equal(returnTo.pathname, '/auth/upgrade-handoff');
+    assert.equal(returnTo.searchParams.get('targetPath'), '/pricing');
+    assert.equal(returnTo.searchParams.get('reauth'), '1');
+    const notice = await app.request(returnTo, { headers: { ...headers, accept: 'text/html' } });
+    assert.equal(notice.status, 401);
+    assert.match(await notice.text(), /fresh sign-in before opening billing/);
+    assert.equal(ticketRequests, 0);
   });
 
   it('holds the registration flow identifier server-side through verification and completion', async () => {

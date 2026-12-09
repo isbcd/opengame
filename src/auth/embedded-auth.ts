@@ -70,6 +70,7 @@ const flowSchema = z.object({
   flowId: z.string().min(1).max(512).optional(),
 });
 const startSchema = z.union([z.object({ kind: z.literal('password') }), flowSchema]);
+// AMR v1 embedded email results have no session proof; billing and console SSO use hosted reauthentication.
 const resultSchema = z.object({
   ok: z.literal(true),
   authUserId: z.string().min(1).max(128),
