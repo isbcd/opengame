@@ -137,8 +137,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" aria-labelledby="om-embedded-auth-title"
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-heading">
-      <h1 id="om-embedded-auth-title" className="om-title">{t('Sign in to OpenDesign')}</h1>
-      <Button type="button" variant="ghost" aria-label={t('Close')} onClick={close}>×</Button>
+      <Button type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} onClick={close}>×</Button>
+      <h1 id="om-embedded-auth-title">{t('Welcome to OpenDesign')}</h1>
+      <p className="om-muted">{t('Turn your ideas into designs.')}</p>
     </div>
     {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
     {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}

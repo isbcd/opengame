@@ -110,7 +110,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
     {step === 'email' && <>
       {props.providers.providers.includes('google') && props.renderGoogle}
       {(['google', 'github', 'apple'] as const).filter(provider => props.providers.providers.includes(provider) && !(provider === 'google' && props.hideGoogleFallback)).map(provider => (
-        <Button key={provider} variant="secondary" type="button" disabled={isDisabled} onClick={() => void props.onProvider(provider)}>
+        <Button key={provider} className="om-auth-control" variant="secondary" type="button" disabled={isDisabled} onClick={() => void props.onProvider(provider)}>
           {t('Continue with')} {providerLabels[provider]}{(props.redirectProviders ?? ['github', 'apple']).includes(provider) && <> · {t('Opens provider page')}</>}
         </Button>
       ))}
@@ -118,24 +118,24 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
     </>}
     {emailEnabled && <form className="om-embedded-auth-form" onSubmit={submit}>
       {step === 'email'
-        ? <label>{t('Email')}<input className="om-field" type="email" name="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={isDisabled} /></label>
+        ? <label>{t('Email')}<input className="om-field om-auth-control" type="email" name="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={isDisabled} /></label>
         : <div className="om-embedded-auth-account"><span>{email}</span><Button variant="ghost" type="button" disabled={isDisabled} onClick={() => { if (props.onRestart) { props.onRestart(); return; } setStep('email'); setFlowId(''); setError(''); setPassword(''); setOtp(''); }}>{t('Change')}</Button></div>}
       {step === 'verify' && <>
         <p>{t('Enter the verification code sent to your email.')}</p>
-        <label>{t('Verification code')}<input className="om-field" name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} value={otp} onChange={event => setOtp(event.target.value)} disabled={isDisabled} /></label>
+        <label>{t('Verification code')}<input className="om-field om-auth-control" name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} value={otp} onChange={event => setOtp(event.target.value)} disabled={isDisabled} /></label>
         <Button type="button" variant="ghost" disabled={isDisabled} onClick={() => {
           if (Date.now() < retryAt) { setError(t('Please wait before requesting another code.')); return; }
           void run(() => start(true));
         }}>{t('Resend code')}</Button>
       </>}
-      {step === 'profile' && needsName && <label>{t('Name')}<input className="om-field" name="name" autoComplete="name" required maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={isDisabled} /></label>}
+      {step === 'profile' && needsName && <label>{t('Name')}<input className="om-field om-auth-control" name="name" autoComplete="name" required maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={isDisabled} /></label>}
       {(step === 'password' || step === 'profile') && <>
-        <label>{t('Password')}<input className="om-field" type={showPassword ? 'text' : 'password'} name="password" autoComplete={step === 'profile' ? 'new-password' : 'current-password'} required minLength={step === 'profile' ? 8 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} disabled={isDisabled} /></label>
+        <label>{t('Password')}<input className="om-field om-auth-control" type={showPassword ? 'text' : 'password'} name="password" autoComplete={step === 'profile' ? 'new-password' : 'current-password'} required minLength={step === 'profile' ? 8 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} disabled={isDisabled} /></label>
         <Button type="button" variant="ghost" onClick={() => setShowPassword(value => !value)}>{t(showPassword ? 'Hide password' : 'Show password')}</Button>
       </>}
       {error && <p className="om-embedded-auth-error" role="alert">{error}</p>}
       {restartRequired && <Button type="button" variant="secondary" onClick={props.onRestart}>{t('Start again')}</Button>}
-      <Button type="submit" variant="primary" loading={busy} disabled={isDisabled}>
+      <Button type="submit" className="om-auth-control" variant="primary" loading={busy} disabled={isDisabled}>
         {t(step === 'profile' ? (flowKind === 'set_password' ? 'Set password' : 'Create account') : step === 'password' ? 'Sign in' : step === 'verify' ? 'Verify' : 'Continue')}
       </Button>
     </form>}

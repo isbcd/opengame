@@ -119,6 +119,20 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first().click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
+        await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('dialog.om-embedded-auth')).opacity === '1');
+        const geometry = await modal.evaluate(node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { x, y, width, height, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, background: getComputedStyle(node).backgroundColor };
+        });
+        assert.ok(Math.abs(geometry.x + geometry.width / 2 - geometry.viewportWidth / 2) < 2, 'modal is horizontally centered');
+        assert.ok(Math.abs(geometry.y + geometry.height / 2 - geometry.viewportHeight / 2) < 2, 'modal is vertically centered');
+        assert.match(geometry.background, /^rgb\(/, 'modal uses a solid theme surface');
+        const inputHeight = await modal.getByLabel('Email', { exact: true }).evaluate(node => node.getBoundingClientRect().height);
+        const actionHeight = await modal.getByRole('button', { name: 'Continue', exact: true }).evaluate(node => node.getBoundingClientRect().height);
+        assert.equal(inputHeight, actionHeight, 'authentication input and primary action share the auth density');
+        assert.equal(actionHeight, viewport.height < 660 ? 44 : 48);
+
         if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
           await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
           await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}.png`) });
