@@ -22,6 +22,7 @@ import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
   GatewayError,
   OUTCOME_UNKNOWN_CODES,
+  normalizeGatewayErrorCode,
   normalizeGatewayErrorMessage,
   type GatewayBillingSummary,
   type GatewayCallContext,
@@ -50,11 +51,11 @@ export interface ModelCatalogCache {
 export function modelCatalogCacheKey(
   ctx: Pick<
     GatewayCallContext,
-    'externalWorkspaceId' | 'appUserId' | 'amrWorkspaceMemberId' | 'externalUserId'
+    'workspaceId' | 'externalWorkspaceId' | 'appUserId' | 'amrWorkspaceMemberId' | 'externalUserId'
   >,
 ): string {
   const actorScope = ctx.appUserId || ctx.amrWorkspaceMemberId || ctx.externalUserId || 'anon';
-  return `om:gateway:models:${ctx.externalWorkspaceId || 'global'}:${actorScope}`;
+  return `om:gateway:models:${ctx.externalWorkspaceId || (actorScope === 'anon' ? 'global' : ctx.workspaceId)}:${actorScope}`;
 }
 
 export interface OpenDesignGatewayOptions {
@@ -123,7 +124,7 @@ function parseErrorBody(rawText: string): { code?: string; retryable?: boolean }
       (typeof parsed.code === 'string' && parsed.code) ||
       (typeof parsed.error === 'string' && parsed.error) ||
       undefined;
-    const code = rawCode && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? rawCode : undefined;
+    const code = rawCode && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? normalizeGatewayErrorCode(rawCode) : undefined;
     const retryable = typeof errObj?.retryable === 'boolean' ? errObj.retryable : undefined;
     return { code, retryable };
   } catch {
@@ -758,7 +759,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           : undefined;
       const code =
         typeof errObj?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(errObj.code)
-          ? errObj.code
+          ? normalizeGatewayErrorCode(errObj.code)
           : status === 'failed'
             ? 'provider_error'
             : 'cancelled';
@@ -767,7 +768,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         status: status === 'failed' ? 'failed' : 'cancelled',
         error: {
           code,
-          message: normalizeGatewayErrorMessage(code),
+          message: normalizeGatewayErrorMessage(code, typeof errObj?.status === 'number' ? errObj.status : undefined),
           retryable: typeof errObj?.retryable === 'boolean' ? errObj.retryable : false,
           outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
         },

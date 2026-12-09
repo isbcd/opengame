@@ -12,7 +12,7 @@ const catalogState = vi.hoisted(() => ({
   catalog: defaultCatalog as typeof defaultCatalog | undefined,
   failed: false,
 }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false, refresh: vi.fn() }) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: catalogState.catalog, failed: catalogState.failed, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { loadReportingTransport } from './reporting';
@@ -662,7 +662,36 @@ it('prefers Lite for a Free hub draft, never substitutes another model, and pref
   expect(resolve([flagship, other, lite]).selected?.id).toBe(lite.id);
   expect(resolve([flagship, other]).selected).toBeUndefined();
   expect(isModelRunnableOnProvider(preview, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, plan: undefined, mediaEntitlement: 'unknown', signupGrantState: undefined, entitledModelIds: undefined }])).toBe(false);
   expect(isModelRunnableOnProvider(flagship, [free])).toBe(false);
   expect(isModelRunnableOnProvider(lite, [{ ...free, signupGrantExpiresAt: '2020-01-01T00:00:00Z' }])).toBe(false);
   expect(resolve([lite, flagship], { ...free, plan: 'plus', mediaEntitlement: 'included' }).selected?.id).toBe(flagship.id);
+});
+
+it('hands a hosted guest NB3 template to the login-return composer without pinning a public preview', async () => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-out';
+    const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+    const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+    catalogState.catalog = { ...defaultCatalog, models: [preview] };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).toContain('Nano Banana 3 Lite generates 1K images');
+    expect(container.textContent).toContain('shared with other eligible models');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const prompt = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value;
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+    const [destination, draft] = onScene.mock.calls[0];
+    expect(destination.model).toBeNull();
+    expect(draft).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt, references: [] });
+    expect(draft.model).toBeUndefined();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });

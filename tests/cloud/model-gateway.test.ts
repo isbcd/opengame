@@ -1097,3 +1097,47 @@ describe('NB3 Lite signup gift projection', () => {
     assert.match(normalizeGatewayErrorMessage(undefined, 429), /Wait for running tasks/);
   });
 });
+
+it('retains actionable upstream failure categories when NB3 task admission is rejected', async () => {
+  for (const [httpStatus, errorBody, expectedCode, message] of [
+    [402, {}, 'insufficient_balance', /balance is too low/],
+    [400, { error: { code: 'unsupported_resolution' } }, 'unsupported_resolution', /adjust parameters/],
+    [403, { error: { code: 'tier_model_not_entitled' } }, 'tier_model_not_entitled', /plan does not include/],
+    [401, { error: { code: 'unauthenticated' } }, 'unauthenticated', /Sign in again/],
+    [403, {}, 'forbidden_api_key', /API key/],
+    [429, {}, 'rate_limited', /Wait for running tasks/],
+  ] as const) {
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+      billingSyncEnabled: false, fetcher: async () => Response.json(errorBody, { status: httpStatus }),
+    });
+    await assert.rejects(gateway.submitTask({ workspaceId: 'workspace' }, {
+      jobId: 'job', modality: 'image', mode: 'text-to-image', modelId: 'nano-banana-3-lite',
+      prompt: 'A glass orchid', parameters: { size: '1K' }, inputs: [],
+    }), (error: unknown) => {
+      assert.ok(error instanceof GatewayError);
+      assert.equal(error.code, expectedCode);
+      assert.equal(error.status, httpStatus);
+      assert.match(error.message, message);
+      return true;
+    });
+  }
+});
+
+it('keeps Go Lite access, rejects its flagship, and trusts a scoped live flagship during a billing outage', async () => {
+  const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+  const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');
+  const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+  const lite = { ...buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!, source: 'live' as const };
+  const flagship = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3' };
+  const go = buildGatewayStatus([flagship, lite], {}, { plan: 'go', mediaEntitlement: 'not-included' }).providers;
+  assert.deepEqual(go[0]!.entitledModelIds, [lite.id]);
+  assert.equal(isModelRunnableOnProvider(lite, go), true);
+  assert.equal(isModelRunnableOnProvider(flagship, go), false);
+  const unknown = buildGatewayStatus([flagship, lite], {}, { plan: 'unknown', mediaEntitlement: 'unknown', unavailable: true }).providers;
+  assert.equal(isModelRunnableOnProvider(flagship, unknown), true);
+  assert.equal(isModelRunnableOnProvider(lite, unknown), false);
+  const publicStatus = buildGatewayStatus([flagship, lite], {}, null).providers;
+  assert.equal(isModelRunnableOnProvider(flagship, publicStatus), false);
+  assert.equal(isModelRunnableOnProvider(lite, publicStatus), false);
+});

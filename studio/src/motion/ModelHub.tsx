@@ -1,4 +1,4 @@
-import { signupGrantState } from '../../../shared/signup-grant';
+import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { createPortal } from 'react-dom';
@@ -190,6 +190,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
+  const refreshAccount = account.refresh;
+  useEffect(() => {
+    if (cloudWeb && id === 'nano-banana-3' && signedIn) void refreshAccount(true, true);
+  }, [cloudWeb, id, signedIn, refreshAccount]);
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const activeWorkspaceId = account.account?.activeWorkspace?.id;
   useEffect(() => {
@@ -469,13 +473,15 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const summaryText = nb3FreeView
     ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
     : t(hub.summary);
-  const nb3GrantText = !nb3FreeView ? undefined : !signedIn
+  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') ? undefined : !signedIn
     ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
-    : grantState === 'active' && grant
+    : grantState === 'active' && grant && grant.allowedModels.includes(NB3_LITE_MODEL)
       ? t('Shared signup gift remaining: ${amount}. Expires {date}.', {
-        amount: grant.remainingUsd, date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
+        amount: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(grant.remainingUsd)), date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
       })
-      : grantState === 'unknown'
+      : grantState === 'active'
+        ? t('This signup gift does not cover Nano Banana 3 Lite.')
+        : grantState === 'unknown'
         ? t('Signup gift status is unavailable. Check your account before generating.')
         : t('No active signup gift remains.');
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });

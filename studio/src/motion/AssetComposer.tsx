@@ -1,10 +1,12 @@
+import { trackNb3GiftJob } from './nb3GiftRefresh';
+import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type ReactNode, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
+import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -160,13 +162,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Model = (modelId ?? preferred?.id) === `opendesign:${NB3_LITE_MODEL}`
     || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
-  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.plan === 'free' || nb3Provider.signupGrantState === 'unknown'));
+  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
-  const nb3FlagshipLocked = nb3Blocked && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
+  const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
     ? 'expired' : nb3Provider?.signupGrantState;
   const nb3GrantMessage = nb3Blocked && !nb3FlagshipLocked
-    ? grantState === 'unknown' || !grantState
+    ? nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
+      ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
+      : grantState === 'unknown' || !grantState
       ? 'Signup gift status is unavailable. Check your account before generating.'
       : grantState === 'expired'
         ? 'Your signup gift has expired.'
@@ -174,7 +178,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           ? 'No active signup gift remains.'
           : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
-  const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers) && !nb3Blocked;
+  const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
+  const cloudMediaLocked = !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
+    || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
   const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest;
   const cloudModelsUnavailable = cloudFeatureUnavailable || cloudMediaLocked;
   const preferredProvider = preferred && gateway?.status.providers.find(provider => provider.id === preferred.provider);
@@ -402,7 +408,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
   const submit = async () => {
-    if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return; setBusy(true);
+    if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
+    // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
+    if (nb3FreeContext && !isModelRunnableOnProvider(selected, gateway?.status.providers ?? [])) {
+      void refreshAccount(true).then(() => notifyProvidersChanged());
+      return;
+    }
+    setBusy(true);
+    const jobScope = cloudWeb && selected.provider === 'opendesign' && selected.modelId === NB3_LITE_MODEL ? getPrivateSwrIdentity() : null;
     const studioContext = studio
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
       : undefined;
@@ -467,7 +480,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               })))
         : draft.references.map(r => r.reference);
       const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
-      const runCount = !nb3FreeContext && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
+      const runCount = !nb3SingleImage && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
         ? Math.max(1, Math.min(4, batchCount))
         : 1;
       const baseRequest = {
@@ -484,6 +497,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       if (runCount <= 1) {
         const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() });
+        trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
           setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
@@ -499,6 +513,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           .map(item => item.value.job);
         const firstFailure = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')?.reason;
         if (createdJobs.length > 0) {
+          for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
             setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
             for (const job of createdJobs) onCreated(job);
@@ -516,31 +531,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       if (mounted.current) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
-  // Refresh the authoritative shared balance only after a job leaves the queue,
-  // not on submission. Reloading the catalog also retires an exhausted gift.
-  const runningNb3Jobs = useRef(new Set<string>());
-  useEffect(() => {
-    if (!cloudWeb || hostedGuest || !active) return;
-    let completed = false;
-    for (const job of jobs) {
-      if (job.model.provider !== 'opendesign' || job.model.modelId !== NB3_LITE_MODEL) continue;
-      if (job.state === 'queued' || job.state === 'running') runningNb3Jobs.current.add(job.id);
-      else if (runningNb3Jobs.current.delete(job.id) && job.state === 'completed') completed = true;
-    }
-    if (completed) void refreshAccount(true).then(() => notifyProvidersChanged());
-  }, [active, cloudWeb, hostedGuest, jobs, refreshAccount]);
   const autoSubmitDraftKey = studio?.draftKey;
   const submitRef = useRef(submit);
   submitRef.current = submit;
   useEffect(() => {
-    if (autoSubmitDraftKey && active && !hostedGuest && nb3Blocked && gateway) {
+    if (autoSubmitDraftKey && active && account?.state === 'signed-in' && !hostedGuest && nb3Blocked
+        && (nb3FlagshipLocked || grantState === 'none' || grantState === 'expired' || grantState === 'exhausted')) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     }
     if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
     if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
-  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, gateway]);
+  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, grantState, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 
@@ -704,6 +707,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
+    if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     setDraft(current => ({ ...current, model, parameters: undefined }));
     if (studio) studio.chooseModel(model);
   };
@@ -727,9 +731,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const nb3Notice = nb3FlagshipLocked ? subscriptionNotice : nb3GrantMessage
     ? <ProviderSetupNotice message={t(nb3GrantMessage)}>
-      <Button variant="ghost" onClick={() => {
-        void refreshAccount(true).then(() => notifyProvidersChanged());
-      }}>{t('Sync models')}</Button>
+      <Button variant="ghost" disabled={syncing} onClick={() => {
+        setSyncing(true);
+        void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
+      }}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
+      {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted')) &&
+        <Button variant="ghost" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
     </ProviderSetupNotice> : undefined;
   let providerNotice;
   let setup;
@@ -774,7 +781,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </>;
   const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
-  const showStudioBatch = !nb3FreeContext && !draft.target && (isDock || isVideoSidebar);
+  const showStudioBatch = !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
     hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}

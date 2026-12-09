@@ -691,7 +691,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     const updated = await refresh(true);
     const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
     const stateOrBillingChanged = Boolean(updated && (updated.state !== account?.state || updated.plan?.trim().toLowerCase() !== account?.plan?.trim().toLowerCase()
-      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)));
+      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)
+      || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
     // The header balance reads its own copy of the account; announce a new balance so it follows.
     if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));

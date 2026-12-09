@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invalidateGatewayCache, loadGateway, peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
+import { setPrivateSwrIdentity } from './swrCache';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   gatewayRequests.length = 0;
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('guest');
+  setPrivateSwrIdentity(null);
   setClientCacheOverrideForTest(true);
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), location.origin).pathname;
@@ -71,6 +73,7 @@ afterEach(() => {
   invalidateGatewayCache();
   setCachedCloudDisklessMode(null);
   setCloudAuthHint(null);
+  setPrivateSwrIdentity(null);
   setClientCacheOverrideForTest(null);
   vi.restoreAllMocks();
 });
@@ -133,6 +136,7 @@ it('reloads an open media catalog when the account changes in place', async () =
 it('persists sessionStorage Frame-0 prefill scoped by auth state and clears it on account change', async () => {
   signedIn = true;
   setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
   const loaded = await loadGateway();
   expect(loaded.models[0]?.id).toBe('model-plus');
   const raw = window.sessionStorage.getItem('om_gateway_cache_v1');
@@ -176,4 +180,21 @@ it('resolves the new account billing before publishing its available account mod
   expect((host.firstElementChild as HTMLElement).dataset.accountEntitlement).toBe('included');
   expect(published).toContain('available:included');
   expect(published).not.toContain('available:unknown');
+});
+
+it('never restores a private catalog before the workspace identity is known or across workspaces', async () => {
+  signedIn = true;
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+  await loadGateway();
+  expect(peekCachedGateway()).toBeTruthy();
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+  expect(peekCachedGateway()).toBeUndefined();
+  await loadGateway();
+  expect(peekCachedGateway()).toBeTruthy();
+  setCloudAuthHint('unknown');
+  expect(peekCachedGateway()).toBeUndefined();
+  await loadGateway();
+  expect(peekCachedGateway()).toBeUndefined();
+  expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
 });

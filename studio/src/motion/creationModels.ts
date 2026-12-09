@@ -27,7 +27,7 @@ export function selectModelForHub(
   );
   const freeHosted = hubId === 'nano-banana-3' && (
     !providers.length || providers.some(provider => provider.id === 'opendesign'
-      && provider.credentialSource === 'environment' && (!provider.plan || provider.plan === 'free' || provider.plan === 'go'))
+      && provider.credentialSource === 'environment' && (provider.plan === 'free' || provider.plan === 'go' || (provider.mediaEntitlement === 'unknown' && !provider.signupGrantState)))
   );
   const matches = models.filter(model =>
     (!scene || supportsScene(model, scene))
@@ -100,7 +100,9 @@ export function creationModels(
       || (scene ? studioModelRank(a) - studioModelRank(b) || modelFamilyLabel(a).localeCompare(modelFamilyLabel(b)) : 0));
   // When nothing takes every reference, keep the list so the page can explain the limit instead of offering setup.
   const fitting = referenceCount >= 2 && modality === 'image' ? listed.filter(model => modelReferenceLimit(model) >= referenceCount) : listed;
-  const compatible = fitting.length ? fitting : listed;
+  // Keep the chosen hub model visible when attached references exceed its limits; the composer
+  // validates the references rather than switching a restored draft to another model.
+  const compatible = fitting.length && templateModelId !== 'hub:nano-banana-3' ? fitting : listed;
   const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
   const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')

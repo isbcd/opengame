@@ -3139,3 +3139,42 @@ it.each([
     expect(parameters).not.toHaveProperty('quality');
   } else expect(generate).not.toHaveBeenCalled();
 });
+
+it('consumes a restored NB3 hub auto-submit once, after its live signup gift is confirmed', async () => {
+  const { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit } = await import('./authRecoveryStore');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite: Model = { ...preview, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantState: 'active', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    entitledModelIds: [lite.id],
+  };
+  const draftKey = 'nb3-test-draft';
+  const restoredDraft: AssetDraft = {
+    modality: 'image', prompt: 'Restored guest idea', preferredModel: 'hub:nano-banana-3',
+    references: [], parameters: { aspect_ratio: '3:2', resolution: '1K', quality: 'low' },
+  };
+  const renderCatalog = (models: Model[], providers: ProviderState[]) => root.render(<AssetComposer {...props} draft={restoredDraft} studio={{
+    draftKey, catalog: { catalog: { models, mode: 'opendesign', status: { routes: {}, providers, agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
+  }} />);
+  generate.mockResolvedValue({ job: { id: 'restored-job' } });
+  armGuestStudioAutoSubmit(draftKey);
+  try {
+    // Public preview cannot submit, despite having the same ID and complete parameter controls.
+    await act(async () => renderCatalog([preview], []));
+    expect(generate).not.toHaveBeenCalled();
+    await act(async () => renderCatalog([lite], [provider]));
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: lite.id, prompt: restoredDraft.prompt }));
+    const parameters = generate.mock.calls[0][0].parameters;
+    expect(JSON.stringify(parameters)).toContain('3:2');
+    expect(JSON.stringify(parameters)).toContain('1K');
+    expect(parameters).not.toHaveProperty('quality');
+    await act(async () => renderCatalog([lite], [provider]));
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    clearGuestStudioAutoSubmit(draftKey);
+  }
+});

@@ -1,3 +1,4 @@
+import { subscribePrivateSwrIdentity } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
 import { classifyAuthHttpError, notifyAuthRecovery } from './authRecoveryStore';
@@ -8,6 +9,7 @@ import {
   clearGatewayCacheState,
   getFreshCachedGateway,
   getGatewayCacheGeneration,
+  getGatewayAuthScope,
   peekCachedGateway,
   saveCachedGateway,
   type LoadedGateway,
@@ -24,6 +26,8 @@ export type CloudApiError = Error & {
 
 let inflightModels: Promise<Model[]> | null = null;
 let inflightGateway: Promise<LoadedGateway> | null = null;
+let inflightGatewayScope: ReturnType<typeof getGatewayAuthScope>;
+let inflightGatewayRefresh = false;
 let gatewayListenerRegistered = false;
 let lastCatalogVersion: string | undefined;
 let lastModelsRefreshing = false;
@@ -49,6 +53,7 @@ function ensureGatewayInvalidationListener(): void {
   // answers per account on the same URL, so cached guest or previous-user models, defaults and
   // billing must never survive the transition.
   window.addEventListener('motion:account-changed', invalidateGatewayCache);
+  subscribePrivateSwrIdentity(invalidateGatewayCache);
 }
 
 function currentTrackingContext(): string | undefined {
@@ -154,7 +159,9 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   ensureGatewayInvalidationListener();
   const cached = getFreshCachedGateway();
   if (cached && !options?.refresh) return cached;
-  if (inflightGateway) return inflightGateway;
+  const scope = getGatewayAuthScope();
+  if (inflightGateway && inflightGatewayScope === scope && (!options?.refresh || inflightGatewayRefresh)) return inflightGateway;
+  if (options?.refresh) invalidateGatewayCache();
   const generation = getGatewayCacheGeneration();
   const cloud = getCachedCloudDisklessMode();
   const refreshQuery = options?.refresh ? '?refresh=true' : '';
@@ -175,11 +182,13 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
     ([status, catalog, capabilities]) => {
       const result: LoadedGateway = { status: normalizeStatus(status), ...catalog, ...(capabilities ? { capabilities } : {}) };
       if (!cloud && lastModelsRefreshing) result.catalogRefreshing = true;
-      else saveCachedGateway(result, generation);
+      else saveCachedGateway(result, generation, scope);
       return result;
     },
   );
   inflightGateway = run;
+  inflightGatewayScope = scope;
+  inflightGatewayRefresh = Boolean(options?.refresh);
   return run.finally(() => {
     if (inflightGateway === run) inflightGateway = null;
   });

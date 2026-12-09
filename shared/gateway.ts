@@ -140,12 +140,15 @@ export function isModelRunnableOnProvider(
   if (model.provider === 'opendesign' && provider.credentialSource === 'environment'
       && (model.id === `opendesign:${NB3_LITE_MODEL}` || model.id === `opendesign:${NB3_FLAGSHIP_MODEL}`)) {
     // Preview descriptions are never evidence of scoped authorization.
-    if (model.source === 'builtin') return false;
-    if (provider.plan === 'free' || provider.signupGrantState === 'unknown') {
-      return model.id === `opendesign:${NB3_LITE_MODEL}`
+    if (model.source && model.source !== 'live') return false;
+    if (provider.mediaEntitlement === 'not-included' || provider.plan === 'free' || provider.plan === 'go') {
+      if (model.id !== `opendesign:${NB3_LITE_MODEL}` || !provider.entitledModelIds?.includes(model.id)) return false;
+      return provider.plan === 'go' || (provider.plan === 'free'
         && provider.signupGrantState === 'active'
-        && Date.parse(provider.signupGrantExpiresAt ?? '') > Date.now()
-        && Boolean(provider.entitledModelIds?.includes(model.id));
+        && Date.parse(provider.signupGrantExpiresAt ?? '') > Date.now());
+    }
+    if (provider.mediaEntitlement === 'unknown' || provider.signupGrantState === 'unknown') {
+      return model.id === `opendesign:${NB3_FLAGSHIP_MODEL}` && Boolean(provider.entitledModelIds?.includes(model.id));
     }
   }
   if (model.provider !== 'account' || provider.mediaEntitlement !== 'not-included') return true;

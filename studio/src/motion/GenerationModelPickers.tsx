@@ -181,7 +181,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const selectedLocked = selected ? isLockedAccountModel(selected) : Boolean(accountPrompt && currentProvider === 'account');
   const lockLabelForModel = (model: Model) => {
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
-        && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.plan === 'free')) {
+        && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
       return t('Requires upgrade to Plus');
     }
     return isLockedAccountModel(model) ? lockedLabel : undefined;
