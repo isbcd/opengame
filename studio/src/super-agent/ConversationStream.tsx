@@ -35,6 +35,8 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
+import { readV2ShareReferral, trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -161,7 +163,6 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { trackV2ElementClicked } from '../motion/trackingV2';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
@@ -1052,6 +1053,15 @@ export function ConversationStream({
   }, [active, showPromptStarters, randomInspirations.length]);
   const applyStarterPrompt = useCallback((starter: StudioPromptStarter) => {
     if (sending || scaffoldingGame || submittingRef.current) return;
+    trackV2ElementClicked(
+      {
+        page: 'home',
+        area: 'prompt_starters',
+        element: 'starter_prompt',
+        option_value: sanitizeSnakeEnum(starter.id),
+      },
+      { studio: 'super_agent' },
+    );
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
     setText(starter.prompt);
@@ -1062,13 +1072,22 @@ export function ConversationStream({
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
     if (!picked) return;
+    trackV2ElementClicked(
+      {
+        page: 'home',
+        area: 'prompt_starters',
+        element: 'random_inspiration',
+        option_value: sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent'),
+      },
+      { studio: 'super_agent' },
+    );
     setStarterHandDismissed(true);
     setSelectedStarterId(null);
     lastRandomPromptRef.current = picked;
     setText(picked);
     composerRef.current?.setPlainText(picked);
     composerRef.current?.focus();
-  }, [randomInspirations, text, sending, scaffoldingGame]);
+  }, [randomInspirations, text, sending, scaffoldingGame, starterStudio, activeMode?.id]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -2266,6 +2285,7 @@ export function ConversationStream({
                   title: deriveDraftTitle(t('Motion Video')),
                   instruction: snapText.trim() || prefix,
                   templateId: selectedMotionTemplate.id,
+                  ...readV2ShareReferral(),
                 }),
               });
               if (createRes.ok) {

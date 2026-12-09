@@ -41,6 +41,8 @@ import { detectMonetizationGateFromError, openMonetizationGate } from './monetiz
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SoundAdvancedParameters, SoundParameters } from './SoundParameters';
 import {
   SOUND_MUSIC_TAGS,
@@ -204,14 +206,39 @@ export function SoundComposer({
     : Boolean(!available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included'));
   const accountBalanceLow = !accountNotIncluded && (selected?.provider === 'account' || selected?.provider === 'opendesign') && selectedProvider?.hasBalance === false;
   const studioId = studio.destination.studio.id;
+  const v2SoundCtx = { studio: 'motion' as const, workType: 'other' as const };
   const signInGateReportedRef = useRef(false);
   useEffect(() => {
     const showingAccountSignIn = Boolean(unconfiguredPreferred && preferredProvider?.id === 'account');
     if (!showingAccountSignIn) { signInGateReportedRef.current = false; return; }
     if (signInGateReportedRef.current) return;
     signInGateReportedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        scene: 'audio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+      },
+      v2SoundCtx,
+    );
     tracking.reportEntitlementGateView('creative_studio', 'studio_generate', { ...(studioId ? { studio_id: studioId } : {}), modality: 'audio' });
   }, [unconfiguredPreferred, preferredProvider?.id, studioId]);
+  const guestModelGuideVisible = Boolean(cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked));
+  useEffect(() => {
+    if (!guestModelGuideVisible) return;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        scene: 'audio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+      },
+      { ...v2SoundCtx, viewKey: 'sound_guest_model_guide' },
+    );
+  }, [guestModelGuideVisible]);
   const previewModel = selected ?? (cloudMediaLocked && !studio.guestPreview ? undefined : preferred);
   const parameters = previewModel ? parameterDrafts[previewModel.id] ?? emptyParameters : emptyParameters;
   const currentSpeed = typeof parameters.values.speed === 'number'
@@ -298,6 +325,16 @@ export function SoundComposer({
     const picked = pickNextRandomInspiration(soundRandomInspirations, draft.prompt, lastRandomSoundPromptRef.current);
     if (!picked) return;
     lastRandomSoundPromptRef.current = picked;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'audio',
+        area: 'prompt_starters',
+        element: 'random_inspiration',
+        option_value: sanitizeSnakeEnum(effectiveTab),
+      },
+      v2SoundCtx,
+    );
     clearGuestStudioAutoSubmit(soundDraftKey);
     setDraft(current => ({ ...current, prompt: picked }));
     promptRef.current?.focus();
@@ -465,6 +502,16 @@ export function SoundComposer({
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
                 if (cloudGuestSubmit) {
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'audio',
+                      area: 'media_generator',
+                      element: 'generate',
+                      hook_id: normalizeHookId('studio_generate'),
+                    },
+                    v2SoundCtx,
+                  );
                   savePersistedStudioDraft(soundDraftKey, draft);
                   if (draft.prompt.trim()) armGuestStudioAutoSubmit(soundDraftKey);
                   if (hasEntitlementModalListeners()) {
@@ -481,6 +528,16 @@ export function SoundComposer({
                   return;
                 }
                 if (cloudFreeUpgradeSubmit) {
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'audio',
+                      area: 'media_generator',
+                      element: 'generate',
+                      hook_id: normalizeHookId('studio_free_gate'),
+                    },
+                    v2SoundCtx,
+                  );
                   openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
                   return;
                 }
@@ -503,6 +560,16 @@ export function SoundComposer({
                       className="om-sound-tag"
                       disabled={busy}
                       onClick={() => {
+                        trackV2ElementClicked(
+                          {
+                            page: 'studio',
+                            scene: 'audio',
+                            area: 'prompt_starters',
+                            element: 'starter_prompt',
+                            option_value: sanitizeSnakeEnum(item.id),
+                          },
+                          v2SoundCtx,
+                        );
                         setDraft(current => ({ ...current, prompt: localizedScript }));
                         promptRef.current?.focus();
                       }}
@@ -527,6 +594,16 @@ export function SoundComposer({
                       aria-pressed={pressed}
                       disabled={busy}
                       onClick={() => {
+                        trackV2ElementClicked(
+                          {
+                            page: 'studio',
+                            scene: 'audio',
+                            area: 'prompt_starters',
+                            element: 'starter_prompt',
+                            option_value: sanitizeSnakeEnum(tag.id),
+                          },
+                          v2SoundCtx,
+                        );
                         setDraft(current => ({ ...current, prompt: togglePromptTag(current.prompt, phrase, cjkLocale) }));
                         promptRef.current?.focus();
                       }}
@@ -583,7 +660,19 @@ export function SoundComposer({
                       type="button"
                       variant="ghost"
                       className="om-button h-auto"
-                      onClick={() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' })}
+                      onClick={() => {
+                        trackV2ElementClicked(
+                          {
+                            page: 'studio',
+                            scene: 'audio',
+                            area: 'entitlement_gate',
+                            element: 'sign_in',
+                            hook_id: normalizeHookId('studio_generate'),
+                          },
+                          v2SoundCtx,
+                        );
+                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+                      }}
                     >
                       {t('Sign in with OpenDesign')}
                     </Button>
@@ -651,6 +740,17 @@ export function SoundComposer({
                   if (preferredProvider!.id === 'account') {
                     const entryId = tracking.newTrackingId();
                     setPendingAttribution('sign_in', 'studio_generate', entryId, { studioId, modality: 'audio' });
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        scene: 'audio',
+                        area: 'entitlement_gate',
+                        element: 'sign_in',
+                        hook_id: normalizeHookId('studio_generate'),
+                        entry_id: entryId,
+                      },
+                      v2SoundCtx,
+                    );
                     send('ui_click', {
                       page_name: 'creative_studio',
                       area: 'asset_create',
@@ -662,8 +762,28 @@ export function SoundComposer({
                     });
                     (openAccountSettings ?? openModelSettings)();
                   } else if (openProviderSettings) {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        scene: 'audio',
+                        area: 'media_generator',
+                        element: 'connect_provider',
+                        option_value: sanitizeSnakeEnum(preferredProvider!.id),
+                      },
+                      v2SoundCtx,
+                    );
                     openProviderSettings(preferredProvider!.id);
                   } else {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        scene: 'audio',
+                        area: 'media_generator',
+                        element: 'connect_provider',
+                        option_value: sanitizeSnakeEnum(preferredProvider!.id),
+                      },
+                      v2SoundCtx,
+                    );
                     openModelSettings();
                   }
                 }}
@@ -701,7 +821,19 @@ export function SoundComposer({
                 type="button"
                 variant="ghost"
                 className="om-button h-auto"
-                onClick={openSubscription}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'audio',
+                      area: 'entitlement_gate',
+                      element: 'recharge',
+                      hook_id: 'insufficient_balance_gate',
+                    },
+                    v2SoundCtx,
+                  );
+                  openSubscription();
+                }}
               >
                 {t('Top up balance')}
               </Button>
@@ -737,6 +869,16 @@ export function SoundComposer({
           disabled={!canSubmit}
           onClick={() => {
             if (cloudGuestSubmit) {
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'audio',
+                  area: 'media_generator',
+                  element: 'generate',
+                  hook_id: normalizeHookId('studio_generate'),
+                },
+                v2SoundCtx,
+              );
               savePersistedStudioDraft(soundDraftKey, draft);
               if (draft.prompt.trim()) armGuestStudioAutoSubmit(soundDraftKey);
               if (hasEntitlementModalListeners()) {
@@ -753,6 +895,16 @@ export function SoundComposer({
               return;
             }
             if (cloudFreeUpgradeSubmit) {
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'audio',
+                  area: 'media_generator',
+                  element: 'generate',
+                  hook_id: normalizeHookId('studio_free_gate'),
+                },
+                v2SoundCtx,
+              );
               openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
               return;
             }

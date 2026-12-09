@@ -27,6 +27,8 @@ import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
 import { reportHubCardImpression, reportHubClick, reportHubPageView } from './exploreTracking';
+import { trackV2ElementViewed } from './trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -308,6 +310,17 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     const impressionEntryId = bfPillImpressionEntryRef.current?.hubId === hub.id
       ? bfPillImpressionEntryRef.current.entryId
       : entryId;
+    trackV2ElementViewed(
+      {
+        page: 'explore',
+        scene: 'model_hub',
+        area: 'hub_header',
+        element: 'banner',
+        hook_id: normalizeHookId('model_hub_bf_pill'),
+        entry_id: impressionEntryId,
+      },
+      { viewKey: hub.id },
+    );
     send('surface_view', {
       page_name: 'model_hub',
       area: 'hub_header',
@@ -344,7 +357,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
         seenShowcaseImpressions.set(impressionResultKey, seen);
       }
       seen.add(templateId);
-      reportHubCardImpression(hub.id, templateId, position, signedIn, selectedTag);
+      reportHubCardImpression(hub.id, templateId, position + 1, signedIn, selectedTag);
       return true;
     },
     'data-template-id',
@@ -435,7 +448,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     setActiveCaseId(null);
     track(area, 'start_use', {
       template: item.id,
-      ...(position >= 0 ? { position } : {}),
+      ...(position >= 0 ? { position: position + 1 } : {}),
       model: matched?.id ?? primaryMatchedModel?.id ?? hub.id,
       promptEdited,
     });
@@ -445,7 +458,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const openShowcaseDetail = (item: HubShowcaseCase, position: number) => {
     track('hub_videos', 'open_detail', {
       template: item.id,
-      ...(position >= 0 ? { position } : {}),
+      ...(position >= 0 ? { position: position + 1 } : {}),
       filter: selectedTag,
     });
     setActiveCaseId(item.id);
@@ -1020,7 +1033,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
       {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
-        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index }); onModel(model.id); }}>
+        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span><strong>{model.label}</strong><small>{model.provider} · {model.modelId}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
           </Button>)}</div>
@@ -1043,7 +1056,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
     {companions.length > 0 && <section>
       <h2 className="om-subtitle">{t('Pair with {vendor} media models', { vendor: 'Google' })}</h2>
-      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index }); onModel(model.id); }}>
+      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index + 1 }); onModel(model.id); }}>
         <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
         <span><strong>{model.label}</strong><small>{t(mediaLabels[model.modality])} · {model.provider}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
       </Button>)}</div>

@@ -20,6 +20,8 @@ import {
 import type {
   V2ClientEventName,
   V2HookId,
+  V2Page,
+  V2PageScene,
   V2ReferrerKind,
   V2Studio,
   V2WorkType,
@@ -145,6 +147,8 @@ let memoryDeviceId: string | null = null;
 let memoryVisit: { id: string; lastActiveMs: number; day: string } | null = null;
 let memoryVisitUtm: VisitScopedUtm | null = null;
 let lastPageArrivalKey: string | null = null;
+let activePage: V2Page | undefined;
+let activePageScene: V2PageScene | undefined;
 let flushInFlight: Promise<V2FlushStatus> | null = null;
 let flushAbortController: AbortController | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -903,6 +907,11 @@ function enqueueV2Event(
   return 'queued';
 }
 
+export function clearV2ActivePageContext(): void {
+  activePage = undefined;
+  activePageScene = undefined;
+}
+
 export function trackV2PageViewed(
   props: V2PageViewedProps,
   ctx?: V2ClientEventContext & { arrivalKey?: string },
@@ -912,6 +921,8 @@ export function trackV2PageViewed(
     if (lastPageArrivalKey === ctx.arrivalKey) return 'duplicate';
     lastPageArrivalKey = ctx.arrivalKey;
   }
+  activePage = props.page;
+  activePageScene = props.scene;
   const clean: Record<string, unknown> = { page: props.page };
   if (props.scene) clean.scene = props.scene;
   const validWorkId = sanitizeV2EntityId(props.work_id);
@@ -945,15 +956,18 @@ export function trackV2ElementViewed(
   const validWorkId = sanitizeV2EntityId(props.work_id);
   const validTemplateId = sanitizeV2EntityId(props.template_id);
   const validShareId = sanitizeV2EntityId(props.share_id);
+  const resolvedScene = props.scene ?? (props.page === activePage ? activePageScene : undefined);
+  const normalizedViewKey = ctx?.viewKey ? sanitizeSnakeEnum(ctx.viewKey.replaceAll(':', '_')) : undefined;
   const dedupKey = [
     props.page,
+    resolvedScene ?? '',
     props.area,
     props.element,
     props.hook_id ?? '',
     validWorkId ?? '',
     validTemplateId ?? '',
     validShareId ?? '',
-    sanitizeSnakeEnum(ctx?.viewKey) ?? '',
+    normalizedViewKey ?? '',
   ].join('|');
   let seen = seenViewsByVisit.get(visitId);
   if (!seen) {
@@ -964,6 +978,7 @@ export function trackV2ElementViewed(
 
   const clean: Record<string, unknown> = {
     page: props.page,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
     area: props.area,
     element: props.element,
   };
@@ -992,8 +1007,10 @@ export function trackV2ElementClicked(
   ctx?: V2ClientEventContext,
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
+  const resolvedScene = props.scene ?? (props.page === activePage ? activePageScene : undefined);
   const clean: Record<string, unknown> = {
     page: props.page,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
     area: props.area,
     element: props.element,
   };
@@ -1299,6 +1316,8 @@ export function resetTrackingV2ForTests(): void {
   memoryVisit = null;
   memoryVisitUtm = null;
   lastPageArrivalKey = null;
+  activePage = undefined;
+  activePageScene = undefined;
   flushInFlight = null;
   queueGeneration = 0;
   currentSessionIdentity = {

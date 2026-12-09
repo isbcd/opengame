@@ -52,6 +52,7 @@ import { trackMotion } from './tracking';
 import {
   captureV2AttributionFromLocation,
   isTrackingV2Active,
+  clearV2ActivePageContext,
   onTrackingV2Activated,
   trackV2PageViewed,
 } from './trackingV2';
@@ -915,14 +916,18 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   // - Single route-level emitter for the entire Studio SPA (Section 7.1 Rule 2).
   // - Embedded hostChrome sub-views NEVER emit `page_viewed`.
   // - In-page tab/filter changes keep `v2RouteArrival.arrivalKey` stable and never duplicate.
-  const v2RouteArrival = resolveV2PageArrival(page, { templatesPage, standaloneMcp }, projectId);
+  const v2RouteArrival = resolveV2PageArrival(page, { templatesPage, standaloneMcp, pathname: routerLocation.pathname }, projectId);
   const v2InitialLoadReportedRef = useRef(false);
   const v2RouteArrivalRef = useRef(v2RouteArrival);
   v2RouteArrivalRef.current = v2RouteArrival;
   useEffect(() => {
     const emitArrival = () => {
       const arrival = v2RouteArrivalRef.current;
-      if (!arrival || hostChrome || !isTrackingV2Active()) return;
+      if (!arrival) {
+        clearV2ActivePageContext();
+        return;
+      }
+      if (hostChrome || !isTrackingV2Active()) return;
       const attr = captureV2AttributionFromLocation();
       const loadMs = !v2InitialLoadReportedRef.current && typeof performance !== 'undefined'
         ? Math.max(0, Math.round(performance.now()))

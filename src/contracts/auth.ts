@@ -67,6 +67,7 @@ export interface AuthContext {
   readonly authUserId?: string | null;
   readonly appUserId?: string | null;
   readonly clientId?: string | null;
+  readonly clientName?: string | null;
   readonly entry?: AuthEntry;
   readonly amrWorkspaceMemberId?: string | null;
   readonly amrWorkspaceRole?: AmrWorkspaceRole | null;
@@ -95,4 +96,16 @@ export function requireProgrammaticEdit(ctx: AuthContext): void {
 
 export function hasMinRole(ctx: Pick<AuthContext, 'role'>, minimum: WorkspaceRole): boolean {
   return ROLE_RANK[ctx.role] >= ROLE_RANK[minimum];
+}
+
+export function resolveAuthClientAppRaw(
+  auth: Pick<AuthContext, 'clientId' | 'clientName'> | null | undefined,
+  explicitClientName?: string | null,
+): string | undefined {
+  for (const candidate of [explicitClientName, auth?.clientName, auth?.clientId]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
 }

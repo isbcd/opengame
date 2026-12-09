@@ -28,6 +28,8 @@ import { bundledMarketTrendsSnapshot, detectDefaultTrendRegion, type MarketTrend
 import { gamePreviewUrl } from './game/gamePreviewUrl';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { send, slugField } from './reporting';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
 
 /** One screen on home: three rows of the four-column 4:3 card grid (with left-side 2x2 leaderboard on All). */
@@ -280,7 +282,21 @@ function HomeGameLeaderboardCard({
     <section aria-labelledby="home-game-leaderboards" className="om-home-game-board">
       <div className="om-home-game-board-surface" aria-hidden="true" />
       <img className="om-home-game-board-trophy" src={leaderboardTrophy} alt="" aria-hidden="true" decoding="async" />
-      <Tabs defaultValue="money" className="om-home-game-board-tabs">
+      <Tabs
+        defaultValue="money"
+        className="om-home-game-board-tabs"
+        onValueChange={next => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'home_game_shelf',
+              element: 'leaderboard_tab',
+              option_value: sanitizeSnakeEnum(String(next)),
+            },
+            { studio: 'game', workType: 'game' },
+          );
+        }}
+      >
         <header className="om-home-game-board-heading">
           <h3 id="home-game-leaderboards">{t('Game leaderboards')}</h3>
         </header>
@@ -314,7 +330,20 @@ function HomeGameLeaderboardCard({
                           className="om-home-board-podium-card"
                           data-rank={rank}
                           data-game-id={game.id}
-                          onClick={() => onOpenGame(game.id)}
+                          onClick={() => {
+                            trackV2ElementClicked(
+                              {
+                                page: 'explore',
+                                area: 'home_game_shelf',
+                                element: 'open',
+                                work_id: sanitizeV2EntityId(game.id),
+                                position: rank,
+                                option_value: sanitizeSnakeEnum(tab.id),
+                              },
+                              { studio: 'game', workType: 'game' },
+                            );
+                            onOpenGame(game.id);
+                          }}
                         >
                           <span className="om-home-board-podium-media">
                             {poster ? (
@@ -360,7 +389,20 @@ function HomeGameLeaderboardCard({
                           className="om-home-board-rank-row"
                           data-rank={rank}
                           data-game-id={game.id}
-                          onClick={() => onOpenGame(game.id)}
+                          onClick={() => {
+                            trackV2ElementClicked(
+                              {
+                                page: 'explore',
+                                area: 'home_game_shelf',
+                                element: 'open',
+                                work_id: sanitizeV2EntityId(game.id),
+                                position: rank,
+                                option_value: sanitizeSnakeEnum(tab.id),
+                              },
+                              { studio: 'game', workType: 'game' },
+                            );
+                            onOpenGame(game.id);
+                          }}
                         >
                           <span className="om-home-board-rank-num" role="img" data-rank={rank} aria-label={t('Rank {rank}', { rank })}>
                             <span aria-hidden="true">{rank}</span>
@@ -397,6 +439,15 @@ function HomeGameLeaderboardCard({
                     aria-label={viewAll + ' · ' + t('Game leaderboards')}
                     onClick={() => {
                       clearCommunityTabRequest();
+                      trackV2ElementClicked(
+                        {
+                          page: 'explore',
+                          area: 'home_game_shelf',
+                          element: 'view_all',
+                          option_value: sanitizeSnakeEnum(tab.id),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
                       send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
                       onOpenAll();
                     }}
@@ -491,6 +542,16 @@ function HomeGameCard({
           onPointerCancel={stopHoverPreview}
           onClick={() => {
             stopHoverPreview();
+            trackV2ElementClicked(
+              {
+                page: 'explore',
+                area: 'home_game_shelf',
+                element: 'open',
+                work_id: sanitizeV2EntityId(game.id),
+                position: index + 1,
+              },
+              { studio: 'game', workType: 'game' },
+            );
             send('ui_click', {
               page_name: 'explore',
               area: 'explore_featured',
@@ -571,8 +632,27 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
 
   return <ExploreShelf<HomeGameCategoryId> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={category}
     renderCategory={value => value === 'all' && catalog ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(games.length)}</span></> : undefined}
-    onCategory={next => { setCategory(next); send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) }); }}
-    action="All templates" onOpen={() => { send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' }); onOpenAll(); }}>
+    onCategory={next => {
+      setCategory(next);
+      trackV2ElementClicked(
+        {
+          page: 'explore',
+          area: 'home_game_shelf',
+          element: 'filter',
+          option_value: sanitizeSnakeEnum(next),
+        },
+        { studio: 'game', workType: 'game' },
+      );
+      send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) });
+    }}
+    action="All templates" onOpen={() => {
+      trackV2ElementClicked(
+        { page: 'explore', area: 'home_game_shelf', element: 'view_all' },
+        { studio: 'game', workType: 'game' },
+      );
+      send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
+      onOpenAll();
+    }}>
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
@@ -589,6 +669,13 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
         />
       ))}
     </div>
-    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => { send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' }); onOpenAll(); }}>{t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
+      trackV2ElementClicked(
+        { page: 'explore', area: 'home_game_shelf', element: 'view_all' },
+        { studio: 'game', workType: 'game' },
+      );
+      send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
+      onOpenAll();
+    }}>{t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
   </ExploreShelf>;
 }
