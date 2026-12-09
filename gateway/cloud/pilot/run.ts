@@ -664,13 +664,15 @@ async function followToEnd(input: {
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
       await clearActiveInput(record.requestId);
-      return { state: 'failed', error: PILOT_MESSAGES.turnLost };
+      return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost };
     }
     // The stream has drained. Keep its last applied cursor and reply count with the recoverable input.
     if (cursorAdvanced && chat.remote?.activeInput === record) await deps.persist();
     checkStopped();
+    // A local Stop wins over an unreadable remote outcome. Keep the stop record so
+    // the next turn still has to settle the old input before it can send anything.
+    if (record.stopRequested) return { state: 'cancelled' };
     if (error instanceof PilotQueueTimeout) {
-      if (record.stopRequested) return { state: 'cancelled' };
       // A cancel receipt is also only queued. Keep the input recorded so a retry must settle it first,
       // rather than creating a second potentially billable input.
       record.stopRequested = true;

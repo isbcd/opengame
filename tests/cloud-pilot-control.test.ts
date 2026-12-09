@@ -572,6 +572,21 @@ test('pilot turn: nothing is sent while the earlier input cannot be settled', as
   assert.equal(stillRunning.chat.remote?.activeInput?.requestId, 'og-turn:chat-1:req-1');
 });
 
+test('pilot turn: a Stop during send acceptance wins over an unreachable follow result', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  deps.persist = async () => {
+    const record = chat.remote?.activeInput;
+    if (record?.acceptedAt !== undefined && !record.stopRequested) {
+      record.stopRequested = true;
+      pilot.reachable = false;
+    }
+  };
+  assert.deepEqual(await runPilotTurn({ chat }, input, deps), { state: 'cancelled' });
+  assert.equal(chat.remote?.activeInput?.requestId, sendId, 'the unreachable stopped input remains recorded');
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.deepEqual(pilot.sent, [sendId]);
+});
+
 test('pilot turn: after a stop request the turn ends as cancelled on Pilot\'s answer', async () => {
   const { chat, pilot, deps } = turnSetup();
   const pending = runPilotTurn({ chat }, input, deps);
