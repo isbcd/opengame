@@ -76,19 +76,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
   const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab === 'community' ? 'library' : 'create'));
-  const [narrowViewport, setNarrowViewport] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 799px)').matches
-      : false
-  ));
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(max-width: 799px)');
-    const sync = () => setNarrowViewport(mq.matches);
-    sync();
-    mq.addEventListener?.('change', sync);
-    return () => mq.removeEventListener?.('change', sync);
-  }, []);
+  const [narrowWorkspace, setNarrowWorkspace] = useState(false);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
   const nextPropTab = studio?.initialTab ?? null;
@@ -185,6 +173,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const guide = activeStudioTab === 'guide';
   const communityView = activeStudioTab === 'community';
   const pageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = pageRef.current;
+    if (!node) return;
+    const sync = () => {
+      const width = node.clientWidth;
+      if (width > 0) setNarrowWorkspace(width <= 799);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
   const dockShellRef = useRef<HTMLDivElement>(null);
   const gallery = useRef<HTMLElement>(null), galleryScroll = useRef<{ top: number; key: string } | undefined>(undefined);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -210,16 +211,22 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const fallbackPool = gateway.models.filter(model => supportsScene(model, studio.destination.scene));
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
+  const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
   useEffect(() => {
     const pendingHub = pendingBannerHubRef.current;
+    const observedModel = studio?.destination.model;
+    if (observedModel !== lastObservedModelRef.current) {
+      lastObservedModelRef.current = observedModel;
+      if (observedModel) {
+        pendingBannerHubRef.current = null;
+        return;
+      }
+    }
     if (!hasCommunity || !communityView || !pendingHub || !studio) return;
     const loadedCatalog = studio.catalog.catalog;
     if (!loadedCatalog) return;
     const matchedModelId = matchHubModelId(pendingHub);
-    if (!matchedModelId) {
-      if (!loadedCatalog.catalogRefreshing) pendingBannerHubRef.current = null;
-      return;
-    }
+    if (!matchedModelId) return;
     pendingBannerHubRef.current = null;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
@@ -1030,7 +1037,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           <LazyStudioCommunityShowcase
             modality={studio.destination.scene.modality}
             selectedHubId={communityHub}
-            visible={active && (isImageDockStudio || !narrowViewport || mobileView === 'library')}
+            visible={active && (isImageDockStudio || !narrowWorkspace || mobileView === 'library')}
             onSelectHub={handleSelectCommunityHub}
             onRemix={handleCommunityRemix}
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}

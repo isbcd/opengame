@@ -106,7 +106,7 @@ export function StudioCommunityShowcase({
     if (locale) void ensureLocaleNamespaces(locale, ['model-hub']);
   }, [locale]);
 
-  const targets = mediaShowcaseHubsForModality(modality);
+  const targets = useMemo(() => mediaShowcaseHubsForModality(modality), [modality]);
   const selectedTarget = selectedHubId ? targets.find(item => item.id === selectedHubId) : undefined;
   const selectedHub = selectedTarget ? findModelHub(selectedTarget.id) : undefined;
   const promoBadgeText = selectedHub?.promoBadge ? t(selectedHub.promoBadge) : undefined;

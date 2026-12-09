@@ -206,10 +206,24 @@ export function ModelShowcaseGallery({
   }, []);
 
   const activeCasePrompt = activeCaseId ? cases.find(item => item.id === activeCaseId)?.prompt : undefined;
+  const lastSeededPromptRef = useRef<{ id: string; translated: string } | null>(null);
 
   useEffect(() => {
-    if (!activeCaseId || activeCasePrompt === undefined) return;
-    setLightboxPrompt(t(activeCasePrompt));
+    if (!activeCaseId || activeCasePrompt === undefined) {
+      lastSeededPromptRef.current = null;
+      return;
+    }
+    const nextTranslated = t(activeCasePrompt);
+    const prev = lastSeededPromptRef.current;
+    if (!prev || prev.id !== activeCaseId) {
+      lastSeededPromptRef.current = { id: activeCaseId, translated: nextTranslated };
+      setLightboxPrompt(nextTranslated);
+      return;
+    }
+    if (prev.translated !== nextTranslated) {
+      setLightboxPrompt(current => (current === prev.translated ? nextTranslated : current));
+      lastSeededPromptRef.current = { id: activeCaseId, translated: nextTranslated };
+    }
   }, [activeCaseId, activeCasePrompt, t]);
 
   useEffect(() => {
