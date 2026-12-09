@@ -593,6 +593,15 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       return { skipped: true, jobId };
     }
     claimedJob = claimedRows[0];
+    const claimedResult = claimedJob.resultJson;
+    const claimedRetrySaveRequestId =
+      claimedResult && typeof claimedResult === 'object' && !Array.isArray(claimedResult)
+        ? (claimedResult as Record<string, unknown>).retrySaveRequestId
+        : undefined;
+    const retrySaveRequestId =
+      retrySave && typeof claimedRetrySaveRequestId === 'string' && claimedRetrySaveRequestId.length > 0
+        ? claimedRetrySaveRequestId
+        : null;
 
     // Subscribe to Redis cancellation notifications (`om:cancel:{jobId}`).
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
@@ -1029,6 +1038,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         remoteId,
         libraryAssets,
         ...(pollResult?.metadata ? { providerResult: pollResult.metadata } : {}),
+        // Keep the retry_save request identity so the API can answer a replay of that request
+        // with this saved result instead of a conflict.
+        ...(retrySaveRequestId ? { retrySaveRequestId } : {}),
       };
 
       await tx
