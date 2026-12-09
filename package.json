@@ -49,6 +49,8 @@
     "media-sdk:typecheck": "npm --prefix packages/media-sdk run typecheck",
     "media-sdk:build": "npm --prefix packages/media-sdk run build",
     "media-sdk:test": "npm --prefix packages/media-sdk run build && npm --prefix packages/media-sdk test",
+    "media-sdk:sync": "npm --prefix packages/media-sdk run sync:amr",
+    "media-sdk:sync:check": "npm --prefix packages/media-sdk run sync:amr -- --check",
     "build:inline": "node scripts/build-inline-ui.mjs",
     "typecheck:backend": "tsc -p tsconfig.backend.json",
     "typecheck:template-cards": "tsc -p mcp-ui/tsconfig.json",

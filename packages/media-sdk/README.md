@@ -1,169 +1,97 @@
 # `@opendesignai/media-sdk`
 
-Runtime-agnostic multimodal media SDK for **OpenDesign / AMR** covering **Image, Video, Audio (Speech / Music / SFX), 3D, and World** generation.
+Unified, zero-dependency multimodal Media SDK for **OpenDesign / AMR** (`https://amr-api.open-design.ai`) covering **Image, Video, Audio (Speech / Music / SFX), 3D, and World** across **Cloud / Edge**, **OpenGame Local (Desktop / CLI / MCP)**, and **future OpenDesign products**.
 
-Designed for all OpenDesign environments with **zero runtime dependencies**:
-- **Cloud / Edge / Serverless / Browser** (`@opendesignai/media-sdk` — neutral bundle, zero `node:*` imports)
-- **OpenGame Local Desktop, CLI & Node Backends** (`@opendesignai/media-sdk/node` — native `node:http`/`node:https` 17m transport bypassing undici's 300s `headersTimeout`, stat-verified `uploadFile`, atomic Range-resumable `downloadToFile`)
-- **Optional Thin Transitional Registry** (`@opendesignai/media-sdk/registry` — deeply frozen pure-data fallbacks for speech voices & 3D/World metadata with external/remote JSON hot-override support)
+## Architecture
 
----
+| Subpath | Runtime | Contents |
+| --- | --- | --- |
+| `@opendesignai/media-sdk` | Neutral (Cloud, Edge/Workers, Browser, Deno, Bun, Node 20+) | Full client (`images`, `videos`, `audio`, `threeD`, `worlds`, `uploads`, `models`, `pricing`, `assets`) + unified capability/schema engine. Zero `node:*` imports. |
+| `@opendesignai/media-sdk/capabilities` | Neutral (zero `node:*`) | Standalone AMR capability normalizer, UI & Agent/MCP parameter discovery, baked-in synced AMR snapshot (all 24 models), live `/api/v1/public/media/catalog` client with TTL cache & offline fallback, and opt-in `prepareModelParameters` / `validateModelParameters`. |
+| `@opendesignai/media-sdk/registry` | Neutral (zero `node:*`) | Pure-data, deeply frozen AMR fallback registry (`createMediaRegistry`, `loadRemoteMediaRegistry`) with strict `server-wins` semantics. |
+| `@opendesignai/media-sdk/node` | Node.js 20+ | `createNodeHttpFetch` (native `node:http`/`node:https`, 17-min `headersTimeout` bypassing undici's 300s cliff), `createNodeMediaClient`, `uploadFile`, atomic resumable `downloadToFile` (HTTP `206 Range` resume). |
+| `@opendesignai/media-sdk/types` | Types-only | Pure TypeScript contracts. |
 
-## Subpath Exports
+## Core Capabilities
 
-| Import | Runtime | Purpose |
-|---|---|---|
-| `@opendesignai/media-sdk` | Cloud / Edge / Browser / Node | Core client (`createMediaClient`), all 5 modalities, 3-step uploads, streaming downloads, structured `MediaSdkError`, magic-byte sniffer |
-| `@opendesignai/media-sdk/node` | Node.js 20+ / Electron | `createNodeMediaClient`, `createNodeHttpFetch` (17m headers timeout), `uploadFile`, atomic Range-resumable `downloadToFile` |
-| `@opendesignai/media-sdk/registry` | Cloud / Edge / Browser / Node | Optional `defaultAmrRegistry`, `createMediaRegistry({ overrides })`, `loadRemoteMediaRegistry(url)` |
-| `@opendesignai/media-sdk/types` | TypeScript only | Public type definitions |
+- **All 5 Modalities & Endpoints**:
+  - **Images**: `generate`, `edit` (with automatic `images`, `mask`, `markup` upload), `submit`, `submitEdit`, `getTask`, `cancel` (`DELETE`), `wait`, `resume`, `downloadAll`, arbitrary native parameter passthrough.
+  - **Videos**: `generate`, `submit`, `getTask`, `wait`, `resume`, `downloadContent`, `downloadLastFrame`, multi-image roles (`first_frame` | `last_frame` | `reference`), video/audio references, `omniReferenceTaskType`, `watermark`, `outputFormat`, `returnLastFrame`.
+  - **Audio**: `speech` (preserves word/character alignment timestamps in `result`), `music` (`durationSeconds -> music_length_ms`), `soundEffects`, `getTask`, `wait`, `resume`.
+  - **3D & Worlds**: `/3d/tasks` & `/worlds/tasks`, `~` task IDs, shared `createDeadline()`, multi-artifact `downloadArtifact` / `downloadAllArtifacts`.
+  - **Uploads, Assets & Pricing**: 3-step presigned upload with magic-byte MIME sniffing, HTTP 413 `prepareUpload` recovery, SSRF-safe downloads stripping `Authorization` on cross-origin 302 redirects, server-authoritative `pricing.estimate()`.
+- **Unified Capability & Schema Engine (Never Calls Deprecated `expand=schema`)**:
+  - Combines live authenticated `GET /api/v1/media/models?include_audio=true` (ADR 0005), live/cached public `GET /api/v1/public/media/catalog`, a deterministically synced frozen snapshot (`npm run sync:amr`), and the extensible fallback registry under strict **`server-wins`** precedence.
+  - Normalizes ALL 5 modalities into ONE strongly typed `NormalizedMediaModel` (`inputs`, `limits`, `pricing`, `fields`, `image`, `video`, `audio`, `spatial`).
+  - Handles AMR quirks automatically: asymmetric image `profiles` (`generations` vs `edits`), operation-scoped image params (`mask_asset_id`, `markup_asset_id`, `task`), `happywan` dirty `-1` duration scrubbing, `wan-2.7`/`magi-2` always-on native audio, `wan-2.7`/`seedance` first-frame adaptive ratio, nested `audio_params` / `voice_settings`, and 3D per-operation schemas (`hy-3d-3.6` 10 ops / 27 params, `tripo-3.0` 14 ops, `worldlabs-atlas` 6 ops).
+  - Decouples discovery & opt-in preflight (`prepareModelParameters`, `validateModelParameters`, `assertValidModelParameters`) from transport `submit()` / `resume()`, so legacy tasks and brand-new AMR server parameters are never falsely rejected.
 
----
+## Quick Start
 
-## Quickstart
-
-### 1. Cloud / Edge / Serverless (Stateless)
+### 1. Cloud / Edge / Serverless
 
 ```ts
-import { createMediaClient } from '@opendesignai/media-sdk';
+import { createMediaClient, getModelFields, validateModelParameters } from '@opendesignai/media-sdk';
 
-const media = createMediaClient({
-  // Defaults to https://amr-api.open-design.ai
-  // Static API key OR async dynamic bearer provider (e.g. OIDC / account token)
-  auth: () => process.env.OPENDESIGN_API_KEY!,
-  // Optional product attribution header for AMR telemetry
-  headers: { 'X-Source-Product': 'my-product' },
+const client = createMediaClient({
+  auth: process.env.OPENDESIGN_API_KEY!,
 });
 
-// Discover live ADR 0005 catalog (never uses deprecated expand=schema)
-const models = await media.models.list();
+// Live authenticated models + unified schemas, pricing, limits & fields
+const models = await client.models.listNormalized({ livePublicCatalog: true });
+const flare = models.find(m => m.model === 'gpt-image-2.6-flare')!;
+const editFields = getModelFields(flare, { mode: 'edit' });
 
-// Generate an image with output profile + native AMR parameters
-const img = await media.images.generate({
-  model: 'nano-banana-2',
-  prompt: 'Isometric pixel-art alchemy workshop',
+// Opt-in preflight validation before queueing
+const check = validateModelParameters(flare, { aspect_ratio: '16:9', resolution: '2K', output_format: 'png' });
+if (!check.ok) throw new Error(check.issues.map(i => i.message).join('; '));
+
+const result = await client.images.generate({
+  model: 'gpt-image-2.6-flare',
+  prompt: 'Isometric cozy game shop, crisp daylight',
   aspectRatio: '16:9',
   resolution: '2K',
-  parameters: { thinking_level: 'high', seed: 42 },
+  parameters: { output_format: 'png' },
 });
-
-const file = await img.downloadAsset(); // { bytes, mimeType, extension }
+const stream = await client.openDownloadStream(result.assets[0].url);
 ```
 
-### 2. OpenGame Local / Node Desktop & Backend (17m Transport + Disk Resume)
+### 2. OpenGame Local / Desktop / CLI / MCP
 
 ```ts
-import {
-  createNodeMediaClient,
-  downloadToFile,
-  uploadFile,
-} from '@opendesignai/media-sdk/node';
-import { defaultAmrRegistry } from '@opendesignai/media-sdk/registry';
+import { createNodeMediaClient, downloadToFile, uploadFile } from '@opendesignai/media-sdk/node';
+import { getModelFields, prepareModelParameters } from '@opendesignai/media-sdk/capabilities';
 
-const media = createNodeMediaClient({
-  auth: async () => readAccountAccessToken(),
-  registry: defaultAmrRegistry,
-  verifyBeforeRetry: async () => assertSameSignedInAccount(),
-  onTaskSubmitted: async checkpoint => {
-    // Persist taskId immediately before polling so crashes never lose paid tasks
-    await saveCheckpoint(checkpoint);
-  },
+const client = createNodeMediaClient({
+  auth: async () => getAccessToken(),
+  onTaskSubmitted: cp => saveCheckpoint(cp),
 });
 
-const ref = await uploadFile(media, './concept.png');
-const deadline = media.threeD.createPipelineDeadline(); // shared 15m budget
+// Restrict 3D discovery & clamp mesh polygons for Three.js browser consumers
+const hy = await client.models.describe('hy-3d-3.6', { allowSnapshotFallback: true });
+const threeJsFields = getModelFields(hy!, { operation: 'text_to_model', allowedSpatialFormats: ['GLB'] });
+const prepared = prepareModelParameters(hy!, { face_count: 500_000 }, {
+  operation: 'text_to_model',
+  maxMeshFaces: 30_000,
+});
 
-const mesh = await media.threeD.generate({
-  model: 'hy-3d-3.6',
+const ref = await uploadFile(client, './concept.png');
+const task = await client.threeD.generate({
+  model: 'tripo-3.0',
   operation: 'image_to_model',
   images: [{ assetId: ref.assetId }],
-  parameters: { face_count: 25_000, enable_pbr: true, result_format: 'GLB' },
-  deadlineAt: deadline,
+  parameters: { pbr: true },
 });
-
-// Atomic .part -> rename write with automatic HTTP Range (206) resume
-await downloadToFile(
-  media,
-  { kind: '3d', taskId: mesh.taskId, artifact: 'mesh.glb' },
-  './out/hero.glb',
-);
-```
-
-### 3. Multi-Reference Video (First/Last Frame, Video & Audio Refs, Last-Frame Extract)
-
-```ts
-const video = await media.videos.generate({
-  model: 'wan-3.0',
-  prompt: 'Camera pushes smoothly through neon alley rain',
-  images: [
-    { input: firstFramePngBytes, role: 'first_frame' },
-    { input: lastFramePngBytes, role: 'last_frame' },
-  ],
-  duration: 5,
-  ratio: '16:9',
-  resolution: '1080p',
-  generateAudio: true,
-  returnLastFrame: true,
-});
-
-const mp4 = await video.downloadContent();
-const lastFrame = await video.downloadLastFrame();
-```
-
-### 4. Audio (Speech with Word Timestamps, Music, Sound Effects)
-
-```ts
-const speech = await media.audio.speech({
-  model: 'byteplus-tts-2',
-  voice: 'zh_female_vv_uranus_bigtts',
-  text: 'Welcome to OpenGame!',
-});
-console.log(speech.result); // alignment timestamps returned beside audio asset
-
-const bgm = await media.audio.music({
-  model: 'elevenlabs-music-v2',
-  prompt: 'Upbeat retro synthwave arcade loop',
-  durationSeconds: 30,
-});
-
-const sfx = await media.audio.soundEffects({
-  model: 'elevenlabs-sound-v3',
-  text: 'Crisp metallic sword unsheathe',
-  durationSeconds: 1.5,
-  loop: false,
+await downloadToFile(client, `${client.config.mediaApiBase}/3d/tasks/${task.taskId}/content`, './model.glb', {
+  authenticated: true,
 });
 ```
 
-### 5. Durable Crash Resume (Never Double-Bill)
+### 3. Syncing AMR Snapshot (`sync:amr`)
 
-```ts
-// Later, after process restart or disconnect:
-const recovered = await media.threeD.resume(savedCheckpoint.taskId);
-const glb = await recovered.downloadArtifact('mesh.glb');
-```
-
-### 6. Hot-Extending Registry Without Upgrading SDK
-
-```ts
-import { loadRemoteMediaRegistry } from '@opendesignai/media-sdk/registry';
-
-const registry = await loadRemoteMediaRegistry('https://cdn.open-design.ai/media-registry.json');
-const media = createMediaClient({ auth: token, registry });
-```
-
----
-
-## Key Reliability & Security Guarantees
-
-- **Idempotency & No Double Billing**: Every submission and upload commit sends `Idempotency-Key` and safely recovers from HTTP 409 `request_in_progress`; `POST /uploads` is never auto-retried.
-- **Credential & SSRF Hygiene**: Cross-origin 302 CDN redirects automatically strip `Authorization` and custom API headers; private/loopback/HTTP redirect targets are blocked by default (`allowPrivateUrls: false`); bearer tokens and signed URLs are redacted from error messages.
-- **Zero Undici 300s Cliff**: `@opendesignai/media-sdk/node` uses native `node:http`/`node:https` with a 17-minute default headers timeout for 3D/video jobs and local bridge hops.
-- **Structured Errors**: All failures throw `MediaSdkError` (cross-bundle safe via `isMediaSdkError()`) with `code`, `source`, `status`, `retryable`, `remoteTerminal`, `invalidParam`, `invalidReason`, `issues`, `retryAfterMs`, `taskId`, and `originalTaskId`.
-
-## Development
+Keep the baked-in snapshot synced with live AMR production (and optional local `amr` repo for upcoming models) with one command:
 
 ```bash
-npm run typecheck
-npm run build
-npm test
+npm run media-sdk:sync           # Refresh src/capabilities/snapshot.generated.ts
+npm run media-sdk:sync:check     # CI drift check (exits non-zero if AMR drifted)
 ```

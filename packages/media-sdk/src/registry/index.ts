@@ -140,6 +140,18 @@ export const DEFAULT_AMR_REGISTRY_DATA: MediaRegistryData = deepFreeze({
         max: 2_000_000,
         defaultValue: 2_000_000,
       },
+      operationRequirements: {
+        retopology: { anyOfParams: [['file_3d'], ['original_model_task_id']] },
+        component: { anyOfParams: [['file'], ['original_model_task_id']] },
+        texture: { anyOfParams: [['file_3d'], ['original_model_task_id']] },
+        uv: { anyOfParams: [['file'], ['original_model_task_id']] },
+        rig: { anyOfParams: [['file_3d'], ['original_model_task_id']] },
+        format: {
+          requiredParams: ['format'],
+          anyOfParams: [['file'], ['original_model_task_id']],
+        },
+        motion: { maxPromptLength: 128 },
+      },
     },
     'worldlabs-atlas': {
       kind: 'world_generations',
@@ -187,6 +199,8 @@ function mergeRegistryData(base: MediaRegistryData, patch?: MediaRegistryPatch):
         operations: [...entry.operations],
         ...(entry.limits ? { limits: { ...entry.limits } } : {}),
         ...(entry.meshFaceParam ? { meshFaceParam: { ...entry.meshFaceParam } } : {}),
+        ...(entry.parameters ? { parameters: entry.parameters.map(p => ({ ...p, ...(p.enum ? { enum: [...p.enum] } : {}) })) } : {}),
+        ...(entry.operationRequirements ? { operationRequirements: { ...entry.operationRequirements } } : {}),
       };
     }
   }
@@ -235,6 +249,8 @@ function buildRegistry(data: MediaRegistryData): MediaRegistry {
         operations: [...entry.operations],
         ...(entry.limits ? { limits: { ...entry.limits } } : {}),
         ...(entry.meshFaceParam ? { meshFaceParam: { ...entry.meshFaceParam } } : {}),
+        ...(entry.parameters ? { parameters: entry.parameters.map(p => ({ ...p, ...(p.enum ? { enum: [...p.enum] } : {}) })) } : {}),
+        ...(entry.operationRequirements ? { operationRequirements: { ...entry.operationRequirements } } : {}),
       };
     },
     patchCatalogModel(model: MediaCatalogModel): MediaCatalogModel {
@@ -379,11 +395,79 @@ export function parseMediaRegistryPatch(raw: unknown): MediaRegistryPatch {
               : {}),
           }
         : undefined;
+      const meshFaceParam: MediaSpatialFallback['meshFaceParam'] =
+        isRecord(item.meshFaceParam) &&
+        (item.meshFaceParam.key === 'face_count' || item.meshFaceParam.key === 'face_limit') &&
+        typeof item.meshFaceParam.min === 'number' &&
+        typeof item.meshFaceParam.max === 'number'
+          ? {
+              key: item.meshFaceParam.key,
+              min: Math.floor(item.meshFaceParam.min),
+              max: Math.floor(item.meshFaceParam.max),
+              ...(typeof item.meshFaceParam.defaultValue === 'number'
+                ? { defaultValue: Math.floor(item.meshFaceParam.defaultValue) }
+                : {}),
+            }
+          : undefined;
+      const parameters = Array.isArray(item.parameters)
+        ? item.parameters
+            .filter(p => isRecord(p) && typeof p.key === 'string' && p.key.trim().length > 0)
+            .map(p => ({
+              key: (p.key as string).trim(),
+              ...(typeof p.type === 'string' ? { type: p.type } : {}),
+              ...(Array.isArray(p.enum)
+                ? {
+                    enum: (p.enum as unknown[]).filter(
+                      (v): v is string | number | boolean =>
+                        typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean',
+                    ),
+                  }
+                : {}),
+              ...(typeof p.default === 'string' || typeof p.default === 'number' || typeof p.default === 'boolean'
+                ? { default: p.default }
+                : {}),
+              ...(typeof p.min === 'number' ? { min: p.min } : {}),
+              ...(typeof p.max === 'number' ? { max: p.max } : {}),
+              ...(typeof p.required === 'boolean' ? { required: p.required } : {}),
+              ...(typeof p.description === 'string' ? { description: p.description } : {}),
+            }))
+        : undefined;
+      const operationRequirements = isRecord(item.operationRequirements)
+        ? Object.fromEntries(
+            Object.entries(item.operationRequirements)
+              .filter(([, req]) => isRecord(req))
+              .map(([op, req]) => {
+                const r = req as Record<string, unknown>;
+                return [
+                  op,
+                  {
+                    ...(Array.isArray(r.requiredParams)
+                      ? { requiredParams: r.requiredParams.filter((k): k is string => typeof k === 'string') }
+                      : {}),
+                    ...(Array.isArray(r.anyOfParams)
+                      ? {
+                          anyOfParams: r.anyOfParams
+                            .filter(Array.isArray)
+                            .map(grp => grp.filter((k): k is string => typeof k === 'string'))
+                            .filter(grp => grp.length > 0),
+                        }
+                      : {}),
+                    ...(typeof r.maxPromptLength === 'number' && r.maxPromptLength > 0
+                      ? { maxPromptLength: Math.floor(r.maxPromptLength) }
+                      : {}),
+                  },
+                ];
+              }),
+          )
+        : undefined;
       out[modelId] = {
         kind: item.kind,
         displayName: item.displayName.trim(),
         operations,
         ...(limits && Object.keys(limits).length ? { limits } : {}),
+        ...(meshFaceParam ? { meshFaceParam } : {}),
+        ...(parameters?.length ? { parameters } : {}),
+        ...(operationRequirements && Object.keys(operationRequirements).length ? { operationRequirements } : {}),
       };
     }
     if (Object.keys(out).length) patch.spatialFallbacks = out;

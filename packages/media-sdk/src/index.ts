@@ -2,10 +2,13 @@
  * `@opendesignai/media-sdk` — Runtime-agnostic core entry point.
  *
  * Zero Node-only built-ins: safe for Cloud, Edge/Workers, Browser, Deno, Bun, and Node 20+.
- * For Node.js long-running HTTP transport (bypassing undici's 300s headersTimeout) and
- * streaming file upload/download helpers, import `@opendesignai/media-sdk/node`.
- * For the optional pure-data AMR fallback registry (with external override support),
- * import `@opendesignai/media-sdk/registry`.
+ *
+ * Subpath exports:
+ *   - `@opendesignai/media-sdk`              — Full client + unified AMR capability/schema engine
+ *   - `@opendesignai/media-sdk/capabilities` — Standalone AMR capability normalizer, UI/Agent parameter discovery & opt-in preflight validator
+ *   - `@opendesignai/media-sdk/registry`     — Pure-data AMR fallback registry (extensible via remote JSON)
+ *   - `@opendesignai/media-sdk/node`         — Node.js 17-min HTTP transport & atomic resumable file upload/download
+ *   - `@opendesignai/media-sdk/types`        — Types-only import
  */
 
 export {
@@ -42,11 +45,70 @@ export {
   isTransientTransportError,
 } from './http.ts';
 
-export type { ListModelsOptions } from './modalities/catalog.ts';
+export {
+  AMR_PUBLIC_CATALOG_SNAPSHOT,
+  fetchPublicMediaCatalog,
+  getSnapshotPublicCatalog,
+  clearPublicCatalogCache,
+  normalizeMediaModel,
+  normalizeCatalog,
+  describeKnownModel,
+  listKnownModels,
+  getModelFields,
+  compatibleImageResolutions,
+  compactImageProfileConstraints,
+  compactModelParameterSummary,
+  prepareModelParameters,
+  validateModelParameters,
+  assertValidModelParameters,
+  mapWireKeyToStandard,
+  classifyParameterTier,
+  humanizeParameterKey,
+  formatResolutionLabel,
+  type LoadedPublicCatalog,
+  type AmrPublicCatalogSnapshot,
+  type AmrSnapshotModel,
+  type CapabilityFieldChoice,
+  type CapabilityFieldLocation,
+  type CapabilityFieldTier,
+  type CapabilityFieldType,
+  type CompactImageResolutionGroup,
+  type CompactModelParameterField,
+  type CompactModelParameterSummary,
+  type FetchPublicCatalogOptions,
+  type GetModelFieldsOptions,
+  type MediaParameterField,
+  type ModelInputContract,
+  type NormalizedAudioCapabilities,
+  type NormalizedImageCapabilities,
+  type NormalizedMediaModel,
+  type NormalizedSpatialCapabilities,
+  type NormalizedVideoCapabilities,
+  type NormalizeModelOptions,
+  type ParameterValidationIssue,
+  type ParameterValidationIssueCode,
+  type ParameterValidationResult,
+  type PreparedParametersResult,
+  type PrepareParametersOptions,
+  type PublicCatalogEndpoint,
+  type PublicCatalogModel,
+  type PublicCatalogPricing,
+  type PublicCatalogPricingTier,
+  type PublicMediaCatalogResponse,
+  type SpatialOperationSpec,
+} from './capabilities/index.ts';
+
+export type {
+  DescribeModelOptions,
+  ListModelsOptions,
+  ListNormalizedModelsOptions,
+} from './modalities/catalog.ts';
+
 export type {
   AuthProvider,
   BinaryUploadSource,
   DownloadedMedia,
+  ImageCancelResult,
   ImageEditRequest,
   ImageGenerateRequest,
   ImageGenerationResult,
@@ -65,6 +127,8 @@ export type {
   MediaRegistryData,
   MediaRegistryPatch,
   MediaSpatialFallback,
+  MediaSpatialOperationRequirement,
+  MediaSpatialParameter,
   MediaSpeechVoice,
   MediaTaskCheckpoint,
   MediaTimeouts,

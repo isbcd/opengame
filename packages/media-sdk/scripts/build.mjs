@@ -18,6 +18,7 @@ const distDir = path.join(pkgDir, 'dist');
 
 const NEUTRAL_ENTRIES = {
   index: path.join(pkgDir, 'src/index.ts'),
+  capabilities: path.join(pkgDir, 'src/capabilities/index.ts'),
   registry: path.join(pkgDir, 'src/registry/index.ts'),
 };
 
@@ -112,7 +113,7 @@ async function rewriteDeclarationExtensions(dir) {
 await rewriteDeclarationExtensions(distDir);
 
 // 4. Verify neutral bundles contain zero node:* specifiers
-for (const file of ['index.mjs', 'index.cjs', 'registry.mjs', 'registry.cjs']) {
+for (const file of ['index.mjs', 'index.cjs', 'capabilities.mjs', 'capabilities.cjs', 'registry.mjs', 'registry.cjs']) {
   const code = await fs.readFile(path.join(distDir, file), 'utf8');
   if (/from\s+["']node:|require\(["']node:/.test(code)) {
     throw new Error(`Neutral bundle ${file} must not import node:* built-ins`);
@@ -120,9 +121,19 @@ for (const file of ['index.mjs', 'index.cjs', 'registry.mjs', 'registry.cjs']) {
 }
 
 // 5. Measure minified gzip sizes
-const [coreProbe, registryProbe] = await Promise.all([
+const [coreProbe, capProbe, registryProbe] = await Promise.all([
   build({
     entryPoints: [NEUTRAL_ENTRIES.index],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: [NEUTRAL_ENTRIES.capabilities],
     bundle: true,
     write: false,
     format: 'esm',
@@ -144,7 +155,9 @@ const [coreProbe, registryProbe] = await Promise.all([
 ]);
 
 const coreGzipKb = (gzipSync(coreProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const capGzipKb = (gzipSync(capProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const registryGzipKb = (gzipSync(registryProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 console.log('[@opendesignai/media-sdk build] Done.');
-console.log(`  - Core (neutral, minified + gzip):     ${coreGzipKb} KB`);
-console.log(`  - Registry (neutral, minified + gzip): ${registryGzipKb} KB`);
+console.log(`  - Core (neutral, minified + gzip):         ${coreGzipKb} KB`);
+console.log(`  - Capabilities (neutral, minified + gzip): ${capGzipKb} KB`);
+console.log(`  - Registry (neutral, minified + gzip):     ${registryGzipKb} KB`);

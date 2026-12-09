@@ -207,6 +207,23 @@ export type MediaSpeechVoice = {
 
 export type MediaVideoAudioFallback = 'always_on' | 'toggle_on';
 
+export type MediaSpatialParameter = {
+  readonly key: string;
+  readonly type?: string;
+  readonly enum?: readonly (string | number | boolean)[];
+  readonly default?: string | number | boolean;
+  readonly min?: number;
+  readonly max?: number;
+  readonly required?: boolean;
+  readonly description?: string;
+};
+
+export type MediaSpatialOperationRequirement = {
+  readonly requiredParams?: readonly string[];
+  readonly anyOfParams?: readonly (readonly string[])[];
+  readonly maxPromptLength?: number;
+};
+
 export type MediaSpatialFallback = {
   readonly kind: '3d_generations' | 'world_generations';
   readonly displayName: string;
@@ -218,6 +235,8 @@ export type MediaSpatialFallback = {
     readonly max: number;
     readonly defaultValue?: number;
   };
+  readonly parameters?: readonly MediaSpatialParameter[];
+  readonly operationRequirements?: Readonly<Record<string, MediaSpatialOperationRequirement>>;
 };
 
 export type MediaRegistryData = {
@@ -333,6 +352,15 @@ export type ImageGenerateRequest = RequestControlOptions & {
 export type ImageEditRequest = ImageGenerateRequest & {
   /** One or more input images (pre-uploaded `{ assetId }` or raw binary auto-uploaded via `/uploads`). */
   readonly images: readonly MediaAssetInput[];
+  /** Optional edit mask image (auto-uploaded and bound to `mask_asset_id` when supplied). */
+  readonly mask?: MediaAssetInput;
+  /** Optional markup annotation image (auto-uploaded and bound to `markup_asset_id` when supplied). */
+  readonly markup?: MediaAssetInput;
+};
+
+export type ImageCancelResult = {
+  readonly taskId: string;
+  readonly status: 'cancelled' | string;
 };
 
 export type ImageTaskState = {

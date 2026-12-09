@@ -28,7 +28,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
+    "sync:amr": "node scripts/sync-amr.mjs"
   },
   "exports": {
     ".": {
@@ -36,6 +37,12 @@
       "import": "./dist/index.mjs",
       "require": "./dist/index.cjs",
       "default": "./dist/index.mjs"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities/index.d.ts",
+      "import": "./dist/capabilities.mjs",
+      "require": "./dist/capabilities.cjs",
+      "default": "./dist/capabilities.mjs"
     },
     "./types": {
       "types": "./dist/types.d.ts"

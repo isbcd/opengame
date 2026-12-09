@@ -1,14 +1,25 @@
 /**
  * Catalog discovery (ADR 0005 native `/models` — never `expand=schema`),
+ * unified capability normalization (`models.listNormalized`, `models.describe`, `models.getPublicCatalog`),
  * server-authoritative pricing estimation (`/pricing/estimate`),
  * and asset metadata/content helpers (`/assets/:assetId`).
  */
 
+import {
+  describeKnownModel,
+  fetchPublicMediaCatalog,
+  normalizeCatalog,
+  normalizeMediaModel,
+  type FetchPublicCatalogOptions,
+  type LoadedPublicCatalog,
+  type NormalizedMediaModel,
+} from '../capabilities/index.ts';
 import { MediaSdkError } from '../errors.ts';
 import { retryRead, validateTaskId, type ResolvedClientContext } from '../http.ts';
 import type {
   DownloadedMedia,
   MediaCatalogModel,
+  MediaModality,
   MediaModelKind,
   MediaRegistry,
   PricingEstimateRequest,
@@ -25,6 +36,26 @@ export type ListModelsOptions = {
   readonly headers?: Record<string, string>;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+};
+
+export type ListNormalizedModelsOptions = ListModelsOptions & {
+  /** Filter results by high-level modality (`image` | `video` | `audio` | `3d` | `world`). */
+  readonly modality?: MediaModality | readonly MediaModality[];
+  /**
+   * Also fetch live `GET /api/v1/public/media/catalog` (cached 5 min by default, falls back to baked-in snapshot)
+   * to pick up newly launched AMR models/parameters/pricing without upgrading SDK.
+   * Defaults to `false` (uses fast zero-latency baked-in AMR snapshot).
+   */
+  readonly livePublicCatalog?: boolean;
+  readonly publicCatalogOptions?: Omit<FetchPublicCatalogOptions, 'origin' | 'fetcher'>;
+};
+
+export type DescribeModelOptions = Omit<ListNormalizedModelsOptions, 'kind' | 'modality'> & {
+  /**
+   * When true, falls back to the synced AMR snapshot if `modelId` is not present in the
+   * authenticated `/models` response (e.g. upcoming `hy-3d-3.6` or unentitled preview).
+   */
+  readonly allowSnapshotFallback?: boolean;
 };
 
 export function createCatalogNamespaces(ctx: ResolvedClientContext) {
@@ -82,6 +113,80 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
   ): Promise<MediaCatalogModel | undefined> => {
     const models = await listModels(options);
     return models.find(item => item.model === modelId);
+  };
+
+  const getPublicCatalog = (
+    options: Omit<FetchPublicCatalogOptions, 'origin' | 'fetcher'> = {},
+  ): Promise<LoadedPublicCatalog> =>
+    fetchPublicMediaCatalog({
+      ...options,
+      origin: ctx.originBase,
+      fetcher: ctx.fetcher,
+    });
+
+  const listNormalized = async (
+    options: ListNormalizedModelsOptions = {},
+  ): Promise<NormalizedMediaModel[]> => {
+    const [rawModels, loadedPublic] = await Promise.all([
+      listModels(options),
+      options.livePublicCatalog
+        ? getPublicCatalog({
+            signal: options.signal,
+            ...(options.publicCatalogOptions ?? {}),
+          })
+        : Promise.resolve(undefined),
+    ]);
+    const activeRegistry = options.registry === false ? undefined : (options.registry ?? ctx.options.registry);
+    const normalized = normalizeCatalog(rawModels, {
+      publicByModel: loadedPublic?.byModel,
+      registry: activeRegistry,
+      authenticated: true,
+    });
+    if (!options.modality) return normalized;
+    const modFilter = new Set(Array.isArray(options.modality) ? options.modality : [options.modality]);
+    return normalized.filter(m => modFilter.has(m.modality));
+  };
+
+  const describe = async (
+    modelId: string,
+    options: DescribeModelOptions = {},
+  ): Promise<NormalizedMediaModel | undefined> => {
+    const [rawModel, loadedPublic] = await Promise.all([
+      getModel(modelId, options),
+      options.livePublicCatalog
+        ? getPublicCatalog({
+            signal: options.signal,
+            ...(options.publicCatalogOptions ?? {}),
+          })
+        : Promise.resolve(undefined),
+    ]);
+    const activeRegistry = options.registry === false ? undefined : (options.registry ?? ctx.options.registry);
+    if (rawModel) {
+      return normalizeMediaModel(rawModel, {
+        publicModel: loadedPublic?.byModel.get(modelId),
+        registry: activeRegistry,
+        authenticated: true,
+      });
+    }
+    if (options.allowSnapshotFallback) {
+      const pubModel = loadedPublic?.byModel.get(modelId);
+      if (pubModel) {
+        return normalizeMediaModel(
+          {
+            model: pubModel.model,
+            kind: pubModel.kind as MediaModelKind,
+            capabilities: {},
+          },
+          {
+            publicModel: pubModel,
+            registry: activeRegistry,
+            authenticated: false,
+          },
+        );
+      }
+      return describeKnownModel(modelId, { registry: activeRegistry });
+    }
+    return undefined;
   };
 
   const estimatePricing = async (request: PricingEstimateRequest): Promise<PricingEstimateResult> => {
@@ -177,6 +282,9 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
     models: {
       list: listModels,
       get: getModel,
+      getPublicCatalog,
+      listNormalized,
+      describe,
     },
     pricing: {
       estimate: estimatePricing,

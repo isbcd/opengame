@@ -14,10 +14,12 @@ import {
 import { pollTaskUntilTerminal, submitMediaTask } from '../tasks.ts';
 import type {
   DownloadedMedia,
+  ImageCancelResult,
   ImageEditRequest,
   ImageGenerateRequest,
   ImageGenerationResult,
   ImageTaskState,
+  MediaAssetInput,
   RemoteMediaAsset,
   RequestControlOptions,
   TaskSubmissionReceipt,
@@ -165,27 +167,59 @@ export function createImagesNamespace(ctx: ResolvedClientContext, uploads: Uploa
 
   const submitInternal = async (
     request: ImageGenerateRequest,
-    imageInputs?: readonly import('../types.ts').MediaAssetInput[],
+    editInputs?: {
+      readonly images: readonly MediaAssetInput[];
+      readonly mask?: MediaAssetInput;
+      readonly markup?: MediaAssetInput;
+    },
   ): Promise<TaskSubmissionReceipt> => {
     const idempotencyKey = request.idempotencyKey
       ? validateIdempotencyKey(request.idempotencyKey)
       : createIdempotencyKey('img');
 
     let uploadedIds: string[] | undefined;
-    if (imageInputs && imageInputs.length > 0) {
+    let maskAssetId: string | undefined;
+    let markupAssetId: string | undefined;
+    if (editInputs && editInputs.images.length > 0) {
       uploadedIds = [];
-      for (let i = 0; i < imageInputs.length; i++) {
+      for (let i = 0; i < editInputs.images.length; i++) {
         uploadedIds.push(
-          await uploads.resolveAssetId(imageInputs[i], {
+          await uploads.resolveAssetId(editInputs.images[i], {
             idempotencyKey: `${idempotencyKey}-ref${i}`,
             signal: request.signal,
             onProgress: request.onProgress,
           }),
         );
       }
+      if (editInputs.mask) {
+        maskAssetId = await uploads.resolveAssetId(editInputs.mask, {
+          idempotencyKey: `${idempotencyKey}-mask`,
+          signal: request.signal,
+          onProgress: request.onProgress,
+        });
+      }
+      if (editInputs.markup) {
+        markupAssetId = await uploads.resolveAssetId(editInputs.markup, {
+          idempotencyKey: `${idempotencyKey}-markup`,
+          signal: request.signal,
+          onProgress: request.onProgress,
+        });
+      }
     }
 
-    const payload = buildImagePayload(request, uploadedIds);
+    const payload = buildImagePayload(
+      maskAssetId || markupAssetId
+        ? {
+            ...request,
+            parameters: {
+              ...(request.parameters ?? {}),
+              ...(maskAssetId ? { mask_asset_id: maskAssetId } : {}),
+              ...(markupAssetId ? { markup_asset_id: markupAssetId } : {}),
+            },
+          }
+        : request,
+      uploadedIds,
+    );
     const endpoint = uploadedIds?.length ? '/images/edits' : '/images/generations';
     return submitMediaTask(ctx, {
       modality: 'image',
@@ -254,7 +288,30 @@ export function createImagesNamespace(ctx: ResolvedClientContext, uploads: Uploa
         invalidParam: 'images',
       });
     }
-    return submitInternal(request, request.images);
+    return submitInternal(request, {
+      images: request.images,
+      mask: request.mask,
+      markup: request.markup,
+    });
+  };
+
+  const cancel = async (
+    taskId: string,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<ImageCancelResult> => {
+    const id = validateTaskId(taskId, 'image taskId');
+    const { data } = await ctx.apiJson<{ task_id?: string; status?: string }>(
+      `/images/tasks/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        signal: options.signal,
+        timeoutMs: options.timeoutMs ?? ctx.timeouts.request,
+      },
+    );
+    return {
+      taskId: typeof data?.task_id === 'string' && data.task_id ? data.task_id : id,
+      status: typeof data?.status === 'string' && data.status ? data.status : 'cancelled',
+    };
   };
 
   const generate = async (request: ImageGenerateRequest): Promise<ImageGenerationResult> => {
@@ -281,6 +338,7 @@ export function createImagesNamespace(ctx: ResolvedClientContext, uploads: Uploa
     generate,
     edit,
     getTask,
+    cancel,
     wait,
     resume: wait,
   };

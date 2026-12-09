@@ -28,6 +28,9 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
     'index.mjs',
     'index.cjs',
     'index.d.ts',
+    'capabilities.mjs',
+    'capabilities.cjs',
+    'capabilities/index.d.ts',
     'types.d.ts',
     'node.mjs',
     'node.cjs',
@@ -40,14 +43,21 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
   }
 
   // 2. Neutral bundles must NEVER reference node:* built-ins (Cloud/Edge/Browser safe)
-  for (const neutralFile of ['index.mjs', 'index.cjs', 'registry.mjs', 'registry.cjs']) {
+  for (const neutralFile of [
+    'index.mjs',
+    'index.cjs',
+    'capabilities.mjs',
+    'capabilities.cjs',
+    'registry.mjs',
+    'registry.cjs',
+  ]) {
     const src = await readFile(path.join(distDir, neutralFile), 'utf8');
     assert.equal(/from\s+["']node:|require\(["']node:/.test(src), false, `${neutralFile} must not import node:*`);
   }
 
   // 3. Emitted .d.ts declarations must NOT contain raw relative `.ts` import specifiers
   const dtsFiles = await collectDeclarationFiles(distDir);
-  assert.ok(dtsFiles.length >= 10);
+  assert.ok(dtsFiles.length >= 14);
   for (const file of dtsFiles) {
     const src = await readFile(file, 'utf8');
     assert.equal(/(?:from|import)\s+['"]\.{1,2}\/[^'"]+?\.ts['"]/.test(src), false, `${file} must rewrite relative .ts specifiers to .js`);
@@ -55,14 +65,20 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
 
   // 4. Load ESM & CJS bundles
   const esmCore = await import(pathToFileURL(path.join(distDir, 'index.mjs')).href);
+  const esmCap = await import(pathToFileURL(path.join(distDir, 'capabilities.mjs')).href);
   const esmNode = await import(pathToFileURL(path.join(distDir, 'node.mjs')).href);
   const esmReg = await import(pathToFileURL(path.join(distDir, 'registry.mjs')).href);
   const cjsCore = require(path.join(distDir, 'index.cjs'));
+  const cjsCap = require(path.join(distDir, 'capabilities.cjs'));
   const cjsNode = require(path.join(distDir, 'node.cjs'));
   const cjsReg = require(path.join(distDir, 'registry.cjs'));
 
   assert.equal(typeof esmCore.createMediaClient, 'function');
   assert.equal(typeof cjsCore.createMediaClient, 'function');
+  assert.equal(typeof esmCap.normalizeMediaModel, 'function');
+  assert.equal(typeof cjsCap.normalizeMediaModel, 'function');
+  assert.ok(esmCap.listKnownModels().length >= 24);
+  assert.ok(cjsCap.listKnownModels().length >= 24);
   assert.equal(typeof esmNode.createNodeMediaClient, 'function');
   assert.equal(typeof cjsNode.createNodeMediaClient, 'function');
   assert.equal(typeof esmReg.createMediaRegistry, 'function');
@@ -101,12 +117,22 @@ test('external npm-pack consumer compiles strictly under NodeNext and Bundler wi
     path.join(workDir, 'consumer.ts'),
     [
       `import { createMediaClient, isMediaSdkError } from '@opendesignai/media-sdk';`,
+      `import {`,
+      `  AMR_PUBLIC_CATALOG_SNAPSHOT,`,
+      `  describeKnownModel,`,
+      `  getModelFields,`,
+      `  prepareModelParameters,`,
+      `  validateModelParameters,`,
+      `  type NormalizedMediaModel,`,
+      `} from '@opendesignai/media-sdk/capabilities';`,
       `import { createNodeMediaClient, downloadToFile, uploadFile } from '@opendesignai/media-sdk/node';`,
       `import { createMediaRegistry, defaultAmrRegistry } from '@opendesignai/media-sdk/registry';`,
       `import type { MediaCatalogModel, VideoGenerateRequest } from '@opendesignai/media-sdk/types';`,
       `export const cloud = createMediaClient({ auth: 'k', registry: defaultAmrRegistry });`,
       `export const desktop = createNodeMediaClient({ auth: async () => 'k', registry: createMediaRegistry() });`,
-      `export const helpers = { downloadToFile, uploadFile, isMediaSdkError };`,
+      `export const hyModel: NormalizedMediaModel | undefined = describeKnownModel('hy-3d-3.6');`,
+      `export const hyFields = hyModel ? getModelFields(hyModel, { operation: 'text_to_model' }) : [];`,
+      `export const helpers = { downloadToFile, uploadFile, isMediaSdkError, prepareModelParameters, validateModelParameters, AMR_PUBLIC_CATALOG_SNAPSHOT };`,
       `export type Check = [MediaCatalogModel, VideoGenerateRequest];`,
     ].join('\n') + '\n',
   );
