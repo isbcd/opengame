@@ -2325,6 +2325,7 @@ it.each([
     await click('Explore');
     await click('Image');
     expect(banner()).not.toBeNull();
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
     expect(banner()!.parentElement?.classList.contains('om-app-shell')).toBe(true);
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);

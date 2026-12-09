@@ -97,7 +97,9 @@
     "Annual Max & Ultra up to 60% off": "年付 Max / Ultra 低至 4 折",
     "Priority cloud queue with zero API key setup": "优先云端生成队列，免配置 API Key",
     "Unlock 4K / 8K game art, 3D models & 1080p trailers": "解锁 4K / 8K 游戏原画、3D 模型与 1080p 预告片",
-    "Auto-check paused. Click to recheck after checkout.": "自动检测已暂停，付款完成后可点击重新检测。"
+    "Auto-check paused. Click to recheck after checkout.": "自动检测已暂停，付款完成后可点击重新检测。",
+    "Top up credits": "去充值",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "登录后升级到 Plus，即可在 OpenGame 中直接生成 3D 资产、游戏原画、音效、配音与视频，无需配置 API 密钥。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -197,7 +199,9 @@
     "Ultra perks": "主な特典",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · 最大100並列 · 月間最大$8,000",
     "Year-End 60% off · Unlimited game assets up to 365 days": "年末最大60% OFF · ゲーム素材最大365日無制限",
-    "Year-End 60% off · Ultra from $200/mo": "年末セール · Ultra 60% OFF（月額$200〜）"
+    "Year-End 60% off · Ultra from $200/mo": "年末セール · Ultra 60% OFF（月額$200〜）",
+    "Top up credits": "クレジットをチャージ",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "サインイン後に Plus へアップグレードすると、OpenGame で 3D アセット、ゲーム原画、効果音、ナレーション、動画を直接生成できます。API キーの設定は不要です。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -297,7 +301,9 @@
     "Ultra perks": "핵심 혜택",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · 최대 100 동시 · 월 최대 $8,000",
     "Year-End 60% off · Unlimited game assets up to 365 days": "연말 최대 60% 할인 · 게임 에셋 최대 365일 무제한",
-    "Year-End 60% off · Ultra from $200/mo": "연말 특가 · Ultra 60% 할인 (월 $200부터)"
+    "Year-End 60% off · Ultra from $200/mo": "연말 특가 · Ultra 60% 할인 (월 $200부터)",
+    "Top up credits": "크레딧 충전",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "로그인 후 Plus로 업그레이드하면 OpenGame에서 3D 에셋, 게임 원화, 효과음, 내레이션, 영상을 바로 생성할 수 있습니다. API 키 설정이 필요 없습니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -397,7 +403,9 @@
     "Ultra perks": "Ultra-Vorteile",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · bis zu 100 parallel · bis zu $8.000/Mo",
     "Year-End 60% off · Unlimited game assets up to 365 days": "Bis zu 60 % Rabatt · Game-Assets bis zu 365 Tage unbegrenzt",
-    "Year-End 60% off · Ultra from $200/mo": "Jahresende · Ultra 60 % Rabatt (ab $200/Mo)"
+    "Year-End 60% off · Ultra from $200/mo": "Jahresende · Ultra 60 % Rabatt (ab $200/Mo)",
+    "Top up credits": "Guthaben aufladen",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Melde dich an und upgrade auf Plus, um 3D-Assets, Game-Art, SFX, Voiceover und Videos direkt in OpenGame zu generieren. Keine API-Schlüssel nötig."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -497,7 +505,9 @@
     "Ultra perks": "Avantages Ultra",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · jusqu’à 100 en parallèle · jusqu’à 8 000 $/mois",
     "Year-End 60% off · Unlimited game assets up to 365 days": "Fin d’année -60 % · Assets de jeu illimités jusqu’à 365 jours",
-    "Year-End 60% off · Ultra from $200/mo": "Fin d’année · Ultra -60 % (dès 200 $/mois)"
+    "Year-End 60% off · Ultra from $200/mo": "Fin d’année · Ultra -60 % (dès 200 $/mois)",
+    "Top up credits": "Recharger des crédits",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Connectez-vous puis passez à Plus pour générer des assets 3D, visuels de jeu, effets sonores, voix off et vidéos directement dans OpenGame. Aucune clé API à configurer."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -597,7 +607,9 @@
     "Ultra perks": "Преимущества Ultra",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · до 100 задач · до $8 000/мес",
     "Year-End 60% off · Unlimited game assets up to 365 days": "До -60% · Безлимит игровых ассетов до 365 дней",
-    "Year-End 60% off · Ultra from $200/mo": "Распродажа · Ultra -60% (от $200/мес)"
+    "Year-End 60% off · Ultra from $200/mo": "Распродажа · Ultra -60% (от $200/мес)",
+    "Top up credits": "Пополнить баланс",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Войдите и перейдите на Plus, чтобы генерировать 3D-ассеты, игровой арт, звуки, озвучку и видео прямо в OpenGame. Настройка API-ключей не требуется."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -697,7 +709,9 @@
     "Ultra perks": "Beneficios Ultra",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · hasta 100 en paralelo · hasta $8,000/mes",
     "Year-End 60% off · Unlimited game assets up to 365 days": "Hasta 60 % DTO · Assets de juego ilimitados hasta 365 días",
-    "Year-End 60% off · Ultra from $200/mo": "Fin de año · Ultra 60 % DTO (desde $200/mes)"
+    "Year-End 60% off · Ultra from $200/mo": "Fin de año · Ultra 60 % DTO (desde $200/mes)",
+    "Top up credits": "Recargar créditos",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Inicia sesión y actualiza a Plus para generar recursos 3D, arte de juegos, efectos de sonido, locuciones y video directamente en OpenGame. Sin configurar claves API."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -797,7 +811,9 @@
     "Ultra perks": "Vantagens Ultra",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · até 100 paralelos · até US$ 8.000/mês",
     "Year-End 60% off · Unlimited game assets up to 365 days": "Até 60% OFF · Assets de jogo ilimitados por até 365 dias",
-    "Year-End 60% off · Ultra from $200/mo": "Fim de ano · Ultra 60% OFF (a partir de US$ 200/mês)"
+    "Year-End 60% off · Ultra from $200/mo": "Fim de ano · Ultra 60% OFF (a partir de US$ 200/mês)",
+    "Top up credits": "Recarregar créditos",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Entre e faça upgrade para o Plus para gerar assets 3D, arte de jogos, efeitos sonoros, narrações e vídeos diretamente no OpenGame. Sem precisar configurar chaves de API."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -897,7 +913,9 @@
     "Ultra perks": "Vantaggi Ultra",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · fino a 100 parallele · fino a $8.000/mese",
     "Year-End 60% off · Unlimited game assets up to 365 days": "Fino al -60% · Asset di gioco illimitati fino a 365 giorni",
-    "Year-End 60% off · Ultra from $200/mo": "Fine anno · Ultra -60% (da $200/mese)"
+    "Year-End 60% off · Ultra from $200/mo": "Fine anno · Ultra -60% (da $200/mese)",
+    "Top up credits": "Ricarica crediti",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Accedi e passa a Plus per generare asset 3D, arte di gioco, SFX, voiceover e video direttamente in OpenGame. Nessuna chiave API da configurare."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -997,6 +1015,8 @@
     "Ultra perks": "Ultra avantajları",
     "8K · up to 100 concurrency · up to $8,000/mo": "8K · 100’e kadar eşzamanlı · aylık $8.000’a kadar",
     "Year-End 60% off · Unlimited game assets up to 365 days": "%60’a varan indirim · 365 güne kadar sınırsız oyun varlığı",
-    "Year-End 60% off · Ultra from $200/mo": "Yıl Sonu · Ultra %60 indirim (aylık $200’dan)"
+    "Year-End 60% off · Ultra from $200/mo": "Yıl Sonu · Ultra %60 indirim (aylık $200’dan)",
+    "Top up credits": "Kredi yükle",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "OpenGame içinde 3D varlıklar, oyun sanatı, ses efektleri, seslendirme ve video üretmek için giriş yapıp Plus’a geçin. API anahtarı kurulumu gerekmez."
   }
 }
