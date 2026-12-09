@@ -22,6 +22,7 @@ export type EmbeddedAuthFormProps = {
   termsUrl: string;
   privacyUrl: string;
   renderGoogle?: ReactNode;
+  hideGoogleFallback?: boolean;
   redirectProviders?: readonly Exclude<AuthProvider, 'email'>[];
   disabled?: boolean;
 };
@@ -55,6 +56,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
   const [flowId, setFlowId] = useState('');
+  const [flowKind, setFlowKind] = useState<AuthFlow['kind']>('password');
   const [needsName, setNeedsName] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -79,6 +81,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
   };
   const start = async (resend = false) => {
     const result = await props.transport.start({ email, locale: props.locale, ...(resend ? { flowId } : {}) });
+    setFlowKind(result.kind);
     if (result.kind === 'password') setStep('password');
     else if (result.flowId) { setFlowId(result.flowId); setStep('verify'); }
     else throw { code: 'AUTH_UNAVAILABLE' };
@@ -106,7 +109,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
   return <div className="om-embedded-auth-form">
     {step === 'email' && <>
       {props.providers.providers.includes('google') && props.renderGoogle}
-      {(['google', 'github', 'apple'] as const).filter(provider => props.providers.providers.includes(provider)).map(provider => (
+      {(['google', 'github', 'apple'] as const).filter(provider => props.providers.providers.includes(provider) && !(provider === 'google' && props.hideGoogleFallback)).map(provider => (
         <Button key={provider} variant="secondary" type="button" disabled={isDisabled} onClick={() => void props.onProvider(provider)}>
           {t('Continue with')} {providerLabels[provider]}{(props.redirectProviders ?? ['github', 'apple']).includes(provider) && <> · {t('Opens provider page')}</>}
         </Button>
@@ -116,7 +119,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
     {emailEnabled && <form className="om-embedded-auth-form" onSubmit={submit}>
       {step === 'email'
         ? <label>{t('Email')}<input className="om-field" type="email" name="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={isDisabled} /></label>
-        : <div className="om-embedded-auth-account"><span>{email}</span><Button variant="ghost" type="button" disabled={isDisabled} onClick={() => { setStep('email'); setError(''); setPassword(''); setOtp(''); }}>{t('Change')}</Button></div>}
+        : <div className="om-embedded-auth-account"><span>{email}</span><Button variant="ghost" type="button" disabled={isDisabled} onClick={() => { if (props.onRestart) { props.onRestart(); return; } setStep('email'); setFlowId(''); setError(''); setPassword(''); setOtp(''); }}>{t('Change')}</Button></div>}
       {step === 'verify' && <>
         <p>{t('Enter the verification code sent to your email.')}</p>
         <label>{t('Verification code')}<input className="om-field" name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} value={otp} onChange={event => setOtp(event.target.value)} disabled={isDisabled} /></label>
@@ -133,7 +136,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
       {error && <p className="om-embedded-auth-error" role="alert">{error}</p>}
       {restartRequired && <Button type="button" variant="secondary" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button type="submit" variant="primary" loading={busy} disabled={isDisabled}>
-        {t(step === 'profile' ? 'Create account' : step === 'password' ? 'Sign in' : step === 'verify' ? 'Verify' : 'Continue')}
+        {t(step === 'profile' ? (flowKind === 'set_password' ? 'Set password' : 'Create account') : step === 'password' ? 'Sign in' : step === 'verify' ? 'Verify' : 'Continue')}
       </Button>
     </form>}
     <Button type="button" variant="ghost" disabled={busy || props.disabled} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>

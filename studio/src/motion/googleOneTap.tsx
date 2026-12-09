@@ -6,6 +6,7 @@ import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPend
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
 import { clearPrivateSwrCache } from './swrCache';
+import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
 import {
@@ -656,7 +657,9 @@ export interface UseMotionGoogleOneTapOptions {
   locale?: string;
   /** Opens Pricing after a Free/Go sign-in. Defaults to a same-tab navigation. */
   navigateToPricing?: (url: string) => void;
-  stayOnPage?: boolean;
+  stayOnPage?: boolean | (() => boolean);
+  onChallengeReady?: (challengeId: string) => void;
+  onButtonReady?: () => void;
   explicitButton?: HTMLElement | null;
   /** Milliseconds since the page was entered; the prompt waits until the page is `delayMs` old. */
   pageAgeMs?: () => number;
@@ -684,6 +687,8 @@ export function useMotionGoogleOneTap({
   locale = 'en',
   navigateToPricing = navigateCurrentTab,
   stayOnPage = false,
+  onChallengeReady,
+  onButtonReady,
   explicitButton = null,
   pageAgeMs = currentPageAgeMs,
   delayMs = MOTION_ONETAP_DELAY_MS,
@@ -767,6 +772,10 @@ export function useMotionGoogleOneTap({
     window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
     return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
   }, []);
+  const challengeReadyRef = useRef(onChallengeReady);
+  challengeReadyRef.current = onChallengeReady;
+  const buttonReadyRef = useRef(onButtonReady);
+  buttonReadyRef.current = onButtonReady;
   const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const eligible =
@@ -880,7 +889,7 @@ export function useMotionGoogleOneTap({
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ attemptId }),
+          body: JSON.stringify({ attemptId, ...(explicitButton ? { explicit: true } : {}) }),
           signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
         });
         if (!challengeRes.ok) {
@@ -935,6 +944,7 @@ export function useMotionGoogleOneTap({
       }
 
       if (isStale()) return;
+      if (explicitButton) challengeReadyRef.current?.(challenge.challengeId);
 
       // Contact Google only once a valid challenge shows One Tap is available here (5000ms load timeout).
       const gis = await loadGoogleGisScript(loadTimeoutMs).then(
@@ -1143,7 +1153,9 @@ export function useMotionGoogleOneTap({
             // OPEND-5751 post-login destination: Free and Go accounts continue to Pricing, while paid accounts and
             // unknown tiers stay signed in on the current page.
             const planTier = normalizeDesktopHandoffPlanTier(data.planTier);
-            const redirectToPricing = !explicitButton && !stayOnPageRef.current && (planTier === 'free' || planTier === 'go');
+            const stay = typeof stayOnPageRef.current === 'function' ? stayOnPageRef.current() : stayOnPageRef.current;
+            const redirectToPricing = !stay && (planTier === 'free' || planTier === 'go');
+            if (stay) clearGuestStudioAutoSubmit();
 
             const successTracked = trackMotion('onetap_login_success', {
               surface: 'motion_web',
@@ -1200,6 +1212,7 @@ export function useMotionGoogleOneTap({
             type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
             width: Math.min(400, Math.max(200, explicitButton.clientWidth)),
           });
+          buttonReadyRef.current?.();
         }
         return;
       }
@@ -1221,6 +1234,7 @@ export function useMotionGoogleOneTap({
       window.removeEventListener('pagehide', onPageHide);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
+      if (explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
       explicitButton?.replaceChildren();
     };
   }, [eligible, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);

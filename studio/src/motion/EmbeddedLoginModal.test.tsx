@@ -3,6 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit } from './authRecoveryStore';
 
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
 vi.mock('./AccountSettings', () => ({
@@ -54,7 +55,9 @@ it('confirms the server session, restores the draft, and never invokes a saved s
   const onCompleted = vi.fn();
   const onAuthSuccess = vi.fn();
   const onBeforeAuthRedirect = vi.fn();
+  armGuestStudioAutoSubmit('image/fixture');
   await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect });
+  expect(hasPendingGuestStudioAutoSubmit('image/fixture')).toBe(false);
   expect(host.textContent).toContain('GitHub · Opens provider page');
   expect(host.textContent).toContain('Apple · Opens provider page');
   await fill('email', 'fixture@example.test');
@@ -105,4 +108,14 @@ it('cancels an uncommitted attempt on close without confirming a session', async
   expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/cancel')).toBe(true);
   expect(confirmed).not.toHaveBeenCalled();
   root = createRoot(host);
+});
+
+it('does not begin a closed controlled modal, and cancels the attempt when open changes to false', async () => {
+  await render({ open: false });
+  expect(fetcher).not.toHaveBeenCalled();
+  await render({ open: true });
+  expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/begin')).toBe(true);
+  await render({ open: false });
+  expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/cancel')).toBe(true);
+  expect(host.querySelector('dialog')).toBeNull();
 });

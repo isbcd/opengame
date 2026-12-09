@@ -1,7 +1,7 @@
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -1243,7 +1243,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      stayOnPage={editorActive || page.explore || page.superAgent || Boolean(page.studio)}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1428,7 +1428,7 @@ export function WorkspaceGoogleOneTap({
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
   navigateToLogin?: (url: string) => void;
-  stayOnPage?: boolean;
+  stayOnPage?: boolean | (() => boolean);
 }) {
   const { locale, t } = useI18n();
   const { account, error, refresh } = useAccountSummary();

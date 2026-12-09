@@ -119,6 +119,11 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first().click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
+        if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
+          await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
+          await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}.png`) });
+        }
+
         if (method === 'github' || method === 'apple') {
           const provider = method === 'github' ? 'GitHub' : 'Apple';
           assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'initial document has no CSP violation');

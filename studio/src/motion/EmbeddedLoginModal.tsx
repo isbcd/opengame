@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
-import { currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthFormFallback, type AuthProviders, type EmbeddedAuthTransport } from './EmbeddedAuthFormFallback';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
@@ -29,7 +29,9 @@ async function request<T>(action: string, body: object = {}, attemptId?: string)
   return data as T;
 }
 
-const cancelGoogle = () => fetch('/auth/one-tap/cancel', { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => undefined);
+const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string | null) => challengeId
+  ? fetch(`/auth/one-tap/${action}`, { method: 'POST', credentials: 'same-origin', headers: { 'x-one-tap-challenge': challengeId }, keepalive: true, signal: AbortSignal.timeout(3000) }).catch(() => undefined)
+  : Promise.resolve(undefined);
 
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const { locale, t } = useI18n();
@@ -37,20 +39,36 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [configuration, setConfiguration] = useState<Begin | null>(null);
   const [failed, setFailed] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
   const [googleError, setGoogleError] = useState(false);
+  const [googleReady, setGoogleReady] = useState(false);
   const [googleNode, setGoogleNode] = useState<HTMLDivElement | null>(null);
   const [emailStarted, setEmailStarted] = useState(false);
   const closed = useRef(false);
   const committed = useRef(false);
+  const redirectIntent = useRef(false);
   const activeId = useRef<string | null>(null);
+  const googleChallenge = useRef<string | null>(null);
   const returnTo = props.returnTo ?? currentReturnToPath();
+  const supportsFedCM = typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
-    if (props.open) dialog.current?.showModal();
+    if (props.open && !dialog.current?.open) dialog.current?.showModal();
   }, [props.open]);
   useEffect(() => {
+    if (!props.open) return;
+    setConfiguration(null);
+    setFailed(false);
+    setGoogleError(false);
+    setGoogleReady(false);
+    setEmailStarted(false);
+    setRedirecting(false);
     let disposed = false;
     closed.current = false;
+    committed.current = false;
+    activeId.current = null;
+    googleChallenge.current = null;
+    clearGuestStudioAutoSubmit();
     void request<Begin>('begin').then(result => {
       if (disposed) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
       activeId.current = result.attemptId;
@@ -59,14 +77,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     return () => {
       disposed = true;
       closed.current = true;
+      redirectIntent.current = false;
       if (!committed.current) {
         if (activeId.current) void request('cancel', {}, activeId.current).catch(() => undefined);
-        void cancelGoogle();
+        void completeGoogleAttempt('cancel', googleChallenge.current);
       }
     };
-  }, [attemptVersion]);
+  }, [attemptVersion, props.open]);
 
   const preserveDraft = () => {
+    clearGuestStudioAutoSubmit();
     if (props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
     props.onBeforeAuthRedirect?.();
     const draft = readAuthPendingDraft();
@@ -74,10 +94,18 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   const close = () => {
     closed.current = true;
+    redirectIntent.current = false;
     props.onClose();
   };
-  const hosted = () => {
+  const hosted = async () => {
+    if (redirecting) return;
     preserveDraft();
+    setRedirecting(true);
+    redirectIntent.current = true;
+    closed.current = true;
+    await completeGoogleAttempt('cancel', googleChallenge.current);
+    if (!redirectIntent.current) return;
+    // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId }));
   };
   const authenticated = async () => {
@@ -88,6 +116,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
+    void completeGoogleAttempt('finish', googleChallenge.current);
     window.dispatchEvent(new Event('motion:account-changed'));
     // Restore the draft in its authoring surface without triggering any saved send callback.
     (props.onCompleted ?? props.onClose)();
@@ -95,7 +124,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const transport: EmbeddedAuthTransport = {
     start: async ({ email, locale: language, turnstileToken, flowId }) => {
       setEmailStarted(true);
-      await cancelGoogle();
+      await completeGoogleAttempt('cancel', googleChallenge.current);
       const result = await request<Start>(flowId ? 'resend' : 'start',
         { ...(flowId ? {} : { email }), locale: language, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!);
       return { ...result, ...(result.kind === 'password' ? {} : { flowId: activeId.current! }) };
@@ -111,24 +140,29 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       <h1 id="om-embedded-auth-title" className="om-title">{t('Sign in to OpenDesign')}</h1>
       <Button type="button" variant="ghost" aria-label={t('Close')} onClick={close}>×</Button>
     </div>
-    {!configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
-    {failed && <>
+    {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
+    {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
+    {failed && !redirecting && <>
       <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
       <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
     </>}
-    {configuration && <EmbeddedAuthFormFallback key={attemptVersion} locale={locale} providers={{
+    {configuration && !redirecting && !configuration.embeddedEmailEnabled && configuration.providers.includes('email') && <p className="om-muted">{t('Email sign-in continues on OpenDesign.')}</p>}
+    {configuration && !redirecting && <EmbeddedAuthFormFallback key={attemptVersion} locale={locale} providers={{
       ...configuration,
       providers: configuration.embeddedEmailEnabled ? configuration.providers : configuration.providers.filter(provider => provider !== 'email'),
     }} transport={transport}
       onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
       onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
       redirectProviders={['google', 'github', 'apple']} termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
-      renderGoogle={!emailStarted && <>
-        <div className="om-embedded-auth-google" ref={setGoogleNode} />
+      hideGoogleFallback={googleReady && !googleError && !emailStarted}
+      renderGoogle={!emailStarted && supportsFedCM && <>
+        {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
+        {googleReady && !googleError && <p className="om-muted">{t('Google may open an account selection or provider window.')}</p>}
         {googleError && <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>}
       </>} />}
-    {configuration?.providers.includes('google') && googleNode && !emailStarted && <MotionGoogleOneTap
+    {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
       account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}
+      onChallengeReady={challengeId => { googleChallenge.current = challengeId; }} onButtonReady={() => setGoogleReady(true)}
       refreshAccount={async () => {}} onSuccess={async () => { try { await authenticated(); } catch { setGoogleError(true); } }}
       onError={() => setGoogleError(true)} locale={locale} />}
   </dialog>;

@@ -85,6 +85,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
     const session = await resolveBrowserSession(store, token, { authMode: 'oidc', cache });
     assert.equal(session?.auth.appUserId, identity.appUserId);
     assert.deepEqual(JSON.parse((await cache.get(amrPilotSessionCacheKey(sha256Hex(token))))!), { actor: 'actor-fixture', workspace: 'workspace-fixture' });
+    return token;
   };
   return { begin, post, requests, store, cache, assertSession };
 }
@@ -157,4 +158,15 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal((await login).status, 409);
     assert.equal(f.store.sessions.size, 0);
   });
+
+  it('revokes a session if the modal is canceled after the credential response but before confirmation', async () => {
+    const f = fixture(action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json(result));
+    await f.begin();
+    await f.post('start', { email });
+    const response = await f.post('password', { password: 'fixture-password' });
+    const token = await f.assertSession(response);
+    assert.equal((await f.post('cancel')).status, 204);
+    assert.equal(await resolveBrowserSession(f.store, token, { authMode: 'oidc', cache: f.cache }), null);
+  });
+
 });

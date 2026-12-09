@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
 import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
-import { resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
+import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import type { AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import type { AuthEnv } from './middleware.ts';
@@ -15,7 +15,8 @@ import {
   revokeBrowserSession, serializeCookie, SESSION_COOKIE_NAME,
 } from './session.ts';
 
-const COOKIE = 'om_embedded_attempt';
+export const EMBEDDED_AUTH_COOKIE = 'om_embedded_attempt';
+const COOKIE = EMBEDDED_AUTH_COOKIE;
 const TTL_SEC = 600;
 const cacheKey = (bindingHash: string) => `auth:embedded-attempt:${bindingHash}`;
 const ownershipKey = (bindingHash: string) => `auth:embedded-owner:${bindingHash}`;
@@ -33,8 +34,9 @@ export function embeddedAuthConfigured(config: AppConfig): boolean {
 
 export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined, cookies: Record<string, string>): Promise<void> {
   const binding = cookies[COOKIE];
-  if (!cache || !binding) return;
+  if (!cache || !binding || !/^[A-Za-z0-9_-]{43}$/.test(binding)) return;
   const hash = sha256Hex(binding);
+  if (!await cache.get(ownershipKey(hash))) return;
   // Retain this marker for any session issued concurrently, even beyond the attempt TTL.
   await cache.set(oneTapRevokedBindingCacheKey(hash), '1', DEFAULT_SESSION_TTL_SEC);
   await cache.del(cacheKey(hash));
@@ -149,6 +151,7 @@ export function createEmbeddedAuthRoutes(options: {
   identity: Pick<AmrIdentityClient, 'resolveAndProjectLogin'>;
   pilot: Pick<AmrPilotAuthClient, 'resolveIdentity'>;
   client?: AmrEmbeddedAuthClient;
+  limiter?: WindowedRateLimiter;
   cancelSilent: (cookies: Record<string, string>) => Promise<void>;
   rotateIntent: (headers: Headers, cookies: Record<string, string>) => void;
   nextEpoch: () => number;
@@ -157,6 +160,7 @@ export function createEmbeddedAuthRoutes(options: {
   const app = new Hono<AuthEnv>();
   const { config, cache, store, identity, pilot } = options;
   const client = options.client ?? new AmrEmbeddedAuthClient(config);
+  const limiter = options.limiter ?? new WindowedRateLimiter();
   const expectedOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
   const isRevoked = async (hash: string) => Boolean(await cache.get(oneTapRevokedBindingCacheKey(hash)));
   const save = async (hash: string, state: Attempt) => {
@@ -183,7 +187,13 @@ export function createEmbeddedAuthRoutes(options: {
     if (!isIP(ip)) throw unavailable();
     return ip;
   };
+  const admit = async (headers: Headers): Promise<string> => {
+    const ip = getIp(headers);
+    if (!await limiter.allow('embedded-auth', ip, { perKeyLimit: 20, globalLimit: 550 })) throw new EmbeddedAuthError('RATE_LIMITED', 429, 60);
+    return ip;
+  };
   app.post('/begin', async (c) => {
+    const remoteIp = await admit(c.req.raw.headers);
     const cookies = parseCookies(c.req.header('cookie'));
     await revokeEmbeddedAttempt(cache, cookies);
     await options.cancelSilent(cookies);
@@ -193,7 +203,7 @@ export function createEmbeddedAuthRoutes(options: {
       attemptId: randomBase64Url(24), expiresAt: Date.now() + TTL_SEC * 1000, epoch: options.nextEpoch(), stage: 'email',
     };
     const providers = await client.request('providers', {
-      expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp: getIp(c.req.raw.headers),
+      expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp,
     }, {}, providersSchema);
     // Turnstile-enabled deployments stay on hosted AMR login until the existing CSP and
     // approved challenge origin have passed the separate security gate.
@@ -242,15 +252,17 @@ export function createEmbeddedAuthRoutes(options: {
     const hash = sha256Hex(binding);
     if (await isRevoked(hash) || !c.req.header('x-embedded-attempt') ||
         await cache.get(ownershipKey(hash)) !== c.req.header('x-embedded-attempt')) throw expired();
+    const remoteIp = await admit(c.req.raw.headers);
     // Atomically consume the state while an action is outstanding. A parallel request cannot
     // replay a completion; cancellation uses a separate durable marker rather than rewriting it.
     const serialized = await cache.getdel(cacheKey(hash));
     if (!serialized) throw expired();
     const state = JSON.parse(serialized) as Attempt;
     if (state.expiresAt <= Date.now()) throw expired();
-    const common = { expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp: getIp(c.req.raw.headers) };
+    const common = { expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp };
     try {
       if (action === 'start' || action === 'resend') {
+        await options.cancelSilent(cookies);
         if (action === 'resend' && (state.stage !== 'verify' || !state.flowId)) throw expired();
         const result = await client.request('start', common, action === 'resend'
           ? { ...fields, email: state.email, flowId: state.flowId }
@@ -290,6 +302,7 @@ export function createEmbeddedAuthRoutes(options: {
       try {
         await cache.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(pilotIdentity), DEFAULT_SESSION_TTL_SEC);
         await cache.set(oneTapSessionBindingCacheKey(session.tokenHash), JSON.stringify({ bindingHash: hash, userId: membership.user.id, startedEpoch: state.epoch }), DEFAULT_SESSION_TTL_SEC);
+        await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
         if (await canceled()) throw expired();
         const old = readBrowserSessionToken(cookies);
         if (old) await revokeBrowserSession(store, { rawToken: old }, cache);
@@ -305,11 +318,12 @@ export function createEmbeddedAuthRoutes(options: {
       }));
       // Keep the attempt cookie through account confirmation so closing a modal during
       // the response/confirmation race can still revoke its newly issued session.
+      headers.append('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
       return new Response(JSON.stringify({ authenticated: true }), { headers });
     } catch (error) {
       // A definitive AMR credential/challenge error may be corrected; an ambiguous completion
       // must not be replayed. Never persist submitted credential fields.
-      if (error instanceof EmbeddedAuthError && error.status < 500 && error.code !== 'EMAIL_FLOW_EXPIRED' && error.code !== 'EMAIL_FLOW_INVALID') {
+      if (error instanceof EmbeddedAuthError && error.status < 500 && !['EMAIL_FLOW_EXPIRED', 'EMAIL_FLOW_INVALID', 'ACCOUNT_CHANGED', 'PASSWORD_ALREADY_SET', 'ACCOUNT_BANNED', 'ACCOUNT_FROZEN', 'REGISTRATION_REQUIRED'].includes(error.code)) {
         await save(hash, state);
       }
       throw error;

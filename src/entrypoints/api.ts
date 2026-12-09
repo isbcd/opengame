@@ -396,6 +396,7 @@ function normalizeCspOrigin(raw: string | null | undefined): string | null {
  */
 export function buildStudioDocumentSecurityHeaders(
   options: {
+    appOrigin?: string | null;
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
@@ -431,7 +432,9 @@ export function buildStudioDocumentSecurityHeaders(
     ...(!options.enforce ? { 'Content-Security-Policy': "frame-ancestors 'none'" } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client",
+      // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
+      // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
@@ -446,7 +449,7 @@ export function buildStudioDocumentSecurityHeaders(
       `report-uri ${STUDIO_CSP_REPORT_PATH}`,
       "report-to studio-csp",
     ].join('; '),
-    'Reporting-Endpoints': `studio-csp="${STUDIO_CSP_REPORT_PATH}"`,
+    'Reporting-Endpoints': `studio-csp="${normalizeCspOrigin(options.appOrigin) ?? ''}${STUDIO_CSP_REPORT_PATH}"`,
     'X-Frame-Options': 'DENY',
     'Permissions-Policy': 'identity-credentials-get=(self "https://accounts.google.com")',
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
@@ -3714,6 +3717,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   }
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+    appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
@@ -4186,6 +4190,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.route('/', createAuthRoutes({
     ...authDeps,
+    authRateLimiter: requestRateLimiter,
     cloudTracking,
     onBrowserLogout: async sessionKey => {
       if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
@@ -5765,7 +5770,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const cloudAuthState = config.AUTH_MODE === 'dev'
         ? 'dev'
         : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) ? '1' : '0'}">`;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}">`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
