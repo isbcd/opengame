@@ -114,7 +114,7 @@ it('reports each hero interaction once with the campaign entry, and every report
   }
 });
 
-it('reports the Year-End hero, including its existing exposure, under year_end_2026 without changing the Pricing campaign', async () => {
+it('reports the Year-End hero, including its existing exposure, and its Pricing link under year_end_2026', async () => {
   const { hero } = renderHero();
   const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
   act(() => crt.click());
@@ -125,9 +125,9 @@ it('reports the Year-End hero, including its existing exposure, under year_end_2
   expect(calls().find(call => call.event === 'surface_view' && call.element === 'banner')).toMatchObject({ campaign_id: 'year_end_2026', hook_id: 'explore_bf_hero' });
   expect(calls().length).toBeGreaterThan(2);
   expect(calls().every(call => call.campaign_id === 'year_end_2026')).toBe(true);
-  // od_campaign_id on the Pricing link still follows the Black Friday rules until checkout reporting adopts the new id.
+  // The Pricing link carries the same campaign as the reports.
   const start = hero.querySelector<HTMLAnchorElement>('a[title]')!;
-  expect(new URL(start.href).searchParams.get('od_campaign_id')).not.toBe('year_end_2026');
+  expect(new URL(start.href).searchParams.get('od_campaign_id')).toBe('year_end_2026');
 });
 
 it('reports the Neon Chomp easter egg opening once, its exit and its remix', async () => {

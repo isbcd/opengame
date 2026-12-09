@@ -209,6 +209,9 @@ type HeroStarterIdea = {
   promptKey: string;
 };
 
+/** The hero's Pricing link carries its own campaign, not the Black Friday window's. */
+const YEAR_END_PRICING = { campaignId: YEAR_END_CAMPAIGN } as const;
+
 const HERO_STARTER_IDEAS: readonly HeroStarterIdea[] = [
   {
     id: 'pixel-platformer',
@@ -644,12 +647,12 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, YEAR_END_PRICING);
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>, slideId?: string) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, YEAR_END_PRICING);
     routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
       report: destination => void trackMotion('ui_click', {
         page_name: 'explore',
