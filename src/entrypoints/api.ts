@@ -648,6 +648,7 @@ interface CloudTrailerServices {
   startExport(ctx: AuthContext, projectId: string, options: StartExportOptions): Promise<{ job: Pick<ExportJobRecord, 'id'> }>;
   getExport(ctx: AuthContext, jobId: string): Promise<Pick<ExportJobRecord, 'state' | 's3Key' | 'errorMessage'>>;
   authContext(owner: { workspaceId: string; userId: string }): AuthContext;
+  subscribe(channel: string, onEvent: (event: unknown) => void): Promise<() => Promise<void>>;
   readonly runtimeRoot: string;
 }
 interface CloudBridgeModule {
@@ -806,6 +807,7 @@ const delegatedCloudTrailerServices: CloudTrailerServices = {
   startExport: (ctx, projectId, options) => boundTrailerServices().startExport(ctx, projectId, options),
   getExport: (ctx, jobId) => boundTrailerServices().getExport(ctx, jobId),
   authContext: owner => boundTrailerServices().authContext(owner),
+  subscribe: (channel, onEvent) => boundTrailerServices().subscribe(channel, onEvent),
 };
 
 /**
@@ -3621,6 +3623,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     startExport: (ctx, projectId, options) => exportsService.startExport(ctx, projectId, options),
     getExport: (ctx, jobId) => exportsService.getExport(ctx, jobId),
     authContext: owner => cloudTrailerAuthContext(owner, config.AUTH_MODE),
+    subscribe: (channel, onEvent) => eventBus.subscribe(channel, event => onEvent(event)),
   };
   const importAssets = new CloudImportAssetsService({
     store: createPgImportAssetsStore(db, { storage, library }),
