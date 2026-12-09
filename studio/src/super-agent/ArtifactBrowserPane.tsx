@@ -540,7 +540,11 @@ function ProjectPreviewCodeView({
       // Startup failure responses (503/404) use `CSP: sandbox allow-scripts` without `allow-same-origin`,
       // resulting in opaque origin `'null'`. Permit `'null'` alongside the exact isolated origin while
       // keeping `event.source` strictly bound to this iframe's `contentWindow`.
-      if (expectedOrigin && event.origin && event.origin !== 'null' && event.origin !== expectedOrigin) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const state = event.data.state;
       if (state === 'loading' || state === 'ready' || state === 'failed') setStartup({ frame: frameIdentity, state });
     };
@@ -810,6 +814,7 @@ function ProjectPreviewCodeView({
           title={title}
           {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
           sandbox={sandbox}
+          referrerPolicy="no-referrer"
           {...(allow ? { allow } : {})}
           onLoad={() => {
             if (!sourceReady) return;
@@ -1805,7 +1810,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }}
@@ -1992,7 +1997,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }
