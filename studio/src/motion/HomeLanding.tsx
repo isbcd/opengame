@@ -96,9 +96,11 @@ function ModelHubCard({ hub, onOpen }: { hub: ModelHubCardMeta; onOpen: () => vo
 }
 
 /** The landscape home page with the campaign, Agent entry, model hubs and featured models. */
-export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
+export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
   /** The Black Friday hero shows while the campaign runs and the visitor has not dismissed it. */
   showCampaignHero: boolean;
+  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
+  heroRenderedExternally?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
   onMarkHeroCheckoutReturn?: (entryId: string) => void;
@@ -117,7 +119,7 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
 
   return (
     <div className="om-home-landing">
-      {(showCampaignHero || showAgent) && <div className="om-home-row om-home-row-hero" data-campaign={(showCampaignHero && showAgent) || undefined}>
+      {!heroRenderedExternally && (showCampaignHero || showAgent) && <div className="om-home-row om-home-row-hero" data-campaign={(showCampaignHero && showAgent) || undefined}>
         {showCampaignHero && <div className="om-home-campaign">
           <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
         </div>}
