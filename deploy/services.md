@@ -90,6 +90,8 @@ Point your MCP client at the Streamable HTTP endpoint using the `DEV_PAT` from `
 
 In production (`AUTH_MODE=oidc`), remote MCP clients authenticate via **OAuth 2.1 + PKCE** (`/.well-known/oauth-protected-resource`) or workspace-scoped **Personal Access Tokens (PATs)** created in Studio.
 
+For embedded sign-in, explicit game reactions and favorites can resume after a confirmed session, including a hosted-provider return on the original route. An existing authoring draft takes precedence over redirecting a game interaction; in that case, the player repeats the click after returning. Creation drafts are preserved for manual submission, never automatically sent.
+
 ## Key Environment Variables
 
 All runtime variables are validated strictly by [`src/infra/config.ts`](../src/infra/config.ts):

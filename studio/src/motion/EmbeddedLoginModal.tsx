@@ -99,12 +99,20 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   const hosted = async () => {
     if (redirecting) return;
-    preserveDraft();
+    const pending = props.pendingRedirectDraft;
+    const gameInteraction = pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
+    preserveDraft(!gameInteraction);
     setRedirecting(true);
     redirectIntent.current = true;
     closed.current = true;
     await completeGoogleAttempt('cancel', googleChallenge.current);
     if (!redirectIntent.current) return;
+    // Restore only explicit game clicks on a full-page redirect, without replacing
+    // a saved authoring draft. In that case the player can repeat the click on return.
+    const saved = readAuthPendingDraft();
+    if (gameInteraction && (!saved || saved.action === 'game_reaction' || saved.action === 'game_favorite')) {
+      saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
+    }
     // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId }));
   };

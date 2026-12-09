@@ -99,6 +99,37 @@ it.each([
   }
 });
 
+it.each([
+  { action: 'game_reaction', gameId: 'fixture-game', reactionValue: 1 },
+  { action: 'game_favorite', gameId: 'fixture-game', favoriteValue: true },
+] as const)('persists only the explicit $action for a hosted redirect', async pendingRedirectDraft => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const onAuthSuccess = vi.fn();
+  try {
+    await render({ pendingRedirectDraft, onAuthSuccess, returnTo: '/explore' });
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent?.includes('GitHub'))!.click(); });
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ ...pendingRedirectDraft, returnTo: '/explore', autoResume: true });
+    expect(onAuthSuccess).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('preserves an unrelated authoring draft over a hosted game interaction without replaying generation', async () => {
+  saveAuthPendingDraft({ action: 'start_session', instruction: 'Keep my draft', autoResume: true });
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await render({ pendingRedirectDraft: { action: 'game_favorite', gameId: 'fixture-game', favoriteValue: true } });
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Apple'))!.click(); });
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'start_session', instruction: 'Keep my draft' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {
   let attempts = 0;
   fetcher.mockImplementation(async (url: string) => {
