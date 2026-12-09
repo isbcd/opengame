@@ -6,6 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
@@ -392,6 +393,23 @@ async function exhaustAutomaticRetries() {
 function sessionPosts(calls: Call[]) {
   return calls.filter(call => call.method === 'POST' && call.path === '/motion-api/sessions');
 }
+
+it('cancels scheduled automatic retries when the user leaves the saved route', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  history.replaceState(null, '', '/explore?template=custom-agents');
+  const intent = saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
+  const api = stubSignedInApi({ failures: 4 });
+  await mountApp();
+  expect(sessionPosts(api.calls)).toHaveLength(1);
+  await act(async () => { await navigateWorkspaceHistory('/motion'); });
+  await settle();
+  await exhaustAutomaticRetries();
+  expect(sessionPosts(api.calls)).toHaveLength(1);
+  expect(readAuthPendingDraft()).toMatchObject({ idempotencyKey: intent.idempotencyKey, returnTo: intent.returnTo });
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+  expect(location.pathname).toBe('/motion');
+});
 
 it('closes the template detail and offers a usable Continue prompt once automatic retries are exhausted', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
