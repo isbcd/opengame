@@ -79,7 +79,7 @@
 .om-home-studio img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .3s; }
 .om-home-studio:hover img { transform: scale(1.04); }
 .om-home-studio-label { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 28px 14px 12px; background: linear-gradient(transparent, var(--motion-video-overlay)); color: var(--motion-overlay-ink); font-weight: 600; font-size: 15px; }
-.om-home-model { aspect-ratio: 16/9; }
+.om-home-model { aspect-ratio: 16/10; }
 .om-home-model-label { flex-direction: column; align-items: flex-start; gap: 2px; }
 .om-home-model-label small { font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
 .om-home-model-label > span { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; }
