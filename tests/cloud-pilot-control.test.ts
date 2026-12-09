@@ -409,7 +409,7 @@ test('every message a cloud turn can end with is translated in every language', 
   const shown = [
     PILOT_MESSAGES.turnFailed, PILOT_MESSAGES.turnFailedRetry, PILOT_MESSAGES.turnCancelled, PILOT_MESSAGES.turnLost,
     PILOT_MESSAGES.rateLimited, PILOT_MESSAGES.temporarilyUnavailable, PILOT_MESSAGES.queueTimeout, PILOT_MESSAGES.stepLimit, PILOT_MESSAGES.modelUnavailable,
-    PILOT_MESSAGES.unavailable, PILOT_MESSAGES.sendUncertain, PILOT_MESSAGES.previousTurnRunning,
+    PILOT_MESSAGES.unavailable, PILOT_MESSAGES.previousTurnRunning,
     PILOT_MESSAGES.quotaExceeded, PILOT_MESSAGES.authFailed, PILOT_MESSAGES.noWorkspaceAccess, PILOT_MESSAGES.modelNotEntitled,
   ];
   for (const [locale, entries] of Object.entries(translations)) {
@@ -431,6 +431,9 @@ test('settling a recorded input: cancel first when stop was requested, then repo
   assert.deepEqual(await settlePilotInput(pilot as any, record, { signal, waitMs: 20 }), { kind: 'cancelled' });
   assert.equal(pilot.cancels, 1);
 
+  pilot.inputs.set(record.requestId, { state: 'completed', reason: null, finalCursor: '7' });
+  assert.deepEqual(await settlePilotInput(pilot as any, record, { signal }), { kind: 'completed', finalCursor: '7' });
+
   pilot.reachable = false;
   assert.deepEqual(await settlePilotInput(pilot as any, record, { signal }), { kind: 'unreachable' });
 });
@@ -444,6 +447,56 @@ test('pilot turn: an earlier input still recorded is cancelled before the next o
   assert.deepEqual(pilot.sent, [sendId]);
   pilot.finish(sendId, 'completed');
   assert.deepEqual(await pending, { state: 'idle' });
+  assert.equal(chat.remote?.activeInput, undefined);
+});
+
+for (const ended of ['completed', 'cancelled'] as const) {
+  test(`pilot turn: the events an earlier ${ended} input left unshown are not shown in the next turn (OPEND-6671)`, async () => {
+    const earlier = earlierRecord();
+    const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: earlier, cursor: { sessionId: 's-1', value: '1' } } }));
+    deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: false, projects: [] });
+    // The earlier turn showed event 1; Pilot went on to event 3 while nobody followed it.
+    pilot.events_ = [reply('1', 'Shown earlier.'), reply('2', 'Never shown.'), reply('3', 'Also never shown.')];
+    pilot.inputs.set(earlier.requestId, ended === 'completed'
+      ? { state: 'completed', reason: null, finalCursor: '3' }
+      : { state: 'processing', reason: null, finalCursor: null });
+    const pending = runPilotTurn({ chat }, input, deps);
+    await settle();
+    assert.equal(pilot.inputs.get(earlier.requestId)?.state, ended);
+    assert.deepEqual(pilot.streamsFrom, ['3'], 'the turn reads on after the earlier input\'s last event');
+    pilot.emit(reply('4', 'Boss wave added.'));
+    pilot.finish(sendId, 'completed');
+    assert.deepEqual(await pending, { state: 'idle' });
+    assert.deepEqual(chat.messages.map(message => message.text), ['Boss wave added.']);
+    assert.deepEqual(chat.remote?.cursor, { sessionId: 's-1', value: '4' });
+  });
+}
+
+test('pilot turn: when the history cannot be read after an earlier input was cancelled, the recorded cursor stays (OPEND-6671)', async t => {
+  const earlier = earlierRecord();
+  const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: earlier, cursor: { sessionId: 's-1', value: '1' } } }));
+  deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: false, projects: [] });
+  pilot.events_ = [reply('1', 'Shown earlier.')];
+  pilot.inputs.set(earlier.requestId, { state: 'processing', reason: null, finalCursor: null });
+  t.mock.method(pilot, 'readHistory', async () => { throw sdkError('network'); });
+  const pending = runPilotTurn({ chat }, input, deps);
+  await settle();
+  assert.deepEqual(chat.remote?.cursor, { sessionId: 's-1', value: '1' }, 'the cursor is never dropped');
+  assert.deepEqual(pilot.streamsFrom, ['1']);
+  pilot.emit(reply('2', 'Boss wave added.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await pending, { state: 'idle' });
+  assert.deepEqual(chat.messages.map(message => message.text), ['Boss wave added.']);
+});
+
+test('pilot turn: a stop requested before the send sends nothing and ends the turn as cancelled (OPEND-6671)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  // Stop arrives while the send record is being saved.
+  deps.persist = async () => {
+    if (chat.remote?.activeInput?.requestId === sendId) chat.remote.activeInput.stopRequested = true;
+  };
+  assert.deepEqual(await runPilotTurn({ chat }, input, deps), { state: 'cancelled' });
+  assert.deepEqual(pilot.sent, []);
   assert.equal(chat.remote?.activeInput, undefined);
 });
 
@@ -885,6 +938,60 @@ test('cloud turn: a restart leaves the turn running and the next request picks i
   });
 }));
 
+test('cloud turn: a turn whose end could not be saved is picked up by the next request, which stores its result (OPEND-6664)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    const internals = service() as unknown as {
+      options: { turnSaveRetryMs?: number };
+      stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      broadcast: (id: string, snapshot: SuperAgentChat) => void;
+    };
+    internals.options.turnSaveRetryMs = 1;
+    const shown: SuperAgentChat[] = [];
+    const realBroadcast = internals.broadcast.bind(internals);
+    internals.broadcast = (id, snapshot) => { shown.push(structuredClone(snapshot)); realBroadcast(id, snapshot); };
+    const chats = internals.stores.chats;
+    const realSave = chats.save.bind(chats);
+    let storeDown = false;
+    chats.save = (...args) => storeDown ? Promise.reject(new Error('connection terminated')) : realSave(...args);
+
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    await until(() => pilot.inputs.has(first), 'Pilot holds the input');
+    pilot.emit(reply('1', 'Building the runner.'));
+    await until(async () => (await onDisk(service(), chat.id)).remote?.cursor?.value === '1', 'the first reply is stored');
+
+    storeDown = true;
+    pilot.emit(reply('2', 'The runner is ready.'));
+    pilot.finish(first, 'completed');
+    await service().waitForChat(chat.id);
+    const failed = shown.at(-1);
+    assert.equal(failed?.state, 'failed', 'the turn is shown as failed, not finished');
+    assert.match(failed?.error ?? '', /could not be saved/);
+    assert.equal(grants.revoked, 1, 'the ended turn revokes its grant');
+
+    // The stored conversation still says the turn is running; a read does not turn it into an interruption.
+    storeDown = false;
+    const stored = await service().get(chat.id);
+    assert.equal(stored.state, 'running');
+    assert.equal(stored.remote?.activeInput?.requestId, first);
+
+    // The next request picks the turn up with a new grant, and Pilot's answer gives it the result that was lost.
+    await service().resumePilot(chat.id, runtime);
+    assert.equal(grants.opened, 2, 'a new grant is issued for the turn whose grant was revoked');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    const saved = await onDisk(service(), chat.id);
+    assert.equal(saved.state, 'idle');
+    assert.deepEqual(
+      saved.messages.filter(message => message.role === 'assistant').map(message => message.text),
+      ['Building the runner.', 'The runner is ready.'],
+      'the last reply is stored',
+    );
+  });
+}));
+
 test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and Stop still ends it', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime }) => {
@@ -903,6 +1010,97 @@ test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and
     const stopped = await service().stop(chat.id);
     assert.equal(stopped.state, 'cancelled');
     assert.equal(stopped.remote?.activeInput?.stopRequested, true);
+  });
+}));
+
+test('cloud turn: a send that stays uncertain keeps the turn running with its grant, and the scan reconciles it (OPEND-6671)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    // Pilot takes the input, but neither the send nor the follow-up lookup gets an answer back.
+    const send = pilot.sendInput.bind(pilot);
+    let answering = false;
+    pilot.sendInput = (sessionId: string, text: string, requestId?: string) => {
+      const command = send(sessionId, text, requestId);
+      return { ...command, execute: async () => {
+        await command.execute();
+        if (!answering) throw Object.assign(sdkError('result_uncertain'), { uncertain: true });
+        return { commandId: 'cmd' };
+      } };
+    };
+    const getInput = pilot.getInput.bind(pilot);
+    pilot.getInput = async (sessionId: string, requestId: string) => {
+      if (!answering) throw sdkError('network');
+      return getInput(sessionId, requestId);
+    };
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    await until(() => !service().active.has(chat.id), 'the turn is let go');
+    const waiting = await onDisk(service(), chat.id);
+    assert.equal(waiting.state, 'running', 'an uncertain send concludes nothing');
+    assert.equal(waiting.error, undefined);
+    assert.equal(waiting.remote?.activeInput?.requestId, first);
+    assert.equal(grants.revoked, 0, 'the grant Pilot may be using is not revoked');
+    assert.equal((await readGrantFile(store, chat.id))?.requestId, first, 'the grant stays kept for the scan');
+
+    // Until the turn is picked up again, a follow-up waits for it instead of cancelling it.
+    const second = pilotInputRequestId(chat.id, 'req-2');
+    await assert.rejects(service().start(chat.id, { requestId: 'req-2', text: 'Add a boss wave' }, runtime),
+      new RegExp(PILOT_MESSAGES.previousTurnRunning.replace(/[.]/g, '\\.')));
+    const queued = await service().start(chat.id, { requestId: 'req-2', text: 'Add a boss wave', followUpBehavior: 'queue' }, runtime);
+    assert.deepEqual(queued.queuedMessages?.map(item => item.requestId), ['req-2']);
+    assert.equal(queued.state, 'running');
+    assert.equal(pilot.cancels, 0, 'the turn Pilot may be running is not cancelled');
+    assert.equal(grants.revoked, 0);
+
+    answering = true;
+    (service() as any).pilotResumeRetryAt.clear();
+    await service().resumeDetachedPilotTurns(() => runtime);
+    assert.ok(service().active.has(chat.id), 'the scan picks the turn up');
+    assert.deepEqual(grants.adopted, ['grant-1']);
+    pilot.emit(reply('1', 'The runner is ready.'));
+    pilot.finish(first, 'completed');
+    await until(() => pilot.sent.includes(second), 'the queued message goes out once the turn has ended');
+    assert.deepEqual(pilot.sent, [first, first, second], 'the first input is never sent as a new one');
+    pilot.emit(reply('2', 'Boss wave added.'));
+    pilot.finish(second, 'completed');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    assert.deepEqual(done.messages.filter(message => message.role === 'assistant').map(message => message.text), ['The runner is ready.', 'Boss wave added.']);
+  });
+}));
+
+test('cloud turn: steering a turn released after an uncertain send cancels its input and sends the new message (OPEND-6671)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    const send = pilot.sendInput.bind(pilot);
+    let answering = false;
+    pilot.sendInput = (sessionId: string, text: string, requestId?: string) => {
+      const command = send(sessionId, text, requestId);
+      return { ...command, execute: async () => {
+        await command.execute();
+        if (!answering) throw Object.assign(sdkError('result_uncertain'), { uncertain: true });
+        return { commandId: 'cmd' };
+      } };
+    };
+    const getInput = pilot.getInput.bind(pilot);
+    pilot.getInput = async (sessionId: string, requestId: string) => {
+      if (!answering) throw sdkError('network');
+      return getInput(sessionId, requestId);
+    };
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    await until(() => !service().active.has(chat.id), 'the turn is let go');
+
+    answering = true;
+    await service().start(chat.id, { requestId: 'req-2', text: 'Make a puzzle instead', followUpBehavior: 'steer' }, runtime);
+    const second = pilotInputRequestId(chat.id, 'req-2');
+    await until(() => pilot.sent.includes(second), 'the new message is sent');
+    assert.equal(pilot.inputs.get(first)?.state, 'cancelled', 'the released input is cancelled first');
+    pilot.emit(reply('1', 'Puzzle ready.'));
+    pilot.finish(second, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
   });
 }));
 
@@ -1535,6 +1733,38 @@ test('cloud turn: a turn whose hold another process took while it was being prep
   });
 }));
 
+test('cloud turn: a Stop that arrives while the hold is confirmed keeps the turn from starting with its revoked grant (OPEND-6671)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const turns = sharedTurns();
+  const replica = turns.replica('replica-a');
+  let holds = 0;
+  let stopNow: ((chatId: string) => void) | undefined;
+  setPilotTurnStore(store.directory, {
+    ...replica,
+    // The second hold confirms the first just before the turn starts; Stop arrives while it is confirmed.
+    hold: async (chatId, token) => {
+      holds += 1;
+      const held = await replica.hold(chatId, token);
+      if (holds === 2) stopNow?.(chatId);
+      return held;
+    },
+  });
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    stopNow = chatId => { void service().stop(chatId).catch(() => {}); };
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    // The send is a queued message going out; it stays queued with its credential when the turn does not start.
+    const queuedPilot = (service() as any).queuedPilot as Map<string, unknown>;
+    queuedPilot.set('queued-1', { chatId: chat.id, access: runtime.pilotAccess });
+    await assert.rejects((service() as any).start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime, { consumeQueuedId: 'queued-1' }));
+    assert.equal(queuedPilot.has('queued-1'), true, 'the queued message can still be sent');
+    await settle();
+    assert.equal(holds >= 2, true);
+    assert.deepEqual(pilot.sent, [], 'nothing is sent');
+    assert.equal(service().active.has(chat.id), false);
+    assert.ok(grants.revoked >= 1, 'the grant is revoked');
+  });
+}));
+
 test('cloud turn: a send whose preparation outlasts the hold keeps it renewed and starts', () => fixture(async store => {
   const pilot = new FakePilot();
   const turns = sharedTurns();
@@ -1963,11 +2193,13 @@ async function withTwoCloudPods(
     replicaB: SuperAgentConversations;
     clusterA: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
     clusterB: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
+    hub: ReturnType<typeof createMemorySuperAgentClusterHub>;
     turns: ReturnType<typeof sharedTurns>;
     conversations: ReturnType<typeof sharedConversations>;
     runtimeFor: (sessionKey: string) => any;
     grants: PilotGrants & { openedSessions: string[]; adoptedSessions: string[] };
   }) => Promise<void>,
+  options: SuperAgentConversations['options'] = {},
 ) {
   const savedEnv = { ...process.env };
   process.env.APP_DEPLOYMENT_MODE = 'cloud';
@@ -2025,10 +2257,10 @@ async function withTwoCloudPods(
   setSuperAgentCluster(storeB.directory, clusterB.forOwner(CLUSTER_TEST_OWNER));
   setSuperAgentPilotAccessResolver(storeB.directory, accessFor);
 
-  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60 });
-  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60 });
+  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60, ...options });
+  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60, ...options });
   try {
-    await run({ replicaA, replicaB, clusterA, clusterB, turns, conversations, runtimeFor, grants });
+    await run({ replicaA, replicaB, clusterA, clusterB, hub, turns, conversations, runtimeFor, grants });
   } finally {
     await replicaA.close();
     await replicaB.close();
@@ -2097,6 +2329,84 @@ test('multi-replica (OPEND-6159): single Pilot stream, live cross-replica SSE ch
       subBefore.res.end();
       subMidTurn.res.end();
       assert.equal((replicaB as any).remoteMirrors.size, 0, 'closing all local SSE listeners releases the Redis stream subscription');
+    });
+  })));
+
+test('multi-replica (OPEND-6672): a subscriber that joined while idle learns how the turn ended after the holder\'s packets stop', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      // The browser subscribes on Replica B while the conversation is idle.
+      const sub = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sub.res as any);
+
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a maze' }, runtimeFor('sess-a'));
+      const req = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req), 'Replica A holds the turn');
+      pilot.emit(reply('1', 'Maze ready.'));
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'running' && sub.frames.some(frame => frame.data.includes('Maze ready.')),
+        'Replica B mirrors the running turn',
+      );
+
+      // The Redis subscription drops: Replica A's later packets, including the final one, never reach Replica B.
+      const mirror = (replicaB as any).remoteMirrors.get(chat.id);
+      await (await mirror.unsubscribePromise)();
+      pilot.finish(req, 'completed');
+      assert.equal((await replicaA.waitForChat(chat.id)).state, 'idle');
+
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'idle',
+        'Replica B reads the finished turn from the stored conversation instead of showing it running forever',
+      );
+      sub.res.end();
+    }, { clusterReconcileMs: 100 });
+  })));
+
+test('multi-replica (OPEND-6672): after the Pub/Sub connection comes back, a subscriber that missed a whole turn reads it from storage', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, hub, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sub = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sub.res as any);
+
+      // Replica B loses its Pub/Sub connection before Replica A publishes anything for this turn.
+      const mirror = (replicaB as any).remoteMirrors.get(chat.id);
+      await (await mirror.unsubscribePromise)();
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a maze' }, runtimeFor('sess-a'));
+      const req = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req), 'Replica A holds the turn');
+      pilot.emit(reply('1', 'Maze ready.'));
+      pilot.finish(req, 'completed');
+      assert.equal((await replicaA.waitForChat(chat.id)).state, 'idle');
+      await delay(300);
+      assert.ok(!sub.frames.some(frame => frame.data.includes('Maze ready.')), 'nothing reached Replica B while disconnected');
+
+      hub.reconnect();
+      await until(
+        () => foldStreamFrames(sub.frames).messages.some(message => message.text.includes('Maze ready.')),
+        'Replica B shows the turn it missed once the connection is back',
+      );
+      assert.equal(foldStreamFrames(sub.frames).state, 'idle');
+      sub.res.end();
+    }, { clusterReconcileMs: 100 });
+  })));
+
+test('multi-replica (OPEND-6672): a browser that leaves while the conversation is read leaves no subscription behind', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sub = closeableStreamRecorder();
+      const subscribed = replicaB.subscribe(chat.id, sub.res as any);
+      sub.res.end();
+      await subscribed;
+      assert.equal(sub.frames.length, 0);
+      assert.equal((replicaB as any).listeners.has(chat.id), false);
+      assert.equal((replicaB as any).remoteReconcilers.has(chat.id), false);
+      assert.equal((replicaB as any).remoteMirrors.has(chat.id), false);
     });
   })));
 
