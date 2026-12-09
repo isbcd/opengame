@@ -1605,6 +1605,43 @@ export function SuperAgentWorkspace({
     }
   }, [viewerOpen, activeChat?.artifacts.length]);
 
+  /**
+   * Creates a conversation from the current selection and opens it. With `turn`, its first message starts in the
+   * same request, and a message that cannot start leaves no conversation behind (OPEND-6641). If the user moved to
+   * another conversation while the request ran, the new one only joins the list.
+   */
+  const createChat = useCallback(async (init?: {
+    intent?: SuperAgentIntent;
+    title?: string;
+    initialArtifact?: Partial<SuperAgentArtifact>;
+    /** Creating again with the same ID returns the same conversation. */
+    requestId?: string;
+    turn?: SuperAgentTurnInput;
+  }): Promise<SuperAgentChat> => {
+    const routeAtRequest = routedChatIdRef.current;
+    const { conversation } = await createSuperAgentChat({
+      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
+      engine: selection.engine,
+      model: selection.model !== 'default' ? selection.model : undefined,
+      permissionMode,
+      ...(init?.intent ? { intent: init.intent } : {}),
+      ...(init?.title ? { title: init.title } : {}),
+      ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
+      ...(init?.requestId ? { requestId: init.requestId } : {}),
+      ...(init?.turn ? { turn: init.turn } : {}),
+    });
+    if (routedChatIdRef.current !== routeAtRequest) {
+      if (upsertGlobalConversation) upsertGlobalConversation(conversation);
+      else setConversations(prev => upsertChatSummary(prev, conversation));
+      return conversation;
+    }
+    applyChatSnapshot(conversation, true);
+    if (conversation.artifacts.length > 0) setViewerOpen(true);
+    if (!routedChatIdRef.current) materializedChatIdsRef.current.add(conversation.id);
+    onChatIdChange(conversation.id, true);
+    return conversation;
+  }, [selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;
     const payload = consumeSuperAgentHandoff();
@@ -1661,28 +1698,17 @@ export function SuperAgentWorkspace({
 
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
-      void createSuperAgentChat({
-        ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-        engine: selection.engine,
-        model: selection.model !== 'default' ? selection.model : undefined,
-        permissionMode,
+      void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
         initialArtifact: payload.initialArtifact,
-      })
-        .then(created => {
-          applyChatSnapshot(created.conversation, true);
-          if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-          if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
-          onChatIdChange(created.conversation.id, true);
-        })
-        .catch(() => { /* composer still holds draft + attachments */ });
+      }).catch(() => { /* composer still holds draft + attachments */ });
     }
 
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, attachments, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange, showToast, t]);
+  }, [active, chatId, attachments, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.
@@ -1700,36 +1726,6 @@ export function SuperAgentWorkspace({
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
   }, [applyPendingHandoff]);
-
-  /**
-   * Creates a conversation from the current selection. With `turn`, its first message starts in the same request,
-   * and a message that cannot start leaves no conversation behind (OPEND-6641).
-   */
-  const createChat = useCallback(async (init?: {
-    intent?: SuperAgentIntent;
-    title?: string;
-    initialArtifact?: Partial<SuperAgentArtifact>;
-    /** Creating again with the same ID returns the same conversation. */
-    requestId?: string;
-    turn?: SuperAgentTurnInput;
-  }): Promise<SuperAgentChat> => {
-    const created = await createSuperAgentChat({
-      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-      engine: selection.engine,
-      model: selection.model !== 'default' ? selection.model : undefined,
-      permissionMode,
-      ...(init?.intent ? { intent: init.intent } : {}),
-      ...(init?.title ? { title: init.title } : {}),
-      ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
-      ...(init?.requestId ? { requestId: init.requestId } : {}),
-      ...(init?.turn ? { turn: init.turn } : {}),
-    });
-    applyChatSnapshot(created.conversation, true);
-    if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-    if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
-    onChatIdChange(created.conversation.id, true);
-    return created.conversation;
-  }, [selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange]);
 
   const ensureChatCreated = useCallback(async (init?: {
     intent?: SuperAgentIntent;
@@ -3408,21 +3404,13 @@ export function SuperAgentWorkspace({
       });
       if (payload.initialArtifact) {
         const intent = modeChatIntent(payload.mode);
-        void createSuperAgentChat({
-          ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-          engine: selection.engine,
-          model: selection.model !== 'default' ? selection.model : undefined,
-          permissionMode,
+        void createChat({
           ...(intent ? { intent } : {}),
           ...(payload.title ? { title: payload.title } : {}),
           initialArtifact: payload.initialArtifact,
         })
-          .then(created => {
-            applyChatSnapshot(created.conversation, true);
-            if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, created.conversation.id);
-            if (created.conversation.artifacts.length > 0) setViewerOpen(true);
-            if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
-            onChatIdChange(created.conversation.id, true);
+          .then(conversation => {
+            if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
           })
           .catch(() => { /* keep draft seed only */ });
       }
