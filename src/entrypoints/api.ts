@@ -450,7 +450,8 @@ export function buildStudioDocumentSecurityHeaders(
       "default-src 'self'",
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
       // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
+      // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
