@@ -40,11 +40,13 @@ import type { QueueService } from '../infra/queues.ts';
 import { projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
   assertTenantScopedKey,
+  derivedAssetKey,
   thumbnailKey,
   uploadLicenseStagingKey,
   uploadStagingKey,
   workspaceBlobKey,
 } from '../infra/storage.ts';
+import { ASSET_READ_PREVIEW_PREFIX } from '../contracts/jobs.ts';
 import { loadProjectOrThrow } from './project-files-service.ts';
 import {
   libraryFileGone,
@@ -1908,15 +1910,19 @@ export class AssetLibraryService {
     return result;
   }
 
-  /** Removes a deleted version's file from the library project; a failure only leaves an unreferenced file. */
+  /**
+   * Removes a deleted version's file from the library project, and the read previews stored for its bytes
+   * (blob GC never sees library files). A failure only leaves unreferenced objects.
+   */
   private async removeLibraryFile(
     workspaceId: string,
-    row: { id: string; shelfProjectId: string | null; shelfPath: string | null },
+    row: { id: string; sha256: string; shelfProjectId: string | null; shelfPath: string | null },
   ): Promise<void> {
     if (!this.library || !row.shelfProjectId || !row.shelfPath) return;
     await this.library
       .remove(workspaceId, { projectId: row.shelfProjectId, path: row.shelfPath }, row.id)
       .catch(() => {});
+    await this.storage.deletePrefix(derivedAssetKey(workspaceId, row.sha256, ASSET_READ_PREVIEW_PREFIX)).catch(() => 0);
   }
 
   /**

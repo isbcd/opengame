@@ -279,7 +279,7 @@ import { cloudDataRoot, getConfig, isCloudBridgeEnabled, type AppConfig } from '
 import { createLogger, type Logger } from '../infra/logger.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
 import { QueueService } from '../infra/queues.ts';
-import { readAssetPreviews } from '../services/asset-read-previews.ts';
+import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
@@ -554,7 +554,7 @@ const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
 const ACTIVE_JOB_STATES = ['queued', 'running', 'cancelling'] as const;
 
 export type ApiQueuesPort = StudioQueuesPort &
-  Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport' | 'waitForMediaIngestJob'>;
+  Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport' | 'waitForMediaIngestJob' | 'removeFinishedMediaIngestJob'>;
 
 export type ApiEventBusPort = StudioEventBusPort &
   McpEventBusPort & {
@@ -2164,7 +2164,7 @@ function buildProjectPreviewHandoff(
 export function createMcpDomainPorts(deps: {
   db: Database;
   storage: StoragePort;
-  queues: Pick<QueueService, 'enqueueMediaIngest' | 'waitForMediaIngestJob'>;
+  queues: AssetReadPreviewDeps['queues'];
   config: AppConfig;
   runtimeRoot: string;
   authStore: AuthStore;
@@ -2953,7 +2953,14 @@ export function createMcpDomainPorts(deps: {
             { queues: deps.queues, storage: deps.storage }, auth.workspaceId, asset, version!, args,
           );
           // The original file stays readable through the api, which checks access on every request.
-          return { ...read, url: assetMediaUrl(metadata.assetId, metadata.versionId), metadata: metadata.metadata } as unknown as Record<string, unknown>;
+          return {
+            ...read,
+            mimeType: metadata.mimeType,
+            bytes: metadata.sizeBytes,
+            sha256: metadata.sha256,
+            url: assetMediaUrl(metadata.assetId, metadata.versionId),
+            metadata: metadata.metadata,
+          } as unknown as Record<string, unknown>;
         }
 
         throw new CloudError('INVALID_ARGUMENT', `Unsupported asset action '${action}'`, {

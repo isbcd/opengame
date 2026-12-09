@@ -3265,3 +3265,62 @@ describe('worker-media: extract_asset_read (OPEND-6565)', () => {
     }
   });
 });
+
+describe('worker-media: extract_asset_read audio and failures (OPEND-6565)', () => {
+  async function run(
+    modality: 'audio' | 'video',
+    payload: Partial<MediaIngestPayloadMap['extract_asset_read']>,
+    writeOutput: boolean,
+  ) {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    const storage = new InMemoryStorage();
+    const source = Buffer.from(`old ${modality} revision`);
+    const sha256 = createHash('sha256').update(source).digest('hex');
+    await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'application/octet-stream');
+    const assetId = randomUUID(), versionId = randomUUID();
+    const db = createFakeDb({ selectQueue: [[{
+      modality,
+      version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+    }]] });
+    const calls: string[][] = [];
+    try {
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          calls.push(args);
+          if (writeOutput) await writeFile(args[args.length - 1], 'RIFFwave');
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'audio', mimeType: 'audio/wav', extension: 'wav', sizeBytes: 8, durationSec: 2.5 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, ...payload });
+      return { result, calls, storage, sha256 };
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  it('cuts a mono 16 kHz WAV clip of the requested span and stores it under the version bytes', async () => {
+    const { result, calls, storage, sha256 } = await run('audio', { start: 1.5, duration: 2.5 }, true);
+    const args = calls[0];
+    assert.equal(args[args.indexOf('-ss') + 1], '1.5');
+    assert.equal(args[args.indexOf('-t') + 1], '2.5');
+    assert.equal(args[args.indexOf('-ac') + 1], '1');
+    assert.equal(args[args.indexOf('-ar') + 1], '16000');
+    const [preview] = result.previews;
+    assert.equal(preview.start, 1.5);
+    assert.equal(preview.mimeType, 'audio/wav');
+    assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read-`) && preview.key.endsWith('.wav'));
+    assert.equal((await storage.getObjectBuffer(preview.key)).toString(), 'RIFFwave');
+  });
+
+  it('reports a time past the last frame as a coded request failure, not a temporary error', async () => {
+    await assert.rejects(
+      run('video', { timestamps: [9] }, false),
+      (error: Error) => !isCloudErrorLike(error) && /^INVALID_ARGUMENT: /.test(error.message),
+    );
+  });
+});
+
+function isCloudErrorLike(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string';
+}

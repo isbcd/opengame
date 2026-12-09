@@ -24,7 +24,7 @@ import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import { ASSET_READ_PREVIEW_PREFIX, type ExtractAssetReadJobResult, type MediaIngestJobName, type MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -3032,7 +3032,11 @@ export async function handleExtractAssetReadJob(
       if (cmd.code !== 0) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset preview could not be decoded', { status: 400 });
       }
-      const outStat = await stat(outPath);
+      // FFmpeg exits cleanly without output when the requested time is past the last frame or sample.
+      const outStat = await stat(outPath).catch(() => null);
+      if (!outStat) {
+        throw new CloudError('INVALID_ARGUMENT', 'Asset preview has nothing to decode at the requested time', { status: 400 });
+      }
       totalBytes += outStat.size;
       if (outStat.size <= 0 || outStat.size > ASSET_READ_MAX_PREVIEW_BYTES || totalBytes > ASSET_READ_MAX_TOTAL_BYTES) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset read preview exceeds byte cap', { status: 413 });
@@ -3045,7 +3049,7 @@ export async function handleExtractAssetReadJob(
           : { kind: modality, maxEdge: ASSET_READ_MAX_EDGE, ...(modality === 'video' ? { timestamp } : {}) }))
         .digest('hex')
         .slice(0, 16);
-      const key = derivedAssetKey(payload.workspaceId, version.sha256, `read-${previewKey}.${isAudio ? 'wav' : 'png'}`);
+      const key = derivedAssetKey(payload.workspaceId, version.sha256, `${ASSET_READ_PREVIEW_PREFIX}${previewKey}.${isAudio ? 'wav' : 'png'}`);
       await deps.storage.putObject(key, bytes, previewMedia.mimeType, bytes.byteLength);
       previews.push({
         key,
@@ -3059,6 +3063,10 @@ export async function handleExtractAssetReadJob(
     }
 
     return { previews };
+  } catch (error) {
+    // BullMQ keeps only the message as failedReason; the api maps its leading code (asset-read-previews.ts).
+    if (isCloudError(error)) throw new Error(`${error.code}: ${error.message}`);
+    throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

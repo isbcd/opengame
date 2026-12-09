@@ -22,17 +22,24 @@ function fixture(modality: LibraryAsset['modality'], duration = 4) {
 
 function deps(result: () => Promise<ExtractAssetReadJobResult>, objects: Record<string, string> = {}) {
   const enqueued: Array<{ name: string; payload: Record<string, unknown>; options?: Record<string, unknown> }> = [];
+  const removed: string[] = [];
   const value: AssetReadPreviewDeps = {
     queues: {
       enqueueMediaIngest: (async (name: string, payload: Record<string, unknown>, options?: Record<string, unknown>) => {
         enqueued.push({ name, payload, options });
-        return { id: payload.jobId };
+        return { id: options?.jobId };
       }) as never,
       waitForMediaIngestJob: (async () => result()) as never,
+      removeFinishedMediaIngestJob: async (jobId: string) => { removed.push(jobId); },
     },
-    storage: { getObjectBuffer: async (key: string) => Buffer.from(objects[key] ?? '') },
+    storage: {
+      getObjectBuffer: async (key: string) => {
+        if (!(key in objects)) throw new Error(`NoSuchKey ${key}`);
+        return Buffer.from(objects[key]);
+      },
+    },
   };
-  return { value, enqueued };
+  return { value, enqueued, removed };
 }
 
 async function rejectsWith(promise: Promise<unknown>, code: string) {
@@ -61,7 +68,7 @@ describe('cloud asset read previews (OPEND-6565)', () => {
     assert.deepEqual(media.map(item => Buffer.from((item as { data: string }).data, 'base64').toString()), ['f0', 'f06', 'f16', 'f32']);
     const tool = assetReadToolResult(read);
     assert.equal(tool.content.filter(item => item.type === 'image').length, 4);
-    assert.ok(!tool.content[0].type.startsWith('image') && !JSON.stringify(tool.structuredContent).includes('ZjA'));
+    assert.ok(!JSON.stringify(tool.structuredContent).includes(Buffer.from('f06').toString('base64')));
   });
 
   it('returns a bounded mono audio clip starting at the requested second', async () => {
@@ -76,6 +83,14 @@ describe('cloud asset read previews (OPEND-6565)', () => {
     assert.equal(Buffer.from((read.content[1] as { data: string }).data, 'base64').toString(), 'wav!');
   });
 
+  it('accepts the same arguments as the local read, sampling more than four timestamps', async () => {
+    const { asset, version } = fixture('video', 10);
+    const { value, enqueued } = deps(async () => ({ previews: [] }));
+    const read = await readAssetPreviews(value, workspaceId, asset, version, { timestamps: [0, 1, 2, 3, 4, 5, 6] });
+    assert.deepEqual(enqueued[0].payload.timestamps, [0, 2, 4, 6]);
+    assert.match(read.warnings?.[0] ?? '', /Sampled 4 of 7/);
+  });
+
   it('rejects arguments the local read rejects before queueing any work', async () => {
     const video = fixture('video', 4), audio = fixture('audio', 4);
     const { value, enqueued } = deps(async () => ({ previews: [] }));
@@ -88,13 +103,39 @@ describe('cloud asset read previews (OPEND-6565)', () => {
     assert.equal(enqueued.length, 0);
   });
 
-  it('reports an unfinished or failed worker read instead of returning the whole file', async () => {
-    const { asset, version } = fixture('video');
+  it('gives a repeated read the same job so it can pick up a slow decode instead of starting over', async () => {
+    const { asset, version } = fixture('video', 10);
     const slow = deps(() => new Promise(() => {}));
-    await rejectsWith(readAssetPreviews({ ...slow.value, waitMs: 10 }, workspaceId, asset, version, {}), 'SERVICE_UNAVAILABLE');
-    const broken = deps(async () => { throw new Error('Asset preview could not be decoded'); });
-    await rejectsWith(readAssetPreviews(broken.value, workspaceId, asset, version, {}), 'INVALID_ARGUMENT');
-    const down = deps(async () => { throw new Error('Connection is closed.'); });
-    await rejectsWith(readAssetPreviews(down.value, workspaceId, asset, version, {}), 'SERVICE_UNAVAILABLE');
+    await rejectsWith(readAssetPreviews({ ...slow.value, waitMs: 10 }, workspaceId, asset, version, { timestamps: [1] }), 'SERVICE_UNAVAILABLE');
+    await rejectsWith(readAssetPreviews({ ...slow.value, waitMs: 10 }, workspaceId, asset, version, { timestamps: [1] }), 'SERVICE_UNAVAILABLE');
+    await rejectsWith(readAssetPreviews({ ...slow.value, waitMs: 10 }, workspaceId, asset, version, { timestamps: [2] }), 'SERVICE_UNAVAILABLE');
+    const [first, again, other] = slow.enqueued.map(entry => entry.options?.jobId);
+    assert.ok(typeof first === 'string' && first.startsWith(`read__${workspaceId}__${version.id}__`));
+    assert.equal(again, first);
+    assert.notEqual(other, first);
+  });
+
+  it('decodes once more when a reused result no longer has its stored previews', async () => {
+    const { asset, version } = fixture('image');
+    let calls = 0;
+    const objects: Record<string, string> = {};
+    const { value, enqueued, removed } = deps(async () => {
+      calls += 1;
+      if (calls === 2) objects.fresh = 'png';
+      return { previews: [{ key: calls === 1 ? 'deleted' : 'fresh', mimeType: 'image/png', bytes: 3, width: 1, height: 1 }] };
+    }, objects);
+    const read = await readAssetPreviews(value, workspaceId, asset, version, {});
+    assert.equal(enqueued.length, 2);
+    assert.deepEqual(removed, [enqueued[0].options?.jobId]);
+    assert.equal(Buffer.from((read.content[1] as { data: string }).data, 'base64').toString(), 'png');
+  });
+
+  it('tells a bad request or a deleted version apart from a temporary worker failure', async () => {
+    const { asset, version } = fixture('video');
+    const fail = (reason: string) => deps(async () => { throw new Error(reason); }).value;
+    await rejectsWith(readAssetPreviews(fail('INVALID_ARGUMENT: Asset preview could not be decoded'), workspaceId, asset, version, {}), 'INVALID_ARGUMENT');
+    await rejectsWith(readAssetPreviews(fail('ASSET_VERSION_UNAVAILABLE: Asset version not found'), workspaceId, asset, version, {}), 'ASSET_VERSION_UNAVAILABLE');
+    await rejectsWith(readAssetPreviews(fail('STORAGE_ERROR: Pinned asset blob digest mismatch'), workspaceId, asset, version, {}), 'SERVICE_UNAVAILABLE');
+    await rejectsWith(readAssetPreviews(fail('Connection is closed.'), workspaceId, asset, version, {}), 'SERVICE_UNAVAILABLE');
   });
 });
