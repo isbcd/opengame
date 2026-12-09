@@ -643,8 +643,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
   it('binds subscription tickets to the selected AMR workspace in each configured cloud environment', async () => {
     for (const environment of [
-      { api: 'https://opengame-full-cloud-apps.amr-api.powerformer.net', console: 'https://opengame-full-cloud-apps.open-design.powerformer.net' },
-      { api: 'https://amr-api.powerformer.net', console: 'https://open-design.powerformer.net/cloud' },
+      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example' },
+      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud' },
       { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
     ]) {
       const config = makeConfig({
@@ -723,6 +723,16 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal((await mismatched.json() as { code: string }).code, 'WORKSPACE_MISMATCH');
       const unauthenticated = await app.request(request);
       assert.equal(unauthenticated.status, 401);
+      assert.equal(targets.length, 1);
+
+      await cache.del(oneTapSessionProofCacheKey(session.tokenHash));
+      const needsSignIn = await app.request('/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', { headers });
+      assert.equal(needsSignIn.status, 401);
+      const loginBody = await needsSignIn.json() as { code: string; loginUrl: string };
+      assert.equal(loginBody.code, 'REAUTH_REQUIRED');
+      const loginUrl = new URL(loginBody.loginUrl, PUBLIC_ORIGIN);
+      const resume = new URL(loginUrl.searchParams.get('returnTo')!, PUBLIC_ORIGIN);
+      assert.equal(resume.searchParams.get('expectedExternalWorkspaceId'), 'ws_selected');
       assert.equal(targets.length, 1);
 
       const fallback = createAuthRoutes({ config, store, cache });
