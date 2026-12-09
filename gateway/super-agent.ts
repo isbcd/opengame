@@ -2676,6 +2676,7 @@ export class SuperAgentConversations {
    * idle still learns the outcome when the holder's packets stop (Redis drop, holder crash).
    */
   private remoteReconcilers = new Map<string, Set<() => void>>();
+  private releaseStreamReconnect?: () => void;
   private emitTimers = new Map<string, NodeJS.Timeout>();
   private heartbeatTimer: NodeJS.Timeout;
   /** Preference updates run one at a time so each merges onto the previous write. */
@@ -2720,6 +2721,7 @@ export class SuperAgentConversations {
     this.stores = conversationStoresFor(this.store, this.root);
     const resolvedDir = path.resolve(this.store.directory);
     this.cluster = boundClusters.get(resolvedDir);
+    this.releaseStreamReconnect = this.cluster?.onStreamReconnect(() => this.reconcileRemoteSubscribers());
     this.pilotAccessForSession = boundPilotAccessResolvers.get(resolvedDir);
     this.options = options;
     this.heartbeatTimer = setInterval(() => {
@@ -4254,9 +4256,25 @@ export class SuperAgentConversations {
       },
       () => {
         if (this.remoteMirrors.get(id) === mirror) this.remoteMirrors.delete(id);
+        // Without the subscription nothing arrives from the holder; the reconcile poll reads the stored
+        // conversation and subscribes again.
+        this.ensureRemoteReconcile(id);
       },
     );
     return mirror;
+  }
+
+  /** Starts the reconcile poll of every local subscriber of a conversation this replica does not run. */
+  private ensureRemoteReconcile(id: string): void {
+    for (const ensureReconcile of this.remoteReconcilers.get(id) ?? []) ensureReconcile();
+  }
+
+  /** The stream subscriptions came back after a disconnect: whatever was published meanwhile is lost. */
+  private reconcileRemoteSubscribers(): void {
+    for (const id of this.remoteReconcilers.keys()) {
+      this.ensureRemoteReconcile(id);
+      void this.cluster?.requestStreamSync(id).catch(() => {});
+    }
   }
 
   private releaseRemoteMirrorIfUnused(id: string): void {
@@ -4291,6 +4309,8 @@ export class SuperAgentConversations {
         mirror.lastSyncReqAt = now;
         void this.cluster?.requestStreamSync(id).catch(() => {});
       }
+      // Another replica is publishing this conversation; if the requested snapshot is lost too, the poll catches up.
+      this.ensureRemoteReconcile(id);
       return;
     }
 
@@ -4303,13 +4323,13 @@ export class SuperAgentConversations {
     localSnapshot.intent = inferSuperAgentIntent(localSnapshot);
     this.syncProjectDir(localSnapshot);
     this.deliverLocalStream(id, localSnapshot);
-    if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') {
-      for (const ensureReconcile of this.remoteReconcilers.get(id) ?? []) ensureReconcile();
-    }
+    if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') this.ensureRemoteReconcile(id);
   }
 
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
+    // The browser left while the conversation was read: its close event has already fired.
+    if (res.destroyed) return;
     const reconcileMs = this.options.clusterReconcileMs ?? CLUSTER_EXTERNAL_RECONCILE_MS;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -4348,6 +4368,8 @@ export class SuperAgentConversations {
       externalPoll = setTimeout(() => {
         externalPoll = undefined;
         if (res.destroyed || this.active.has(id)) return;
+        // The stream subscription failed earlier; try again.
+        if (this.cluster && !this.remoteMirrors.has(id)) this.ensureRemoteMirror(id);
         const activeMirror = this.remoteMirrors.get(id);
         if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < reconcileMs) {
           scheduleExternalPoll(reconcileMs);
@@ -11519,6 +11541,7 @@ export class SuperAgentConversations {
   async close(): Promise<void> {
     for (const { abort } of this.startingPilot.values()) abort.abort();
     clearInterval(this.heartbeatTimer);
+    this.releaseStreamReconnect?.();
     await Promise.all(
       [...this.active.entries()].map(([id, active]) => this.pilotInputRunning(active)
         // Pilot keeps running the input; the turn is picked up again after the restart (OPEND-6093).
