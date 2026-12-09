@@ -196,7 +196,8 @@ import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
@@ -6274,8 +6275,12 @@ export class SuperAgentConversations {
       },
       ...(pilotCatalog()
         ? {
-            catalogEntry: (kind: 'skill' | 'motion-template', id: string) =>
-              kind === 'skill' ? pilotCatalog()!.skill(id) : pilotCatalog()!.template(id),
+            catalogEntry: async (kind: CatalogKind, id: string) => {
+              if (kind === 'skill') return pilotCatalog()!.skill(id);
+              if (kind === 'motion-template') return pilotCatalog()!.template(id);
+              const template = designCatalog().template(id);
+              return template ? { title: template.title } : null;
+            },
           }
         : {}),
       ...(libraryAccessFor(this.store.directory)
@@ -6352,6 +6357,7 @@ export class SuperAgentConversations {
           await this.deliverPilotGame(active, target.gameId, selection, target.revision);
         }
       }
+      await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return;
     const stop = active.pilotStop;
@@ -6638,6 +6644,31 @@ export class SuperAgentConversations {
       }
     }
     return targets;
+  }
+
+  /**
+   * After a completed Pilot turn, records each design project the conversation edits whose Shelf project Pilot
+   * reported a revision for as an Agent version, and presents it when its files changed (OPEND-6489). The Agent
+   * edits a design project's mounted files directly, so this is where its work becomes a version and a card.
+   */
+  private async deliverPilotDesigns(active: ActiveSuperAgentChat, outcome: Extract<PilotTurnOutcome, { state: 'idle' }>) {
+    const { revisions } = outcome;
+    if (!revisions || !Object.keys(revisions).length) return;
+    const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
+      console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
+      return [];
+    });
+    const designs = designProjectsFor(this.store.directory);
+    for (const project of projects) {
+      if (project.studio !== 'design' || project.access !== 'rw' || !project.shelfProjectId || !revisions[project.shelfProjectId]) continue;
+      try {
+        const { version } = await designs.recordAgentChange(project.projectId);
+        if (!version) continue;
+        await this.presentChatArtifact(active, await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }), false);
+      } catch (error) {
+        console.warn('[super-agent] Pilot design delivery failed', { projectId: project.projectId, error: (error as Error)?.message });
+      }
+    }
   }
 
   /**

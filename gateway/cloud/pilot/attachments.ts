@@ -31,7 +31,7 @@ export const PILOT_ATTACHMENT_LIMITS = { count: 10, imageBytes: 5 * 1024 * 1024,
 const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
-const CLOUD_ATTACHMENT_KINDS = new Set(['file', 'folder', 'browser-annotation', 'game-project', 'asset', 'skill', 'motion-template']);
+const CLOUD_ATTACHMENT_KINDS = new Set(['file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'asset', 'skill', 'motion-template', 'design-template']);
 
 export const ATTACHMENTS_TAG = 'opendesign_turn_attachments';
 
@@ -45,6 +45,9 @@ export const PILOT_ATTACHMENT_MESSAGES = {
 } as const;
 
 export type ShelfLocation = { projectId: string; path: string };
+
+/** The catalog entries a turn can attach: a Skill, or a Motion or design template to start a project from. */
+export type CatalogKind = 'skill' | 'motion-template' | 'design-template';
 
 /** What the server knows about the attachments it stored; each lookup is scoped to the current workspace. */
 export type PilotAttachmentSources = {
@@ -68,7 +71,7 @@ export type PilotAttachmentSources = {
    * A Motion Skill or template by its ID, from the catalog the Agent's Motion tools read; null when there is none.
    * Absent when the deployment has no such catalog.
    */
-  catalogEntry?(kind: 'skill' | 'motion-template', id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
+  catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
   /** Copies files into a game's project at `gameAttachmentPath(<path, or their own path>)`. */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
 };
@@ -170,14 +173,15 @@ type Resolved =
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string }
-  | { kind: 'catalog'; type: 'skill' | 'motion-template'; id: string; title: string; technique?: string; repository?: string };
+  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
 async function resolve(attachments: readonly SuperAgentResourceAttachment[], sources: PilotAttachmentSources): Promise<Resolved[]> {
   const resolved: Resolved[] = [];
   for (const attachment of attachments) {
     if (!attachment || !CLOUD_ATTACHMENT_KINDS.has(attachment.kind)) throw unsupported();
-    if (attachment.kind === 'game-project') continue;
+    // An attached game or design project joins the conversation's projects and is mounted, not handed over as a file.
+    if (attachment.kind === 'game-project' || attachment.kind === 'design-project') continue;
     if (attachment.kind === 'browser-annotation') {
       const annotation = attachment.annotation;
       if (!annotation) throw unsupported();
@@ -195,7 +199,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}) });
       continue;
     }
-    if (attachment.kind === 'skill' || attachment.kind === 'motion-template') {
+    if (attachment.kind === 'skill' || attachment.kind === 'motion-template' || attachment.kind === 'design-template') {
       if (!attachment.id || !sources.catalogEntry) throw unsupported();
       let entry: Awaited<ReturnType<NonNullable<PilotAttachmentSources['catalogEntry']>>>;
       try {
@@ -289,7 +293,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
             ...(item.technique ? { technique: clip(item.technique, Math.max(max, 2000)) } : {}),
             ...(item.repository ? { repository: item.repository } : {}),
           }
-        : { type: 'motion-template', templateId: item.id, title: item.title };
+        : { type: item.type, templateId: item.id, title: item.title };
     }
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
     return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, item.gameId);
