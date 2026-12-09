@@ -1618,6 +1618,25 @@ export function AppSidebar({
                 </Button>
               )}
             </div>
+
+            <Button
+              variant="plain"
+              type="button"
+              className="om-app-sidebar-item"
+              data-active={currentPage === 'plugins' || undefined}
+              aria-current={currentPage === 'plugins' ? 'page' : undefined}
+              onPointerEnter={() => preloadWorkspacePage('plugins')}
+              onFocus={() => preloadWorkspacePage('plugins')}
+              onClick={() => {
+                reportCreativeClick(trackingPage, 'creative_nav', 'nav_more', { navTarget: 'plugins', inOverflow: false });
+                navigateAndClose(() => onOpenPage('plugins'));
+              }}
+            >
+              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                <RemixIcon name="puzzle-line" size={16} />
+              </span>
+              <span className="om-app-sidebar-item-label">{t('Plugins')}</span>
+            </Button>
           </div>
             </>
           )}
