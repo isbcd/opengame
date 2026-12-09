@@ -1129,6 +1129,134 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(submitPosts, 1);
   });
 
+  it('retries Node HTTPS AbortError caused by TimeoutError on catalog GET and submits paid generation POST once, while never retrying manual aborts (OPEND-6733)', async () => {
+    const makeHttpsTimeoutAbortError = () =>
+      Object.assign(
+        new Error('The operation was aborted', {
+          cause: new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+        }),
+        { name: 'AbortError', code: 'ABORT_ERR' },
+      );
+
+    let catalogAttempts = 0;
+    let generationPosts = 0;
+    let firstAttemptMode: 'https_timeout' | 'manual_abort' = 'https_timeout';
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      retryBaseDelayMs: 1,
+      fetcher: async (input, init = {}) => {
+        const url = String(input);
+        const method = (init.method ?? 'GET').toUpperCase();
+        if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+          catalogAttempts += 1;
+          if (catalogAttempts === 1) {
+            if (firstAttemptMode === 'https_timeout') {
+              throw makeHttpsTimeoutAbortError();
+            }
+            throw Object.assign(new Error('The operation was aborted'), {
+              name: 'AbortError',
+              code: 'ABORT_ERR',
+            });
+          }
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.5',
+                label: 'Seedream 5.5',
+                kind: 'image',
+                enabled: true,
+                capabilities: {
+                  edits: true,
+                  max_input_images: 10,
+                  profiles: {
+                    generations: {
+                      profiles: [
+                        { aspect_ratio: '1:1', resolution: '1K' },
+                        { aspect_ratio: '16:9', resolution: '2K' },
+                      ],
+                      default: { aspect_ratio: '1:1', resolution: '1K' },
+                    },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/media/images/generations')) {
+          generationPosts += 1;
+          const payload = JSON.parse(String(init.body)) as { output?: { aspect_ratio: string; resolution: string } };
+          assert.deepEqual(payload.output, { aspect_ratio: '1:1', resolution: '1K' });
+          return Response.json({ task_id: 'task_after_timeout_retry' }, { status: 202 });
+        }
+        return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+      },
+    });
+
+    const ctx = {
+      workspaceId: randomUUID(),
+      externalWorkspaceId: 'ws-timeout-retry',
+      appUserId: 'usr-timeout-retry',
+    };
+
+    // 1. First catalog GET hits Node HTTPS AbortSignal.timeout (ABORT_ERR + cause TimeoutError),
+    //    second GET succeeds, and generation POST is sent exactly once.
+    const submitted = await gateway.submitTask(ctx, {
+      jobId: 'job-https-timeout-retry',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'A red ceramic mug on a plain white background',
+      parameters: { aspect_ratio: '1:1', resolution: '1K' },
+      inputs: [],
+    });
+    assert.equal(submitted.remoteTaskId, 'task_after_timeout_retry');
+    assert.equal(catalogAttempts, 2, 'first HTTPS timeout must be retried once');
+    assert.equal(generationPosts, 1, 'paid generation POST must be sent exactly once');
+
+    // 2. Manual AbortError without TimeoutError cause must NOT be retried.
+    firstAttemptMode = 'manual_abort';
+    catalogAttempts = 0;
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-manual-abort',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'A red ceramic mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) => err instanceof GatewayError && err.code === 'provider_error',
+    );
+    assert.equal(catalogAttempts, 1, 'non-timeout AbortError must not trigger read retries');
+    assert.equal(generationPosts, 1);
+
+    // 3. Explicit caller AbortController cancellation during refresh must NOT retry even if reason is TimeoutError.
+    firstAttemptMode = 'https_timeout';
+    catalogAttempts = 0;
+    const callerAbort = new AbortController();
+    const abortGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      retryBaseDelayMs: 1,
+      fetcher: async () => {
+        catalogAttempts += 1;
+        callerAbort.abort(new DOMException('Caller aborted', 'TimeoutError'));
+        throw makeHttpsTimeoutAbortError();
+      },
+    });
+    await assert.rejects(
+      () => abortGateway.listMediaModels({ ...ctx, signal: callerAbort.signal }, { refresh: true }),
+      (err: unknown) => (err as { code?: string })?.code === 'ABORT_ERR',
+    );
+    assert.equal(catalogAttempts, 1, 'aborted caller signal must stop retries immediately');
+  });
+
   it('preserves fixed-size validation for real fixed-size models that publish no multi-ratio profiles (OPEND-6733)', async () => {
     const submittedBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
     const gateway = new OpenDesignModelGateway({

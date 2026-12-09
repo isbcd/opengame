@@ -1779,6 +1779,144 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('recovers when first catalog GET hits Node HTTPS AbortSignal.timeout and submits generation POST once (OPEND-6733)', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-6733-timeout-'));
+    try {
+      const storage = new InMemoryStorage();
+      const pngBytes = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 220, g: 40, b: 40, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      let catalogGets = 0;
+      let generationPosts = 0;
+
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'worker-test-token',
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = String(input);
+          const method = (init.method ?? 'GET').toUpperCase();
+          if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+            catalogGets += 1;
+            if (catalogGets === 1) {
+              throw Object.assign(
+                new Error('The operation was aborted', {
+                  cause: new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+                }),
+                { name: 'AbortError', code: 'ABORT_ERR' },
+              );
+            }
+            return Response.json({
+              models: [
+                {
+                  model: 'seedream-5.5',
+                  label: 'Seedream 5.5',
+                  kind: 'image',
+                  enabled: true,
+                  capabilities: {
+                    edits: true,
+                    max_input_images: 10,
+                    profiles: {
+                      generations: {
+                        profiles: [
+                          { aspect_ratio: '1:1', resolution: '1K' },
+                          { aspect_ratio: '16:9', resolution: '2K' },
+                        ],
+                        default: { aspect_ratio: '1:1', resolution: '1K' },
+                      },
+                    },
+                  },
+                },
+              ],
+            });
+          }
+          if (method === 'POST' && url.endsWith('/api/v1/media/images/generations')) {
+            generationPosts += 1;
+            const body = JSON.parse(String(init.body)) as { output?: { aspect_ratio: string; resolution: string } };
+            assert.deepEqual(body.output, { aspect_ratio: '1:1', resolution: '1K' });
+            return Response.json({ task_id: 'remote_img_after_timeout' }, { status: 202 });
+          }
+          if (method === 'GET' && url.endsWith('/api/v1/media/images/tasks/remote_img_after_timeout')) {
+            return Response.json({
+              task_id: 'remote_img_after_timeout',
+              status: 'succeeded',
+              assets: [{ asset_id: 'out_1', url: 'https://cdn.test/out.png', mime_type: 'image/png', size_bytes: pngBytes.byteLength }],
+            });
+          }
+          if (url === 'https://cdn.test/out.png') {
+            return new Response(new Uint8Array(pngBytes), { status: 200, headers: { 'Content-Type': 'image/png' } });
+          }
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+        },
+      });
+
+      const jobId = randomUUID();
+      let claimToken = '';
+      const db = createFakeDb({
+        selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            claimToken = v.claimToken;
+            return [{
+              id: jobId,
+              workspaceId: WID_A,
+              projectId: null,
+              state: 'running',
+              claimToken,
+              remoteId: null,
+              inputPayload: {
+                modality: 'image',
+                mode: 'text-to-image',
+                modelId: 'seedream-5.5',
+                prompt: 'A red ceramic mug on a plain white background',
+                parameters: { aspect_ratio: '1:1', resolution: '1K' },
+                assetName: 'Red Mug',
+                externalWorkspaceId: 'ext-ws-timeout',
+                appUserId: 'app-usr-timeout',
+              },
+            }];
+          }
+          return [{ id: jobId }];
+        },
+      });
+
+      const result = await processMediaGenerateJob(
+        {
+          db,
+          storage,
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-timeout',
+          gateway,
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 16,
+            height: 16,
+          }),
+          library: new FakeLibraryFileStore(),
+        },
+        'generate_media',
+        { jobId, workspaceId: WID_A },
+      );
+
+      assert.equal(result.state, 'completed');
+      assert.equal(catalogGets, 2, 'first HTTPS timeout GET should be retried and succeed on second GET');
+      assert.equal(generationPosts, 1, 'generation POST should be sent exactly once');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('worker-media: Two-Phase CAS blob-gc & Expired Upload Sweeper', () => {
