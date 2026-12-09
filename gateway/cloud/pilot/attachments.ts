@@ -8,6 +8,9 @@
  * - images the turn's model can see are also passed as `shelf://` attachment references (Pilot SDK 0.3.0),
  *   within Pilot's limits; the others stay readable as files;
  * - a file or folder of the game's project gives its path in the project the sandbox already mounts;
+ * - a Motion project, or a file or folder of one, is named by the project's ID (and the file's path), because Motion
+ *   projects live in the cloud workspace, not in the sandbox: the Agent opens them with the `studio="motion"` tools,
+ *   which only reach projects of the turn's workspace (OPEND-6673);
  * - a preview annotation or runtime errors are written out, because they are text;
  * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
  *   read, so the Agent opens it with `openmotion_get_skill` or `openmotion_get_template` (OPEND-6350).
@@ -32,8 +35,8 @@ const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
 const CLOUD_ATTACHMENT_KINDS = new Set([
-  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'asset', 'skill', 'motion-template', 'design-template',
-  'design-skill', 'brand-kit',
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template',
+  'design-template', 'design-skill', 'brand-kit',
 ]);
 
 export const ATTACHMENTS_TAG = 'opendesign_turn_attachments';
@@ -123,10 +126,10 @@ function projectPath(value: string | undefined): string {
   return cleaned;
 }
 
-/** The game ID of a file or folder that lies in a game's project, from its `game:<id>` root. */
-function projectGameId(attachment: SuperAgentResourceAttachment): string | undefined {
-  const match = /^game:(.+)$/.exec(attachment.rootKey ?? '');
-  return match?.[1];
+/** The game or Motion project a file or folder lies in, from its `game:<id>` or `motion:<id>` root. */
+function projectOf(attachment: SuperAgentResourceAttachment): { studio: 'game' | 'motion'; projectId: string } | undefined {
+  const match = /^(game|motion):(.+)$/.exec(attachment.rootKey ?? '');
+  return match ? { studio: match[1] as 'game' | 'motion', projectId: match[2] } : undefined;
 }
 
 type Entry = Record<string, unknown>;
@@ -200,7 +203,8 @@ function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKin
 type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
-  | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
+  | { kind: 'project'; type: 'project-file' | 'project-folder'; studio: 'game' | 'motion'; projectId: string; path: string }
+  | { kind: 'motion-project'; projectId: string; title?: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
 
@@ -215,6 +219,11 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (!attachment.id || (sources.hasDesign && !await sources.hasDesign(attachment.id))) {
         throw new CloudTurnError(400, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
       }
+      continue;
+    }
+    if (attachment.kind === 'motion-project') {
+      if (!attachment.id) throw unsupported();
+      resolved.push({ kind: 'motion-project', projectId: attachment.id, ...(attachment.title ? { title: attachment.title } : {}) });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
@@ -282,12 +291,12 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       resolved.push({ kind: 'upload', name: file.relativePath, file });
       continue;
     }
-    const gameId = projectGameId(attachment);
-    if (!gameId) throw unsupported();
+    const project = projectOf(attachment);
+    if (!project) throw unsupported();
     resolved.push({
       kind: 'project',
       type: attachment.kind === 'folder' ? 'project-folder' : 'project-file',
-      gameId,
+      ...project,
       path: projectPath(attachment.filePath),
     });
   }
@@ -325,7 +334,14 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
         ...placedFields(item.file, placed),
       };
     }
-    if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
+    if (item.kind === 'project') {
+      return item.studio === 'game'
+        ? { type: item.type, gameId: item.projectId, path: item.path }
+        : { type: item.type, studio: item.studio, projectId: item.projectId, path: item.path };
+    }
+    if (item.kind === 'motion-project') {
+      return { type: 'motion-project', studio: 'motion', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
+    }
     if (item.kind === 'catalog') {
       return item.type === 'skill'
         ? {

@@ -582,6 +582,33 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
 });
 
+test('a Motion project and its files are named by project ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
+  const project: SuperAgentResourceAttachment = { id: 'motion-1', kind: 'motion-project', title: 'Promo cut' };
+  const file: SuperAgentResourceAttachment = { id: 'motion:motion-1:index.html', kind: 'file', title: 'index.html', rootKey: 'motion:motion-1', filePath: 'index.html' };
+  const folder: SuperAgentResourceAttachment = { id: 'motion:motion-1:assets', kind: 'folder', title: 'assets', rootKey: 'motion:motion-1', filePath: './assets' };
+  const expected = [
+    { type: 'motion-project', studio: 'motion', projectId: 'motion-1', title: 'Promo cut' },
+    { type: 'project-file', studio: 'motion', projectId: 'motion-1', path: 'index.html' },
+    { type: 'project-folder', studio: 'motion', projectId: 'motion-1', path: 'assets' },
+  ];
+  for (const projectId of ['game-p', undefined]) {
+    copied.length = 0;
+    const { text, attachments } = await handOver([project, file, folder], { projectId });
+    assert.deepEqual(parse(text), expected);
+    assert.deepEqual(attachments, []);
+    assert.deepEqual(copied, [], 'nothing is copied into the game');
+  }
+  const untitled = await handOver([{ id: 'motion-2', kind: 'motion-project', title: '' }]);
+  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: 'motion-2' }]);
+  const refused = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], sources()),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.message === PILOT_ATTACHMENT_MESSAGES.unsupported,
+  );
+  await refused({ ...project, id: '' });
+  await refused({ ...file, filePath: '../motion-2/index.html' });
+  await refused({ ...file, rootKey: 'motion:' });
+});
+
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
   const lookups: string[] = [];
   const withCatalog = sources({
