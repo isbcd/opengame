@@ -12,6 +12,7 @@ const defaultRepoRoot = path.resolve(desktopDir, '..');
 export const RUNTIME_ROOT_FILES = [
   'package.json',
   'package-lock.json',
+  'packages/media-sdk/package.json',
   'LICENSE',
   'server.ts',
   'mcp.ts',
@@ -55,6 +56,7 @@ export const RUNTIME_DIRECTORIES = [
   'packages/design-system',
   'packages/motion-package',
   'packages/multimodal-models',
+  'packages/media-sdk/src',
   'mcp-ui/storyboard',
   'mcp-ui/template-recommendations/build',
   'mcp-ui/template-recommendations/assets',
