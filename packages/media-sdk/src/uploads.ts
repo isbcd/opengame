@@ -169,7 +169,7 @@ export function createUploadsNamespace(ctx: ResolvedClientContext) {
       await ctx.emitProgress({ phase: 'uploading' }, options.onProgress);
 
       // Step 1: Presign — NEVER auto-retried because AMR allocates a new asset_id per POST /uploads.
-      const createKey = `${baseKey}-u${keySuffix}`.slice(0, 128);
+      const createKey = `${baseKey}${keySuffix}`.slice(0, 128);
       const { data: created } = await ctx.apiJson<{
         asset_id?: unknown;
         upload_url?: unknown;
@@ -264,7 +264,10 @@ export function createUploadsNamespace(ctx: ResolvedClientContext) {
       );
 
       // Step 3: Commit — idempotent with safe recovery on 409 request_in_progress.
-      const commitKey = `${baseKey}-c${keySuffix}`.slice(0, 128);
+      const commitBase = options.commitIdempotencyKey
+        ? validateIdempotencyKey(options.commitIdempotencyKey)
+        : `${baseKey}-c`;
+      const commitKey = `${commitBase}${keySuffix}`.slice(0, 128);
       const committed = await retryIdempotentSubmit(
         async attempt => {
           if (attempt > 1) {

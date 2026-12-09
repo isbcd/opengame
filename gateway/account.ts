@@ -35,6 +35,7 @@ import {
   productionApi,
   uploadInputs,
 } from './opendesign.ts';
+import { createOpenGameMediaSdkClient, toOpenGameProviderError } from './media-sdk-bridge.ts';
 import type { ProviderContext } from './providers.ts';
 import {
   detectReferenceImageMime,
@@ -2059,9 +2060,18 @@ export class OpenDesignAccount {
       const access = await this.mediaAccess();
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       try {
-        const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
-          `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+        const sdk = createOpenGameMediaSdkClient({
+          baseUrl: access.baseUrl,
+          auth: access.key,
+          fetcher: this.options.fetcher ?? fetch,
+        });
+        const task = (await retryRead(async () => {
+          try {
+            return (await sdk.videos.getTask(taskId, { signal, timeoutMs: 30_000 })).raw;
+          } catch (error) {
+            throw toOpenGameProviderError(error);
+          }
+        }, signal, 5, () => progress('reconnecting'), () => progress('generating'))) as any;
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2150,9 +2160,18 @@ export class OpenDesignAccount {
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       lastSecret = access.key;
       try {
-        const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
-          `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+        const sdk = createOpenGameMediaSdkClient({
+          baseUrl: access.baseUrl,
+          auth: access.key,
+          fetcher: this.options.fetcher ?? fetch,
+        });
+        const task = (await retryRead(async () => {
+          try {
+            return (await sdk.audio.getTask(taskId, { signal, timeoutMs: 15_000 })).raw;
+          } catch (error) {
+            throw toOpenGameProviderError(error);
+          }
+        }, signal, 5, () => progress('reconnecting'), () => progress('generating'))) as any;
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2232,9 +2251,18 @@ export class OpenDesignAccount {
       const access = await this.mediaAccess();
       if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
       try {
-        const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
-          `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+        const sdk = createOpenGameMediaSdkClient({
+          baseUrl: access.baseUrl,
+          auth: access.key,
+          fetcher: this.options.fetcher ?? fetch,
+        });
+        const task = (await retryRead(async () => {
+          try {
+            return (await sdk.images.getTask(taskId, { signal, timeoutMs: 15_000 })).raw;
+          } catch (error) {
+            throw toOpenGameProviderError(error);
+          }
+        }, signal, 5, () => progress('reconnecting'), () => progress('generating'))) as any;
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;

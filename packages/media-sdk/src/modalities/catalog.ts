@@ -36,6 +36,7 @@ export type ListModelsOptions = {
   readonly headers?: Record<string, string>;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly maxAttempts?: number;
 };
 
 export type ListNormalizedModelsOptions = ListModelsOptions & {
@@ -71,7 +72,7 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
           timeoutMs: options.timeoutMs ?? 20_000,
         }),
       {
-        maxAttempts: 3,
+        maxAttempts: Math.max(1, options.maxAttempts ?? 3),
         signal: options.signal,
         verifyBeforeRetry: ctx.options.verifyBeforeRetry,
       },

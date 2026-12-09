@@ -13,6 +13,7 @@ import { optimizeGlbTexturesForPublish } from './glb-optimize.ts';
 import { boundedUpstreamCode, parseRetryAfterMs, ProviderError, publicProviderFetch, resolveSafeMediaRedirectUrl, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import { isExplicitSafetyRejectionText, resolveRemoteTaskUpstreamCode, type MediaGenerationMode, type MediaGenerationPipelineStep } from '../tracking/tool-fields.ts';
 import { cloud3dModels, cloudSpatialCatalog, cloudWorldModels, mediaSubmitHeaders, productionApi, type Cloud3dModelEntry } from './opendesign.ts';
+import { createOpenGameMediaSdkClient, toOpenGameProviderError } from './media-sdk-bridge.ts';
 import { detectReferenceImageMime, uploadOpenDesignReference } from './reference-upload.ts';
 import { DEFAULT_MODALITY_TIMEOUT_MS, gatewayFor } from './service.ts';
 
@@ -815,6 +816,21 @@ async function submitAndWaitTask(
       { code: 'GENERATION_TIMED_OUT' as const, retrySafe: true, retryable: true },
     );
   };
+  const sdk = createOpenGameMediaSdkClient({
+    baseUrl: config.baseUrl,
+    auth: config.apiKey,
+    fetcher,
+    verifyBeforeRetry: options.verifyBeforeRetry,
+    onProgress: async event => {
+      if (event.phase === 'reconnecting') {
+        config.telemetry?.report('reconnecting', { pipelineStep, mode, ...(taskId ? { remoteId: taskId } : {}) });
+      } else if (event.phase === 'submitting') {
+        config.telemetry?.report('submitting', { pipelineStep, mode });
+      }
+    },
+  });
+  const spatialNamespace = isWorld ? sdk.worlds : sdk.threeD;
+
   let taskId = options.existingTaskId;
   if (!taskId) {
     if (options.deadlineMs !== undefined && Date.now() >= deadline) {
@@ -822,45 +838,37 @@ async function submitAndWaitTask(
     }
     config.telemetry?.report('submitting', { pipelineStep, mode });
     const submissionJobId = deterministicAttributionUuid(idempotencyKey);
-    const submitController = new AbortController();
-    let submitted: any;
+    const submitHeaders = mediaSubmitHeaders(config.baseUrl, submissionJobId);
+    const imageAssetIds = Array.isArray(payload.image_asset_ids)
+      ? (payload.image_asset_ids as unknown[]).filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : undefined;
+    const rawParams =
+      payload.parameters && typeof payload.parameters === 'object' && !Array.isArray(payload.parameters)
+        ? (payload.parameters as Record<string, unknown>)
+        : undefined;
+    let submittedTaskId: string;
     try {
-      submitted = await retryIdempotentSubmit(
-        async attempt => {
-          if (attempt > 1) {
-            await options.verifyBeforeRetry?.();
-            config.telemetry?.report('submitting', { pipelineStep, mode });
-          }
-          return tripoJson<any>(
-            fetcher,
-            config,
-            taskBasePath,
-            {
-              method: 'POST',
-              headers: mediaSubmitHeaders(config.baseUrl, submissionJobId),
-              body: JSON.stringify(payload),
-            },
-            SUBMIT_TIMEOUT_MS,
-          );
-        },
-        submitController.signal,
-        {
-          enabled: config.baseUrl === productionApi,
-          maxNetworkRetries: 3,
-          maxBusyRetries: 3,
-          ...(retryBaseDelayMs !== undefined ? { baseDelayMs: retryBaseDelayMs } : {}),
-          onRetry: async () => { config.telemetry?.report('reconnecting', { pipelineStep, mode }); },
-        },
-      );
-    } catch (error) {
+      const receipt = await spatialNamespace.submit({
+        model: String(payload.model ?? ''),
+        operation: String(payload.operation ?? ''),
+        ...(typeof payload.prompt === 'string' ? { prompt: payload.prompt } : {}),
+        ...(imageAssetIds?.length ? { images: imageAssetIds.map(assetId => ({ assetId })) } : {}),
+        ...(rawParams ? { parameters: rawParams } : {}),
+        idempotencyKey: submissionJobId,
+        headers: submitHeaders,
+        timeoutMs: SUBMIT_TIMEOUT_MS,
+      });
+      submittedTaskId = receipt.taskId;
+    } catch (rawError) {
+      const error = toOpenGameProviderError(rawError);
       if (error instanceof ProviderError && error.status === 404 && error.upstreamCode === 'asset_not_found') {
         await options.onAssetNotFound?.();
       }
       throw error;
     }
-    taskId = String(submitted.task_id ?? submitted.id ?? '');
+    taskId = submittedTaskId;
     if (!taskId) {
-      throw new Error(`3D task submit returned no task_id: ${JSON.stringify(submitted).slice(0, 300)}`);
+      throw new Error('3D task submit returned no task_id');
     }
     await options.onSubmitted?.(taskId);
   }
@@ -869,14 +877,21 @@ async function submitAndWaitTask(
   const pollController = new AbortController();
   let lastReportedProgress: number | undefined;
   for (;;) {
-    const polled = await retryRead(
-      () => tripoJson<any>(fetcher, config, `${taskBasePath}/${encodeURIComponent(taskId)}`),
+    const polledState = await retryRead(
+      async () => {
+        try {
+          return await spatialNamespace.getTask(taskId!);
+        } catch (error) {
+          throw toOpenGameProviderError(error);
+        }
+      },
       pollController.signal,
       4,
       async () => { config.telemetry?.report('reconnecting', { pipelineStep, mode, remoteId: taskId }); },
       async () => { config.telemetry?.report('polling', { pipelineStep, mode, remoteId: taskId }); },
       retryBaseDelayMs !== undefined ? { baseDelayMs: retryBaseDelayMs } : undefined,
     );
+    const polled = polledState.raw as any;
     const rawProgress = typeof polled.progress === 'number' ? polled.progress : Number(polled.progress);
     if (Number.isFinite(rawProgress) && rawProgress >= 0 && rawProgress <= 100) {
       const normalizedProgress = Math.round(rawProgress);

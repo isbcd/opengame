@@ -331,6 +331,8 @@ export type UploadOptions = {
   readonly mimeType?: string;
   readonly filename?: string;
   readonly idempotencyKey?: string;
+  /** Optional explicit Idempotency-Key for `/uploads/:id/commit` (defaults to `${idempotencyKey}-c`). */
+  readonly commitIdempotencyKey?: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
 };

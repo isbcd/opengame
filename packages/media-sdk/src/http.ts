@@ -502,7 +502,7 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
       Authorization: `Bearer ${token}`,
     };
     if (init.body !== undefined && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-      headers['Content-Type'] = 'application/json';
+      headers['Content-Type'] = 'application/json; charset=utf-8';
     }
     const composed = composeRequestSignal(
       init.signal,
