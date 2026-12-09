@@ -253,6 +253,7 @@ import { createAccountRoutes } from '../routes/account.ts';
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
 type CloudGameToolCall = Parameters<PilotGamesPort['callGameTool']>[1];
 type CloudGameCreateCall = Parameters<PilotGamesPort['createGame']>[1];
+type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign']>>[1];
 import { createArchivesRouter } from '../routes/archives.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
@@ -520,6 +521,8 @@ interface CloudBridge {
   callGameTool(claims: PilotTurnClaims, call: CloudGameToolCall): Promise<unknown>;
   /** Creates or copies a game for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
   createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<unknown>;
+  /** Creates a design project for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
+  createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<unknown>;
   close(): Promise<void>;
 }
 /** Shelf media the bridge hands to the library after a turn or a conversation upload (OPEND-6234). */
@@ -2828,6 +2831,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
               (await loadCloudBridge(config, authStore)).callGameTool(claims, call),
             createGame: async (claims: PilotTurnClaims, call: CloudGameCreateCall) =>
               (await loadCloudBridge(config, authStore)).createGame(claims, call),
+            createDesign: async (claims: PilotTurnClaims, call: CloudDesignCreateCall) =>
+              (await loadCloudBridge(config, authStore)).createDesign(claims, call),
           },
         }
       : {}) },
