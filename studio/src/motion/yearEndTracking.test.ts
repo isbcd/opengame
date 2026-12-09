@@ -13,7 +13,7 @@ describe('Year-End touchpoint tracking fields', () => {
   });
 
   it('adds the campaign id only inside the campaign window', () => {
-    expect(yearEndFields('ye_04', { campaign: true, targetTier: 'pro', targetInterval: 'year' })).toMatchObject({ touchpoint_id: 'ye_04', plan_tier_target: 'pro', billing_cycle: 'yearly', campaign_id: 'black_friday_2026' });
+    expect(yearEndFields('ye_04', { campaign: true, targetTier: 'pro', targetInterval: 'year' })).toMatchObject({ touchpoint_id: 'ye_04', plan_tier_target: 'pro', billing_cycle: 'yearly', campaign_id: 'year_end_2026' });
     expect(yearEndFields('ye_04', { campaign: false })).not.toHaveProperty('campaign_id');
   });
 
@@ -30,5 +30,15 @@ describe('Year-End touchpoint tracking fields', () => {
       expect(validProperties(studioEvents, 'surface_view', { page_name: 'creative_studio', area: 'model_picker', element: 'upgrade', ...fields })).toBe(true);
       expect(validProperties(studioEvents, 'ui_click', { page_name: 'creative_studio', area: 'sidebar', element: 'open_pricing', ...fields })).toBe(true);
     }
+  });
+});
+
+describe('Year-End campaign id', () => {
+  it('reports year_end_2026 on events while Pricing links keep the confirmed od_campaign_id', async () => {
+    const { BLACK_FRIDAY_STARTS_AT, YEAR_END_CAMPAIGN, campaignPricingUrl } = await import('./campaignAttribution');
+    expect(YEAR_END_CAMPAIGN).toBe('year_end_2026');
+    expect(yearEndFields('ye_02', { campaign: true }).campaign_id).toBe('year_end_2026');
+    const link = new URL(campaignPricingUrl('en', 'openmotion_header_pricing', '11111111-2222-4333-8444-555555555555', new Date(BLACK_FRIDAY_STARTS_AT + 60_000)));
+    expect(link.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
   });
 });

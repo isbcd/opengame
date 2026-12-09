@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { yearEndTouchpointIds } from '../../../tracking/events.ts';
-import { BLACK_FRIDAY_CAMPAIGN } from './campaignAttribution';
+import { YEAR_END_CAMPAIGN } from './campaignAttribution';
 import { send, type Fields } from './reporting';
 import { normalizePlanTier, resolveBillingInterval } from './yearEndFlagships';
 
@@ -53,7 +53,7 @@ export function yearEndFields(touchpoint: YearEndTouchpoint, options: {
     ...(!options.account && normalizePlanTier(options.fallbackPlan ?? undefined) ? { plan_tier: normalizePlanTier(options.fallbackPlan ?? undefined)! } : {}),
     ...(options.targetTier ? { plan_tier_target: options.targetTier } : {}),
     ...(options.targetInterval ? { billing_cycle: BILLING_CYCLE[options.targetInterval] } : {}),
-    ...(options.campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(options.campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
   };
 }
 

@@ -13,7 +13,7 @@ import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
 import { CategoryStrip } from './CategoryStrip';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -237,7 +237,7 @@ export function FableModelHubView({
       trackHub('hub_hero', 'view_plans', {
         hookId: 'model_hub_upgrade',
         entryId: clickedId,
-        ...(bfActive ? { campaignId: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(bfActive ? { campaignId: YEAR_END_CAMPAIGN } : {}),
       });
       openPlanGate({
         pageName: 'model_hub',

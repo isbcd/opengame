@@ -20,7 +20,7 @@ import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -1346,7 +1346,7 @@ function GameGuestGateCard({
       studio_id: 'game',
       modality: 'all',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
     });
   }, [entryId, campaign]);
 
@@ -1361,7 +1361,7 @@ function GameGuestGateCard({
         studio_id: 'game',
         modality: 'all',
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -1384,7 +1384,7 @@ function GameGuestGateCard({
               entry_id: entryId,
               studio_id: 'game',
               modality: 'all',
-              ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
             });
             onSignIn();
           }}
@@ -1441,7 +1441,7 @@ function GameAuthModal({
     studio_id: 'game' as const,
     entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
+    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as typeof YEAR_END_CAMPAIGN } : {}),
   };
 
   useEffect(() => {

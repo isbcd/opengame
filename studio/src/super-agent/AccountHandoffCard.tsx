@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
@@ -37,7 +37,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const campaign = useBlackFridayActive();
   const campaignFields = {
     // Touchpoint 12 covers the upgrade handoff card (offering Plus); sign-in cards keep only the campaign id.
-    ...(signIn ? (campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
+    ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
   const viewed = useRef(false);

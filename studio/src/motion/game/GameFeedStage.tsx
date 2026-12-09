@@ -36,7 +36,7 @@ import {
 } from './gameFeedEngine';
 import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   blackFridayActive,
   campaignPricingUrl,
   newCampaignEntryId,
@@ -751,7 +751,7 @@ export function GameFeedStage({
         page_name: 'creative_studio',
         area: 'campaign_banner',
         element: 'claim_offer',
-        campaign_id: BLACK_FRIDAY_CAMPAIGN,
+        campaign_id: YEAR_END_CAMPAIGN,
         hook_id: 'bf_banner',
         entry_id: clickedEntryId,
         destination,

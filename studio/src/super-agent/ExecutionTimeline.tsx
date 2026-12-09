@@ -31,7 +31,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
-import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
 import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
@@ -3255,7 +3255,7 @@ export function GateActionCard({
     : undefined;
   const signInCard = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
   const yearEnd = signInCard
-    ? (campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {})
+    ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {})
     : yearEndFields('ye_12', {
       account: card.currentPlan ? { state: 'signed-in', plan: card.currentPlan } : undefined,
       campaign,

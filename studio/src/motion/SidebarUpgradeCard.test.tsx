@@ -64,7 +64,7 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
   for (const [eventName, props] of calls) expect(validProperties(studioEvents, eventName, props as Record<string, unknown>)).toBe(true);
   // Touchpoint 04: one exposure on mount, one Pricing click, both split by touchpoint and the annual-first offer.
   expect(calls.filter(([name]) => name === 'surface_view')).toEqual([
-    ['surface_view', expect.objectContaining({ area: 'sidebar', element: 'upgrade', touchpoint_id: 'ye_04', billing_cycle: 'yearly', campaign_id: 'black_friday_2026' })],
+    ['surface_view', expect.objectContaining({ area: 'sidebar', element: 'upgrade', touchpoint_id: 'ye_04', billing_cycle: 'yearly', campaign_id: 'year_end_2026' })],
   ]);
   const clicks = calls.filter(([name]) => name === 'ui_click');
   expect(clicks).toHaveLength(1);

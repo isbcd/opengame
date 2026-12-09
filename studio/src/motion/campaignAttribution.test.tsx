@@ -71,7 +71,7 @@ it('reports one banner impression per page load and joins each claim click to it
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   expect(tracked().filter(row => row.event === 'surface_view')).toEqual([
-    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026', hook_id: 'bf_banner',
+    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026', hook_id: 'bf_banner',
       entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/), touchpoint_id: 'ye_03', plan_tier: 'unknown', plan_billing_cycle: 'unknown' } },
   ]);
 
@@ -86,7 +86,7 @@ it('reports one banner impression per page load and joins each claim click to it
   expect(params(cta.href).has('utm_source')).toBe(false);
   await act(async () => { cta.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   const click = tracked().find(row => row.event === 'ui_click')!.properties;
-  expect(click).toMatchObject({ page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(firstEntry!) });
+  expect(click).toMatchObject({ page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'year_end_2026', entry_id: stripProductPrefix(firstEntry!) });
   expect(params(cta.href).get('od_entry_id')).not.toBe(firstEntry);
 
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="关闭活动 Banner"]')!.click());
@@ -107,8 +107,8 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   await act(async () => { link.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   // Touchpoint 02: one click and one exposure; the exposure waits for the account read, which here lands after the click.
   expect(tracked()).toEqual(expect.arrayContaining([
-    { event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(entry!), touchpoint_id: 'ye_02' }) },
-    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'black_friday_2026', touchpoint_id: 'ye_02', plan_tier: 'guest' }) },
+    { event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'year_end_2026', entry_id: stripProductPrefix(entry!), touchpoint_id: 'ye_02' }) },
+    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'year_end_2026', touchpoint_id: 'ye_02', plan_tier: 'guest' }) },
   ]));
   expect(tracked()).toHaveLength(2);
 });
@@ -116,10 +116,10 @@ it('reports the header Pricing click with the entry id on its link', async () =>
 it('registers every reported campaign event in the closed schema', () => {
   const id = '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11';
   for (const [event, properties] of [
-    ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026' }],
-    ['ui_click', { page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'black_friday_2026', entry_id: id, interaction_method: 'pointer' }],
-    ['ui_click', { page_name: 'studio', area: 'campaign_banner', element: 'close_banner', campaign_id: 'black_friday_2026', interaction_method: 'keyboard' }],
-    ['ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: id, interaction_method: 'pointer' }],
+    ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026' }],
+    ['ui_click', { page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'year_end_2026', entry_id: id, interaction_method: 'pointer' }],
+    ['ui_click', { page_name: 'studio', area: 'campaign_banner', element: 'close_banner', campaign_id: 'year_end_2026', interaction_method: 'keyboard' }],
+    ['ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'year_end_2026', entry_id: id, interaction_method: 'pointer' }],
   ] as const) expect(validProperties(studioEvents, event, properties)).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'cyber_monday' })).toBe(false);
 });
