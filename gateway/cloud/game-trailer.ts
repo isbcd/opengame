@@ -216,8 +216,9 @@ export function cloudTrailerRunner(options: {
       if (job.status === 'recording') {
         const state = await services.recordJobState(job.runId);
         if (state === 'pending') return renew(gameId, job);
-        // The api queues the recording only once the game is staged.
-        if (state === 'missing' && age(job.updatedAt) < RECORD_QUEUE_GRACE_MS) return job;
+        // The api queues the recording only once the game is staged, and keeps the run marked as worked on while it
+        // stages, however long that takes; the grace window covers a replica that stopped while staging.
+        if (state === 'missing' && (age(job.updatedAt) < RECORD_QUEUE_GRACE_MS || await trailers.ownerAlive(gameId, job))) return job;
         // The worker moves the run on before its job ends; a run still recording now was left by it.
         const current = await latest(gameId, job);
         if (current.runId !== job.runId || current.status !== 'recording') return running(current.status) && current.runId === job.runId ? step(gameId, current) : current;

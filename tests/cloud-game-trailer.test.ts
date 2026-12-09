@@ -37,9 +37,10 @@ function fakeStorage() {
 }
 
 /** The PostgreSQL store's contract: a run is written only while it is running and, for `replace`, unchanged since read. */
-function fakeTrailers(): GameTrailerStore & { current?: StoredGameTrailer } {
+function fakeTrailers(): GameTrailerStore & { current?: StoredGameTrailer; alive: boolean } {
   const runningNow = (runId: string) => store.current?.runId === runId && ['recording', 'composing', 'rendering'].includes(store.current.status);
-  const store: GameTrailerStore & { current?: StoredGameTrailer } = {
+  const store: GameTrailerStore & { current?: StoredGameTrailer; alive: boolean } = {
+    alive: true,
     async read() { return store.current ? { ...store.current } : null; },
     async begin(_gameId, trailer) { store.current = trailer; return trailer; },
     async save(_gameId, trailer) { if (runningNow(trailer.runId)) store.current = trailer; },
@@ -48,7 +49,7 @@ function fakeTrailers(): GameTrailerStore & { current?: StoredGameTrailer } {
       store.current = next;
       return true;
     },
-    async ownerAlive() { return true; },
+    async ownerAlive() { return store.alive; },
     keepAlive() { return () => {}; },
     async remove() { store.current = undefined; },
   };
@@ -174,8 +175,12 @@ test('a status read while the game is still being staged leaves the run recordin
   setRecordState('missing');
   assert.equal((await read()).status, 'recording', 'the recording job is not queued yet');
   assert.equal(staged(objects, runId).length, 1, 'the staged game stays');
-  // A run whose recording job never showed up fails.
+  // Staging a large game may outlast the grace window; the replica staging it keeps the run marked as worked on.
   trailers.current = recordingRun(runId, minutesAgo(11));
+  assert.equal((await read()).status, 'recording', 'a run still being staged is not failed');
+  assert.equal(staged(objects, runId).length, 1);
+  // A run whose recording job never showed up, and that nobody stages any more, fails.
+  trailers.alive = false;
   const failed = await read();
   assert.equal(failed.status, 'failed');
   assert.match(failed.error!, /^Recording failed/);
