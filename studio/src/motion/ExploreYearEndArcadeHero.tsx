@@ -568,6 +568,8 @@ export function ExploreYearEndArcadeHero({
   }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerWipeBeam, wiped]);
 
   const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    // Enter / Space on a control inside the screen (the easter egg's Play again or Build my own) belongs to that control.
+    if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       handleCrtActivate('keyboard');
