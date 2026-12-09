@@ -1,11 +1,10 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useState, type MouseEvent } from 'react';
-import type { Model } from '../../../shared/gateway';
+import type { Modality, Model } from '../../../shared/gateway';
 import { openDesignModels } from '../../../shared/opendesign-models';
 import { useI18n } from '../i18n/I18n';
-import { Skeleton } from '../components/ui/Skeleton';
 import { ModelAvatar } from './settingsPrimitives';
-import { modelDestination, type StudioDestination } from './creativeStudios';
+import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
 import { modelFields, send } from './reporting';
 import {
@@ -25,14 +24,14 @@ import { routeUpgradeClick } from './upgradeRouting';
  * Six OpenDesign Cloud media models, in grid order. Each line comes from the Cloud catalogue's own description, so a
  * tile never promises more than the model does; a badge only states a fact (a new model, its top resolution).
  */
-const GRID_MODELS: { modelId: string; label?: string; note: string; badge?: { label: string; tone: 'new' | 'spec' } }[] = [
-  { modelId: 'magi-2', note: 'Native 1080p video with references', badge: { label: 'New', tone: 'new' } },
-  { modelId: 'doubao-seedance-2-5-260628', note: 'Up to 1080p video, 4–30s', badge: { label: '1080P', tone: 'spec' } },
-  { modelId: 'gpt-image-2.6-sunburst', note: 'High-fidelity images, up to 16 references' },
-  { modelId: 'doubao-seedance-2-5-flash-261115', note: 'Fast, budget-friendly 720p video' },
-  { modelId: 'seedream-5.5', note: 'Latest Seedream, low-cost 1K/2K images' },
+const GRID_MODELS: { modelId: string; modality: Extract<Modality, 'image' | 'video'>; label?: string; note: string; badge?: { label: string; tone: 'new' | 'spec' } }[] = [
+  { modelId: 'magi-2', modality: 'video', note: 'Native 1080p video with references', badge: { label: 'New', tone: 'new' } },
+  { modelId: 'doubao-seedance-2-5-260628', modality: 'video', note: 'Up to 1080p video, 4–30s', badge: { label: '1080P', tone: 'spec' } },
+  { modelId: 'gpt-image-2.6-sunburst', modality: 'image', note: 'High-fidelity images, up to 16 references' },
+  { modelId: 'doubao-seedance-2-5-flash-261115', modality: 'video', note: 'Fast, budget-friendly 720p video' },
+  { modelId: 'seedream-5.5', modality: 'image', note: 'Latest Seedream, low-cost 1K/2K images' },
   // Not in the official label table yet; the catalogue only carries the raw ID as its label.
-  { modelId: 'nano-banana-2', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
+  { modelId: 'nano-banana-2', modality: 'image', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
 ];
 
 const officialLabel = (entry: { modelId: string; label?: string }) => entry.label ?? openDesignModels.find(model => model.modelId === entry.modelId)?.label ?? entry.modelId;
@@ -101,13 +100,7 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
 }) {
   const { t } = useI18n();
   // Resolve a restored sign-in's plan first, so the grid picks account models (billed to credits), not an API key.
-  const { catalog, failed } = useMediaCatalog(active, true);
-  const tiles = GRID_MODELS.flatMap(entry => {
-    const model = cloudModel(catalog?.models, entry.modelId);
-    return model ? [{ entry, model }] : [];
-  });
-  const hideTiles = failed || (catalog && !tiles.length);
-  if (hideTiles && !showCampaign) return null;
+  const { catalog } = useMediaCatalog(active, true);
   const open = (model: Model, position: number) => {
     let target: StudioDestination;
     try { target = modelDestination(model); } catch { return; }
@@ -115,24 +108,36 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
       medium: model.modality, position, ...modelFields(model.id) });
     onNavigate(target);
   };
+  const openTile = (entry: typeof GRID_MODELS[number], position: number) => {
+    const model = cloudModel(catalog?.models, entry.modelId);
+    if (model) {
+      open(model, position);
+      return;
+    }
+    send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',
+      medium: entry.modality, position });
+    onNavigate(mediaEditorDestination(entry.modality === 'video' ? 'text-to-video' : 'text-to-image'));
+  };
   return (
-    <section className="om-home-model-grid" data-campaign={showCampaign || undefined} data-tiles={hideTiles ? undefined : true}
-      aria-label={t('Generate with a model')} aria-busy={!catalog && !failed}>
+    <section className="om-home-model-grid" data-campaign={showCampaign || undefined} data-tiles="true"
+      aria-label={t('Generate with a model')}>
       {showCampaign && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
-      {!hideTiles && <div className="om-home-model-grid-tiles">
-        {!catalog ? GRID_MODELS.map(entry => <Skeleton key={entry.modelId} className="om-home-model-tile-skeleton" />)
-          : tiles.map(({ entry, model }, index) => (
+      <div className="om-home-model-grid-tiles">
+        {GRID_MODELS.map((entry, index) => {
+          const model = cloudModel(catalog?.models, entry.modelId);
+          return (
             <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
-              onClick={() => open(model, index + 1)}>
-              <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: model.provider, custom: false }} />
+              onClick={() => openTile(entry, index + 1)}>
+              <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: model?.provider ?? 'account', custom: false }} />
               <span className="om-home-model-tile-name">
                 <strong>{officialLabel(entry)}</strong>
                 {entry.badge && <em data-tone={entry.badge.tone}>{entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}</em>}
               </span>
               <span className="om-home-model-tile-note">{t(entry.note)}</span>
             </Button>
-          ))}
-      </div>}
+          );
+        })}
+      </div>
     </section>
   );
 }

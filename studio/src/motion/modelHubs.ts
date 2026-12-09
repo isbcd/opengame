@@ -5,6 +5,7 @@ import { studioDestination, type StudioDestination } from './creativeStudios';
 import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
 import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
 import nanoBanana3HeroPoster from './model-hubs/nano-banana-3/hero.webp?no-inline';
+import helloWanHeroPoster from './model-hubs/hellowan/hero.jpg?no-inline';
 import castleValleyPoster from './game/community/omw-castle-valley.jpg';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
@@ -98,6 +99,27 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',
     promoBadge: 'Shared Open Design Wallet',
+    videos: [],
+  },
+  {
+    id: 'happy-wan',
+    title: 'Happy Wan',
+    modelName: 'Happy Wan',
+    latestModel: 'Happy Wan',
+    vendor: 'Alibaba',
+    eyebrow: 'New model',
+
+    summary: 'Multi-shot cinema video generation · Native synchronized audio up to 1080p.',
+
+    poster: helloWanHeroPoster,
+    provider: 'opendesign',
+    modelPattern: /happy[\s._-]*wan|wan[\s._/-]*2[.\s_-]?7(?!\d|\.\d)/i,
+    companionPattern: /seedance|kling|veo|magi/i,
+    primaryDestination: cinemaTextToVideo,
+    primaryCta: 'Start Creating',
+    promoBadge: 'New',
+    casesHeading: '1-Click Cinema Templates',
+    cases: buildSeedanceShowcaseCases(cinemaTextToVideo),
     videos: [],
   },
   {

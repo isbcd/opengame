@@ -230,6 +230,7 @@ export const MODEL_HUB_LATEST_MODELS: Readonly<Record<string, string>> = {
   'fable-5-2': 'Claude Fable 5.2',
   'gemini-4': 'Gemini 4 Neon',
   'nano-banana-3': 'Nano Banana 3',
+  'happy-wan': 'Happy Wan',
 };
 
 export function modelHubLatestModel(id: string | null | undefined): string | undefined {
