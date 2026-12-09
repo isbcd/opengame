@@ -153,9 +153,9 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; hideProvider?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { t } = useI18n();
   const boxed = appearance === 'boxed';
@@ -347,11 +347,22 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
       {visibleModels.map(model => {
         const chosen = model.id === selected?.id, badge = imageModelBadge(model);
-        const rowAccountBadge = isLockedAccountModel(model) && lockedLabel
-          ? <AccountOfferBadge label={lockedLabel} appearance="compact" />
+        const locked = isLockedAccountModel(model);
+        const rowAccountBadge = locked && lockedLabel
+          ? <span className="om-picker-option-lock" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <RemixIcon name="lock-line" size={13} />
+              <AccountOfferBadge label={lockedLabel} appearance="compact" />
+            </span>
           : undefined;
-        return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined}
-          onClick={() => { close(); if (!chosen) onChoose(model.id); }}>
+        return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={locked || undefined}
+          onClick={() => {
+            close();
+            if (locked && onLockedModelClick) {
+              onLockedModelClick(model);
+              return;
+            }
+            if (!chosen) onChoose(model.id);
+          }}>
           <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
           <span className="om-picker-option-copy">
             <strong>{label(model)}</strong>

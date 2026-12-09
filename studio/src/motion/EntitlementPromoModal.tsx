@@ -433,7 +433,7 @@ export function EntitlementPromoModal({
                       <div className="om-epm-giftbar">
                         <div className="om-epm-gm">
                           <b>{t('Sign in for starter trial credits')}</b>
-                          <span>{t('Create your first game, website, or motion video in one prompt')}</span>
+                          <span>{t(pendingRedirectDraft || onAuthSuccess ? 'Your prompt is saved automatically. Sign in to continue.' : 'Create your first game, website, or motion video in one prompt')}</span>
                         </div>
                         <div className="om-epm-fan">
                           <img src={mediaUrl('graphic-1-thumb.webp')} width={58} height={72} fetchPriority="high" decoding="async" alt="" />
