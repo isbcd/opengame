@@ -55,7 +55,7 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
   expect(link?.textContent).toContain('开通年付享 4 折');
   const url = new URL(link!.href);
   expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
-  expect(url.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
+  expect(url.searchParams.get('od_campaign_id')).toBe('year_end_2026');
 
   await act(async () => {
     link!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));

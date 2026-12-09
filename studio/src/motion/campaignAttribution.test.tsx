@@ -49,7 +49,7 @@ it('builds a Pricing link that carries the 4D od_* attribution without utm_* par
     od_entry_id: attributedEntryId('7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11'),
     od_entry_at: '2026-12-15T00:00:00.000Z',
     od_placement_id: 'gui__studio__header__all',
-    od_campaign_id: 'black_friday_2026',
+    od_campaign_id: 'year_end_2026',
   });
   expect(url.searchParams.has('utm_source')).toBe(false);
   expect(url.searchParams.has('utm_medium')).toBe(false);
@@ -82,7 +82,7 @@ it('reports one banner impression per page load and joins each claim click to it
   expect(params(cta.href).get('od_origin')).toBe(currentProductId());
   expect(params(cta.href).get('od_entry_source')).toBe('bf_banner');
   expect(params(cta.href).get('od_placement_id')).toBe('gui__studio__header__all');
-  expect(params(cta.href).get('od_campaign_id')).toBe('black_friday_2026');
+  expect(params(cta.href).get('od_campaign_id')).toBe('year_end_2026');
   expect(params(cta.href).has('utm_source')).toBe(false);
   await act(async () => { cta.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   const click = tracked().find(row => row.event === 'ui_click')!.properties;
