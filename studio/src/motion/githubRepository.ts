@@ -78,10 +78,12 @@ export function createRepositoryStarsReader(): () => Promise<number> {
     if (Date.now() < retryAt) return Promise.resolve(fallback());
     if (cached && Date.now() - cached.at < CACHE_TTL) return Promise.resolve(cached.count);
     if (pending) return pending;
+    // Stamp the cache when the read starts, so a poll every CACHE_TTL finds it expired instead of skipping a round.
+    const startedAt = Date.now();
     pending = (async () => {
       try {
         const count = await readRelayStars().catch(error => { if (error instanceof RelayAbsent) return readGitHubStars(); throw error; });
-        cached = { count, at: Date.now() };
+        cached = { count, at: startedAt };
         try { localStorage.setItem(CACHE_KEY, JSON.stringify(cached)); } catch { /* Memory cache remains available. */ }
         return count as number;
       } catch {

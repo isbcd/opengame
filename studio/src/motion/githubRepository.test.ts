@@ -104,3 +104,15 @@ it('falls back to the snapshot when the relay and GitHub both time out', async (
   stubFetch(timeout, timeout);
   expect(await createRepositoryStarsReader()()).toBe(OPENDESIGN_STARS_SNAPSHOT.count);
 });
+
+it('refreshes on the next five-minute poll even when the previous read took time', async () => {
+  let now = 5_000_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const counts = [1, 2];
+  const fetcher = stubFetch(async () => { now += 100; return Response.json({ stars: counts.shift() }); });
+  const read = createRepositoryStarsReader();
+  expect(await read()).toBe(1);
+  now = 5_000_000 + 300_000;
+  expect(await read()).toBe(2);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
