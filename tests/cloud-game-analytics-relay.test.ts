@@ -144,6 +144,18 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   }
   assert.equal(upstreamCalls.length, 1);
 
+  // 2c. Client-asserted scope_id distinct from event properties.game_id is forwarded verbatim without DB lookup
+  const mismatchRes = await app.request('https://play.open-design.app/t/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify({ ...validPayload, scope_id: 'other-client-scope' }),
+  });
+  assert.equal(mismatchRes.status, 204);
+  assert.equal(upstreamCalls.length, 2);
+  assert.equal(upstreamCalls[1].body.scope_id, 'other-client-scope');
+  assert.equal((upstreamCalls[1].body.batch as Array<Record<string, any>>)[0].properties.game_id, 'g-1');
+  upstreamCalls.pop();
+
   // 3. Rejects mismatched spmA (403)
   const badSpm = await app.request('https://play.open-design.app/t/events', {
     method: 'POST',

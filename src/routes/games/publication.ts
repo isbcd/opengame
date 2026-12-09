@@ -338,8 +338,15 @@ async function readBoundedRequestBody(req: Request, maxBytes: number): Promise<U
  * 1. Sandboxed shares send `Origin: null`, which Tracert Collector rejects with `403 ORIGIN_NOT_ALLOWED`.
  *    Relaying server-to-server omits `Origin: null` and cookies cleanly.
  * 2. Keeps requests on the share host (`/t/events`, no `analytics` keyword) to avoid AdBlocker drops.
- * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, `1..100` batch entries, and `<= 48 KiB`
+ * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, optional top-level `scope_id`
+ *    (non-empty string, <= 128 chars, no control chars), `1..100` batch entries, and `<= 48 KiB`
  *    so the route cannot be abused as an open proxy.
+ *
+ * Note on `scope_id` trust model:
+ * Just like direct browser ingestion to Tracert Collector v1 (where `spmA: 5` is a public write-only
+ * site ID), `scope_id` is client-asserted and validated for syntax/bounds only — the relay runs on the
+ * hot unauthenticated beacon path before session/DB resolution and intentionally does not perform a
+ * per-beacon publication ownership lookup.
  */
 export function tracertRelayRoutes(options: {
   spmA: number;
