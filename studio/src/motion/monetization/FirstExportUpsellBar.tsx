@@ -184,7 +184,7 @@ export function FirstExportUpsellBar({
 
   return (
     <div
-      className={className ? `om-first-export-upsell ${className}` : 'om-first-export-upsell'}
+      className={className}
       role="status"
       data-testid="first-export-upsell-bar"
       style={{
