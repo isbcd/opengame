@@ -1871,7 +1871,7 @@ const activeGameTrailers = new Map<string,{runId:string;promise:Promise<void>}>(
 type StoredTrailer = StoredGameTrailer;
 function trailerOwnerAlive(pid:number|undefined){if(pid===undefined||!Number.isInteger(pid)||pid<=0)return false;try{process.kill(pid,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code==='EPERM';}}
 const trailerRunning = (status:GameTrailerStatus)=>['recording','composing','rendering'].includes(status);
-const publicTrailer = ({runId:_runId,ownerPid:_ownerPid,exportJobId:_exportJobId,...job}:StoredTrailer):GameTrailer=>job;
+const publicTrailer = ({runId:_runId,ownerPid:_ownerPid,exportJobId:_exportJobId,claimedAt:_claimedAt,retryingSince:_retryingSince,...job}:StoredTrailer):GameTrailer=>job;
 export function trailerTransition(previous:GameTrailerStatus,next:GameTrailerStatus) {
   return next==='failed'&&trailerRunning(previous)||({recording:'composing',composing:'rendering',rendering:'ready'} as Record<string,string>)[previous]===next;
 }
@@ -2507,6 +2507,12 @@ export class GameProjects {
     // The workspace lock of `startTrailer` already lets one start through at a time.
     begin: async (gameId, trailer) => { await this.diskTrailers.save(gameId, trailer); return trailer; },
     save: async (gameId, trailer) => saveJson(await safeFile(await this.trailerStorage(gameId), 'trailer/job.json', true), trailer),
+    replace: async (gameId, expected, next) => {
+      const current = await this.diskTrailers.read(gameId);
+      if (current?.runId !== expected.runId || current.updatedAt !== expected.updatedAt || !trailerRunning(current.status)) return false;
+      await this.diskTrailers.save(gameId, next);
+      return true;
+    },
     ownerAlive: async (_gameId, trailer) => trailerOwnerAlive(trailer.ownerPid),
     keepAlive: () => () => {},
     // The trailer folder of a workspace game goes with the game's folder.

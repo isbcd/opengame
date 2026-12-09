@@ -1229,6 +1229,7 @@ function sharedTrailerStores(){
     read:async gameId=>trailers.get(gameId)??null,
     begin:async(gameId,trailer)=>{const current=trailers.get(gameId);if(current&&['recording','composing','rendering'].includes(current.status)&&alive.has(current.runId))return current;trailers.set(gameId,trailer);return trailer;},
     save:async(gameId,trailer)=>{trailers.set(gameId,trailer);},
+    replace:async(gameId,expected,next)=>{const current=trailers.get(gameId);if(current?.runId!==expected.runId||current.updatedAt!==expected.updatedAt)return false;trailers.set(gameId,next);return true;},
     ownerAlive:async(_gameId,trailer)=>alive.has(trailer.runId),
     keepAlive:(_gameId,runId)=>{alive.add(runId);return()=>alive.delete(runId);},
     remove:async gameId=>{trailers.delete(gameId);},
@@ -1247,14 +1248,14 @@ test('with a trailer runner, the run is handed off instead of recorded here, and
   const started:Array<{gameId:string;publicId:string;mode:string;files:string[]}>=[],advanced:string[]=[];let failStart=false;
   service.setTrailerRunner({
     start:async run=>{if(failStart)throw Error('queue down');started.push({gameId:run.gameId,publicId:run.publicId,mode:run.mode,files:(await readdir(run.gameDir)).sort()});},
-    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1'};await shared.trailerStore.save(gameId,next);return next;},
+    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1',claimedAt:new Date().toISOString(),retryingSince:new Date().toISOString()};await shared.trailerStore.save(gameId,next);return next;},
   });
   const {game}=await service.create(brief);await service.status(game.id,'ready');
   const start=await service.startTrailer(game.id,{mode:'playable_fail_close'});
   assert.equal(start.status,'recording');assert.deepEqual(service.stages,[],'nothing is recorded in this process');
   assert.equal(started.length,1);assert.equal(started[0].mode,'playable_fail_close');assert(started[0].files.includes('game.json'),'the runner gets the game folder');
   const status=await service.trailer(game.id);assert.equal(status.status,'rendering');assert.deepEqual(advanced,['recording']);
-  assert.equal((status as any).exportJobId,undefined,'the export job stays private');assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
+  for(const field of ['exportJobId','claimedAt','retryingSince'])assert.equal((status as any)[field],undefined,`${field} stays private`);assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
   // A run the runner could not take fails at once, with the reason.
   shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,status:'failed'});failStart=true;
   const failed=await service.startTrailer(game.id);assert.equal(failed.status,'failed');assert.match(failed.error!,/^Recording failed: queue down/);

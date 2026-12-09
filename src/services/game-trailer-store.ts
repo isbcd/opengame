@@ -95,6 +95,18 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             // A finished or interrupted run stays so.
             .where(and(runRow(gameId, trailer.runId), eq(jobs.state, 'running')));
         },
+        async replace(gameId, expected, next) {
+          const rows = await db
+            .update(jobs)
+            .set(asUpdate(jobs, { ...stateFields(next), resultJson: jsonb(next) }))
+            .where(and(
+              runRow(gameId, expected.runId),
+              eq(jobs.state, 'running'),
+              sql`${jobs.resultJson}->>'updatedAt' = ${expected.updatedAt}`,
+            ))
+            .returning({ id: jobs.id });
+          return rows.length > 0;
+        },
         async ownerAlive(gameId, trailer) {
           const row = await latest(db, gameId);
           return (row?.result as StoredGameTrailer | null | undefined)?.runId === trailer.runId && Boolean(row?.fresh);

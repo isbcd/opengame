@@ -101,7 +101,12 @@ test('PostgreSQL trailer store: worker-render moves a recording run on to compos
       const gameId = randomUUID();
       const run = { runId: randomUUID(), status: 'recording' as const, progress: 0, clips: [], updatedAt: new Date().toISOString() };
       await store.begin(gameId, run);
+      // A write based on what was read applies only while nothing changed the run since (OPEND-6533).
+      const renewed = { ...run, updatedAt: new Date(Date.parse(run.updatedAt) + 1).toISOString() };
+      assert.equal(await store.replace(gameId, run, renewed), true);
+      assert.equal(await store.replace(gameId, run, { ...run, progress: 0.2 }), false, 'a write based on an earlier read is refused');
       assert.equal(await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: run.runId }, {}), true);
+      assert.equal(await store.replace(gameId, renewed, { ...renewed, updatedAt: new Date().toISOString() }), false, 'nor undoes the worker\'s write');
       assert.equal((await store.read(gameId))?.status, 'composing');
       assert.equal(await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: run.runId }, { error: 'late' }), false,
         'a run that is no longer recording is left as is');
