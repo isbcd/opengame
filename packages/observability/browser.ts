@@ -1,12 +1,15 @@
 import type * as SentryTypes from '@sentry/react';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
-import type { WebMonitorPlugin } from '@powerformer/lens';
 import {
   readBrowserObservabilityConfig,
   type BrowserObservabilityConfig,
 } from './config.ts';
-import { sanitizeText } from './sanitize.ts';
+import {
+  sanitizeText,
+  shouldDropBrowserEvent,
+  type SentryLikeEvent,
+} from './sanitize.ts';
 
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
 // These API families can redirect to presigned storage. Trace headers attached
@@ -21,6 +24,11 @@ const storageRoutes = [
 ].map(route => route.source).join('|');
 const apiPrefix = '/(?:api|motion-api)/';
 const storagePath = `${apiPrefix}(?:${storageRoutes})(?=[/?#]|$)`;
+/** Shared RegExp matching API paths that redirect to presigned object storage (must not receive custom trace/session headers). */
+export const PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN = new RegExp(
+  `^(?:https?://[^/?#]+)?${storagePath}`,
+  'i',
+);
 
 export interface SentryBrowserSdkLike {
   init: typeof SentryTypes.init;
@@ -88,7 +96,6 @@ type QueuedOperation =
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
 
 let activeSdk: SentryBrowserSdkLike | null = null;
-let activeMonitor: WebMonitorPlugin | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
 let loadPromise: Promise<boolean> | null = null;
@@ -102,15 +109,6 @@ export function registerObservabilityIdentityProvider(
   provider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null,
 ): void {
   liveIdentityProvider = provider;
-}
-
-function extractOrigin(url: string | undefined | null): string | null {
-  if (!url) return null;
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
 }
 
 function escapeRegExp(value: string): string {
@@ -131,12 +129,14 @@ function resolveTracePropagationTargets(
   return [new RegExp(`^(?!${storagePath})${apiPrefix}`)];
 }
 
-function buildDenyUrls(previewOrigin: string | null | undefined): Array<string | RegExp> {
-  const deny: Array<string | RegExp> = [/^(?:chrome|moz|safari|safari-web)-extension:\/\//i];
-  if (previewOrigin) {
-    deny.push(new RegExp(`^${escapeRegExp(previewOrigin)}(?:/|$)`, 'i'));
-  }
-  return deny;
+function resolveBrowserAppName(): string {
+  const rawProduct =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { __OM_SOURCE_PRODUCT__?: unknown }).__OM_SOURCE_PRODUCT__
+      : undefined;
+  const sourceProduct = typeof rawProduct === 'string' ? rawProduct.trim() : '';
+  const product = sourceProduct === 'openmotion' || sourceProduct === 'opengame' ? sourceProduct : 'opengame';
+  return `${product}-cloud-web`;
 }
 
 function isEmbeddedPresentation(): boolean {
@@ -268,9 +268,27 @@ function initializeSdkInstance(
   try {
     // Delegate Sentry initialization to Lens `sentryPlugin` so `propagateTraceparent: true`,
     // `/t/events` anti-loop filtering, PII scrubbing, session error quota, and live `session_id`
-    // linkage are enabled uniformly by default.
+    // linkage are enabled uniformly by default, while also preserving OpenGame's preview-path
+    // suppression on transactions (`beforeSendTransaction`).
+    const wrappedSdk: SentryBrowserSdkLike = {
+      ...sdk,
+      init(initOptions) {
+        const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
+        return sdk.init({
+          ...initOptions,
+          beforeSendTransaction(event, hint) {
+            if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
+              return null;
+            }
+            return typeof prevBeforeSendTransaction === 'function'
+              ? prevBeforeSendTransaction(event, hint)
+              : event;
+          },
+        });
+      },
+    };
     const monitor = sentryPlugin({
-      sdk: sdk as unknown as LensSentrySdkLike,
+      sdk: wrappedSdk as unknown as LensSentrySdkLike,
       dsn: config.dsn,
       tracesSampleRate: config.tracesSampleRate,
       tracePropagationTargets: resolveTracePropagationTargets(config),
@@ -279,7 +297,7 @@ function initializeSdkInstance(
     });
 
     monitor.init({
-      app: 'opengame-cloud-web',
+      app: resolveBrowserAppName(),
       environment: config.environment,
       ...(config.release ? { release: config.release } : {}),
       consent: 'granted',
@@ -293,7 +311,6 @@ function initializeSdkInstance(
     sdk.setTag('embedded', isEmbeddedPresentation() ? 'true' : 'false');
 
     activeSdk = sdk;
-    activeMonitor = monitor;
     removeEarlyBootListeners?.();
     removeEarlyBootListeners = null;
     replayQueuedOperations(sdk);
@@ -304,7 +321,6 @@ function initializeSdkInstance(
     enabled = false;
     activeConfig = null;
     activeSdk = null;
-    activeMonitor = null;
     pendingContext = {};
     queuedOperations = [];
     return false;
@@ -525,7 +541,6 @@ export function resetBrowserObservabilityForTests(): void {
   removeEarlyBootListeners?.();
   removeEarlyBootListeners = null;
   activeSdk = null;
-  activeMonitor = null;
   activeConfig = null;
   enabled = false;
   loadPromise = null;

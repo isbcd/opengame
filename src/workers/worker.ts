@@ -328,6 +328,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     const { carrier } = extractTraceCarrier(job.data);
     return lens.withCarrier(carrier, fn, {
       requestId: job.id ? String(job.id) : undefined,
+      // Keep 4-ID log correlation while suppressing high-frequency 5s repeatable housekeeping root spans.
+      disableSpan: job.name === 'create_text_checkpoints',
       spanName: `bullmq.${queue}.${job.name}`,
       spanAttributes: {
         'messaging.system': 'bullmq',
@@ -428,11 +430,6 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
       const logFailure = () => {
-        lens?.captureError(error, {
-          feature: 'worker-media',
-          area: worker.name,
-          tags: job?.name ? { jobName: job.name } : undefined,
-        });
         logger.error('Media worker job failed', {
           queue: worker.name,
           bullJobId: job?.id,
@@ -556,6 +553,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     : undefined;
   let activeJobs = 0;
 
+  const CATALOG_BAKE_YIELDED = Symbol('catalog-bake-yielded');
   const renderWorker = new Worker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
@@ -586,7 +584,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
             );
             if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
               await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-              throw new DelayedError();
+              return CATALOG_BAKE_YIELDED;
             }
             return result;
           } finally {
@@ -595,18 +593,23 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
             void heartbeat.pulse().catch(() => {});
           }
         });
-      if (!lens) return execute();
-      const { carrier } = extractTraceCarrier(job.data);
-      return lens.withCarrier(carrier, execute, {
-        requestId: job.id ? String(job.id) : undefined,
-        spanName: `bullmq.${QUEUE_NAMES.renderExport}.${job.name}`,
-        spanAttributes: {
-          'messaging.system': 'bullmq',
-          'messaging.destination.name': QUEUE_NAMES.renderExport,
-          'messaging.operation.name': job.name,
-          ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
-        },
-      });
+      const outcome = !lens
+        ? await execute()
+        : await lens.withCarrier(extractTraceCarrier(job.data).carrier, execute, {
+            requestId: job.id ? String(job.id) : undefined,
+            spanName: `bullmq.${QUEUE_NAMES.renderExport}.${job.name}`,
+            spanAttributes: {
+              'messaging.system': 'bullmq',
+              'messaging.destination.name': QUEUE_NAMES.renderExport,
+              'messaging.operation.name': job.name,
+              ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
+            },
+          });
+      if (outcome === CATALOG_BAKE_YIELDED) {
+        // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
+        throw new DelayedError();
+      }
+      return outcome;
     },
     {
       connection: renderConn,
@@ -620,11 +623,6 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   instrumentBullMqWorker(QUEUE_NAMES.renderExport, renderWorker);
   renderWorker.on('failed', (job, error) => {
     const logFailure = () => {
-      lens?.captureError(error, {
-        feature: 'worker-render',
-        area: QUEUE_NAMES.renderExport,
-        tags: job?.name ? { jobName: job.name } : undefined,
-      });
       logger.error('Render worker job failed', {
         queue: QUEUE_NAMES.renderExport,
         bullJobId: job?.id,
@@ -678,12 +676,14 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
   }
   const role: 'media' | 'render' = config.WORKER_ROLE;
   const workerId = options.workerId ?? buildWorkerId(role);
+  let resolvedLogger: Logger | undefined = options.logger;
   const lens =
     options.lens ??
     createCloudNodeLens({
       role: role === 'media' ? 'worker-media' : 'worker-render',
       config,
       version: VERSION,
+      getLogger: () => resolvedLogger,
     });
   const logger =
     options.logger ??
@@ -692,10 +692,14 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
       bindings: { service: `worker-${role}`, role, workerId },
       contextProvider: lensLogContextProvider(lens),
     });
+  resolvedLogger = logger;
   const unregisterShelfBridge =
     role === 'media'
       ? registerGameRequestContextBridge({
-          fetchImpl: lens.createFetch({ spanNamePrefix: 'shelf' }),
+          fetchImpl: lens.createFetch({
+            fetchImpl: (input, init) => globalThis.fetch(input, init),
+            spanNamePrefix: 'shelf',
+          }),
           hasActiveContext: () => Boolean(lens.getContext().traceId),
         })
       : null;

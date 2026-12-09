@@ -18,20 +18,28 @@ export interface CreateCloudNodeLensOptions {
     | 'SENTRY_RELEASE'
     | 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'
     | 'OTEL_TRACES_SAMPLE_RATE'
-  >;
+  > & {
+    readonly APP_PRODUCT?: string;
+  };
   readonly version: string;
   readonly logger?: Pick<Logger, 'warn'>;
+  /** Lazy logger accessor for call sites that instantiate `lens` before `logger` so OTLP export errors still surface. */
+  readonly getLogger?: () => Pick<Logger, 'warn'> | undefined;
+  /** Optional minimum interval between OTLP export failure warnings (defaults to 60s). */
+  readonly otlpErrorLogIntervalMs?: number;
   /** Optional OTLP overrides for tests (e.g. custom `fetchImpl` or `flushIntervalMs: 0`). */
   readonly otlpOverrides?: Partial<NodeOtlpTracesConfig>;
 }
 
 const NOOP_LOG_SINK = (_entry: StructuredLogEntry): void => {};
+const DEFAULT_OTLP_ERROR_LOG_INTERVAL_MS = 60_000;
 
 const DEFAULT_OTLP_IGNORE_PATHS: ReadonlyArray<string | RegExp> = [
   '/metrics',
   '/healthz',
   '/api/health',
   '/api/health/*',
+  '/motion-api/health',
 ];
 
 /**
@@ -45,10 +53,14 @@ const DEFAULT_OTLP_IGNORE_PATHS: ReadonlyArray<string | RegExp> = [
  *   forced via `otlpOverrides` in tests).
  */
 export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLensClient {
-  const { role, config, version, logger, otlpOverrides } = options;
-  const app = role === 'api' ? 'opengame-api' : `opengame-${role}`;
+  const { role, config, version, logger, getLogger, otlpErrorLogIntervalMs, otlpOverrides } = options;
+  const product = config.APP_PRODUCT?.trim() || 'opengame';
+  const app = role === 'api' ? `${product}-api` : `${product}-${role}`;
   const environment = config.SENTRY_ENVIRONMENT || config.NODE_ENV || 'production';
   const release = config.SENTRY_RELEASE || version;
+  const errorLogIntervalMs = otlpErrorLogIntervalMs ?? DEFAULT_OTLP_ERROR_LOG_INTERVAL_MS;
+  let lastOtlpWarnAt = 0;
+  let suppressedOtlpErrors = 0;
 
   const configuredEndpoint =
     otlpOverrides?.tracesEndpoint !== undefined
@@ -65,7 +77,20 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
         onError:
           otlpOverrides?.onError ??
           ((error) => {
-            logger?.warn('OTLP trace export failed', { error });
+            const activeLogger = getLogger?.() ?? logger;
+            if (!activeLogger) return;
+            const now = Date.now();
+            if (lastOtlpWarnAt > 0 && now - lastOtlpWarnAt < errorLogIntervalMs) {
+              suppressedOtlpErrors += 1;
+              return;
+            }
+            const suppressed = suppressedOtlpErrors;
+            suppressedOtlpErrors = 0;
+            lastOtlpWarnAt = now;
+            activeLogger.warn('OTLP trace export failed', {
+              error,
+              ...(suppressed > 0 ? { suppressedCount: suppressed } : {}),
+            });
           }),
         ...otlpOverrides,
       }
@@ -75,7 +100,7 @@ export function createCloudNodeLens(options: CreateCloudNodeLensOptions): NodeLe
     app,
     environment,
     release,
-    scopeId: 'opengame',
+    scopeId: product,
     logSink: NOOP_LOG_SINK,
     ...(otlp ? { otlp } : {}),
   });

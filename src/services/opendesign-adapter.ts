@@ -73,10 +73,13 @@ export interface OpenDesignGatewayOptions {
   mediaStreamer?: (url: string, init: RequestInit) => Promise<Response>;
   /** Optional Redis-backed model catalog cache. */
   cache?: ModelCatalogCache;
-  /** Optional provider returning correlation headers (e.g. `traceparent`, `X-Tracert-Session-Id`). */
-  getPropagationHeaders?: () => Record<string, string>;
-  /** Optional wrapper around the resolved fetcher (e.g. `lens.createFetch`) for CLIENT spans + header propagation while preserving SSRF pinning. */
-  wrapFetcher?: (base: Fetcher) => Fetcher;
+  /**
+   * Optional wrapper around the resolved fetcher (e.g. `lens.createFetch`) for CLIENT spans +
+   * child `traceparent` / `X-Tracert-*` propagation while preserving SSRF pinning.
+   * Receives the list of internal gateway base URLs (`targets`) so propagation headers never
+   * leak onto external third-party URLs.
+   */
+  wrapFetcher?: (base: Fetcher, targets: readonly string[]) => Fetcher;
 }
 
 function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
@@ -221,10 +224,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly maxRefImageBytes: number;
   private readonly workspaceHeaderName: string;
   private readonly userHeaderName: string;
+  private readonly rawFetcher: Fetcher;
   private readonly fetcher: Fetcher;
   private readonly mediaStreamer: (url: string, init: RequestInit) => Promise<Response>;
   private readonly cache?: ModelCatalogCache;
-  private readonly getPropagationHeaders?: () => Record<string, string>;
   private readonly allowHttpTargets: boolean;
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
@@ -242,14 +245,15 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const baseFetcher: Fetcher =
       options.fetcher ??
       (this.apiUrl.startsWith('https://') ? publicProviderFetch : fetch);
-    this.fetcher = options.wrapFetcher ? options.wrapFetcher(baseFetcher) : baseFetcher;
+    const internalTargets = [this.apiUrl, this.linkUrl, ...(this.asrUrl ? [this.asrUrl] : [])];
+    this.rawFetcher = baseFetcher;
+    this.fetcher = options.wrapFetcher ? options.wrapFetcher(baseFetcher, internalTargets) : baseFetcher;
     this.mediaStreamer =
       options.mediaStreamer ??
       (options.fetcher
         ? (url, init) => options.fetcher!(url, { ...init, redirect: 'follow' })
         : (url, init) => streamMedia(url, init));
     this.cache = options.cache;
-    this.getPropagationHeaders = options.getPropagationHeaders;
   }
 
   /**
@@ -261,9 +265,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     extra: Record<string, string> = {},
   ): Record<string, string> {
-    const propagationHeaders = this.getPropagationHeaders ? this.getPropagationHeaders() : {};
     const headers: Record<string, string> = {
-      ...propagationHeaders,
       'x-internal-token': this.internalToken,
       Accept: 'application/json',
     };
@@ -511,8 +513,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw new GatewayError('provider_error', 'OpenDesign did not return a valid upload target');
     }
 
-    // Step 2: Presigned PUT MUST NOT carry Authorization header!
-    const putResponse = await this.fetcher(uploadUrl, {
+    // Step 2: Presigned PUT MUST NOT carry Authorization or internal correlation headers!
+    const putResponse = await this.rawFetcher(uploadUrl, {
       method: 'PUT',
       headers: {
         'Content-Type': input.mimeType,

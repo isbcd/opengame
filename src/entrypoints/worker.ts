@@ -10,12 +10,14 @@ import { VERSION } from '../../shared/version.ts';
 export async function runWorkerEntrypoint(): Promise<WorkerRuntimeHandle> {
   const config = getConfig();
   const role = config.WORKER_ROLE === 'render' ? 'worker-render' : 'worker-media';
+  let logger: ReturnType<typeof createLogger> | undefined;
   const lens = createCloudNodeLens({
     role,
     config,
     version: VERSION,
+    getLogger: () => logger,
   });
-  const logger = createLogger({
+  logger = createLogger({
     level: config.LOG_LEVEL,
     bindings: { service: role, role: config.WORKER_ROLE },
     contextProvider: lensLogContextProvider(lens),
@@ -33,10 +35,10 @@ export async function runWorkerEntrypoint(): Promise<WorkerRuntimeHandle> {
     config.WORKER_ROLE === 'media'
       ? createPlatformModelGateway(config, {
           opendesign: {
-            getPropagationHeaders: () => lens.getPropagationHeaders(),
-            wrapFetcher: (base) =>
+            wrapFetcher: (base, targets) =>
               lens.createFetch({
                 fetchImpl: base as typeof fetch,
+                targets,
                 spanNamePrefix: 'opendesign-gateway',
               }),
           },

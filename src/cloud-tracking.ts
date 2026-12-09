@@ -392,11 +392,13 @@ export function createCloudTracking(
   const trackingEnv: V2Env = envGate.env;
   const effectiveTestRunId = trackingEnv === 'test' ? rawTestRunId : undefined;
 
+  const rawScopeId = env.APP_PRODUCT?.trim();
   const tracertConfig: BrowserTracertConfig | null = buildBrowserTracertConfig({
     spmA: vars.raw('tracertSpmA'),
     endpoint: vars.raw('tracertEndpoint'),
     environment: normalizeTracertEnvironment(trackingEnv, trackingEnv === 'production' ? 'prod' : 'test'),
     appVersion,
+    ...(rawScopeId ? { scopeId: rawScopeId } : {}),
   });
 
   let tracertNode: TracertNode | null = null;

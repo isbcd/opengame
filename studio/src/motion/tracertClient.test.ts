@@ -21,6 +21,20 @@ import {
   resetBrowserObservabilityForTests,
   type SentryBrowserSdkLike,
 } from '@openmotion/observability/browser';
+import {
+  TRACKING_RUNTIME_CONFIG_ELEMENT_ID,
+  buildBrowserTrackingRuntimeConfig,
+} from '../../../shared/tracking-runtime-config';
+import {
+  initializeTracking,
+  resetMotionTrackingForTests,
+  trackMotion,
+} from './tracking';
+import {
+  resetMotionTrackingIdentity,
+  syncMotionTrackingIdentity,
+} from './trackingIdentity';
+import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 
 function createFakeTracertModule() {
   const calls = {
@@ -474,8 +488,12 @@ describe('tracertClient adapter', () => {
   });
 
   it('boots via @powerformer/lens with 4-segment SPM auto-instrumentation, root scopeId, and Sentry tag linkage', async () => {
+    const happyDomCtrl = (globalThis as unknown as { happyDOM?: { setURL: (url: string) => void } }).happyDOM;
+    const prevHref = window.location.href;
+    happyDomCtrl?.setURL('https://app.open-design.ai/');
     const collectorRequests: Array<{ spmA: unknown; scope_id?: unknown; batch: Array<Record<string, unknown>> }> = [];
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const originalWindowFetch = window.fetch;
+    const fetchSpy = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const parsed = JSON.parse(String(init?.body ?? '{}')) as {
         spmA: unknown;
         scope_id?: unknown;
@@ -491,6 +509,7 @@ describe('tracertClient adapter', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
     });
+    window.fetch = fetchSpy as unknown as typeof fetch;
 
     const sentryTags: Record<string, string | undefined> = {};
     const sentryBreadcrumbs: Array<Record<string, unknown>> = [];
@@ -590,10 +609,103 @@ describe('tracertClient adapter', () => {
       expect(sentryExceptions).toHaveLength(1);
       // Tracert /t/events breadcrumbs are filtered out from existing Sentry
       expect(beforeBreadcrumbHook?.({ category: 'fetch', data: { url: 'https://tracert-analytics.com/t/events' } })).toBeNull();
+
+      // Presigned-storage redirect URLs MUST NOT receive X-Tracert-* headers (avoids S3/R2 CORS preflight),
+      // while normal same-origin API calls DO receive X-Tracert-Session-Id.
+      const seenHeaders = new Map<string, Headers>();
+      const wrappedFetch = window.fetch;
+      fetchSpy.mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        seenHeaders.set(url, new Headers(init?.headers));
+        return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 200 });
+      });
+      await wrappedFetch('/api/projects');
+      await wrappedFetch('/api/projects/p1/preview/index.html');
+      await wrappedFetch('/api/assets/a1/versions/v1/file');
+      await wrappedFetch('/api/exports/e1/download');
+      await wrappedFetch('/motion-api/template-source');
+
+      expect(seenHeaders.get('/api/projects')?.get('x-tracert-session-id')).toBeTruthy();
+      expect(seenHeaders.get('/api/projects/p1/preview/index.html')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/api/assets/a1/versions/v1/file')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/api/exports/e1/download')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/motion-api/template-source')?.get('x-tracert-session-id')).toBeNull();
+
+      // Identity, consent denial, and teardown all stay synced through `activeLens` without writing fallback sessionStorage
+      syncTracertIdentity({ signedIn: true, userId: 'usr_lens_sync' });
+      expect(lens!.getContext().userId).toBe('usr_lens_sync');
+      setTracertEnabled(false);
+      expect(sessionStorage.getItem('lens.fallback.session.v1')).toBeNull();
+
+      resetTracertForTests();
+      expect(sentryTags.session_id).toBeUndefined();
+      expect(sentryTags.scope_id).toBeUndefined();
     } finally {
       section.remove();
-      fetchSpy.mockRestore();
+      window.fetch = originalWindowFetch;
       resetBrowserObservabilityForTests();
+      if (prevHref) happyDomCtrl?.setURL(prevHref);
+    }
+  });
+
+  it('boots createWebLens in Cloud protocol: v2 via initializeTracking() without rotating od_device_id or dual-reporting legacy trackMotion', async () => {
+    resetMotionTrackingForTests();
+    const { mod: fakeMod, calls } = createFakeTracertModule();
+    setTracertSdkLoaderForTests(async () => fakeMod);
+
+    const runtimeCfg = buildBrowserTrackingRuntimeConfig({
+      posthogEnabled: false,
+      allowlistEnabled: true,
+      protocol: 'v2',
+      env: 'test',
+      surface: 'cloud_web',
+      appVersion: '0.2.0',
+      appCommit: '1234567',
+      tracert: {
+        spmA: 1,
+        endpoint: '/t/events',
+        environment: 'test',
+        appVersion: '0.2.0',
+        scopeId: 'opengame',
+      },
+    });
+    const script = document.createElement('script');
+    script.id = TRACKING_RUNTIME_CONFIG_ELEMENT_ID;
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(runtimeCfg);
+    document.head.appendChild(script);
+
+    try {
+      await initializeTracking();
+      await flushTracert();
+
+      const lens = getActiveCloudLens();
+      expect(lens).not.toBeNull();
+      expect(lens!.getContext().scopeId).toBe('opengame');
+      expect(calls.init).toHaveLength(1);
+
+      // Legacy trackMotion() remains strictly disabled in Cloud v2 (no dual-report of v2 business events)
+      const legacyStatus = await trackMotion('page_view', {
+        page_name: 'explore',
+        view_id: crypto.randomUUID(),
+        embedded: false,
+        has_project: false,
+      });
+      expect(legacyStatus).toBe('disabled');
+      expect(calls.capture).toHaveLength(0);
+
+      // Identity syncs through activeLens while preserving od_device_id across sign-in/sign-out/reset
+      const initialDeviceId = getBrowserTrackingDeviceId();
+      syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_v2_1', workspaceId: 'ws_v2_1' });
+      expect(lens!.getContext().userId).toBe('acct_v2_1');
+      expect(getBrowserTrackingDeviceId()).toBe(initialDeviceId);
+
+      resetMotionTrackingIdentity();
+      expect(lens!.getContext().userId).toBeNull();
+      expect(getBrowserTrackingDeviceId()).toBe(initialDeviceId);
+    } finally {
+      script.remove();
+      resetMotionTrackingForTests();
     }
   });
 });

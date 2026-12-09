@@ -6,6 +6,11 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { parseTraceparent } from '@powerformer/lens/node';
 import {
+  initBrowserObservability,
+  resetBrowserObservabilityForTests,
+  type SentryBrowserSdkLike,
+} from '../../packages/observability/browser.ts';
+import {
   RUNTIME_CONFIG_GLOBAL_KEY,
   RUNTIME_CONFIG_PLACEHOLDER,
   buildBrowserObservabilityConfig,
@@ -14,6 +19,8 @@ import {
   readBrowserObservabilityConfig,
   serializeRuntimeConfigScript,
 } from '../../packages/observability/config.ts';
+import { buildBrowserTrackingRuntimeConfig } from '../../shared/tracking-runtime-config.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import {
   sanitizeHeaders,
   sanitizeSentryBreadcrumb,
@@ -566,6 +573,7 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
 
     const config = parseConfig(
       baseDevEnv({
+        APP_PRODUCT: 'opengame',
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: collectorUrl,
         OTEL_TRACES_SAMPLE_RATE: '1',
         SENTRY_ENVIRONMENT: 'test',
@@ -845,5 +853,261 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.ok(errorServerSpan, 'expected failing API SERVER OTLP span');
     assert.equal(errorServerSpan.status.code, 2);
     assert.equal(errorServerSpan.events?.some((e) => e.name === 'exception'), true);
+  });
+
+  it('reproduces all OpenGame Sentry redaction, preview-drop, and 50-error session cap rules via pinned @powerformer/lens sentryPlugin', async (t) => {
+    resetBrowserObservabilityForTests();
+    t.after(() => resetBrowserObservabilityForTests());
+
+    const capturedInit: { options: Record<string, unknown> | null } = { options: null };
+    const fakeSdk: SentryBrowserSdkLike = {
+      init: ((opts: Record<string, unknown>) => {
+        capturedInit.options = opts;
+      }) as unknown as SentryBrowserSdkLike['init'],
+      browserTracingIntegration: (() => ({ name: 'BrowserTracing' })) as unknown as SentryBrowserSdkLike['browserTracingIntegration'],
+      captureException: () => 'evt-1',
+      captureReactException: () => 'evt-2',
+      reactErrorHandler: () => () => {},
+      setUser: () => {},
+      setTag: () => {},
+      setContext: () => {},
+      addBreadcrumb: () => {},
+      flush: async () => true,
+      metrics: { distribution: () => {} } as unknown as SentryBrowserSdkLike['metrics'],
+    };
+
+    const ok = initBrowserObservability({
+      config: {
+        dsn: TEST_DSN,
+        environment: 'test',
+        tracesSampleRate: 0.1,
+        previewOrigin: 'https://preview.games.test',
+      },
+      sdk: fakeSdk,
+    });
+    assert.equal(ok, true);
+    assert.ok(capturedInit.options, 'expected Sentry.init to be called');
+
+    const beforeSend = capturedInit.options.beforeSend as (event: Record<string, unknown>, hint?: unknown) => Record<string, unknown> | null;
+    const beforeSendTransaction = capturedInit.options.beforeSendTransaction as (event: Record<string, unknown>) => Record<string, unknown> | null;
+    const beforeBreadcrumb = capturedInit.options.beforeBreadcrumb as (crumb: Record<string, unknown>) => Record<string, unknown> | null;
+    assert.equal(typeof beforeSend, 'function');
+    assert.equal(typeof beforeSendTransaction, 'function');
+    assert.equal(typeof beforeBreadcrumb, 'function');
+
+    // 1. Scrubs om_pt_/om_pl_ preview credentials, preview_token, X-Amz-Signature, and OAuth code/state
+    const scrubbed = beforeSend({
+      message: `Leak om_pt_abc123.def456 and om_pl_${'x'.repeat(43)}`,
+      request: {
+        url: 'https://app.open-design.ai/auth/callback?code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
+      },
+    });
+    assert.ok(scrubbed);
+    assert.equal(String(scrubbed.message).includes('om_pt_abc123'), false);
+    assert.equal(String(scrubbed.message).includes(`om_pl_${'x'.repeat(43)}`), false);
+    const reqUrl = String((scrubbed.request as { url?: string })?.url ?? '');
+    assert.equal(reqUrl.includes('secret_code'), false);
+    assert.equal(reqUrl.includes('secret_state'), false);
+    assert.equal(reqUrl.includes('tok1'), false);
+    assert.equal(reqUrl.includes('sig123'), false);
+
+    // 2. Scrubs sensitive query params on breadcrumbs and drops /t/events breadcrumbs
+    const crumb = beforeBreadcrumb({
+      category: 'fetch',
+      data: { url: 'https://app.open-design.ai/api/foo?preview_token=pt_secret&X-Amz-Signature=abc' },
+    });
+    assert.ok(crumb);
+    const crumbUrl = String((crumb.data as { url?: string })?.url ?? '');
+    assert.equal(crumbUrl.includes('pt_secret'), false);
+    assert.equal(crumbUrl.includes('abc'), false);
+    assert.equal(beforeBreadcrumb({ category: 'fetch', data: { url: 'https://tracert-analytics.com/t/events' } }), null);
+
+    // 3. Drops /api/projects/*/preview events and transactions
+    assert.equal(
+      beforeSend({
+        request: { url: 'https://app.open-design.ai/api/projects/p1/preview/index.html?preview_token=secret' },
+      }),
+      null,
+    );
+    assert.equal(
+      beforeSendTransaction({
+        request: { url: 'https://app.open-design.ai/api/projects/p1/preview/index.html' },
+      }),
+      null,
+    );
+
+    // 4. Enforces 50-error per-session cap (1 error already accepted above -> 49 more accepted, 51st dropped)
+    for (let i = 0; i < 49; i++) {
+      assert.notEqual(beforeSend({ message: `err-${i}` }), null, `expected error ${i + 2} to be allowed`);
+    }
+    assert.equal(beforeSend({ message: 'err-overflow' }), null);
+  });
+
+  it('OpenDesignModelGateway emits child CLIENT traceparent to internal API and never leaks correlation headers onto presigned S3 PUTs', async (t) => {
+    const exportedSpans: Array<{ name: string; spanId: string; parentSpanId?: string; traceId: string }> = [];
+    const lens = createCloudNodeLens({
+      role: 'api',
+      config: parseConfig(
+        baseDevEnv({
+          APP_PRODUCT: 'opengame',
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:4318/v1/traces',
+          OTEL_TRACES_SAMPLE_RATE: '1',
+        }),
+      ),
+      version: VERSION,
+      otlpOverrides: {
+        flushIntervalMs: 0,
+        fetchImpl: async (_url, init) => {
+          const payload = JSON.parse(String(init?.body ?? '{}')) as {
+            resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: Array<{ name: string; spanId: string; parentSpanId?: string; traceId: string }> }> }>;
+          };
+          for (const rs of payload.resourceSpans ?? []) {
+            for (const ss of rs.scopeSpans ?? []) {
+              exportedSpans.push(...(ss.spans ?? []));
+            }
+          }
+          return new Response('{}', { status: 200 });
+        },
+      },
+    });
+    t.after(() => lens.shutdown(1000));
+
+    const recordedCalls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const baseFetcher: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+      recordedCalls.push({ url, method: init?.method ?? 'GET', headers });
+      if (url.endsWith('/api/v1/media/uploads')) {
+        return Response.json({
+          asset_id: 'asset_123',
+          upload_url: 'https://r2-presigned.example.invalid/bucket/obj?X-Amz-Signature=deadbeef',
+        });
+      }
+      if (url.startsWith('https://r2-presigned.example.invalid/')) {
+        return new Response(null, { status: 200 });
+      }
+      if (url.endsWith('/commit')) {
+        return Response.json({ status: 'ready' });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.internal.test',
+      linkUrl: 'https://link.internal.test',
+      internalToken: 'tok-internal',
+      fetcher: baseFetcher,
+      wrapFetcher: (base, targets) =>
+        lens.createFetch({
+          fetchImpl: base as typeof fetch,
+          targets,
+          spanNamePrefix: 'opendesign-gateway',
+        }),
+    });
+
+    const parentTraceId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const parentSpanId = '1234567890abcdef';
+    await lens.withContext(
+      {
+        traceId: parentTraceId,
+        spanId: parentSpanId,
+        requestId: 'req_gw_1',
+        sessionId: 'sess_gw_1',
+        anonymousId: 'anon_gw_1',
+      },
+      async () => {
+        const uploaded = await gateway.uploadReference(
+          { workspaceId: 'ws-1', externalWorkspaceId: 'ext-ws-1', externalUserId: 'ext-u-1' },
+          { bytes: Buffer.from('hello'), mimeType: 'image/png', idempotencyKey: 'idem-1' },
+        );
+        assert.equal(uploaded.remoteAssetId, 'asset_123');
+      },
+    );
+    await lens.flush({ timeoutMs: 2000 });
+
+    const createCall = recordedCalls.find((c) => c.url.endsWith('/api/v1/media/uploads'));
+    const putCall = recordedCalls.find((c) => c.url.startsWith('https://r2-presigned.example.invalid/'));
+    const commitCall = recordedCalls.find((c) => c.url.endsWith('/commit'));
+    assert.ok(createCall && putCall && commitCall);
+
+    // Internal gateway POST receives a NEW child CLIENT spanId (NOT the parent spanId) matching exported OTLP CLIENT spans
+    const createTp = parseTraceparent(createCall.headers.traceparent);
+    assert.equal(createTp?.traceId, parentTraceId);
+    assert.notEqual(createTp?.spanId, parentSpanId);
+    assert.equal(createCall.headers['x-tracert-session-id'], 'sess_gw_1');
+
+    const matchingClientSpan = exportedSpans.find(
+      (s) => s.spanId === createTp?.spanId && s.parentSpanId === parentSpanId,
+    );
+    assert.ok(matchingClientSpan, 'expected downstream traceparent spanId to match exported CLIENT OTLP span');
+
+    // External presigned S3/R2 PUT must carry ZERO correlation or auth headers
+    assert.equal(putCall.headers.traceparent, undefined);
+    assert.equal(putCall.headers['x-request-id'], undefined);
+    assert.equal(putCall.headers['x-tracert-session-id'], undefined);
+    assert.equal(putCall.headers['x-tracert-anonymous-id'], undefined);
+    assert.equal(putCall.headers.authorization, undefined);
+  });
+
+  it('handles empty OTEL_TRACES_SAMPLE_RATE, preserves optional tracert.scopeId, derives product service name, and logs rate-limited OTLP export warnings', async (t) => {
+    // 1. Empty string OTEL_TRACES_SAMPLE_RATE falls back to default 1 (never coerced to 0)
+    const parsedCfg = parseConfig(
+      baseDevEnv({
+        APP_PRODUCT: 'openmotion',
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:4318/v1/traces',
+        OTEL_TRACES_SAMPLE_RATE: '',
+      }),
+    );
+    assert.equal(parsedCfg.OTEL_TRACES_SAMPLE_RATE, 1);
+
+    // 2. buildBrowserTrackingRuntimeConfig preserves optional scopeId cleanly (typechecked)
+    const runtimeWithScope = buildBrowserTrackingRuntimeConfig({
+      posthogEnabled: false,
+      tracert: { spmA: 1, environment: 'test', scopeId: 'opengame' },
+    });
+    assert.equal(runtimeWithScope.tracert?.scopeId, 'opengame');
+    const runtimeWithoutScope = buildBrowserTrackingRuntimeConfig({
+      posthogEnabled: false,
+      tracert: { spmA: 1, environment: 'test' },
+    });
+    assert.equal(runtimeWithoutScope.tracert?.scopeId, undefined);
+
+    // 3. Lazy getLogger surfaces rate-limited warnings on OTLP export failure & respects APP_PRODUCT
+    const warnings: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    let lazyLogger: { warn: (msg: string, fields?: Record<string, unknown>) => void } | undefined;
+    const lens = createCloudNodeLens({
+      role: 'api',
+      config: parsedCfg,
+      version: VERSION,
+      getLogger: () => lazyLogger,
+      otlpErrorLogIntervalMs: 60_000,
+      otlpOverrides: {
+        flushIntervalMs: 0,
+        fetchImpl: async () => new Response('collector down', { status: 503 }),
+      },
+    });
+    t.after(() => lens.shutdown(1000));
+    lazyLogger = {
+      warn(msg, fields) {
+        warnings.push({ msg, fields });
+      },
+    };
+
+    assert.equal(lens.getContext().scopeId, 'openmotion');
+    await lens.withContext({ traceId: 'cccccccccccccccccccccccccccccccc' }, async () => {
+      await lens.startSpan('test.op', async () => {});
+    });
+    await lens.flush({ timeoutMs: 2000 });
+    await lens.withContext({ traceId: 'dddddddddddddddddddddddddddddddd' }, async () => {
+      await lens.startSpan('test.op.2', async () => {});
+    });
+    await lens.flush({ timeoutMs: 2000 });
+
+    // Second failure within the 60s window is suppressed (rate-limited)
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.msg, 'OTLP trace export failed');
   });
 });
