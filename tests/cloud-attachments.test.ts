@@ -469,6 +469,19 @@ test('an upload written to Shelf is handed to the library; screenshots are not, 
   assert.ok(shelf.has(kept.shelf!.projectId, 'u-2/b.png'));
 }));
 
+test('a design template is handed to the Agent by its ID and catalog title; an attached design project is mounted, not handed over (OPEND-6489)', async () => {
+  const withCatalog = sources({
+    catalogEntry: async (kind, id) => (kind === 'design-template' && id === 'dashboard' ? { title: 'Dashboard' } : null),
+  });
+  const template: SuperAgentResourceAttachment = { id: 'dashboard', kind: 'design-template', title: 'Old title' };
+  const project: SuperAgentResourceAttachment = { id: 'design-1', kind: 'design-project', title: 'Deck' };
+  const { text, attachments } = await handOver([template, project], { sources: withCatalog });
+  assert.deepEqual(parse(text), [{ type: 'design-template', templateId: 'dashboard', title: 'Dashboard' }]);
+  assert.deepEqual(attachments, []);
+  await assert.rejects(preparePilotAttachments([{ ...template, id: 'gone' }], withCatalog),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'template_not_found');
+});
+
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
   const lookups: string[] = [];
   const withCatalog = sources({
