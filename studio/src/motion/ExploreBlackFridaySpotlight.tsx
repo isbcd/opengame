@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
+import { reportHotGamesRailBrowse, reportHotGamesRailView } from './yearEndHeroTracking';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
 import type { GameGenre } from '../../../shared/game-contract';
 
@@ -219,6 +220,7 @@ function FloatingGameHoverPreview({
 }
 
 export function ExploreBlackFridaySpotlight({
+  active,
   onOpenGame,
 }: {
   active: boolean;
@@ -238,6 +240,31 @@ export function ExploreBlackFridaySpotlight({
   const hoverCloseTimerRef = useRef<number | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const railViewReportedRef = useRef(false);
+
+  // One rail view per mount, once the rail is at least half visible while Explore is the active page.
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!active || !section || railViewReportedRef.current) return;
+    const report = () => {
+      if (railViewReportedRef.current) return;
+      railViewReportedRef.current = true;
+      reportHotGamesRailView();
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      report();
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+        report();
+        observer.disconnect();
+      }
+    }, { threshold: 0.5 });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [active]);
 
   const clearHoverTimers = useCallback(() => {
     if (hoverOpenTimerRef.current !== null) {
@@ -429,6 +456,7 @@ export function ExploreBlackFridaySpotlight({
 
   return (
     <section
+      ref={sectionRef}
       className="om-editorial-picks"
       data-bf-spotlight="true"
       aria-label={t('Play Hot Games, Remix in 1 Click')}
@@ -440,7 +468,10 @@ export function ExploreBlackFridaySpotlight({
             type="button"
             className="om-editorial-rail-nav om-editorial-rail-nav-prev"
             aria-label={t('Previous')}
-            onClick={() => scrollByStep(-1)}
+            onClick={() => {
+              reportHotGamesRailBrowse('previous');
+              scrollByStep(-1);
+            }}
           >
             <RemixIcon name="arrow-left-s-line" size={20} />
           </Button>
@@ -456,7 +487,10 @@ export function ExploreBlackFridaySpotlight({
           type="button"
           className="om-editorial-rail-nav om-editorial-rail-nav-next"
           aria-label={t('Next')}
-          onClick={() => scrollByStep(1)}
+          onClick={() => {
+            reportHotGamesRailBrowse('next');
+            scrollByStep(1);
+          }}
         >
           <RemixIcon name="arrow-right-s-line" size={20} />
         </Button>
@@ -471,7 +505,7 @@ export function ExploreBlackFridaySpotlight({
             clearHoverTimers();
             const target = hoverPreview;
             setHoverPreview(null);
-            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game' });
+            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game', expanded: true });
             onOpenGame?.(target.pick.id);
           }}
         />
