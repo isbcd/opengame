@@ -1,3 +1,4 @@
+import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -8,6 +9,7 @@ import {
   useCloudDisklessMode,
   useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
@@ -95,6 +97,7 @@ export interface CloudAccountSummary extends AccountSummary {
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  signupGrant?: SignupGrant | null;
   modelGateway?: {
     provider: string;
     mode: 'opendesign' | 'mock';
@@ -124,6 +127,7 @@ interface CloudSummaryApiResponse {
     plan?: string;
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
+    signupGrant?: unknown;
     balanceUsd?: number | null;
     unavailable?: boolean;
   };
@@ -195,6 +199,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
+    signupGrant: parseSignupGrant(raw.billing?.signupGrant),
     modelGateway: raw.modelGateway,
   };
 }
@@ -687,7 +692,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     const updated = await refresh(true);
     const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
     const stateOrBillingChanged = Boolean(updated && (updated.state !== account?.state || updated.plan?.trim().toLowerCase() !== account?.plan?.trim().toLowerCase()
-      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)));
+      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)
+      || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
     // The header balance reads its own copy of the account; announce a new balance so it follows.
     if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));
@@ -835,8 +841,12 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   // The connector opens the activation page itself; the link is the fallback, and leads only when opening failed.
   const browserLink = authUrl && <a className="om-button" data-primary={account.browserOpened === false || undefined} href={authUrl} target="_blank" rel="noreferrer" onClick={() => (onOpenBrowserSignIn ? onOpenBrowserSignIn() : tracking.reportSettingsClick('account', 'open_browser_signin'))}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   const copyAuthLinkButton = authUrl && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyAuthorizationUrl()}><RemixIcon name={linkCopied ? 'check-line' : 'file-copy-line'} size={15} />{t(linkCopied ? 'Sign-in link copied' : 'Copy sign-in link')}</Button>;
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   if (!signedIn && !pending && !expired && !failure) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} />;
-  return <section className="om-card om-account-summary"><div><h2 className="om-subtitle">{t(signedIn ? 'Connected to OpenDesign' : syncing ? 'Finishing sign-in' : pending ? 'Complete sign-in in your browser' : expired ? 'OpenDesign sign-in expired' : 'Sign in to OpenDesign')}</h2><p className="om-muted">{t(signedIn ? 'Account models and your own providers can be selected side by side.' : expired ? 'Sign in again to keep using your account models, subscription and usage.' : 'Sign in with OpenDesign to sync your models, subscription and usage.')}</p>
+  const signedInSubtitle = modelProvidersEnabled
+    ? 'Account models and your own providers can be selected side by side.'
+    : 'One account. Your models, together.';
+  return <section className="om-card om-account-summary"><div><h2 className="om-subtitle">{t(signedIn ? 'Connected to OpenDesign' : syncing ? 'Finishing sign-in' : pending ? 'Complete sign-in in your browser' : expired ? 'OpenDesign sign-in expired' : 'Sign in to OpenDesign')}</h2><p className="om-muted">{t(signedIn ? signedInSubtitle : expired ? 'Sign in again to keep using your account models, subscription and usage.' : 'Sign in with OpenDesign to sync your models, subscription and usage.')}</p>
     {pending && <p className="om-muted" role="status">{t(syncing ? 'Authorized. Syncing your account…' : account.authorizationUrl ? 'Waiting for browser authorization…' : 'Connecting to OpenDesign. Please wait…')}{account.userCode && !syncing && <strong className="om-account-code">{account.userCode}</strong>}</p>}
     {authUrl && <><p className="om-muted">{t('Or copy this link to open it in another browser:')}</p><pre className="om-code-block" data-account-auth-url>{authUrl}</pre></>}
     {account.error && <p className="om-muted" role="alert">{t(account.error)}</p>}
@@ -848,6 +858,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
 export function AccountSettings({ subscription = false, openProviders }: { subscription?: boolean; openProviders: () => void }) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
   const cloud = useCloudDisklessMode();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
   const [refreshing, setRefreshing] = useState(false);
   const signedIn = state.account?.state === 'signed-in';
@@ -884,13 +895,15 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
           {signedIn && plan !== 'free' && <>{subscriptionOpener.button('manage_subscription')}{!plan && subscriptionOpener.link}</>}
         </section>
       </> : <>
-        <section className="om-card om-settings-row">
-          <div className="om-account-models-copy">
-            <h2 className="om-subtitle">{t('Your models, your choice')}</h2>
-            <p className="om-muted" data-quiet>{t('Use account models or connect your own API keys. Choose a default for each capability.')}</p>
-          </div>
-          <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
-        </section>
+        {modelProvidersEnabled && (
+          <section className="om-card om-settings-row">
+            <div className="om-account-models-copy">
+              <h2 className="om-subtitle">{t('Your models, your choice')}</h2>
+              <p className="om-muted" data-quiet>{t('Use account models or connect your own API keys. Choose a default for each capability.')}</p>
+            </div>
+            <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
+          </section>
+        )}
         {cloud && signedIn && Boolean(account?.patAuthEnabled) && <WorkspaceTokens key={accountKey} showToast={toast.showToast} />}
       </>}
     </>}

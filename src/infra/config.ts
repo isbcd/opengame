@@ -13,8 +13,9 @@ import {
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
-import { resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
+import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -70,6 +71,7 @@ const rawConfigSchema = z.object({
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
+  STUDIO_CSP_ENFORCE: booleanEnv.optional(),
   PRISM_CONTENT_ENV: z.preprocess(value => value === '' ? undefined : value, z.enum(['dev', 'prod']).optional()),
   PRISM_PUBLIC_ORIGIN: optionalUrl,
   CATALOG_FILMSTRIP_AUTO_BAKE: booleanEnv.default(true),
@@ -271,6 +273,11 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const normalizedTrackingEnv = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
   const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
   const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
+  // Test deployments exercise the enforcing policy before production opts in.
+  config.STUDIO_CSP_ENFORCE ??= config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
+  if (config.STUDIO_CSP_ENFORCE && !hasIsolatedStudioContentOrigins(config)) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
+  }
   const isProductionCloud =
     config.APP_DEPLOYMENT_MODE === 'cloud' &&
     (
@@ -365,15 +372,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
   const posthogToken = runtimeVars.get('posthogToken') || runtimeVars.get('posthogKey') || '';
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
-  const hasTrackingSink =
-    !trackingLockedOff &&
-    (Boolean(config.APP_TRACERT_SPM_A) ||
-      ((trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken)));
+  const posthogRequested =
+    !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
+  const hasTrackingSink = !trackingLockedOff && (Boolean(config.APP_TRACERT_SPM_A) || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,
+    publicOrigin: runtimeVars.raw('publicOrigin'),
+    prodHostAllowlist: parseProdHostList(config.APP_TRACKING_PROD_HOSTS),
     hasAnySinkConfigured: hasTrackingSink,
-    activeApiKey: posthogToken || undefined,
+    activeApiKey: posthogRequested ? posthogToken : undefined,
     prodApiKey: config.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: config.APP_TRACKING_NONPROD_API_KEY,
   });
@@ -403,6 +411,21 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...config,
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
+  });
+}
+
+/** A credential-bearing app must not share its cookie hostname with executable user content. */
+export function hasIsolatedStudioContentOrigins(config: Pick<AppConfig,
+  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'WEB_PUBLISH_PUBLIC_ORIGIN' | 'APP_GAME_PREVIEW_ORIGIN'
+>): boolean {
+  const app = normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN);
+  const preview = normalizeStrictHttpsCspOrigin(config.PREVIEW_PUBLIC_ORIGIN);
+  if (!app || !preview) return false;
+  const hostname = new URL(app).hostname;
+  const contentOrigins = [preview, config.WEB_PUBLISH_PUBLIC_ORIGIN, config.APP_GAME_PREVIEW_ORIGIN].filter((origin): origin is string => Boolean(origin));
+  return contentOrigins.every(raw => {
+    const origin = normalizeStrictHttpsCspOrigin(raw);
+    return origin !== null && new URL(origin).hostname !== hostname;
   });
 }
 
