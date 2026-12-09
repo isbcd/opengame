@@ -498,6 +498,29 @@ describe('Pilot session management', () => {
     assert.equal(pilot.calls.length, 0);
   });
 
+  it('records attached and artifact-bound motion projects without requesting a Shelf mount', async () => {
+    const { pilot, chat, sessions, projects } = setup();
+    chat.artifacts.push({
+      id: 'motion:motion-a',
+      kind: 'motion-project',
+      title: 'Config Reel',
+      projectId: 'motion-a',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    chat.messages.push({
+      id: 'm1',
+      role: 'user',
+      text: 'Change the title color to red',
+      createdAt: 1,
+      attachments: [{ id: 'motion-a', kind: 'motion-project', title: 'Config Reel' }],
+    });
+    const session = await sessions.ensureSession({ chat, turnUserMessageId: 'm1' });
+    assert.deepEqual(plain(session).projects, [{ studio: 'motion', projectId: 'motion-a', access: 'rw' }]);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId, item.access]), [['motion', 'motion-a', 'rw']]);
+  });
+
   it('falls back to the latest game the conversation produced and ignores one that is gone', async () => {
     const { chat, sessions } = setup();
     chat.artifacts.push({ id: 'x', kind: 'game-project', title: 'Old', projectId: 'game-b', createdAt: 1, updatedAt: 1 });

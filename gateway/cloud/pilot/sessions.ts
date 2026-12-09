@@ -394,9 +394,25 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }));
   }
 
+  /** Motion projects attached to the turn or already presented in the conversation. */
+  function motionProjectIds(turn: PilotTurn): string[] {
+    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
+    const fromAttachments = (message?.attachments ?? []).flatMap(item => {
+      if (item.kind === 'motion-project' && item.id) return [item.id];
+      if (item.kind === 'browser-annotation' && item.annotation?.artifactKind === 'motion-project' && item.annotation.projectId) {
+        return [item.annotation.projectId];
+      }
+      return [];
+    });
+    const fromArtifacts = turn.chat.artifacts.flatMap(item =>
+      item.kind === 'motion-project' && item.projectId ? [item.projectId] : [],
+    );
+    return [...new Set([...fromArtifacts, ...fromAttachments])];
+  }
+
   /**
-   * The conversation's projects, after recording the turn's game and attached design projects as ones the
-   * conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
+   * The conversation's projects, after recording the turn's game, attached design projects, and motion projects as
+   * ones the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
   async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<ChatProjectRecord[]> {
@@ -410,6 +426,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }
     for (const design of await attachedDesigns(turn)) {
       await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
+    }
+    for (const projectId of motionProjectIds(turn)) {
+      await projectStore.add(turn.chat.id, { studio: 'motion', projectId, access: 'rw' });
     }
     const projects = await projectStore.list(turn.chat.id);
     return (await mayWrite()) ? projects : projects.map(project => ({ ...project, access: 'ro' as const }));

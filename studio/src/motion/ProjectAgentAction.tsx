@@ -18,14 +18,17 @@ import { SettingsError, SettingsLoading } from './settingsPrimitives';
 export function ProjectAgentAction() {
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const { t } = useI18n();
-  const { projectId, writeBlockedReason } = useStudioShellContext();
-  const { workspace, switchingDisabled, settingsOpen } = useWorkspaceChrome();
+  const { projectId, waitForPendingDomEditSaves, writeBlockedReason } = useStudioShellContext();
+  const { workspace, switchingDisabled, settingsOpen, openInSuperAgent } = useWorkspaceChrome();
   const history = useMotionHistoryOperation();
   const [open, setOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
+  const [openingAgent, setOpeningAgent] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const currentProject = workspace.status?.projectId === projectId ? projectId : '';
   const canCopy = Boolean(currentProject && !workspace.busy && !history.busy && !writeBlockedReason);
+  const project = workspace.projects.find(item => item.id === currentProject);
+  const projectTitle = project?.title || workspace.status?.projectTitle || t('Untitled');
   useEffect(() => setOpen(false), [projectId, settingsOpen]);
 
   if (getSuperAgentMotionEmbedConfig()) {
@@ -46,7 +49,56 @@ export function ProjectAgentAction() {
     );
   }
 
-  if (!externalAgentSetup) return null;
+  if (!externalAgentSetup) {
+    if (!openInSuperAgent) return null;
+    const handleOpenInAgent = async () => {
+      if (!canCopy || switchingDisabled || settingsOpen || openingAgent) return;
+      setOpeningAgent(true);
+      try {
+        await waitForPendingDomEditSaves();
+        openInSuperAgent({
+          prompt: '',
+          mode: 'motion',
+          title: projectTitle,
+          initialArtifact: {
+            id: `motion:${currentProject}`,
+            kind: 'motion-project',
+            title: projectTitle,
+            projectId: currentProject,
+            ...(workspace.status?.sessionId ? { sessionId: workspace.status.sessionId } : {}),
+          },
+          attachments: [
+            {
+              id: currentProject,
+              kind: 'motion-project',
+              title: projectTitle,
+            },
+          ],
+        });
+      } catch {
+        // Keep the user in the editor if flushing pending edits fails.
+      } finally {
+        setOpeningAgent(false);
+      }
+    };
+
+    return (
+      <Tooltip label={t('Ask Agent')}>
+        <Button
+          variant="plain"
+          size="sm"
+          className="motion-project-agent-trigger inline-flex items-center gap-1.5"
+          disabled={!canCopy || switchingDisabled || settingsOpen || openingAgent}
+          loading={openingAgent}
+          aria-label={t('Ask Agent')}
+          onClick={() => void handleOpenInAgent()}
+        >
+          <RemixIcon name="sparkling-line" size={13} />
+          <span>{t('Ask Agent')}</span>
+        </Button>
+      </Tooltip>
+    );
+  }
   return <Popover.Root modal={false} open={open} onOpenChange={next => {
     if (next) setHasOpened(true);
     setOpen(next);

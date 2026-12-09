@@ -787,3 +787,50 @@ test('two conversations claiming one draft upload at once: one wins and the othe
     await replicaB.close();
   }
 }));
+
+test('motion-project attachments and motion editor annotations serialize for cloud Pilot turns', async () => {
+  const motionAttachment: SuperAgentResourceAttachment = {
+    id: 'motion-proj-1',
+    kind: 'motion-project',
+    title: 'Launch Reel',
+  };
+  const motionAnnotation: SuperAgentResourceAttachment = {
+    id: 'motion-sel-1',
+    kind: 'browser-annotation',
+    title: 'Headline · 2.4s',
+    annotation: {
+      mode: 'motion-selection',
+      pageUrl: '/#project/motion-proj-1',
+      pageTitle: 'Launch Reel',
+      artifactId: 'motion:motion-proj-1',
+      artifactKind: 'motion-project',
+      projectId: 'motion-proj-1',
+      compositionPath: 'scenes/intro.html',
+      timeSec: 2.4,
+      durationSec: 12,
+      timeRange: { start: 2.0, end: 4.5 },
+      comment: 'Make this headline brighter',
+      selectedElements: [
+        { label: 'Headline', tagName: 'h1', selector: '#hero-title', hfId: 'hf-1', sourceFile: 'scenes/intro.html', text: 'Config 2026' },
+      ],
+      timelineClips: [
+        { id: 'clip-1', label: 'Intro', start: 0, duration: 4.5, track: 0, kind: 'composition' },
+      ],
+    },
+  };
+  const { text } = await handOver([motionAttachment, motionAnnotation], { projectId: 'game-p' });
+  const entries = parse(text);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[0], {
+    type: 'motion-project',
+    projectId: 'motion-proj-1',
+    title: 'Launch Reel',
+  });
+  assert.equal(entries[1].type, 'preview-annotation');
+  assert.equal(entries[1].projectId, 'motion-proj-1');
+  assert.equal(entries[1].compositionPath, 'scenes/intro.html');
+  assert.equal(entries[1].timeSec, 2.4);
+  assert.deepEqual(entries[1].timeRange, { start: 2.0, end: 4.5 });
+  assert.equal((entries[1].timelineClips as Array<{ id: string }>)[0].id, 'clip-1');
+  assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
+});

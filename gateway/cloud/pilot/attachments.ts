@@ -32,7 +32,7 @@ const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
 const CLOUD_ATTACHMENT_KINDS = new Set([
-  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'asset', 'skill', 'motion-template', 'design-template',
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template', 'design-template',
   'design-skill', 'brand-kit',
 ]);
 
@@ -144,8 +144,13 @@ function annotationEntry(attachment: SuperAgentResourceAttachment, max: number, 
     type: annotation.mode === 'console' ? 'runtime-errors' : 'preview-annotation',
     mode: annotation.mode,
     ...(gameId ? { gameId } : {}),
+    ...(annotation.artifactKind === 'motion-project' && annotation.projectId ? { projectId: annotation.projectId } : {}),
     ...(annotation.artifactId ? { artifactId: annotation.artifactId } : {}),
     ...(annotation.revision ? { revision: annotation.revision } : {}),
+    ...(annotation.compositionPath ? { compositionPath: clip(annotation.compositionPath, 200) } : {}),
+    ...(typeof annotation.timeSec === 'number' ? { timeSec: annotation.timeSec } : {}),
+    ...(typeof annotation.durationSec === 'number' ? { durationSec: annotation.durationSec } : {}),
+    ...(annotation.timeRange ? { timeRange: annotation.timeRange } : {}),
     ...(annotation.comment ? { comment: clip(annotation.comment, Math.max(max, 2000)) } : {}),
     ...(annotation.pageTitle ? { pageTitle: clip(annotation.pageTitle, 200) } : {}),
     ...(element ? {
@@ -160,6 +165,26 @@ function annotationEntry(attachment: SuperAgentResourceAttachment, max: number, 
         ...(element.sourceFile ? { sourceFile: element.sourceFile, sourceLine: element.sourceLine } : {}),
         rect: element.rect,
       },
+    } : {}),
+    ...(annotation.selectedElements?.length ? {
+      selectedElements: annotation.selectedElements.slice(0, 10).map(item => ({
+        label: clip(item.label, max),
+        tagName: item.tagName,
+        selector: clip(item.selector, max),
+        ...(item.hfId ? { hfId: item.hfId } : {}),
+        ...(item.sourceFile ? { sourceFile: item.sourceFile } : {}),
+        ...(item.text ? { text: clip(item.text, max) } : {}),
+      })),
+    } : {}),
+    ...(annotation.timelineClips?.length ? {
+      timelineClips: annotation.timelineClips.slice(0, 15).map(item => ({
+        id: item.id,
+        label: clip(item.label, 200),
+        start: item.start,
+        duration: item.duration,
+        ...(item.track !== undefined ? { track: item.track } : {}),
+        ...(item.kind ? { kind: item.kind } : {}),
+      })),
     } : {}),
     ...(annotation.region ? { region: annotation.region } : {}),
     ...(annotation.viewport ? { viewport: annotation.viewport } : {}),
@@ -201,6 +226,7 @@ type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
+  | { kind: 'motion-project'; projectId: string; title: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
 
@@ -215,6 +241,15 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (!attachment.id || (sources.hasDesign && !await sources.hasDesign(attachment.id))) {
         throw new CloudTurnError(400, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
       }
+      continue;
+    }
+    if (attachment.kind === 'motion-project') {
+      if (!attachment.id) throw unsupported();
+      resolved.push({
+        kind: 'motion-project',
+        projectId: attachment.id,
+        title: attachment.title || attachment.id,
+      });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
@@ -326,6 +361,13 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
       };
     }
     if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
+    if (item.kind === 'motion-project') {
+      return {
+        type: 'motion-project',
+        projectId: item.projectId,
+        ...(item.title ? { title: clip(item.title, 200) } : {}),
+      };
+    }
     if (item.kind === 'catalog') {
       return item.type === 'skill'
         ? {

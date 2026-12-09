@@ -1670,6 +1670,8 @@ export function SuperAgentWorkspace({
         initialArtifact: payload.initialArtifact,
       })
         .then(created => {
+          const initialMotion = created.conversation.artifacts.find(item => item.kind === 'motion-project');
+          if (initialMotion) setAutomaticallyOpenedMotionId(initialMotion.id);
           applyChatSnapshot(created.conversation, true);
           if (created.conversation.artifacts.length > 0) setViewerOpen(true);
           if (!routedChatIdRef.current) materializedChatIdsRef.current.add(created.conversation.id);
