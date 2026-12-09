@@ -2486,6 +2486,11 @@ export function ConversationStream({
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
                 quickStartPromptRef.current = prompt.trim() || null;
+                if (meta?.keepAttachments) {
+                  // Same as a draft seed: forget the inline mentions so replacing the text keeps their attachments.
+                  setInlineMentions([]);
+                  prevInlineKeysRef.current = new Set();
+                }
                 setText(prompt);
                 composerRef.current?.setPlainText(prompt);
                 focusModeComposer();

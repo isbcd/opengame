@@ -105,9 +105,13 @@ import {
   type ResearchDeliverableFormat,
   type VisualizationType,
 } from './ModeComposerControls';
+import { GameToolbox, useGameToolbox } from './GameToolbox';
 import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
 import { fetchWorkspaceResources } from './superAgentClient';
 import { PublishTargets } from './PublishTargets';
+
+/** Mirrors the composer's attachment cap (ConversationStream toggleResourceAttachment). */
+const SUPER_AGENT_MAX_ATTACHMENTS = 30;
 
 function preconnectGame(game: GameCard) {
   if (game.external?.embeddable) {
@@ -133,6 +137,8 @@ export type PickPromptMeta = {
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
   clearGameAttachments?: boolean;
+  /** Keep attachments whose inline @ mentions the new prompt text replaces. */
+  keepAttachments?: boolean;
 };
 
 export type SuperAgentModeSpec = {
@@ -1203,6 +1209,13 @@ export function ModeResourceShowcase({
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [gameCatalog],
   );
+  const gameToolbox = useGameToolbox(active && mode.id === 'game');
+  /** The game a toolbox service acts on: the user's most recently updated single-player game. */
+  const toolboxTarget = useMemo(() => myGames.find(g => !g.multiplayer) ?? null, [myGames]);
+  const toolboxTargetAttachment = useMemo(
+    () => (toolboxTarget ? toGameResourceAttachment(toolboxTarget, localizedGameTitle(toolboxTarget, locale)) : null),
+    [toolboxTarget, locale],
+  );
 
 
   const isVideoMode = mode.id === 'motion' || mode.id === 'media';
@@ -1340,6 +1353,7 @@ export function ModeResourceShowcase({
           { id: 'all', label: 'All', count: publishedGameTemplates.length },
           { id: 'community', label: 'Community' },
           ...(topEarningCount > 0 ? [{ id: 'top-earning', label: 'Top earning', count: topEarningCount }] : []),
+          { id: 'toolbox', label: 'Game Toolbox', count: gameToolbox.services.length },
           ...(myGames.length > 0 ? [{ id: 'mine', label: 'My games', count: myGames.length }] : []),
           ...gameGenreFilters.map(tag => ({
             id: `genre:${tag.id.slice('genre-'.length)}`,
@@ -1634,7 +1648,8 @@ export function ModeResourceShowcase({
     return all.filter(i => i.scenario !== 'deck' && i.scenario !== 'document' && i.scenario !== 'webgl');
   }, [curatedCards, activeFilter, activeSkillCategory, mode.id, modeOptions?.designFormat, modeOptions?.designScenario, isMotionGraphicsView, resourceQuery, brandKits, designSkills, assets, motionCatalog, locale, designTemplates, designProjects]);
 
-  const showGameCards = mode.id === 'game' && activeFilter !== 'brand-kit';
+  const showGameToolbox = mode.id === 'game' && activeFilter === 'toolbox';
+  const showGameCards = mode.id === 'game' && activeFilter !== 'brand-kit' && !showGameToolbox;
 
   const gameSearchOutcome = useMemo(() => {
     if (!showGameCards || showGameLeaderboards || activeFilter === 'community') {
@@ -1673,7 +1688,9 @@ export function ModeResourceShowcase({
   const filteredGames = gameSearchOutcome.matches;
   const popularGameTopics = useMemo(() => popularGameSearchTopics(locale), [locale]);
 
-  const totalCount = showGameCards
+  const totalCount = showGameToolbox
+    ? 0
+    : showGameCards
     ? filteredGames.length
     : curatedCards
       ? curatedCards.length
@@ -2433,6 +2450,7 @@ export function ModeResourceShowcase({
                 }}
               >
                 {id === 'top-earning' && <RemixIcon name="money-cny-circle-fill" size={14} />}
+                {id === 'toolbox' && <RemixIcon name="box-3-line" size={13} />}
                 {id === 'community' && <RemixIcon name="group-line" size={15} />}
                 <span>{id === 'community' ? t(label, undefined, 'game community') : t(label)}</span>
                 {id === 'community' && communityUnseen && activeFilter !== 'community' && <span className="om-game-community-tab-dot" aria-hidden="true" />}
@@ -2490,7 +2508,7 @@ export function ModeResourceShowcase({
                 <RemixIcon name="arrow-right-up-line" size={13} />
               </Button>
             </div>
-          ) : showGameCards ? (
+          ) : showGameToolbox ? null : showGameCards ? (
             <div className="om-sa-game-bar-controls">
               <span className="om-field om-sa-game-search">
                 <RemixIcon name="search-line" size={14} />
@@ -2617,6 +2635,24 @@ export function ModeResourceShowcase({
               // Seed the composer and leave sending to the reader, who usually wants to adjust the brief first.
               onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true });
               onApplyTemplate();
+              onFocusComposer?.();
+            }}
+          />
+        ) : showGameToolbox ? (
+          <GameToolbox
+            catalog={gameToolbox}
+            targetTitle={toolboxTarget ? localizedGameTitle(toolboxTarget, locale) : null}
+            attachmentsFull={Boolean(toolboxTargetAttachment && !selectedKeys.has(resourceKey(toolboxTargetAttachment)) && attachments.length >= SUPER_AGENT_MAX_ATTACHMENTS)}
+            onTry={prompt => {
+              if (!toolboxTargetAttachment) return;
+              const attached = selectedKeys.has(resourceKey(toolboxTargetAttachment));
+              if (!attached && attachments.length >= SUPER_AGENT_MAX_ATTACHMENTS) return;
+              // Fill the prompt first: picking a prompt may drop an auto-attached sample, and attaching the
+              // game afterwards keeps it in the final list, so the first message runs the service on this
+              // game instead of creating a new one. keepAttachments stops the replaced text from dropping a
+              // game the user had already @-mentioned.
+              onPickPrompt(prompt, { referenceImage: null, keepAttachments: true });
+              if (!attached) onToggleAttachment(toolboxTargetAttachment);
               onFocusComposer?.();
             }}
           />
