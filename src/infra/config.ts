@@ -419,10 +419,13 @@ export function hasIsolatedStudioContentOrigins(config: Pick<AppConfig,
 >): boolean {
   const app = normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN);
   const preview = normalizeStrictHttpsCspOrigin(config.PREVIEW_PUBLIC_ORIGIN);
-  const share = normalizeStrictHttpsCspOrigin(config.WEB_PUBLISH_PUBLIC_ORIGIN ?? config.APP_GAME_PREVIEW_ORIGIN ?? config.PREVIEW_PUBLIC_ORIGIN);
-  if (!app || !preview || !share) return false;
+  if (!app || !preview) return false;
   const hostname = new URL(app).hostname;
-  return new URL(preview).hostname !== hostname && new URL(share).hostname !== hostname;
+  const contentOrigins = [preview, config.WEB_PUBLISH_PUBLIC_ORIGIN, config.APP_GAME_PREVIEW_ORIGIN].filter((origin): origin is string => Boolean(origin));
+  return contentOrigins.every(raw => {
+    const origin = normalizeStrictHttpsCspOrigin(raw);
+    return origin !== null && new URL(origin).hostname !== hostname;
+  });
 }
 
 /**

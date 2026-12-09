@@ -81,6 +81,7 @@ describe('Studio document CSP frame-src allowlist', () => {
       { PREVIEW_PUBLIC_ORIGIN: 'https://app.open-design.ai' },
       { PREVIEW_PUBLIC_ORIGIN: 'https://app.open-design.ai:8443' },
       { WEB_PUBLISH_PUBLIC_ORIGIN: 'https://app.open-design.ai' },
+      { WEB_PUBLISH_PUBLIC_ORIGIN: 'https://share.open-design.ai', APP_GAME_PREVIEW_ORIGIN: 'https://app.open-design.ai' },
     ]) {
       assert.throws(() => makeConfig({ ...overrides, STUDIO_CSP_ENFORCE: 'true' }), /STUDIO_CSP_ENFORCE requires HTTPS/);
     }
