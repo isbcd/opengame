@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { designProjectsFor } from '../design-projects.ts';
+import { DesignError, designProjectsFor } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
@@ -6273,16 +6273,25 @@ export class SuperAgentConversations {
         const located = await shelf.find({ kind: 'screenshot', dir: '', id, filename });
         return located ? { shelf: { projectId: located.projectId, path: located.path }, sizeBytes: located.size } : null;
       },
-      ...(pilotCatalog()
-        ? {
-            catalogEntry: async (kind: CatalogKind, id: string) => {
-              if (kind === 'skill') return pilotCatalog()!.skill(id);
-              if (kind === 'motion-template') return pilotCatalog()!.template(id);
-              const template = designCatalog().template(id);
-              return template ? { title: template.title } : null;
-            },
-          }
-        : {}),
+      // Motion Skills and templates come from the catalog the cloud bridge binds; design entries from the design catalog.
+      catalogEntry: async (kind: CatalogKind, id: string) => {
+        if (kind === 'skill') return pilotCatalog()?.skill(id);
+        if (kind === 'motion-template') return pilotCatalog()?.template(id);
+        const design = designCatalog();
+        const entry = kind === 'design-template' ? design.template(id) : kind === 'design-skill' ? design.skill(id) : design.system(id);
+        if (!entry) return null;
+        return { title: entry.title, ...('scenario' in entry && typeof entry.scenario === 'string' ? { scenario: entry.scenario } : {}) };
+      },
+      hasDesign: async projectId => {
+        try {
+          // The same lookup the session mounts it with: a trashed project is not one the Agent can edit.
+          await designProjectsFor(this.store.directory).shelfProject(projectId);
+          return true;
+        } catch (error) {
+          if (error instanceof DesignError) return false;
+          throw error;
+        }
+      },
       ...(libraryAccessFor(this.store.directory)
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
