@@ -6,6 +6,8 @@ import { fixture } from './fixtures.ts';
 type Internals = {
   active: Map<string, unknown>;
   starting: Set<string>;
+  turns: { heldElsewhere: (id: string) => Promise<boolean> };
+  createChat: (...args: unknown[]) => Promise<unknown>;
 };
 
 const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); } } as never;
@@ -37,6 +39,34 @@ describe('creating a conversation together with its first message (OPEND-6641)',
     );
 
     assert.deepEqual(await service.list(), []);
+  }));
+
+  it('writes no conversation for a malformed first message', () => fixture(async store => {
+    const service = new SuperAgentConversations(store);
+    const internals = service as unknown as Internals;
+    let writes = 0;
+    const createChat = internals.createChat.bind(service);
+    internals.createChat = (...args) => { writes += 1; return createChat(...args); };
+
+    await assert.rejects(
+      service.createAndStart({ engine: 'codex' }, { requestId: 'first-send-bad', text: '' } as never, runtime),
+      /message/,
+    );
+
+    assert.equal(writes, 0);
+  }));
+
+  it('keeps the conversation when another process may be starting its turn', () => fixture(async store => {
+    const service = new SuperAgentConversations(store);
+    const internals = service as unknown as Internals;
+    internals.turns.heldElsewhere = async () => true;
+
+    await assert.rejects(
+      service.createAndStart({ engine: 'codex', requestId: 'first-send-elsewhere' }, firstTurn('first-send-elsewhere'), runtime),
+      /running in another window/,
+    );
+
+    assert.equal((await service.list()).length, 1, 'a turn held by another process is not deleted under it');
   }));
 
   it('leaves the conversation alone while an earlier attempt of the same request is still starting it', () => fixture(async store => {

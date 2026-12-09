@@ -1346,11 +1346,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           const data = req.headers['content-type']?.includes('application/json') ? await input(req, 512 * 1024) : {};
           try {
             const { turn, ...createInput } = data;
-            return json(res, 200, {
-              conversation: turn
-                ? await superAgent.createAndStart(createInput, turn, superAgentRuntime())
-                : await superAgent.create(createInput),
-            });
+            // `turnStarted` lets a client tell this server from one that ignores `turn` during a rolling deploy.
+            return json(res, 200, turn
+              ? { conversation: await superAgent.createAndStart(createInput, turn, superAgentRuntime()), turnStarted: true }
+              : { conversation: await superAgent.create(createInput) });
           } catch (error) {
             const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
             const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined;

@@ -3446,6 +3446,8 @@ export class SuperAgentConversations {
     turn: SuperAgentTurnInput,
     runtime: SuperAgentRuntimeContext,
   ): Promise<SuperAgentChat> {
+    // A malformed message fails before a conversation is written.
+    validateTurnInput(turn);
     const created = await this.create(input);
     try {
       return await this.start(created.id, turn, runtime);
@@ -3458,9 +3460,15 @@ export class SuperAgentConversations {
   private async removeIfUnstarted(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
     // An earlier attempt of the same request may still be starting this conversation's turn.
     if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
-    const chat = await this.readChat(id, false).catch(() => null);
+    const chat = await this.readChat(id, false).catch(error => {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      return null;
+    });
     if (!chat || chat.messages.length || chat.queuedMessages?.length) return;
-    if (await this.turns.heldElsewhere(id).catch(() => true)) return;
+    if (await this.turns.heldElsewhere(id).catch(() => true)) {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: another process may be starting it`);
+      return;
+    }
     await this.remove(id, pilotAccess).catch(error => {
       console.warn(`[super-agent] Could not remove conversation ${id} after its first turn failed:`, error);
     });
