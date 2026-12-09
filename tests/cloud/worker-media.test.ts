@@ -1842,6 +1842,142 @@ describe('worker-media: worker-to-OpenDesignModelGateway image model hydration &
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('recovers from transient catalog HTTP 408 and surfaces retryable failure when exhausted on an uncached production-style worker gateway', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-408-'));
+    try {
+      const storage = new InMemoryStorage();
+      const outPng = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 90, g: 120, b: 240, alpha: 1 } },
+      }).png().toBuffer();
+
+      let catalogFetches = 0;
+      let submitPosts = 0;
+      let catalogBehavior: 'recover-408' | 'always-408' = 'recover-408';
+
+      // No cache injected — mirrors production `src/entrypoints/worker.ts` configuration.
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr-api.open-design.ai',
+        linkUrl: 'https://amr-link.open-design.ai',
+        internalToken: 'test-token',
+        readRetryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          const method = (init.method ?? 'GET').toUpperCase();
+          if (url.pathname === '/api/v1/media/models') {
+            catalogFetches += 1;
+            if (catalogBehavior === 'always-408') {
+              return new Response('', { status: 408 });
+            }
+            if (catalogBehavior === 'recover-408' && catalogFetches === 1) {
+              return new Response('', { status: 408 });
+            }
+            return Response.json({ models: multiRatioCatalogRows() });
+          }
+          if (url.pathname === '/api/v1/media/images/generations' && method === 'POST') {
+            submitPosts += 1;
+            return Response.json({ task_id: `remote_408_${submitPosts}` }, { status: 202 });
+          }
+          if (url.pathname.startsWith('/api/v1/media/images/tasks/') && method === 'GET') {
+            return Response.json({
+              task_id: url.pathname.split('/').at(-1)!,
+              status: 'succeeded',
+              assets: [{ url: 'https://cdn.example.test/408-ok.png', mime_type: 'image/png', size_bytes: outPng.byteLength }],
+            });
+          }
+          if (url.origin === 'https://cdn.example.test') {
+            return new Response(new Uint8Array(outPng), { status: 200, headers: { 'Content-Type': 'image/png' } });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      });
+
+      const runUncachedJob = async (modelId: string) => {
+        const jobId = randomUUID();
+        let claimToken = '';
+        const failedUpdates: Array<Record<string, unknown>> = [];
+        const db = createFakeDb({
+          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              claimToken = v.claimToken;
+              return [{
+                id: jobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken,
+                remoteId: null,
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId,
+                  prompt: 'uncached worker test',
+                  parameters: { aspect_ratio: '16:9', resolution: '4K' },
+                  references: [],
+                  externalWorkspaceId: 'ext-ws-uncached',
+                  appUserId: 'app-usr-uncached',
+                  assetName: 'Uncached Test',
+                },
+              }];
+            }
+            failedUpdates.push(v);
+            return [{ id: jobId }];
+          },
+        });
+        const runPromise = processMediaGenerateJob(
+          {
+            db,
+            storage,
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-uncached',
+            gateway,
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            probeMedia: async () => ({
+              modality: 'image',
+              mimeType: 'image/png',
+              extension: 'png',
+              sizeBytes: outPng.byteLength,
+              width: 16,
+              height: 16,
+            }),
+            library: new FakeLibraryFileStore(),
+          },
+          'generate_media',
+          { jobId, workspaceId: WID_A },
+        );
+        return { runPromise, failedUpdates };
+      };
+
+      // 1. Recovers after one HTTP 408 catalog GET and completes with 1 paid POST
+      const okRun = await runUncachedJob('seedream-5.5');
+      const okRes = await okRun.runPromise;
+      assert.equal(okRes.state, 'completed');
+      assert.equal(catalogFetches, 2);
+      assert.equal(submitPosts, 1);
+
+      // 2. Exhausted HTTP 408 catalog GETs fail with retryable provider_error (never invalid_request)
+      catalogFetches = 0;
+      catalogBehavior = 'always-408';
+      const failRun = await runUncachedJob('seedream-5.5');
+      await assert.rejects(
+        () => failRun.runPromise,
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.code === 'provider_error' &&
+          err.status === 408 &&
+          err.retryable === true,
+      );
+      assert.equal(catalogFetches, 3);
+      assert.ok(failRun.failedUpdates.some((u) => u.errorCode === 'provider_error'));
+      assert.equal(submitPosts, 1);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('worker-media: Two-Phase CAS blob-gc & Expired Upload Sweeper', () => {

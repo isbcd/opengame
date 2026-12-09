@@ -1104,6 +1104,123 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(submittedPayloads[1].quality, 'high');
     assert.equal(submittedPayloads[1].background, 'transparent');
   });
+
+  it('retries transient HTTP 408 catalog reads, surfaces retryable provider_error when exhausted, and never retries paid submission HTTP 408', async () => {
+    let catalogFetches = 0;
+    let submitPosts = 0;
+    let catalogMode: 'recover-after-one-408' | 'always-408' | 'ok' = 'recover-after-one-408';
+    let submitStatus = 202;
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      readRetryBaseDelayMs: 1,
+      fetcher: async (input, init = {}) => {
+        const url = new URL(String(input));
+        const method = (init.method ?? 'GET').toUpperCase();
+        if (url.pathname === '/api/v1/media/models') {
+          catalogFetches += 1;
+          if (catalogMode === 'always-408') {
+            return new Response(JSON.stringify({ message: 'request timeout' }), { status: 408 });
+          }
+          if (catalogMode === 'recover-after-one-408' && catalogFetches === 1) {
+            return new Response('', { status: 408 });
+          }
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.5',
+                kind: 'image',
+                enabled: true,
+                capabilities: {
+                  edits: true,
+                  profiles: {
+                    generations: {
+                      profiles: [
+                        { aspect_ratio: '1:1', resolution: '2K' },
+                        { aspect_ratio: '16:9', resolution: '2K' },
+                      ],
+                      default: { aspect_ratio: '1:1', resolution: '2K' },
+                    },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (url.pathname === '/api/v1/media/images/generations' && method === 'POST') {
+          submitPosts += 1;
+          if (submitStatus !== 202) {
+            return new Response('', { status: submitStatus });
+          }
+          return Response.json({ task_id: `task_408_${submitPosts}` }, { status: 202 });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const ctx = { workspaceId: randomUUID(), externalWorkspaceId: 'ws-408', appUserId: 'usr-408' };
+
+    // 1. Recovery after a single HTTP 408 on catalog GET -> succeeds with 1 paid POST
+    const recovered = await gateway.submitTask(ctx, {
+      jobId: 'job-408-recover',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'recover from catalog 408',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(recovered.remoteTaskId, 'task_408_1');
+    assert.equal(catalogFetches, 2, 'bounded retryRead must retry after transient HTTP 408');
+    assert.equal(submitPosts, 1);
+
+    // 2. Exhausted HTTP 408 retries on catalog GET -> retryable provider_error, zero paid POSTs
+    catalogFetches = 0;
+    catalogMode = 'always-408';
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-408-exhausted',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'exhausted catalog 408',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 408 &&
+        err.retryable === true,
+    );
+    assert.equal(catalogFetches, 3, 'catalog read must exhaust all 3 retryRead attempts on HTTP 408');
+    assert.equal(submitPosts, 1, 'exhausted catalog HTTP 408 must never send a paid POST');
+
+    // 3. Paid POST returning HTTP 408 must NEVER be retried (single submission attempt)
+    catalogMode = 'ok';
+    submitStatus = 408;
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-submit-408-single',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'paid submit 408',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 408 &&
+        err.retryable === true,
+    );
+    assert.equal(submitPosts, 2, 'paid submission HTTP 408 must execute exactly once');
+  });
 });
 
 describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {

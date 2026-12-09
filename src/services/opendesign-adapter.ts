@@ -311,12 +311,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             ? 'forbidden_api_key'
             : response.status === 429
               ? 'rate_limited'
-              : response.status >= 500
+              : response.status === 408 || response.status >= 500
                 ? 'provider_error'
                 : 'invalid_request');
       throw new GatewayError(code, normalizeGatewayErrorMessage(code, response.status), {
         status: response.status,
-        retryable: parsedErr.retryable ?? (response.status === 429 || response.status >= 500),
+        retryable:
+          parsedErr.retryable ??
+          (response.status === 408 || response.status === 429 || response.status >= 500),
       });
     }
 
@@ -560,7 +562,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
     if (error instanceof ProviderError) {
       const status = error.status;
-      const retryable = status === undefined || status === 429 || status >= 500;
+      const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
       const code =
         status === 401
           ? 'unauthorized'
