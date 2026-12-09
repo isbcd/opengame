@@ -5241,34 +5241,32 @@ test('resolveGameArtifactPreviewUrl normalizes game cover paths and zero-edit at
     },
   });
 
-  const chat = await service.create({ engine: 'claude', intent: 'game' });
-  await service.start(chat.id, {
-    requestId: 'req-remix-zero-edit',
-    text: 'Reuse · 3D Mahjong',
-    attachments: [
-      {
-        kind: 'game-project',
-        id: 'remix-mahjong',
-        title: '3D Mahjong',
-        previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
-      },
-    ],
-  }, { origin: 'http://127.0.0.1:4173' });
+  try {
+    const chat = await service.create({ engine: 'claude', intent: 'game' });
+    await service.start(chat.id, {
+      requestId: 'req-remix-zero-edit',
+      text: 'Reuse · 3D Mahjong',
+      attachments: [
+        {
+          kind: 'game-project',
+          id: 'remix-mahjong',
+          title: '3D Mahjong',
+          previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
+        },
+      ],
+    }, { origin: 'http://127.0.0.1:4173' });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
+    assert.equal(done.state, 'idle');
+    assert.equal(done.artifacts.length, 1);
+    assert.equal(
+      done.artifacts[0]?.previewUrl,
+      `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
+    );
+    assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
+  } finally {
+    await service.close();
   }
-  const done = await service.get(chat.id);
-  assert.equal(done.state, 'idle');
-  assert.equal(done.artifacts.length, 1);
-  assert.equal(
-    done.artifacts[0]?.previewUrl,
-    `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
-  );
-  assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
-  await service.close();
 }));
 
 test('SuperAgentConversations.recordFeedback persists per-turn ratings/reasons, handles transitions, and emits privacy-safe remote telemetry', () => fixture(async store => {
@@ -5569,13 +5567,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       phase1: () => phase1,
     });
 
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-
-    const done = await service.get(chat.id);
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(done.state, 'idle');
     // Unrelated ready game inspected via openmotion_game_get must NOT appear in chat deliverables.
     assert.equal(done.artifacts.some(item => item.projectId === refId || item.id === `game:${refId}`), false);
@@ -5598,12 +5590,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       origin: 'http://127.0.0.1:4173',
       phase1: () => phase1,
     });
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-    const afterReadOnly = await service.get(chat.id);
+    const afterReadOnly = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(afterReadOnly.state, 'idle');
     assert.equal((await games.get(targetId)).status, 'building');
     const afterArtifact = afterReadOnly.artifacts.find(item => item.projectId === targetId);
