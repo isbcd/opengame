@@ -6362,7 +6362,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  margin-inline-end: var(--sa-landing-end-inset, 0px);
 }
 
 .om-sa-mode-hero-copy h2 {
@@ -6388,10 +6387,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
-  width: calc(100% - var(--sa-landing-end-inset, 0px));
+  width: 100%;
   max-width: var(--sa-composer-max-width);
   align-self: center;
-  margin-inline-end: var(--sa-landing-end-inset, 0px);
 }
 
 .om-sa-mode-showcase:has(.om-sa-dock-slot) {
@@ -6720,15 +6718,20 @@
 .om-sa-game-showcase-nav {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--motion-space-8) var(--motion-space-16);
+  gap: var(--motion-space-16);
 }
 
 .om-sa-game-showcase-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   gap: var(--motion-space-24);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-block: var(--motion-space-2);
 }
 
 .om-sa-game-showcase-tabs .om-sa-game-showcase-tab {
+  flex-shrink: 0;
   height: auto;
   min-height: var(--motion-control);
   gap: var(--motion-space-8);
@@ -6779,6 +6782,11 @@
 }
 
 @container sa-stream (max-width: 580px) {
+  .om-sa-game-showcase-nav,
+  .om-sa-game-showcase-tabs {
+    gap: var(--motion-space-8);
+  }
+
   .om-sa-showcase-bar {
     flex-wrap: wrap;
     gap: var(--motion-space-8);
@@ -11975,12 +11983,6 @@
   scrollbar-gutter: stable both-edges;
 }
 
-.om-super-agent:not([data-viewer-open])
-  .om-sa-stream:is([data-mode='game'], [data-mode='design'], [data-mode='motion']) .om-sa-mode-showcase {
-  /* Balance the sidebar on wide windows while keeping room for the creation controls on narrow panes. */
-  --sa-landing-end-inset: clamp(0px, calc(100cqi - 680px - 2 * var(--motion-space-32)), var(--om-app-sidebar-inset, 0px));
-}
-
 /* Design & Motion Studio unified dark tray & integrated composer layout */
 .om-sa-stream[data-mode='design'],
 .om-sa-stream[data-mode='motion'] {
@@ -15059,9 +15061,8 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--motion-space-12);
-  width: calc(100% - var(--sa-landing-end-inset, 0px));
+  width: 100%;
   max-width: calc(var(--sa-composer-max-width) - var(--motion-space-40));
-  margin-inline-end: var(--sa-landing-end-inset, 0px);
   padding: var(--motion-space-6) var(--motion-space-16);
   box-sizing: border-box;
   border-radius: var(--motion-radius-step-20) var(--motion-radius-step-20) 0 0;

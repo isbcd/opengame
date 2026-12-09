@@ -17,7 +17,6 @@
 }
 
 .om-app-shell-body {
-  --om-app-sidebar-width: 248px;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -27,8 +26,8 @@
 }
 
 .om-app-sidebar-slot {
-  flex: 0 0 var(--om-app-sidebar-width);
-  width: var(--om-app-sidebar-width);
+  flex: 0 0 248px;
+  width: 248px;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -539,10 +538,6 @@
   container-type: inline-size;
   container-name: app-stage;
   background: var(--motion-bg);
-}
-
-.om-app-sidebar-slot:not([data-collapsed='true']) + .om-app-stage {
-  --om-app-sidebar-inset: var(--om-app-sidebar-width);
 }
 
 .om-app-stage-body {
