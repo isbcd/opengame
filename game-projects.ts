@@ -2231,7 +2231,17 @@ type ShelfCopySource = ShelfFileList & { projectId: string; title: string };
 /** A game an attempt created, before it is committed: its metadata and the result returned to the caller. */
 type PreparedGame = { stored: StoredGame; result: GameCreated };
 const jsonCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-type GameCreationReceipt = { fingerprint: string; gameId: string; shelfRequestId?: string; copySource?: ShelfCopySource; result?: GameCreated; attemptId?: string };
+type GameCreationReceipt = {
+  fingerprint: string;
+  gameId: string;
+  shelfRequestId?: string;
+  copySource?: ShelfCopySource;
+  result?: GameCreated;
+  attemptId?: string;
+  /** Caller-supplied requestId and brief fingerprint for turn-scoped creates (OPEND-6677). */
+  callerRequestId?: string;
+  briefFingerprint?: string;
+};
 type GameLocation = { dir: string; resolvedId: string; source: 'template' | 'mine'; templatePublicationId?: string };
 
 function shelfError(error: unknown): GameError {
@@ -2802,6 +2812,204 @@ export class GameProjects {
     if (release || (this.prismEnvironment && runtimeEnv.deploymentMode() !== 'local')) catalog.templateSource = 'prism';
     return catalog;
   }
+  private async prepareNewGame(
+    id: string,
+    brief: Omit<GameBrief, 'requestId'>,
+    rawPrompt: string,
+    title: string | undefined,
+    createRequest: string | undefined,
+    now: string,
+    key: string | undefined,
+    dir: string,
+    intent: GameCreationReceipt,
+  ): Promise<PreparedGame> {
+    const shelf = this.shelfClient;
+    const game: StoredGame = { ...(createRequest ? { createRequest } : {}), rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
+    if (title) {
+      game.title = title;
+      game.metadataEdited = true;
+    }
+    const { kit, files } = await this.starterFiles(brief);
+    game.kit = kit;
+    if (kit === 'coop-3d') game.controls = 'WASD/arrows or touch joystick; mouse aim/fire; auto-fire without aim; defend the crystal.';
+    if (shelf && intent.shelfRequestId) {
+      const project = await shelf.createProject({ requestId: intent.shelfRequestId, title: game.title, files })
+        .catch(error => { throw shelfError(error); });
+      bindCreatedProject(game, key!, project);
+    } else {
+      for (const file of files) {
+        const target = path.join(dir, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.body);
+      }
+    }
+    const { reaction: _reaction, favorite: _favorite, ...unsaved } = game;
+    const stored = jsonCopy(unsaved) as StoredGame;
+    return { stored, result: { game: await galleryCard(jsonCopy(stored), dir, id, 'mine', undefined, () => game.shelfProjectId), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) } };
+  }
+  private emitWorkCreated(id: string, rawRefShareId: unknown, now: string) {
+    const bridge = getCloudTrackingBridge(this.root);
+    if (!bridge) return;
+    const refShareId = typeof rawRefShareId === 'string' ? sanitizeV2EntityId(rawRefShareId) : undefined;
+    void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+      workId: id,
+      workType: 'game',
+      studio: 'game',
+      createMode: 'brief',
+      ...(refShareId ? { refShareId } : {}),
+      caller: bridge.actor.caller ?? 'user',
+      ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+      createdAt: new Date(now),
+    })).catch(() => {});
+  }
+  private async withTurnCreateLock<T>(gameId: string, waitMs: number, work: () => Promise<T>): Promise<T> {
+    const inProgress = () => new GameError(
+      'Another game creation for this turn is already in progress; retry the call.',
+      503,
+      'game_creation_in_progress',
+      false,
+    );
+    let timedOut = false;
+    let acquired = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lockWork = this.games.withDeliveryLock(gameId, async () => {
+      if (timedOut) return undefined as T;
+      acquired = true;
+      if (timer) clearTimeout(timer);
+      return work();
+    });
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (acquired) return;
+        timedOut = true;
+        reject(inProgress());
+      }, waitMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([lockWork, timeout]);
+    } catch (error) {
+      if (timedOut) {
+        // Suppress any late rejection from the background lock wait after returning 503.
+        lockWork.catch(() => {});
+        throw error;
+      }
+      if ((error as { code?: unknown })?.code === 'PROCESS_LOCK_TIMEOUT') throw inProgress();
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  /**
+   * Creates at most one game for a turn scope (`turnKey`), coordinated across replicas via `GameStore` receipts and
+   * `withDeliveryLock` (OPEND-6677). Same `callerRequestId` + same brief replays the original result; same
+   * `callerRequestId` + different brief throws 409; a different `callerRequestId` in the same turn returns the existing
+   * live game with `alreadyExists: true`. If an earlier attempt failed before completing, the next call takes over.
+   */
+  async createForTurn(
+    raw: GameBrief & { refShareId?: string },
+    requestedTitle: string | undefined,
+    options: { turnKey: string; callerRequestId: string; waitMs?: number },
+  ): Promise<GameCreated & { alreadyExists: boolean }> {
+    const { requestId: _ignored, ...brief } = briefInput(raw);
+    const title = requestedTitle?.trim();
+    if (title && title.length > 200) throw new GameError('Invalid metadata title (1–200 characters)');
+    const { turnKey, callerRequestId } = options;
+    if (!isClientRequestId(turnKey)) throw new GameError('Invalid turnKey');
+    if (typeof callerRequestId !== 'string' || !callerRequestId || callerRequestId.length > 200 || !/^[A-Za-z0-9:._-]+$/.test(callerRequestId)) {
+      throw new GameError('Invalid requestId');
+    }
+    await this.ensureStorage();
+
+    // Dedicated namespace disjoint from `games.create` and `games.remix` receipts and game UUIDs.
+    const id = uuidForRequest('og-game-turn-create', turnKey);
+    const key = receiptKey(`og-turn-create:${turnKey}`);
+    const scopeFingerprint = requestDigest(['create-turn', turnKey]);
+    const briefFingerprint = requestDigest(['create', title ? { ...brief, title } : brief]);
+    const shelf = this.shelfClient;
+    const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
+    const waitMs = Math.max(1, Math.min(30_000, Math.floor(options.waitMs ?? 10_000)));
+
+    const classifyCompleted = (completed: GameCreationReceipt) => {
+      if (completed.callerRequestId === callerRequestId) {
+        if (completed.briefFingerprint !== briefFingerprint) {
+          throw new GameError('requestId was already used for a different game', 409);
+        }
+        return { kind: 'replayed' as const, completed };
+      }
+      return { kind: 'existing' as const, completed };
+    };
+    const readCompleted = async (): Promise<GameCreationReceipt | undefined> => {
+      const intent = await this.games.readIntent(key) as GameCreationReceipt | undefined;
+      if (!intent) return undefined;
+      if (intent.fingerprint !== scopeFingerprint) throw new GameError('Turn creation receipt identity mismatch', 409);
+      return this.completedGameReceipt(key, intent);
+    };
+
+    const fastCompleted = await readCompleted();
+    const outcome = fastCompleted
+      ? classifyCompleted(fastCompleted)
+      : await this.withTurnCreateLock(id, waitMs, async () => {
+          const existing = await readCompleted();
+          if (existing) return classifyCompleted(existing);
+          const now = new Date().toISOString();
+          const rawPrompt = formatGameBriefPrompt(brief.prompt, brief);
+          const candidate: GameCreationReceipt = {
+            fingerprint: scopeFingerprint,
+            gameId: id,
+            shelfRequestId,
+            callerRequestId,
+            briefFingerprint,
+          };
+          const intent = await this.installGameIntent(key, candidate);
+          const completedAfterIntent = await this.completedGameReceipt(key, intent);
+          if (completedAfterIntent) return classifyCompleted(completedAfterIntent);
+          if (intent.shelfRequestId && !candidate.shelfRequestId) throw new GameError('Shelf is unavailable for the pending game', 503);
+          if (intent.shelfRequestId !== candidate.shelfRequestId) throw new GameError('Game storage changed since the original request', 409);
+          idPart(intent.gameId);
+          const attemptId = randomUUID();
+          const stage = path.join(this.root, '.remix-stage-' + attemptId);
+          await mkdir(stage, { mode: 0o700 });
+          let keepStage = false;
+          try {
+            const { result, stored } = await this.prepareNewGame(
+              id, brief, rawPrompt, title, briefFingerprint, now, key, stage, intent,
+            );
+            keepStage = true;
+            const winner = await this.games.complete(
+              key,
+              { ...intent, callerRequestId, briefFingerprint, attemptId, result },
+              stored,
+              stage,
+            ) as GameCreationReceipt;
+            keepStage = winner.attemptId === attemptId;
+            const created = await this.finishRecordedGame(winner, key);
+            keepStage = false;
+            if (winner.attemptId !== attemptId) return classifyCompleted(winner);
+            return { kind: 'created' as const, created, now };
+          } catch (error) {
+            const winner = await this.completedGameReceipt(key, intent).catch(() => undefined);
+            keepStage = winner?.attemptId === attemptId;
+            if (winner) {
+              await this.finishRecordedGame(winner, key);
+              keepStage = false;
+              return classifyCompleted(winner);
+            }
+            throw error;
+          } finally {
+            if (!keepStage) await rm(stage, { recursive: true, force: true });
+          }
+        });
+
+    if (outcome.kind === 'created') {
+      this.emitWorkCreated(id, raw.refShareId, outcome.now);
+      return { ...outcome.created, alreadyExists: false };
+    }
+    const settled = await this.finishRecordedGame(outcome.completed, key);
+    if (outcome.kind === 'replayed') return { ...settled, alreadyExists: false };
+    const live = await this.get(outcome.completed.gameId);
+    return { game: live, agentInstruction: settled.agentInstruction, alreadyExists: true };
+  }
   async create(raw: GameBrief & { refShareId?: string }, requestedTitle?: string): Promise<GameCreated> { return this.mutate(async () => {
     const { requestId, ...brief } = briefInput(raw), now = new Date().toISOString();
     const title = requestedTitle?.trim();
@@ -2823,45 +3031,10 @@ export class GameProjects {
       if (previous.createRequest !== createRequest) throw new GameError('This request ID was already used for a different game', 409);
       return { game: await this.get(id), agentInstruction: instruction(previous, { ...brief, prompt: rawPrompt }) };
     }
-    const game: StoredGame = { ...(createRequest ? { createRequest } : {}), rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
     const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
-    if (title) {
-      game.title = title;
-      game.metadataEdited = true;
-    }
-    const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, async (dir, intent) => {
-      const { kit, files } = await this.starterFiles(brief);
-      game.kit = kit;
-      if (kit === 'coop-3d') game.controls = 'WASD/arrows or touch joystick; mouse aim/fire; auto-fire without aim; defend the crystal.';
-      if (shelf && intent.shelfRequestId) {
-        const project = await shelf.createProject({ requestId: intent.shelfRequestId, title: game.title, files })
-          .catch(error => { throw shelfError(error); });
-        bindCreatedProject(game, key!, project);
-      } else {
-        for (const file of files) {
-          const target = path.join(dir, file.path);
-          await mkdir(path.dirname(target), { recursive: true });
-          await writeFile(target, file.body);
-        }
-      }
-      const { reaction: _reaction, favorite: _favorite, ...unsaved } = game;
-      const stored = jsonCopy(unsaved) as StoredGame;
-      return { stored, result: { game: await galleryCard(jsonCopy(stored), dir, id, 'mine', undefined, () => game.shelfProjectId), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) } };
-    });
-    const bridge = getCloudTrackingBridge(this.root);
-    if (bridge) {
-      const refShareId = typeof raw.refShareId === 'string' ? sanitizeV2EntityId(raw.refShareId) : undefined;
-      void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
-        workId: id,
-        workType: 'game',
-        studio: 'game',
-        createMode: 'brief',
-        ...(refShareId ? { refShareId } : {}),
-        caller: bridge.actor.caller ?? 'user',
-        ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
-        createdAt: new Date(now),
-      })).catch(() => {});
-    }
+    const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, (dir, intent) =>
+      this.prepareNewGame(id, brief, rawPrompt, title, createRequest, now, key, dir, intent));
+    this.emitWorkCreated(id, raw.refShareId, now);
     return committed;
   }); }
   /**

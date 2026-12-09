@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { forgetGameProjects, gameProjectsFor } from '../../game-projects.ts';
+import { createCloudGameTools } from '../../gateway/cloud/game-tools.ts';
+import { loadShelfSdk, setGameShelfForTesting, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { cloudDataDir } from '../../shared/cloud-data-dir.ts';
 import { GAME_RECEIPT_CONFLICT, GAME_SAVE_CONFLICT } from '../../src/contracts/game-store.ts';
+import { createPgChatProjectStores } from '../../src/services/agent-chat-projects.ts';
 import { createPgGameStores } from '../../src/services/game-stores.ts';
+import { WorkspaceStore } from '../../workspace.ts';
 
 test('PostgreSQL game store: games per person, exactly-once receipts and one delivery per game at a time',
   { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
@@ -117,5 +126,218 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       }
     } finally {
       await handle.close();
+    }
+  });
+
+test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, failed first rolls back, receipt never expires (OPEND-6677)',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const { ShelfError } = loadShelfSdk();
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handleA = createDbHandle({ connectionString });
+    const handleB = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const chatId = `chat-pg-g1-${randomUUID()}`;
+    const rootDir = await mkdtemp(path.join(tmpdir(), 'pg-game-turn-guard-'));
+    const replicaADir = path.join(rootDir, 'replica-a');
+    const replicaBDir = path.join(rootDir, 'replica-b');
+    const ownerDirA = cloudDataDir(replicaADir, owner);
+    const ownerDirB = cloudDataDir(replicaBDir, owner);
+    await Promise.all([mkdir(ownerDirA, { recursive: true }), mkdir(ownerDirB, { recursive: true })]);
+    setGameShelfForTesting(null);
+
+    try {
+      await handleA.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handleA.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      await handleA.pool.query(
+        'INSERT INTO agent_chats(workspace_id,user_id,chat_id,version,data) VALUES($1,$2,$3,1,$4::jsonb)',
+        [owner.workspaceId, owner.userId, chatId, JSON.stringify({ id: chatId, title: 'G1 PG', state: 'running', artifacts: [], createdAt: 1, updatedAt: 1 })],
+      );
+
+      let shelfCreates = 0;
+      let failNextShelf = false;
+      let gateActive = false;
+      let enteredShelf!: () => void;
+      let releaseShelf!: () => void;
+      const armGate = () => {
+        gateActive = true;
+        const entered = new Promise<void>(resolve => { enteredShelf = resolve; });
+        const released = new Promise<void>(resolve => { releaseShelf = resolve; });
+        return { entered, released };
+      };
+      let gate = armGate();
+      const shelf = {
+        async createProject(input: { requestId: string }) {
+          shelfCreates += 1;
+          if (failNextShelf) {
+            failNextShelf = false;
+            throw new ShelfError('unavailable', 'Shelf down', { status: 503 });
+          }
+          if (gateActive) {
+            gateActive = false;
+            enteredShelf();
+            await gate.released;
+          }
+          return { projectId: `shelf-${shelfCreates}`, revision: 'r1' };
+        },
+      } as unknown as ShelfClient;
+
+      const makeReplica = (db: typeof handleA.db, dataDir: string, turnCreateWaitMs: number) => {
+        const gameStores = createPgGameStores(db);
+        const chatProjects = createPgChatProjectStores(db);
+        let store: WorkspaceStore | undefined;
+        return createCloudGameTools({
+          storeFor: async () => {
+            if (!store) {
+              store = new WorkspaceStore(cloudDataDir(dataDir, owner));
+              const games = gameProjectsFor(store.directory);
+              games.setShelfClient(shelf, dataDir);
+              games.setGameStore(gameStores.forOwner(owner));
+            }
+            return store;
+          },
+          shelf,
+          projects: chatProjects,
+          turnCreateWaitMs,
+          mountProject: async (_owner, _claims, project) => ({
+            name: project.projectId,
+            shelfProjectId: project.shelfProjectId!,
+            path: `/workspace/projects/${project.projectId}/`,
+            access: 'rw',
+            writable: true,
+          }),
+        });
+      };
+
+      const replicaA = makeReplica(handleA.db, replicaADir, 5_000);
+      const replicaB = makeReplica(handleB.db, replicaBDir, 5_000);
+
+      // 1. Concurrent creates on two independent PG replicas -> 1 game, 1 Shelf project, 1 agent_chat_projects row.
+      const turn1 = { ...owner, chatId, turnId: `og-turn:${chatId}:1` };
+      const pendingA = replicaA.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-a',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      await gate.entered;
+      const pendingB = replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-b',
+        fields: { prompt: 'Second PG game', title: 'Second PG Game' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      releaseShelf();
+      const [resA, resB] = await Promise.all([pendingA, pendingB]);
+      assert.equal(shelfCreates, 1);
+      assert.equal(resA.projectId, resB.projectId);
+      assert.equal(resA.title, 'First PG Game');
+      assert.equal(resB.title, 'First PG Game');
+      assert.equal(resA.alreadyExists, undefined);
+      assert.equal(resB.alreadyExists, true);
+      assert.match(resB.note ?? '', new RegExp(resA.projectId));
+
+      const gameRows = (await handleA.pool.query(
+        'SELECT game_id FROM games WHERE workspace_id = $1 AND user_id = $2',
+        [owner.workspaceId, owner.userId],
+      )).rows;
+      assert.equal(gameRows.length, 1);
+      const chatProjectRows = (await handleA.pool.query(
+        'SELECT project_id FROM agent_chat_projects WHERE workspace_id = $1 AND user_id = $2 AND chat_id = $3',
+        [owner.workspaceId, owner.userId, chatId],
+      )).rows;
+      assert.equal(chatProjectRows.length, 1);
+      const receiptRows = (await handleA.pool.query(
+        `SELECT state, expires_at = 'infinity'::timestamptz AS forever FROM idempotency_receipts WHERE workspace_id = $1 AND scope = $2`,
+        [owner.workspaceId, `og-game:${owner.userId}`],
+      )).rows;
+      assert.deepEqual(receiptRows, [{ state: 'completed', forever: true }]);
+
+      // Cross-replica: Replica B distinguishes same requestId replay vs different requestId with identical brief.
+      const replayOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-a',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      assert.deepEqual(replayOnB, resA);
+      const sameBriefDiffReqOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-c',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      assert.equal(sameBriefDiffReqOnB.projectId, resA.projectId);
+      assert.equal(sameBriefDiffReqOnB.alreadyExists, true);
+      assert.equal(shelfCreates, 1);
+
+      // 2. Failed first create on Replica A rolls back the PG transaction; Replica B creates 1 game with a new requestId.
+      const turn2 = { ...owner, chatId, turnId: `og-turn:${chatId}:2` };
+      failNextShelf = true;
+      await assert.rejects(
+        replicaA.createGame(turn2, {
+          action: 'create',
+          requestId: 'pg-fail-1',
+          fields: { prompt: 'Failing first attempt', title: 'Failing Attempt' },
+        }),
+        (err: Error & { status?: number }) => err.status === 503,
+      );
+      const afterFailReceipts = (await handleA.pool.query(
+        `SELECT count(*)::int AS n FROM idempotency_receipts WHERE workspace_id = $1 AND scope = $2`,
+        [owner.workspaceId, `og-game:${owner.userId}`],
+      )).rows[0].n;
+      assert.equal(afterFailReceipts, 1, 'failed turn 2 create rolled back cleanly without leaving a pending receipt');
+      const recovered = await replicaB.createGame(turn2, {
+        action: 'create',
+        requestId: 'pg-recover-2',
+        fields: { prompt: 'Recovered PG game', title: 'Recovered PG Game' },
+      });
+      assert.notEqual(recovered.projectId, resA.projectId);
+      assert.equal(recovered.title, 'Recovered PG Game');
+      assert.equal(recovered.alreadyExists, undefined);
+      assert.equal(shelfCreates, 3);
+
+      // 3. Bounded wait timeout on Replica B while Replica A holds the PG advisory lock.
+      const shortWaitReplicaB = makeReplica(handleB.db, replicaBDir, 120);
+      gate = armGate();
+      const turn3 = { ...owner, chatId, turnId: `og-turn:${chatId}:3` };
+      const slowA = replicaA.createGame(turn3, {
+        action: 'create',
+        requestId: 'pg-slow-a',
+        fields: { prompt: 'Slow PG game', title: 'Slow PG Game' },
+      });
+      await gate.entered;
+      await assert.rejects(
+        shortWaitReplicaB.createGame(turn3, {
+          action: 'create',
+          requestId: 'pg-waiter-b',
+          fields: { prompt: 'Waiter PG game', title: 'Waiter PG Game' },
+        }),
+        (err: Error & { status?: number; code?: string }) => err.status === 503 && err.code === 'game_creation_in_progress',
+      );
+      assert.equal(shelfCreates, 4);
+      releaseShelf();
+      const slowResult = await slowA;
+      assert.equal(slowResult.title, 'Slow PG Game');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(shelfCreates, 4);
+      const afterRetry = await shortWaitReplicaB.createGame(turn3, {
+        action: 'create',
+        requestId: 'pg-waiter-b',
+        fields: { prompt: 'Waiter PG game', title: 'Waiter PG Game' },
+      });
+      assert.equal(afterRetry.projectId, slowResult.projectId);
+      assert.equal(afterRetry.alreadyExists, true);
+      assert.equal(shelfCreates, 4);
+    } finally {
+      setGameShelfForTesting(undefined);
+      forgetGameProjects(ownerDirA);
+      forgetGameProjects(ownerDirB);
+      try {
+        await handleA.pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);
+        await handleA.pool.query('DELETE FROM users WHERE id = $1', [owner.userId]);
+      } finally {
+        await Promise.all([handleA.close(), handleB.close()]);
+        await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
     }
   });
