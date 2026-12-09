@@ -6859,7 +6859,9 @@ describe('Cloud game publication', () => {
     const pending = await initial.json();
     assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
     assert.equal((await status()).active, null);
-    assert.equal((await f.request(pending.approvalUrl, { headers: f.headers })).status, 200);
+    const page = await f.request(pending.approvalUrl, { headers: f.headers });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('referrer-policy'), 'strict-origin');
     const signedOut = await f.request(pending.approvalUrl);
     assert.equal(signedOut.status, 401);
     assert.match(await signedOut.text(), /Sign in to approve/);
@@ -6869,6 +6871,10 @@ describe('Cloud game publication', () => {
     const peer = await f.session({ ...f.actor, userId: randomUUID() });
     assert.equal((await confirm(pending.approvalUrl, peer)).status, 404);
     assert.equal((await f.request(pending.approvalUrl, { headers: agentHeaders })).status, 401);
+    for (const origin of ['https://other.example.test', 'null']) {
+      assert.equal((await confirm(pending.approvalUrl, { ...f.headers, Origin: origin })).status, 403);
+    }
+    assert.equal((await call('publish', pending.approvalId)).status, 409);
     assert.equal((await confirm(pending.approvalUrl)).status, 200);
     await writeFile(path.join(f.root, 'index.html'), '<html><body>Updated fixture</body></html>');
     const staleContent = await call('publish', pending.approvalId);

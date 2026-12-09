@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import puppeteer from 'puppeteer-core';
+import { browserExecutable } from '../browser.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { requirePublishApprovalSupport } from '../mcp.ts';
 import { localPublishIdentity } from '../gateway/publish-approval.ts';
@@ -114,6 +116,7 @@ test('Modern MCP elicits a Studio decision before dispatching public link change
 
     const page = await fetch(url);
     assert.equal(page.status, 200);
+    assert.equal(page.headers.get('referrer-policy'), 'strict-origin');
     assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
     assert.match(await page.text(), /&lt;img src=x&gt;/);
     assert.equal((await fetch(url, { method: 'POST', headers: { Origin: origin }, body: 'decision=approve' })).status, 403);
@@ -122,7 +125,24 @@ test('Modern MCP elicits a Studio decision before dispatching public link change
     assert.equal((await submitPublishApproval(url)).status, 403);
     assert.equal(changes, 0);
     userConfirms = true;
-    assert.equal((await submitPublishApproval(url)).status, 200);
+    const executablePath = await browserExecutable().catch(() => undefined);
+    if (executablePath) {
+      const browser = await puppeteer.launch({ executablePath, headless: true });
+      try {
+        const tab = await browser.newPage();
+        await tab.goto(url);
+        const [submitted] = await Promise.all([
+          tab.waitForNavigation(),
+          tab.click('button[value="approve"]'),
+        ]);
+        assert.equal(submitted?.status(), 200);
+        assert.equal(await tab.title(), 'Approved · Studio');
+      } finally {
+        await browser.close();
+      }
+    } else {
+      assert.equal((await submitPublishApproval(url)).status, 200);
+    }
     assert.equal((await call(early)).structuredContent.url, 'https://example.test/public');
     assert.equal(changes, 1);
     assert.equal((await call(early)).resultType, 'input_required');
