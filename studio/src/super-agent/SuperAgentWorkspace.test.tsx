@@ -657,6 +657,33 @@ it('does not pull the user back to a first send that finishes after they opened 
   expect(changeChat).not.toHaveBeenCalledWith(createdId, true);
 });
 
+it('does not restore a failed first send into the conversation the user opened meanwhile (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+      await new Promise<void>(resolve => { release = resolve; });
+      return new Response(JSON.stringify({ error: 'Finish an active conversation before starting another' }), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+  await renderNewConversation(CHAT_ID, changeChat);
+  await act(async () => { release(); });
+  await flush();
+
+  expect(getComposerEditor(container).textContent).not.toContain('Make a platformer');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Finish an active conversation before starting another'));
+});
+
 it('starts the first message itself when the server ignored it during a rolling deploy (OPEND-6641)', async () => {
   clearSuperAgentCache();
   const fallback = globalThis.fetch;

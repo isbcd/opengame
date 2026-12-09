@@ -3461,7 +3461,10 @@ export class SuperAgentConversations {
     // An earlier attempt of the same request may still be starting this conversation's turn.
     if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
     const chat = await this.readChat(id, false).catch(error => {
-      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      // Another attempt of the same request may already have removed it.
+      if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') {
+        console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      }
       return null;
     });
     if (!chat || chat.messages.length || chat.queuedMessages?.length) return;

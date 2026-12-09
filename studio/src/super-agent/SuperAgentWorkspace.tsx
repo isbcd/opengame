@@ -1868,6 +1868,10 @@ export function SuperAgentWorkspace({
       engine?: SuperAgentEngine;
     },
   ): Promise<boolean> => {
+    // The composer's draft and attachments belong to the conversation on screen. Once the user has moved to another
+    // one, a finished or failed send leaves that composer alone (OPEND-6641).
+    const routeAtSend = routedChatIdRef.current;
+    const stillHere = () => routedChatIdRef.current === routeAtSend;
     beginSending();
     try {
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -1899,7 +1903,7 @@ export function SuperAgentWorkspace({
         if (effectiveBehavior === 'queue') {
           const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
           applyChatSnapshot(result.conversation, false);
-          if (!meta?.keepDraftAttachments) setAttachments([]);
+          if (!meta?.keepDraftAttachments && stillHere()) setAttachments([]);
           if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
             showToast(t('Queued for next turn'), 'info', 'feedback');
           }
@@ -1910,7 +1914,7 @@ export function SuperAgentWorkspace({
           followUpBehavior: 'steer',
         });
         applyChatSnapshot(result.conversation, false);
-        if (!meta?.keepDraftAttachments) setAttachments([]);
+        if (!meta?.keepDraftAttachments && stillHere()) setAttachments([]);
         return true;
       }
       const targetIntent = modeChatIntent(meta?.mode);
@@ -1928,13 +1932,14 @@ export function SuperAgentWorkspace({
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
       }
-      if (!meta?.keepDraftAttachments) setAttachments([]);
+      if (!meta?.keepDraftAttachments && stillHere()) setAttachments([]);
       return true;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
       // The server refuses a send with one of a fixed set of sentences, which are translated here.
       showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
-      return false;
+      // `false` asks the composer to restore the draft, which must not land in another conversation's composer.
+      return !stillHere();
     } finally {
       endSending();
     }
@@ -3422,6 +3427,8 @@ export function SuperAgentWorkspace({
 
     void (async () => {
       beginSending();
+      // A send that fails after the user moved to another conversation does not restore its draft there.
+      const routeAtSend = routedChatIdRef.current;
       try {
         const intent = modeChatIntent(payload.mode);
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
@@ -3469,7 +3476,7 @@ export function SuperAgentWorkspace({
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
-        if (existingChatId) {
+        if (existingChatId || routedChatIdRef.current !== routeAtSend) {
           showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
           return;
         }
