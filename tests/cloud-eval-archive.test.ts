@@ -159,6 +159,7 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
             } as never;
           },
           getSession: async () => ({ sessionId: 'pilot-sess-cand1' }) as never,
+          mountProject: (() => {}) as never,
           sendInput: (() => {}) as never,
           cancel: (() => {}) as never,
           getInput: (() => {}) as never,

@@ -36,7 +36,11 @@ type MountConfig = SessionConfig & { projects?: ProjectInput[] };
 type CreateCall = { requestId: string; config: MountConfig; recorded?: string; threadIdAtCall?: string };
 
 function mounted(input: ProjectInput) {
-  return { name: input.name, shelfProjectId: input.shelfProjectId, path: projectMountPath(input.name, input.access), writable: input.access === 'rw' };
+  const path = projectMountPath(input.name, input.access);
+  return {
+    name: input.name, shelfProjectId: input.shelfProjectId, path, mountPath: path.slice(0, -1),
+    access: input.access, mode: input.access, writable: input.access === 'rw',
+  };
 }
 
 /** A Pilot stand-in that deduplicates session creation by request ID, as Pilot does. */
@@ -76,7 +80,7 @@ function fakePilot() {
       const session = find(sessionId);
       if (!session) throw new SdkLikeError('not_found');
       const projects = [...(session.config.projects ?? []), ...(session.mounts ?? [])];
-      return { sessionId, createdBy: null, state: 'idle', reason: null, queuedInput: false, mounts: projects.map(mounted) };
+      return { sessionId, createdBy: null, state: 'idle' as const, reason: null, queuedInput: false, mounts: projects.map(mounted), skills: [] };
     },
     async mountProject(sessionId: string, input: ProjectInput) {
       mountCalls.push({ sessionId, input });
