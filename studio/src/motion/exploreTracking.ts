@@ -138,7 +138,8 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
   const filterId = filter === undefined ? {} : optionId(filter);
   const { model_id: modelId } = modelFields(model);
   trackV2ElementClicked({
-    page: 'explore', area, element,
+    // The v2 dictionary names a campaign claim `cta_primary`, as on the campaign banner.
+    page: 'explore', area, element: element === 'claim_offer' ? 'cta_primary' : element,
     position,
     option_value: sanitizeSnakeEnum(filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
     template_id: sanitizeV2EntityId(template), work_id: sanitizeV2EntityId(game?.id),

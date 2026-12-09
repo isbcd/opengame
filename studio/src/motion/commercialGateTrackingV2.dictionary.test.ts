@@ -11,7 +11,7 @@ vi.mock('./trackingV2', async importOriginal => ({
 }));
 
 import { reportAgentGateClickV2, reportAgentGateViewV2 } from './pageTracking';
-import { reportHubPromoPillViewV2 } from './exploreTracking';
+import { reportHubClick, reportHubPromoPillViewV2 } from './exploreTracking';
 
 const ENTRY = '11111111-2222-4333-8444-555555555555';
 const has = (list: readonly string[], value: unknown) => typeof value === 'string' && list.includes(value);
@@ -35,9 +35,13 @@ describe('Year-End commercialization v2 payloads use registered dictionary value
     payloads.forEach(expectInDictionary);
   });
 
-  it('model hub campaign pill view', () => {
-    v2.viewed.mockClear();
+  it('model hub campaign pill view and claim click', () => {
+    v2.viewed.mockClear(); v2.clicked.mockClear();
     reportHubPromoPillViewV2('seedance-2-5', ENTRY);
+    reportHubClick('seedance-2-5', 'hub_header', 'claim_offer', { hookId: 'model_hub_bf_pill', entryId: ENTRY });
     expectInDictionary(v2.viewed.mock.calls[0]![0] as Record<string, unknown>);
+    const click = v2.clicked.mock.calls[0]![0] as Record<string, unknown>;
+    expectInDictionary(click);
+    expect(click).toMatchObject({ area: 'hub_header', element: 'cta_primary', hook_id: 'campaign_cta', entry_id: ENTRY });
   });
 });
