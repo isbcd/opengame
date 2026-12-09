@@ -872,7 +872,8 @@
     "Non-Simplified Chinese UI": "主界面缺少简体中文",
     "Restricted store copy / currency": "含受限货币符号或诱导文案",
     "WeChat Mini Game lifecycle gaps": "微信小游戏配置或生命周期缺失",
-    "Incomplete asset provenance": "素材溯源清单不完整"
+    "Incomplete asset provenance": "素材溯源清单不完整",
+    "China store compliance issues found": "存在国内上架规范问题"
   },
   "ja": {
     "WeChat Mini Game": "WeChat ミニゲーム",
@@ -1747,7 +1748,8 @@
     "Non-Simplified Chinese UI": "簡体字中国語 UI が不足",
     "Restricted store copy / currency": "禁止通貨記号または誘導表現",
     "WeChat Mini Game lifecycle gaps": "WeChat ミニゲーム設定・ライフサイクル不足",
-    "Incomplete asset provenance": "アセット来歴情報が不完全"
+    "Incomplete asset provenance": "アセット来歴情報が不完全",
+    "China store compliance issues found": "中国ストアの審査要件に未対応の項目があります"
   },
   "ko": {
     "WeChat Mini Game": "WeChat 미니게임",
@@ -2622,7 +2624,8 @@
     "Non-Simplified Chinese UI": "간체 중국어 UI 부족",
     "Restricted store copy / currency": "제한된 통화 기호 또는 유도 문구",
     "WeChat Mini Game lifecycle gaps": "위챗 미니게임 설정·수명주기 누락",
-    "Incomplete asset provenance": "에셋 출처 목록 불완전"
+    "Incomplete asset provenance": "에셋 출처 목록 불완전",
+    "China store compliance issues found": "중국 스토어 심사 규정 문제가 발견되었습니다"
   },
   "de": {
     "WeChat Mini Game": "WeChat-Minispiel",
@@ -3497,7 +3500,8 @@
     "Non-Simplified Chinese UI": "Fehlende vereinfachte chinesische UI",
     "Restricted store copy / currency": "Unzulässige Währungs- oder Werbetexte",
     "WeChat Mini Game lifecycle gaps": "Fehlende WeChat-Mini-Game-Lifecycle-Hooks",
-    "Incomplete asset provenance": "Unvollständiger Asset-Herkunftsnachweis"
+    "Incomplete asset provenance": "Unvollständiger Asset-Herkunftsnachweis",
+    "China store compliance issues found": "China-Store-Konformitätsprobleme gefunden"
   },
   "fr": {
     "WeChat Mini Game": "Mini-jeu WeChat",
@@ -4372,7 +4376,8 @@
     "Non-Simplified Chinese UI": "Interface en chinois simplifié insuffisante",
     "Restricted store copy / currency": "Symboles monétaires ou textes interdits",
     "WeChat Mini Game lifecycle gaps": "Configuration ou cycle de vie WeChat incomplet",
-    "Incomplete asset provenance": "Manifeste d’origine des ressources incomplet"
+    "Incomplete asset provenance": "Manifeste d’origine des ressources incomplet",
+    "China store compliance issues found": "Problèmes de conformité boutique Chine détectés"
   },
   "ru": {
     "WeChat Mini Game": "Мини-игра WeChat",
@@ -5247,7 +5252,8 @@
     "Non-Simplified Chinese UI": "Интерфейс не на упрощённом китайском",
     "Restricted store copy / currency": "Запрещённые валюты или формулировки",
     "WeChat Mini Game lifecycle gaps": "Неполные настройки/жизненный цикл WeChat",
-    "Incomplete asset provenance": "Неполный реестр происхождения ресурсов"
+    "Incomplete asset provenance": "Неполный реестр происхождения ресурсов",
+    "China store compliance issues found": "Найдены нарушения правил сторов Китая"
   },
   "es": {
     "WeChat Mini Game": "Minijuego de WeChat",
@@ -6122,7 +6128,8 @@
     "Non-Simplified Chinese UI": "Falta interfaz en chino simplificado",
     "Restricted store copy / currency": "Símbolos de moneda o textos prohibidos",
     "WeChat Mini Game lifecycle gaps": "Faltan ajustes o ciclo de vida de WeChat",
-    "Incomplete asset provenance": "Origen de recursos incompleto"
+    "Incomplete asset provenance": "Origen de recursos incompleto",
+    "China store compliance issues found": "Se encontraron problemas de cumplimiento en tiendas de China"
   },
   "pt-BR": {
     "WeChat Mini Game": "Minijogo do WeChat",
@@ -6997,7 +7004,8 @@
     "Non-Simplified Chinese UI": "Falta interface em chinês simplificado",
     "Restricted store copy / currency": "Símbolos de moeda ou textos restritos",
     "WeChat Mini Game lifecycle gaps": "Faltam ajustes ou ciclo de vida WeChat",
-    "Incomplete asset provenance": "Origem de recursos incompleta"
+    "Incomplete asset provenance": "Origem de recursos incompleta",
+    "China store compliance issues found": "Problemas de conformidade de lojas da China encontrados"
   },
   "it": {
     "WeChat Mini Game": "Minigioco WeChat",
@@ -7872,7 +7880,8 @@
     "Non-Simplified Chinese UI": "UI in cinese semplificato insufficiente",
     "Restricted store copy / currency": "Simboli di valuta o testi vietati",
     "WeChat Mini Game lifecycle gaps": "Configurazione o ciclo di vita WeChat incompleto",
-    "Incomplete asset provenance": "Origine delle risorse incompleta"
+    "Incomplete asset provenance": "Origine delle risorse incompleta",
+    "China store compliance issues found": "Rilevati problemi di conformità per gli store in Cina"
   },
   "tr": {
     "WeChat Mini Game": "WeChat Mini Oyunu",
@@ -8747,6 +8756,7 @@
     "Non-Simplified Chinese UI": "Basitleştirilmiş Çince arayüz eksik",
     "Restricted store copy / currency": "Kısıtlı para birimi veya teşvik metni",
     "WeChat Mini Game lifecycle gaps": "WeChat Mini Game yapılandırma/yaşam döngüsü eksik",
-    "Incomplete asset provenance": "Eksik varlık kaynak kaydı"
+    "Incomplete asset provenance": "Eksik varlık kaynak kaydı",
+    "China store compliance issues found": "Çin mağaza uyumluluk sorunları bulundu"
   }
 }

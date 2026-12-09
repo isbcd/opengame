@@ -1598,7 +1598,7 @@
 }
 
 .om-gp-compliance-clean-sub {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
   line-height: 1.3;
 }
@@ -1686,11 +1686,10 @@
   align-items: center;
   padding: 2px var(--motion-space-8);
   border-radius: var(--motion-radius-md);
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-text);
-  background: color-mix(in srgb, var(--motion-text) 7%, var(--motion-inset));
-  border: 1px solid color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 8%, var(--motion-inset));
 }
 
 .om-gp-compliance-badge {

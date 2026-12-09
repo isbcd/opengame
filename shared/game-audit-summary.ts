@@ -352,6 +352,12 @@ export function complianceReasonLabelKeys(reasons: readonly string[] | undefined
   return out;
 }
 
+const CHINA_SPLASH_NOTICE_REASONS = new Set([
+  'missing-health-game-notice',
+  'missing-cadpa-age-rating',
+  'wechat-missing-splash-compliance',
+]);
+
 export function complianceSummaryMessageKey(audit: Pick<GameComplianceAuditSummary, 'status' | 'reasons'>): string {
   const reasons = Array.isArray(audit.reasons) ? audit.reasons : [];
   if (audit.status === 'template-risk') {
@@ -369,8 +375,11 @@ export function complianceSummaryMessageKey(audit: Pick<GameComplianceAuditSumma
     }
     return 'Template assets detected — high store rejection risk';
   }
-  if (reasons.some(isChinaStoreComplianceReason)) {
+  if (reasons.length > 0 && reasons.every(r => CHINA_SPLASH_NOTICE_REASONS.has(r))) {
     return 'Missing China store notice & age rating';
+  }
+  if (reasons.some(isChinaStoreComplianceReason)) {
+    return 'China store compliance issues found';
   }
   return 'Store technical readiness issues found';
 }

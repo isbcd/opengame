@@ -1339,4 +1339,64 @@ describe('GamePublish right-panel consolidation', () => {
     expect(handoff).toHaveBeenCalledTimes(1);
     expect(handoff.mock.calls[0]?.[0]?.prompt).toContain('Raw emoji icons in scripts');
   });
+
+  it('derives accurate China headlines for non-splash WeChat/China rules and mixed failures', async () => {
+    const cases: Array<{ id: string; reasons: string[]; expectedHeadline: string; expectedChips: string[] }> = [
+      {
+        id: 'wechat-4mb',
+        reasons: ['wechat-package-exceeds-4mb'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Package exceeds 4 MB limit'],
+      },
+      {
+        id: 'cn-ui',
+        reasons: ['insufficient-simplified-chinese-ui'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Non-Simplified Chinese UI'],
+      },
+      {
+        id: 'wx-lifecycle',
+        reasons: ['wechat-missing-hide-show-lifecycle'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['WeChat Mini Game lifecycle gaps'],
+      },
+      {
+        id: 'mixed-cn-tech',
+        reasons: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Missing Health Game Notice', 'Raw emoji icons in scripts'],
+      },
+    ];
+
+    for (const tc of cases) {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url.includes('/compliance-audit')) {
+          return Response.json({
+            revision: '2',
+            status: 'needs-compliance',
+            passed: false,
+            checksPassed: 7,
+            checksTotal: 9,
+            reasons: tc.reasons,
+          });
+        }
+        return new Response('missing', { status: 404 });
+      }));
+      const artifactId = `game:${tc.id}`;
+      gamePublishActions.open({ artifactId, chatId: 'chat-1', gameId: tc.id, gameTitle: tc.id, revision: '2' });
+      gamePublishActions.choose(artifactId, 'wechat', { signedIn: true });
+      await act(async () => {
+        root.render(
+          <I18nProvider key={tc.id} initialLocale="en">
+            <GamePublishPanel artifactId={artifactId} />
+          </I18nProvider>,
+        );
+        await settle();
+      });
+      const banner = host.querySelector('[data-testid="game-publish-compliance-banner"]');
+      expect(banner?.querySelector('.om-gp-compliance-msg')?.textContent).toBe(tc.expectedHeadline);
+      const chips = [...host.querySelectorAll('.om-gp-compliance-reason-chip')].map(el => el.textContent);
+      expect(chips).toEqual(tc.expectedChips);
+    }
+  });
 });
