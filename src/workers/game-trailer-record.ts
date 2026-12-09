@@ -97,6 +97,7 @@ export async function processGameTrailerRecordJob(
   let recorded: RecordedGameTrailer | undefined;
   const announce = (state: 'completed' | 'failed') =>
     deps.eventBus?.publish(gameTrailerRecordChannel(payload.runId), { state }).catch(() => 0);
+  let clips: number;
   try {
     if (!deps.storage.listKeys) throw new Error('Object storage cannot list the staged game');
     const keys = await deps.storage.listKeys(gamePrefix);
@@ -121,10 +122,7 @@ export async function processGameTrailerRecordJob(
     const recording: GameTrailerRecording = { clips: recorded.clips, hasAudio: recorded.hasAudio, cover: { name: coverName, path: recorded.cover.path } };
     const manifest = Buffer.from(JSON.stringify(recording));
     await deps.storage.putObject(`${prefix}${GAME_TRAILER_RECORDING_FILE}`, manifest, 'application/json', manifest.byteLength);
-    // A run that is no longer recording (failed meanwhile, or replaced) is never composed; its staged copy goes now.
-    if (!(await finish(deps.db, run, {}))) await deps.storage.deletePrefix(prefix).catch(() => 0);
-    await announce('completed');
-    return { clips: recorded.clips.length };
+    clips = recorded.clips.length;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn('Game trailer recording failed', { runId: payload.runId, error: message });
@@ -136,4 +134,18 @@ export async function processGameTrailerRecordJob(
   } finally {
     await recorded?.dispose().catch(() => {});
   }
+  let moved: boolean;
+  try {
+    moved = await finish(deps.db, run, {});
+  } catch (error) {
+    // The write may have committed, so the recording stays: once this job ends, the api composes a run that moved on
+    // and fails one still recording, removing its staged copy.
+    deps.logger.warn('Game trailer recording could not be marked complete', { runId: payload.runId, error: error instanceof Error ? error.message : String(error) });
+    await announce('completed');
+    throw error;
+  }
+  // A run that is no longer recording (failed meanwhile, or replaced) is never composed; its staged copy goes now.
+  if (!moved) await deps.storage.deletePrefix(prefix).catch(() => 0);
+  await announce('completed');
+  return { clips };
 }

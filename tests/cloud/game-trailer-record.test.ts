@@ -94,6 +94,19 @@ test('worker-render records the staged revision and leaves clips, cover and a ma
     assert.deepEqual(failures, [{ run: { workspaceId: owner.workspaceId, runId }, outcome: { error: 'Recording failed: No usable Chromium sandbox' } }]);
     assert.equal([...objects.keys()].filter(key => key.startsWith(prefix)).length, 0, 'a failed run is never composed, so its staged copy goes');
     assert.deepEqual(events.at(-1), { channel: gameTrailerRecordChannel(runId), payload: { state: 'failed' } });
+
+    // A completion write that errors may still have committed: the recording stays for the api, which reads the run
+    // once this job ends and either composes it or fails it and removes the staged copy.
+    objects.set(`${prefix}game/game.json`, Buffer.from(JSON.stringify({ title: 'Pop' })));
+    const writes: unknown[] = [];
+    await assert.rejects(processGameTrailerRecordJob(
+      { db: {} as never, storage, logger, eventBus, recordGameTrailerFn: record, finishRecording: async (_db, run, outcome) => { writes.push({ run, outcome }); throw new Error('Connection terminated unexpectedly'); } },
+      { workspaceId: owner.workspaceId, runId, gameId: GAME, mode: 'default' },
+    ), /Connection terminated/);
+    assert.deepEqual(writes, [{ run: { workspaceId: owner.workspaceId, runId }, outcome: {} }], 'a successful recording is not marked failed');
+    assert.equal(objects.has(`${prefix}recording.json`), true, 'the recording stays for the api to compose or clean up');
+    assert.equal(objects.get(`${prefix}trailer/clips/${runId}-1.mp4`)?.toString(), 'clip-1');
+    assert.deepEqual(events.at(-1), { channel: gameTrailerRecordChannel(runId), payload: { state: 'completed' } });
   } finally {
     await rm(work, { recursive: true, force: true });
   }
