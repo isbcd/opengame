@@ -178,10 +178,24 @@ import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgent
 import { agentRuntimesFor, deploymentMode, isLocalDirectEnabled, resolvePublicOrigin } from './agent-runtimes.ts';
 import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
-import type { PilotAccess, PilotGrantLease } from './cloud/pilot/authorization.ts';
+import { withPilotGrant, type PilotAccess, type PilotGrantLease } from './cloud/pilot/authorization.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import { createPilotClient, pilotClient } from './cloud/pilot/client.ts';
-import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
+import {
+  CloudTurnError,
+  cloudModelAcceptsImages,
+  listCloudModels,
+  listGrantedCloudModels,
+  listPublicCloudModels,
+  resolveCloudTurnModel,
+  splitModelValue,
+  type CloudModel,
+} from './cloud/pilot/models.ts';
+import {
+  applyPilotModelSettings,
+  PILOT_MODEL_SWITCH_MESSAGES,
+  PILOT_SETTINGS_DEADLINE_MS,
+} from './cloud/pilot/settings.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import {
@@ -230,6 +244,7 @@ import {
   VALID_PILOT_SKILLS_VERSION,
   type PilotProjectMount,
   type PilotSessions,
+  type PilotSessionsClient,
 } from './cloud/pilot/sessions.ts';
 import type { ChatProjectRecord } from '../src/contracts/agent-chat-projects.ts';
 import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
@@ -2631,6 +2646,8 @@ export class SuperAgentConversations {
   private readonly bootedAt = Date.now();
   /** Conversations being created for a request ID, so concurrent resends share one creation. */
   private readonly creatingChats = new Map<string, Promise<SuperAgentChat>>();
+  /** Serializes concurrent model switches per conversation so sequence numbers and records stay ordered. */
+  private readonly modelSwitches = new Map<string, Promise<unknown>>();
   readonly options: {
     resolve?: (bin: string) => Promise<string | null>;
     resolveAgent?: (bin: string) => Promise<string | null>;
@@ -2649,6 +2666,10 @@ export class SuperAgentConversations {
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
     pilotStopConfirmMs?: number;
+    /** How long a mid-turn `updateSettings` call waits for Pilot; defaults to `PILOT_SETTINGS_DEADLINE_MS`. */
+    pilotSettingsDeadlineMs?: number;
+    /** Overrides cloud model catalog lookup for idle model switches (for tests). */
+    loadCloudModels?: () => Promise<CloudModel[] | null>;
   };
 
   constructor(store: WorkspaceStore, options: SuperAgentConversations['options'] = {}) {
@@ -2698,11 +2719,12 @@ export class SuperAgentConversations {
   private async requestRemoteChatControl(
     id: string,
     command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
+    timeoutMs?: number,
   ): Promise<SuperAgentControlResult | null> {
     if (!this.cluster) return null;
-    let ack = await this.cluster.requestChatControl(id, command);
+    let ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     if (!ack && await this.turns.heldElsewhere(id)) {
-      ack = await this.cluster.requestChatControl(id, command);
+      ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     }
     return ack;
   }
@@ -2754,6 +2776,32 @@ export class SuperAgentConversations {
       if (command.kind === 'approve') {
         if (!ownsActive) return { ok: false, message: 'Approval is no longer pending' };
         const chat = await this.answer(id, command.approvalId, command.accepted, command.alwaysAllow);
+        return { ok: true, chat: chat as unknown as StoredChat };
+      }
+
+      if (command.kind === 'switch-model') {
+        let targetActive = ownsActive ? active : undefined;
+        if (!targetActive && ownsPreparing) {
+          for (let i = 0; i < 40 && this.preparingHoldTokens.get(id) === holdToken; i += 1) {
+            const candidate = this.active.get(id);
+            if (candidate?.holdToken === holdToken) {
+              targetActive = candidate;
+              break;
+            }
+            await delay(25);
+          }
+        }
+        if (!targetActive || targetActive.stopped || targetActive.runtimeId !== PILOT_RUNTIME_ID) {
+          return {
+            ok: false,
+            status: 503,
+            code: 'TURN_CONTROL_UNAVAILABLE',
+            message: 'Could not reach the running conversation right now. Try again in a moment.',
+          };
+        }
+        const chat = await this.runSerializedModelSwitch(id, () =>
+          this.switchModelOnActive(targetActive!, command.model, command.requestId),
+        );
         return { ok: true, chat: chat as unknown as StoredChat };
       }
 
@@ -3550,6 +3598,223 @@ export class SuperAgentConversations {
     },
   ): Promise<SuperAgentChat> {
     return this.changeChat(id, chat => this.applyUpdate(chat, patch));
+  }
+
+  private runSerializedModelSwitch<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.modelSwitches.get(id) ?? Promise.resolve();
+    const run = previous.then(task);
+    const cleanup = () => {
+      if (this.modelSwitches.get(id) === tail) this.modelSwitches.delete(id);
+    };
+    const tail = run.then(cleanup, cleanup);
+    this.modelSwitches.set(id, tail);
+    return run;
+  }
+
+  private async loadIdleCloudModels(runtime?: SuperAgentRuntimeContext): Promise<CloudModel[] | null> {
+    if (this.options.loadCloudModels) return this.options.loadCloudModels();
+    if (runtime?.pilotAccess) {
+      return withPilotGrant(runtime.pilotAccess, listGrantedCloudModels);
+    }
+    const staticTicket = Boolean(process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim());
+    return staticTicket ? listCloudModels() : listPublicCloudModels();
+  }
+
+  /**
+   * Switches a cloud conversation's model (OPEND-6402).
+   *
+   * - When no Pilot turn is running, checks the cloud model catalog and updates `chat.model` only;
+   *   the next turn delivers the new model to Pilot and checks entitlement with that turn's grant.
+   * - When a Pilot turn is running (here or on another replica), uses that turn's grant to call
+   *   Pilot `updateSettings` with a persisted request ID (`og-model:<chatId>:<seq>`), and updates
+   *   `chat.model` and `chat.remote.session` only after Pilot accepts it.
+   */
+  async switchModel(
+    id: string,
+    input: { model?: unknown; requestId?: unknown },
+    runtime?: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (deploymentMode() !== 'cloud') {
+      throw new CloudTurnError(400, 'RUNTIME_NOT_AVAILABLE', 'Only cloud models are available here. Choose a cloud model.');
+    }
+    const rawModel = typeof input?.model === 'string' ? input.model.trim() : '';
+    const parsed = rawModel && rawModel !== 'default' ? splitModelValue(rawModel) : null;
+    if (!parsed) {
+      throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+    }
+    let clientRequestId: string | undefined;
+    if (input?.requestId !== undefined) {
+      if (!isClientRequestId(input.requestId)) throw new Error('Invalid requestId');
+      clientRequestId = input.requestId;
+    }
+    const targetModel = `${parsed.provider}/${parsed.id}`;
+
+    return this.runSerializedModelSwitch(id, () => this.performSwitchModel(id, targetModel, clientRequestId, runtime));
+  }
+
+  private async performSwitchModel(
+    id: string,
+    targetModel: string,
+    clientRequestId: string | undefined,
+    runtime: SuperAgentRuntimeContext | undefined,
+  ): Promise<SuperAgentChat> {
+    const RetrySwitch = Symbol('retry-switch');
+
+    for (let round = 0; round < 2; round += 1) {
+      if (!this.active.has(id) && this.preparingHoldTokens.has(id)) {
+        for (let i = 0; i < 40 && !this.active.has(id) && this.preparingHoldTokens.has(id); i += 1) {
+          await delay(25);
+        }
+      }
+      const active = this.active.get(id);
+      if (active && !active.stopped && active.runtimeId === PILOT_RUNTIME_ID) {
+        return this.switchModelOnActive(active, targetModel, clientRequestId);
+      }
+
+      if (await this.turns.heldElsewhere(id)) {
+        if (!this.cluster) {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+        const ack = await this.requestRemoteChatControl(
+          id,
+          { kind: 'switch-model', model: targetModel, ...(clientRequestId ? { requestId: clientRequestId } : {}) },
+          (this.options.pilotSettingsDeadlineMs ?? PILOT_SETTINGS_DEADLINE_MS) + 2_000,
+        );
+        if (ack && !ack.ok) throw this.controlResultError(ack);
+        if (ack?.ok && ack.chat) {
+          return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
+        }
+        if (await this.turns.heldElsewhere(id)) {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+      }
+
+      const current = await this.get(id);
+      if (pilotTurnResumable(current)) {
+        if (runtime) await this.resumePilot(id, runtime);
+        const resumed = this.active.get(id);
+        if (resumed && !resumed.stopped && resumed.runtimeId === PILOT_RUNTIME_ID) {
+          return this.switchModelOnActive(resumed, targetModel, clientRequestId);
+        }
+        throw new CloudTurnError(
+          503,
+          'TURN_CONTROL_UNAVAILABLE',
+          'Could not reach the running conversation right now. Try again in a moment.',
+        );
+      }
+
+      const models = await this.loadIdleCloudModels(runtime);
+      if (!models?.length) {
+        throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
+      }
+      if (!models.some(item => item.value === targetModel)) {
+        throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+      }
+
+      try {
+        return await this.changeChat(id, (chat, live) => {
+          if ((live && !live.stopped && live.runtimeId === PILOT_RUNTIME_ID) || pilotTurnResumable(chat)) {
+            throw RetrySwitch;
+          }
+          const hadPending = Boolean(chat.remote?.modelSwitch?.pending);
+          if (chat.model === targetModel && !hadPending) return false;
+          chat.model = targetModel;
+          if (chat.remote?.modelSwitch?.pending) {
+            delete chat.remote.modelSwitch.pending;
+          }
+        });
+      } catch (error) {
+        if (error === RetrySwitch && round === 0) continue;
+        throw error;
+      }
+    }
+
+    throw new CloudTurnError(
+      503,
+      'TURN_CONTROL_UNAVAILABLE',
+      'Could not reach the running conversation right now. Try again in a moment.',
+    );
+  }
+
+  private async switchModelOnActive(
+    active: ActiveSuperAgentChat,
+    targetModel: string,
+    clientRequestId?: string,
+  ): Promise<SuperAgentChat> {
+    const id = active.chat.id;
+    const parsed = splitModelValue(targetModel);
+    if (!parsed) {
+      throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+    }
+    const sessionId = active.chat.remote?.activeInput?.sessionId ?? active.chat.threadId;
+    if (!sessionId) {
+      throw new CloudTurnError(503, 'PILOT_UNAVAILABLE', PILOT_MESSAGES.temporarilyUnavailable);
+    }
+    const recorded = active.chat.remote?.session;
+    if (
+      active.chat.model === targetModel
+      && (!recorded || (recorded.modelProvider === parsed.provider && recorded.modelId === parsed.id))
+      && !active.chat.remote?.modelSwitch?.pending
+    ) {
+      return structuredClone(active.chat);
+    }
+    let client: PilotSessionsClient;
+    try {
+      client = this.pilotSessionsFor(active).createPilotClient(active);
+    } catch {
+      throw new CloudTurnError(503, 'PILOT_UNAVAILABLE', PILOT_MODEL_SWITCH_MESSAGES.unavailable);
+    }
+    let committedChat: SuperAgentChat | undefined;
+    await applyPilotModelSettings({
+      chat: active.chat,
+      sessionId,
+      model: parsed,
+      client,
+      clientRequestId,
+      deadlineMs: this.options.pilotSettingsDeadlineMs,
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+      persist: async phase => {
+        const liveHere = !active.stopped && !active.deleted && this.active.get(id) === active;
+        if (liveHere) {
+          const fenced = await this.persist(active, true);
+          if (!fenced) return;
+        }
+        if (phase === 'before') {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+        if (phase === 'commit') {
+          committedChat = await this.changeChat(id, stored => {
+            stored.model = targetModel;
+            if (stored.remote?.session) {
+              stored.remote.session.modelProvider = parsed.provider;
+              stored.remote.session.modelId = parsed.id;
+            }
+            if (stored.remote?.modelSwitch) {
+              delete stored.remote.modelSwitch.pending;
+            }
+          });
+          return;
+        }
+        await this.changeChat(id, stored => {
+          if (!stored.remote?.modelSwitch?.pending) return false;
+          delete stored.remote.modelSwitch.pending;
+        });
+      },
+    });
+    return committedChat ?? structuredClone(active.chat);
   }
 
   private async applyUpdate(chat: SuperAgentChat, patch: Parameters<SuperAgentConversations['update']>[1]): Promise<void> {

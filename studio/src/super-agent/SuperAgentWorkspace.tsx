@@ -118,6 +118,7 @@ import {
   submitSuperAgentFeedback,
   subscribeSuperAgentChat,
   superAgentSessionExportUrl,
+  switchSuperAgentChatModel,
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
@@ -794,6 +795,9 @@ export function SuperAgentWorkspace({
       : { engine: 'antigravity', model: 'default', reasoning: 'default' },
   );
   const userPickedEngineRef = useRef(false);
+  const [switchingModelChatId, setSwitchingModelChatId] = useState<string | null>(null);
+  const switchingModelRef = useRef(false);
+  const modelSwitchSeqRef = useRef(0);
   // The cloud model the user last picked: undefined while loading, null when there is none (OPEND-6233).
   const [lastCloudModel, setLastCloudModel] = useState<string | null | undefined>(undefined);
   const lastCloudModelRequestedRef = useRef(false);
@@ -1316,6 +1320,7 @@ export function SuperAgentWorkspace({
         });
       }
     }
+    const prevChat = latestSnapshot.current;
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
@@ -1333,10 +1338,13 @@ export function SuperAgentWorkspace({
         model: next.model || 'default',
         reasoning: next.reasoning || 'default',
       });
-    } else if (next.runtimeId === PILOT_RUNTIME_ID && next.threadId && next.model && !userPickedEngineRef.current) {
-      // The first successful turn may have resolved a newer default than the picker displayed.
-      const model = next.model;
-      setSelection(previous => previous.model === model ? previous : { ...previous, model });
+    } else if (next.runtimeId === PILOT_RUNTIME_ID && next.model && !switchingModelRef.current) {
+      const serverModelChanged = prevChat?.id === next.id && Boolean(prevChat.model) && prevChat.model !== next.model;
+      if (serverModelChanged || (next.threadId && !userPickedEngineRef.current)) {
+        // Follow confirmed model changes (first turn default resolution or another tab switching models).
+        const model = next.model;
+        setSelection(previous => previous.model === model ? previous : { ...previous, model });
+      }
     }
 
     const { artifacts, replaced } = presentChatArtifacts(next.artifacts);
@@ -1819,6 +1827,78 @@ export function SuperAgentWorkspace({
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update approval mode'));
     }
+  };
+
+  const handleChangeSelection = (next: AgentSelection) => {
+    const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
+    if (!cloudPick || !activeChat) {
+      userPickedEngineRef.current = true;
+      if (cloudPick && next.model !== lastCloudModel) {
+        setLastCloudModel(next.model);
+        saveLastCloudModel(next.model);
+      }
+      setSelection(next);
+      return;
+    }
+
+    const currentModel = activeChat.model ?? selection.model;
+    if (next.model === currentModel && next.model === selection.model) {
+      userPickedEngineRef.current = true;
+      return;
+    }
+
+    const targetChatId = activeChat.id;
+    const previousSelection = selection;
+    const previousUserPicked = userPickedEngineRef.current;
+    const switchToken = ++modelSwitchSeqRef.current;
+    const isCurrentChat = () =>
+      modelSwitchSeqRef.current === switchToken
+      && (routedChatIdRef.current
+        ? routedChatIdRef.current === targetChatId
+        : latestSnapshot.current?.id === targetChatId);
+
+    userPickedEngineRef.current = true;
+    setSelection(next);
+    switchingModelRef.current = true;
+    setSwitchingModelChatId(targetChatId);
+
+    void (async () => {
+      try {
+        const result = await switchSuperAgentChatModel(targetChatId, next.model);
+        if (next.model !== lastCloudModel) {
+          setLastCloudModel(next.model);
+          saveLastCloudModel(next.model);
+        }
+        if (isCurrentChat()) {
+          if (!isStaleSuperAgentSnapshot(latestSnapshot.current, result.conversation)) {
+            applyChatSnapshot(result.conversation, false);
+          }
+          const confirmedModel = result.conversation.model || next.model;
+          setSelection(previous => (previous.model === confirmedModel ? previous : { ...previous, model: confirmedModel }));
+        } else if (upsertGlobalConversation) {
+          upsertGlobalConversation(result.conversation);
+        } else {
+          setConversations(prev => upsertChatSummary(prev, result.conversation));
+        }
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') {
+          refreshRuntimes();
+        }
+        if (isCurrentChat()) {
+          userPickedEngineRef.current = previousUserPicked;
+          const fallbackModel = latestSnapshot.current?.id === targetChatId && latestSnapshot.current.model
+            ? latestSnapshot.current.model
+            : previousSelection.model;
+          setSelection({ ...previousSelection, model: fallbackModel });
+        }
+        showToast(error instanceof Error ? t(error.message) : t('Could not switch the cloud model. Try again.'));
+      } finally {
+        if (modelSwitchSeqRef.current === switchToken) {
+          switchingModelRef.current = false;
+          setSwitchingModelChatId(prev => (prev === targetChatId ? null : prev));
+        }
+      }
+    })();
   };
 
   const sendingCountRef = useRef(0);
@@ -3841,6 +3921,7 @@ export function SuperAgentWorkspace({
             loadFailed={loadFailed}
             sending={sending}
             stopping={Boolean(activeChat && stoppingChatIds.has(activeChat.id))}
+            modelSwitching={Boolean(activeChat && switchingModelChatId === activeChat.id)}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
@@ -3887,15 +3968,7 @@ export function SuperAgentWorkspace({
               }
             }}
             onRenameChat={title => (activeChat ? handleRename(activeChat.id, title) : undefined)}
-            onChangeSelection={next => {
-              userPickedEngineRef.current = true;
-              const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
-              if (cloudPick && next.model !== lastCloudModel) {
-                setLastCloudModel(next.model);
-                saveLastCloudModel(next.model);
-              }
-              setSelection(next);
-            }}
+            onChangeSelection={handleChangeSelection}
             onChangePermissionMode={mode => void handleChangePermissionMode(mode)}
             onSend={handleSend}
             onUpdateQueued={handleUpdateQueued}

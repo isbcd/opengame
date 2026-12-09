@@ -22,7 +22,7 @@
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, InputStatus, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, InputStatus, ModelSelection, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
@@ -30,7 +30,7 @@ import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-t
 import type { PilotHandover } from './attachments.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
-import { CloudTurnError } from './models.ts';
+import { CloudTurnError, splitModelValue } from './models.ts';
 import {
   observePilotRequest,
   trackPilotSseStream,
@@ -373,7 +373,7 @@ export async function settlePilotInput(
 }
 
 type SendResult =
-  | { kind: 'accepted' }
+  | { kind: 'accepted'; appliedModel?: ModelSelection }
   | { kind: 'session-missing' }
   /** Pilot may hold the input; keep the send record. */
   | { kind: 'uncertain' }
@@ -752,28 +752,37 @@ export async function runPilotTurn(
   ): Promise<SendResult> => {
     const { sessionId } = session;
     const tokens = await mcpTokens();
+    const desiredModel = chat.model ? splitModelValue(chat.model) : null;
+    const sessionRecord = chat.remote?.session;
+    const modelSwitch = desiredModel && sessionRecord
+      && (sessionRecord.modelProvider !== desiredModel.provider || sessionRecord.modelId !== desiredModel.id)
+      ? desiredModel
+      : undefined;
     const options: SendInputOptions = {
+      ...(modelSwitch ? { model: modelSwitch } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(tokens
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
     };
+    const withApplied = (res: SendResult): SendResult =>
+      res.kind === 'accepted' && modelSwitch ? { kind: 'accepted', appliedModel: modelSwitch } : res;
     const command = client.sendInput(sessionId, text, requestId, Object.keys(options).length ? options : undefined);
     let result = await attempt(command);
-    if (result.kind !== 'uncertain') return result;
+    if (result.kind !== 'uncertain') return withApplied(result);
     result = await attempt(command);
-    if (result.kind !== 'uncertain') return result;
+    if (result.kind !== 'uncertain') return withApplied(result);
     checkStopped();
     try {
       await observePilotRequest('get_input', () =>
         client.getInput(sessionId, requestId, AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])),
       );
-      return { kind: 'accepted' };
+      return withApplied({ kind: 'accepted' });
     } catch (error) {
       checkStopped();
       if (errorCode(error) !== 'not_found') return { kind: 'uncertain' };
     }
-    return attempt(command);
+    return withApplied(await attempt(command));
   };
 
   const fail = async (error: string, clear: boolean): Promise<PilotTurnOutcome> => {
@@ -964,6 +973,14 @@ export async function runPilotTurn(
     // confirmed acceptance time separately so they do not consume the queue budget,
     // and reconnecting does not restart that budget.
     record.acceptedAt = Date.now();
+    if (
+      result.appliedModel
+      && chat.remote?.session
+      && chat.model === `${result.appliedModel.provider}/${result.appliedModel.id}`
+    ) {
+      chat.remote.session.modelProvider = result.appliedModel.provider;
+      chat.remote.session.modelId = result.appliedModel.id;
+    }
     await deps.persist();
 
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
