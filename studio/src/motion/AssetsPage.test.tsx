@@ -1746,6 +1746,9 @@ it('assigns first_frame and last_frame roles for dropped/pasted files in video f
 });
 
 it('opens Community showcase inside Image and Video generators, syncs composer models, and remixes templates in place', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
+  try {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const gptFlare = {
     id: 'account:gpt-image-2.6-flare',
@@ -1918,6 +1921,26 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).not.toHaveBeenCalled();
   expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('gemini-4');
   expect(container.querySelectorAll('.om-hub-showcase-card').length).toBeGreaterThan(50);
+
+  // Cold-loading / reloading a shared Community URL with an explicit model keeps that model instead of overriding from hub.
+  const preserveModel = vi.fn();
+  await act(async () => root.render(<AssetsPage
+    key="reload-explicit-model"
+    active
+    studio={{
+      destination: mediaEditorDestination('text-to-image', gptFlare.id),
+      initialTab: 'community',
+      communityHub: 'nano-banana-3',
+      catalog: imageStudio.catalog,
+      remember: vi.fn(),
+      chooseModel: preserveModel,
+    }}
+  />));
+  await flush();
+  expect(preserveModel).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps curated studio backgrounds for Model Hub remix drafts and collapses the Image dock on gallery scroll', async () => {

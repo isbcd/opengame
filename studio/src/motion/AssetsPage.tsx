@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
-import { destinationTarget, reportCreativePageView } from './exploreTracking';
+import { destinationTarget, reportCreativePageView, reportHubClick } from './exploreTracking';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
@@ -72,10 +72,23 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     hub: studio?.communityHub ?? null,
   });
   const pendingBannerHubRef = useRef<MediaShowcaseHubId | null>(
-    studio?.initialTab === 'community' ? (studio.communityHub ?? null) : null,
+    studio?.initialTab === 'community' && !studio.destination.model ? (studio.communityHub ?? null) : null,
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
-  const [mobileView, setMobileView] = useState<'library' | 'create'>('create');
+  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab === 'community' ? 'library' : 'create'));
+  const [narrowViewport, setNarrowViewport] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 799px)').matches
+      : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 799px)');
+    const sync = () => setNarrowViewport(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
   const nextPropTab = studio?.initialTab ?? null;
@@ -87,9 +100,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (studio.destination.scene.modality !== 'audio') {
       prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
       lastBannerArrivalRef.current = nextPropArrival;
-      pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
+      pendingBannerHubRef.current = nextPropTab === 'community' && !studio.destination.model ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
+      if (nextPropTab === 'community') setMobileView('library');
       setSelected(undefined);
       setVersionId('');
       setCreating(Boolean(studio) && !studio.openCreate);
@@ -108,6 +122,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
     setStudioTab(studio.initialTab ?? undefined);
     setCommunityHub(nextPropHub);
+    if (nextPropTab === 'community') setMobileView('library');
     if (isBannerArrival) {
       pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
     }
@@ -198,10 +213,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   useEffect(() => {
     const pendingHub = pendingBannerHubRef.current;
     if (!hasCommunity || !communityView || !pendingHub || !studio) return;
-    if (!studio.catalog.catalog) return;
-    pendingBannerHubRef.current = null;
+    const loadedCatalog = studio.catalog.catalog;
+    if (!loadedCatalog) return;
     const matchedModelId = matchHubModelId(pendingHub);
-    if (!matchedModelId) return;
+    if (!matchedModelId) {
+      if (!loadedCatalog.catalogRefreshing) pendingBannerHubRef.current = null;
+      return;
+    }
+    pendingBannerHubRef.current = null;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
@@ -816,7 +835,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       }
       if (delta > 0 && top > 80 && top - manualExpandScrollTop.current > 72) {
         const hasOpenOverlay = Boolean(document.querySelector('[role="dialog"], [role="listbox"], .om-media-form-popup'));
-        if (!hasOpenOverlay && !uploadingRef.current) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const editingInDock = Boolean(
+          activeEl
+          && dockShellRef.current?.contains(activeEl)
+          && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT' || activeEl.isContentEditable),
+        );
+        if (!hasOpenOverlay && !uploadingRef.current && !editingInDock) {
           setDockCollapsed(true);
         }
       }
@@ -902,6 +927,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!studio) return;
     pendingBannerHubRef.current = null;
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId) : undefined;
+    if (sourceHubId) {
+      reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId });
+    }
     const nextModality = studio.destination.scene.modality;
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     setDraft(current => ({
@@ -1002,6 +1030,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           <LazyStudioCommunityShowcase
             modality={studio.destination.scene.modality}
             selectedHubId={communityHub}
+            visible={active && (isImageDockStudio || !narrowViewport || mobileView === 'library')}
             onSelectHub={handleSelectCommunityHub}
             onRemix={handleCommunityRemix}
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}

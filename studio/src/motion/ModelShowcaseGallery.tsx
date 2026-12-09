@@ -205,11 +205,12 @@ export function ModelShowcaseGallery({
     return () => pref.removeEventListener('change', onChange);
   }, []);
 
+  const activeCasePrompt = activeCaseId ? cases.find(item => item.id === activeCaseId)?.prompt : undefined;
+
   useEffect(() => {
-    if (!activeCaseId) return;
-    const found = cases.find(item => item.id === activeCaseId);
-    if (found) setLightboxPrompt(t(found.prompt));
-  }, [activeCaseId, cases, t]);
+    if (!activeCaseId || activeCasePrompt === undefined) return;
+    setLightboxPrompt(t(activeCasePrompt));
+  }, [activeCaseId, activeCasePrompt, t]);
 
   useEffect(() => {
     if (!activeCaseId) return;

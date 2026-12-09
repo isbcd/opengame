@@ -38,7 +38,7 @@ import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -445,23 +445,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const createdJobs = settled
           .filter((item): item is PromiseFulfilledResult<{ job: GenerationJob }> => item.status === 'fulfilled')
           .map(item => item.value.job);
-        const firstFailure = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')?.reason;
+        const rejectedReasons = settled
+          .filter((item): item is PromiseRejectedResult => item.status === 'rejected')
+          .map(item => item.reason);
+        const primaryFailure = rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason))) ?? rejectedReasons[0];
         if (createdJobs.length > 0) {
           if (mounted.current) {
             setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
             for (const job of createdJobs) onCreated(job);
-            if (firstFailure) {
+            if (primaryFailure) {
               const gate = handleMonetizationGateError(
-                firstFailure,
+                primaryFailure,
                 { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
                 { openModal: mounted.current },
               );
-              if (!gate) onError((firstFailure as Error).message);
+              if (!gate) onError((primaryFailure as Error).message);
             }
           }
           tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
-        } else if (firstFailure) {
-          throw firstFailure;
+        } else if (primaryFailure) {
+          throw primaryFailure;
         }
       }
     } catch (error) {

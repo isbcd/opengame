@@ -1,6 +1,6 @@
 import './sceneDiscovery.css';
 import { Button } from 'open-design-ui/button';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -63,6 +63,7 @@ function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh:
 export interface StudioCommunityShowcaseProps {
   modality: MediaShowcaseModality;
   selectedHubId: MediaShowcaseHubId | null;
+  visible?: boolean;
   onSelectHub: (hubId: MediaShowcaseHubId | null) => void;
   onRemix: (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string) => void;
   onToast?: (message: string, tone: 'info' | 'error') => void;
@@ -86,6 +87,7 @@ function interleaveCaseLists(lists: readonly (readonly ShowcaseCaseEntry[])[]): 
 export function StudioCommunityShowcase({
   modality,
   selectedHubId,
+  visible = true,
   onSelectHub,
   onRemix,
   onToast,
@@ -121,8 +123,8 @@ export function StudioCommunityShowcase({
   }, [selectedHub, showBfPill, entryId]);
 
   useEffect(() => {
-    if (!selectedHub || !showBfPill) {
-      bfPillReportedRef.current = null;
+    if (!selectedHub || !showBfPill || !visible) {
+      if (!selectedHub || !showBfPill) bfPillReportedRef.current = null;
       return;
     }
     if (!accountKnown || bfPillReportedRef.current === selectedHub.id) return;
@@ -140,7 +142,7 @@ export function StudioCommunityShowcase({
       ...slugField('hub_id', selectedHub.id),
       signed_in: signedIn,
     });
-  }, [selectedHub, showBfPill, accountKnown, entryId, signedIn]);
+  }, [selectedHub, showBfPill, visible, accountKnown, entryId, signedIn]);
 
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -175,17 +177,21 @@ export function StudioCommunityShowcase({
   ) : undefined;
 
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  const modelHubsForModality = targets
-    .map(target => ({ target, hub: findModelHub(target.id) }))
-    .filter((entry): entry is { target: typeof targets[number]; hub: NonNullable<ReturnType<typeof findModelHub>> } => Boolean(entry.hub));
-
-  const combinedCases = interleaveCaseLists(
-    modelHubsForModality.map(({ target, hub }) => hubShowcaseEntries(hub, target, isZh)),
+  const modelHubsForModality = useMemo(
+    () => targets
+      .map(target => ({ target, hub: findModelHub(target.id) }))
+      .filter((entry): entry is { target: typeof targets[number]; hub: NonNullable<ReturnType<typeof findModelHub>> } => Boolean(entry.hub)),
+    [targets],
   );
 
-  const cases: readonly ShowcaseCaseEntry[] = selectedHub && selectedTarget
-    ? hubShowcaseEntries(selectedHub, selectedTarget, isZh)
-    : combinedCases;
+  const cases: readonly ShowcaseCaseEntry[] = useMemo(() => {
+    if (selectedHub && selectedTarget) {
+      return hubShowcaseEntries(selectedHub, selectedTarget, isZh);
+    }
+    return interleaveCaseLists(
+      modelHubsForModality.map(({ target, hub }) => hubShowcaseEntries(hub, target, isZh)),
+    );
+  }, [selectedHub, selectedTarget, modelHubsForModality, isZh]);
 
   const modelNames = modelHubsForModality.map(entry => entry.hub.latestModel).join(' · ');
   const galleryKey = selectedHub ? `studio-community-${selectedHub.id}` : `studio-community-${modality}-all`;

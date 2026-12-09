@@ -1165,6 +1165,13 @@
   );
   text-decoration: none;
 }
+[data-theme="paper"] .om-hub-promo-pill {
+  background: var(--motion-warning-soft);
+  color: var(--motion-warning);
+}
+[data-theme="paper"] .om-hub-promo-pill:hover {
+  background: color-mix(in srgb, var(--motion-warning) 16%, var(--motion-warning-soft));
+}
 .om-hub-editorial-title-block :is(h1, h2) {
   margin: 0;
   font-family: var(--motion-font-display);

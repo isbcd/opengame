@@ -3124,6 +3124,7 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
   generate.mockImplementation(async () => {
     callIndex++;
     if (callIndex === 1) return { job: { id: 'job-batch-ok', status: 'queued', modality: 'image', model: flare.id, prompt: 'Neon glass', createdAt: 10 } };
+    if (callIndex === 2) throw Object.assign(new Error('Upstream gateway temporarily unavailable'), { status: 503 });
     throw Object.assign(new Error('Too many concurrent tasks for your plan'), { status: 429, code: 'CONCURRENCY_LIMIT_EXCEEDED' });
   });
   const onCreated = vi.fn();
@@ -3142,6 +3143,7 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
   />));
   const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
   expect(imageBatch).not.toBeNull();
+  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
   await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
   const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   await act(async () => submitBtn.click());
