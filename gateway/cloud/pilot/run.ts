@@ -28,7 +28,8 @@ import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts'
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
-import type { PilotHandover } from './attachments.ts';
+import { projectMountPath } from '../../../shared/agent-projects.ts';
+import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -50,7 +51,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import type { PilotSession, PilotSessionGame, PilotSessions, PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -148,10 +149,16 @@ export type PilotTurnDeps = {
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
   /**
-   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into the session's project
-   * and returns the attachment list and the images to show the model.
+   * The turn's attachments, checked when the turn started (OPEND-6095): copies them into a project mounted into the
+   * session and returns the attachment list and the images to show the model.
    */
-  attachments?: { handOver(projectId: string | undefined): Promise<PilotHandover> };
+  attachments?: {
+    /** Whether the turn has a stored file to copy for the Agent. */
+    readonly hasFiles: boolean;
+    /** The Shelf project of the conversation's own attachments, for a conversation without a game (OPEND-6562). */
+    conversationProject(): Promise<string>;
+    handOver(target: AttachmentTarget | undefined): Promise<PilotHandover>;
+  };
   /**
    * Issues the turn's OpenGame MCP tokens and revokes them when the turn ends (OPEND-6188). Without it, or for a
    * conversation without a game, the input is sent without tokens: the turn runs, but the Agent cannot call
@@ -251,6 +258,7 @@ function sessionErrorMessage(error: unknown): string {
     case 'no_workspace_access': return PILOT_MESSAGES.noWorkspaceAccess;
     case 'pilot_unavailable': return PILOT_MESSAGES.unavailable;
     case 'not_configured': return PILOT_MESSAGES.notConfigured;
+    case 'session_missing': return PILOT_MESSAGES.sessionLost;
     default: return error instanceof Error && error.message ? error.message : PILOT_MESSAGES.unavailable;
   }
 }
@@ -320,7 +328,10 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
 
 /** The message for attachments that could not be put into the game's project. */
 function handOverErrorMessage(error: unknown): string {
-  return error instanceof CloudTurnError ? error.message : ATTACHMENT_MESSAGES.unavailable;
+  if (error instanceof CloudTurnError) return error.message;
+  // The files could not be mounted into the session: that is the cloud Agent, not the uploads.
+  if (error instanceof PilotSessionError) return sessionErrorMessage(error);
+  return ATTACHMENT_MESSAGES.unavailable;
 }
 
 class TurnStopped extends Error {}
@@ -872,8 +883,10 @@ export async function runPilotTurn(
     let session: PilotSession;
     try {
       const selection = publishTurnAttachment(turn);
-      const bound = chat.remote?.session?.gameId ?? chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
-      if (selection && bound && selection.id !== bound) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
+      const visibleGameId = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
+      const bound = visibleGameId ?? chat.remote?.session?.gameId;
+      const knownInChat = Boolean(selection && chat.artifacts.some(item => item.kind === 'game-project' && item.projectId === selection.id));
+      if (selection && bound && selection.id !== bound && !knownInChat) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
       session = await sessions.ensureSession(turn);
     } catch (error) {
       checkStopped();
@@ -923,16 +936,37 @@ export async function runPilotTurn(
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession): Promise<string> => {
       const activeId = current.game?.gameId;
-      let activeRecord: ChatProjectRecord | undefined = activeId
-        ? current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
-          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 }
-        : undefined;
+      let activeRecord: ChatProjectRecord | undefined;
+      const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
+      const explicitProjectAttachment = turnAttachments?.findLast(
+        item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+      );
+      if (explicitProjectAttachment) {
+        const attachedStudio = explicitProjectAttachment.kind === 'game-project'
+          ? 'game'
+          : explicitProjectAttachment.kind === 'design-project'
+            ? 'design'
+            : 'motion';
+        activeRecord = current.projects.find(
+          item => item.studio === attachedStudio && item.projectId === explicitProjectAttachment.id && item.access === 'rw',
+        );
+      }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'design-project' ? 'design' : activeArtifact?.kind === 'motion-project' ? 'motion' : undefined;
+        const activeStudio = activeArtifact?.kind === 'game-project'
+          ? 'game'
+          : activeArtifact?.kind === 'design-project'
+            ? 'design'
+            : activeArtifact?.kind === 'motion-project'
+              ? 'motion'
+              : undefined;
         if (activeStudio && activeArtifact?.projectId) {
           activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
         }
+      }
+      if (!activeRecord && activeId) {
+        activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
+          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
@@ -952,11 +986,26 @@ export async function runPilotTurn(
       );
     };
 
-    // Step 2: the input. Attachments go into the session's project first, where Pilot reads them.
+    // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
+    // game's project when the session may write it, otherwise the conversation's own attachments project, mounted
+    // read-only once the files are in it (OPEND-6562). A read-only mount shows a project as it was when mounted, so
+    // files copied into a game the person may only read would not show.
+    const handOver = async (attachments: NonNullable<PilotTurnDeps['attachments']>, current: PilotSession): Promise<PilotHandover> => {
+      const bound = current.game;
+      const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
+      if (bound?.shelfProjectId && writable) {
+        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+      }
+      if (!attachments.hasFiles) return attachments.handOver(undefined);
+      const shelfProjectId = await attachments.conversationProject();
+      const handed = await attachments.handOver({ shelfProjectId, mountDir: projectMountPath(ATTACHMENTS_MOUNT, 'ro') });
+      await sessions.mountAttachments(turn, current, shelfProjectId);
+      return handed;
+    };
     const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
-      const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
+      const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
@@ -971,7 +1020,22 @@ export async function runPilotTurn(
       built = await buildInput(session);
     } catch (error) {
       checkStopped();
-      return { state: 'failed', error: handOverErrorMessage(error) };
+      if (errorCode(error) !== 'session_missing') return { state: 'failed', error: handOverErrorMessage(error) };
+      // Pilot no longer has the session the turn's files were to be mounted into: start a new one, as a send would.
+      log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
+      try {
+        session = await sessions.rebuildSession(turn);
+      } catch (rebuildError) {
+        checkStopped();
+        return { state: 'failed', error: sessionErrorMessage(rebuildError) };
+      }
+      checkStopped();
+      try {
+        built = await buildInput(session);
+      } catch (retryError) {
+        checkStopped();
+        return { state: 'failed', error: handOverErrorMessage(retryError) };
+      }
     }
     checkStopped();
 
