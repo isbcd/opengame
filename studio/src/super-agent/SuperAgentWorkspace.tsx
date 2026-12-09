@@ -1291,6 +1291,8 @@ export function SuperAgentWorkspace({
 
   // Apply chat snapshot and sync tabs / agent choices
   const upsertGlobalConversation = agentTasks?.upsertConversation;
+  const translateRef = useRef(t);
+  translateRef.current = t;
 
   const isChatServerStopping = (chat: SuperAgentChat | null | undefined): boolean => Boolean(
     chat
@@ -1347,7 +1349,7 @@ export function SuperAgentWorkspace({
     }
     setPermissionMode(next.permissionMode);
     if (revertedAsyncStop) {
-      showToast('Could not stop Agent');
+      showToast(translateRef.current('Could not stop Agent'));
     }
 
     if (isInitialLoad && next.messages.length > 0) {

@@ -716,4 +716,65 @@ describe('Super Agent Stop deduplication and stale snapshot guard (OPEND-6423)',
     expect(stopCalls).toHaveLength(2);
     expect(container!.querySelector('[data-stop]')).toBeNull();
   });
+
+  it('localizes the Stop-rollback toast under a non-English locale (OPEND-6617)', async () => {
+    const chatId = '99999999-9999-4999-8999-999999999999';
+    const inputRecord = { requestId: `og-turn:${chatId}:req-1`, sessionId: 's-1', startedAt: 1000 };
+    const runningR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const stoppingR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const revertedR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 4000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    installWorkspaceFetch({
+      initialChat: runningR1,
+      onStop: async () => jsonResponse({ conversation: stoppingR1 }),
+    });
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SuperAgentWorkspace
+            active
+            chatId={chatId}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    await act(async () => { container!.querySelector<HTMLButtonElement>('[data-stop]')!.click(); });
+    await flush();
+    expect(container!.querySelector<HTMLButtonElement>('[data-stop]')!.disabled).toBe(true);
+
+    const sse = FakeEventSource.instances.at(-1)!;
+    await act(async () => { sse.emit('chat', revertedR1, '2'); });
+    await flush();
+
+    const recoveredBtn = container!.querySelector<HTMLButtonElement>('[data-stop]')!;
+    expect(recoveredBtn.disabled).toBe(false);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('无法停止 Agent');
+      expect(document.body.textContent).not.toContain('Could not stop Agent');
+    });
+  });
 });

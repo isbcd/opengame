@@ -89,6 +89,7 @@ class FakePilot {
 
   private next(signal?: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) { reject(sdkError('aborted')); return; }
       const wake = () => { this.changed.delete(wake); resolve(); };
       this.changed.add(wake);
       signal?.addEventListener('abort', () => { this.changed.delete(wake); reject(sdkError('aborted')); }, { once: true });
@@ -2884,4 +2885,119 @@ test('OPEND-6617: cross-replica steer does not fast-ack, rejects with previousTu
       assert.equal(replicaA.active.has(chat.id), false);
       assert.equal(replicaB.active.has(chat.id), true);
     }, { pilotStopConfirmMs: 300, pilotStopFastAckMs: 50 });
+  })));
+
+test('OPEND-6617: cross-replica internal stop (stopPilotTurn) stays synchronous and ends the holder turn when Pilot is unreachable', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, turns, runtimeFor, grants }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-internal-stop', text: 'Turn losing write access' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-internal-stop');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      // Mirror gateway/cloud/game-tools.ts stopPilotTurn: internal stop without userCancelled when Pilot is unreachable.
+      pilot.reachable = false;
+      const stopped = await replicaB.stop(chat.id, 'Access lost', 'cancelled');
+
+      assert.equal(stopped.state, 'cancelled', 'internal cross-replica stop must end the turn locally rather than throwing 503');
+      assert.equal(stopped.remote?.activeInput?.stopRequested, true, 'recorded input stays marked stopRequested until settled');
+      assert.equal(replicaA.active.has(chat.id), false, 'holder replica must stop running the turn');
+      assert.equal(turns.holds.has(chat.id), false, 'holder replica must release the cluster turn hold');
+      assert.equal(grants.revoked, 1, 'holder replica must revoke the turn grant');
+    }, { pilotStopConfirmMs: 500, pilotStopFastAckMs: 100 });
+  })));
+
+test('OPEND-6617: quick cancel failure spanning the fast-ack boundary during revert persist still rejects with honest 503', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    pilot.onCancel = async (_sid, _reqId, signal) => {
+      // Fail shortly before the 80ms fast-ack timer fires.
+      await delay(55, undefined, { signal });
+      throw sdkError('network');
+    };
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-revert-boundary', text: 'Revert boundary race' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-revert-boundary');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      // Delay the revert persist write so it spans across the 80ms fast-ack deadline.
+      const chatStore = (replicaA as unknown as {
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      }).stores.chats;
+      const realSave = chatStore.save.bind(chatStore);
+      let delayedRevertPersist = false;
+      chatStore.save = async (...args: unknown[]) => {
+        const candidate = args[0] as SuperAgentChat | undefined;
+        if (
+          !delayedRevertPersist
+          && candidate?.id === chat.id
+          && candidate.state === 'running'
+          && candidate.remote?.activeInput?.requestId === req1
+          && !candidate.remote?.activeInput?.stopRequested
+        ) {
+          delayedRevertPersist = true;
+          await delay(120);
+        }
+        return realSave(...args);
+      };
+
+      try {
+        await assert.rejects(
+          () => replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true }),
+          (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'TURN_CONTROL_UNAVAILABLE',
+          'caller must receive honest 503 instead of HTTP 200 with cleared stopRequested',
+        );
+        assert.equal(delayedRevertPersist, true, 'test exercised the revert persist delay across fastAckMs');
+        const current = await replicaB.get(chat.id);
+        assert.equal(current.state, 'running');
+        assert.notEqual(current.remote?.activeInput?.stopRequested, true);
+      } finally {
+        chatStore.save = realSave;
+      }
+
+      // Recover and confirm Stop works normally afterwards.
+      pilot.onCancel = undefined;
+      await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      await until(async () => (await replicaB.get(chat.id)).state === 'cancelled', 'Stop succeeded after recovery');
+    }, { pilotStopConfirmMs: 1_000, pilotStopFastAckMs: 80 });
+  })));
+
+test('OPEND-6617 + OPEND-6671: reverting a blackhole Stop detaches the turn if its event loop already exited unreachable', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    let cancelCalls = 0;
+    pilot.onCancel = async (_sid, _reqId, signal) => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        await delay(180, undefined, { signal });
+      }
+      throw sdkError('network');
+    };
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, turns, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-unreachable-revert', text: 'Unreachable during blackhole stop' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-unreachable-revert');
+      await until(() => pilot.inputs.has(req1) && pilot.streamsFrom.length > 0, 'Turn streaming on Pilot');
+
+      const fastAck = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      assert.equal(fastAck.state, 'running');
+      assert.equal(fastAck.remote?.activeInput?.stopRequested, true);
+
+      // Make Pilot unreachable while the blackhole Stop is retrying so runPilotTurn exits with state='unreachable'.
+      pilot.reachable = false;
+      pilot.emit(reply('1', 'Still working before disconnect'));
+
+      // Once confirmMs elapses and Stop reverts, Replica A must detach the turn instead of holding a zombie lock.
+      await until(
+        () => !replicaA.active.has(chat.id) && !turns.holds.has(chat.id),
+        'Replica A detached the turn after blackhole Stop reverted on an unreachable stream',
+        400,
+      );
+      const detached = await replicaB.get(chat.id);
+      assert.equal(detached.state, 'running');
+      assert.equal(detached.remote?.activeInput?.requestId, req1);
+      assert.notEqual(detached.remote?.activeInput?.stopRequested, true);
+    }, { pilotStopConfirmMs: 450, pilotStopFastAckMs: 80 });
   })));
