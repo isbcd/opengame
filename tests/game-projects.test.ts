@@ -3346,3 +3346,42 @@ test('gameHttp returns sandboxed opengame:startup failure HTML instead of raw JS
   assert.ok(body.includes("type:'opengame:startup',state:'failed'"));
   assert.ok(!body.includes('"Game not found"'));
 }));
+
+test('gameHttp keeps invalid templatePublicationId inside the sandboxed startup shell for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  const request = async (path: string) => {
+    let status = 0;
+    let headers: Record<string, string> = {};
+    let body = '';
+    const handled = await gameHttp(
+      { method: 'GET', headers: {} } as any,
+      {
+        writeHead(code: number, values: Record<string, string>) {
+          status = code;
+          headers = values;
+        },
+        end(chunk: unknown) {
+          body = String(chunk ?? '');
+        },
+      } as any,
+      new URL(path, 'http://localhost'),
+      workspace,
+      async () => ({}),
+    );
+    return { handled, status, headers, body };
+  };
+
+  // An invalid publication on the Studio entry must fail through the sandboxed startup HTML, not raw JSON.
+  const startup = await request('/motion-api/games/any-game-id/play/index.html?gameStartup=1&templatePublicationId=not-a-publication');
+  assert.equal(startup.handled, true);
+  assert.equal(startup.status, 400);
+  assert.match(startup.headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(startup.body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!startup.body.includes('Invalid templatePublicationId'));
+
+  // Non-entry requests keep the existing JSON contract.
+  const plain = await request('/motion-api/games/any-game-id/play/index.html?templatePublicationId=not-a-publication');
+  assert.equal(plain.handled, true);
+  assert.equal(plain.status, 400);
+  assert.match(plain.headers['Content-Type'] ?? '', /application\/json/i);
+  assert.equal(JSON.parse(plain.body).error, 'Invalid templatePublicationId');
+}));

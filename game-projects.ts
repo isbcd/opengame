@@ -7150,7 +7150,6 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'play' && req.method === 'GET') {
       const versioned = rest[0] === '.publication';
       const pin = versioned ? rest[1] : selectedPin;
-      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) throw new GameError('Invalid templatePublicationId');
       const relative = (versioned ? rest.slice(2) : rest).join('/') || 'index.html';
       const entry = relative === 'index.html';
       const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
@@ -7161,6 +7160,13 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         res.end(`<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`);
         return true;
       };
+      // Validate the publication only after the Studio entry is known so `index.html?gameStartup=1`
+      // failures stay inside the sandboxed startup shell instead of surfacing raw JSON in the iframe.
+      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) {
+        const invalidPublication = new GameError('Invalid templatePublicationId');
+        if (studioEntry) return writeStudioStartupFailure(invalidPublication);
+        throw invalidPublication;
+      }
       let card;
       try {
         card = options.isolatedPreview || entry ? await service.get(id, pin) : undefined;
