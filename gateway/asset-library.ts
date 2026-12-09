@@ -13,6 +13,21 @@ import { rankSearchResults } from '../shared/fuzzy-search.ts';
 import { assetVersion, type AssetListInput, type AssetReference, type AssetVersion, type LibraryAsset, type LibraryGeneration } from '../shared/asset-library.ts';
 import { probeLibraryMedia } from './asset-probe.ts';
 
+const MEDIA_FILENAME_QUERY_RE = /\S.*\.(png|jpe?g|webp|gif|avif|mp4|mov|webm|mkv|m4v|mp3|wav|m4a|aac|ogg|opus|flac|glb|gltf)$/i;
+
+function filterAssetsByFilename(assets: readonly LibraryAsset[], query: string): LibraryAsset[] {
+  const needle = query.trim().toLowerCase();
+  const namesOf = (asset: LibraryAsset) => {
+    const names = [asset.name.trim().toLowerCase()];
+    for (const version of asset.versions) {
+      const versionName = version.name?.trim().toLowerCase();
+      if (versionName) names.push(versionName);
+    }
+    return names;
+  };
+  return assets.filter(asset => namesOf(asset).some(name => name === needle));
+}
+
 export function assetSearchDocument(asset: LibraryAsset) {
   const current = assetVersion(asset);
   return {
@@ -22,6 +37,7 @@ export function assetSearchDocument(asset: LibraryAsset) {
     description: asset.versions.map(version => version.prompt ?? '').filter(Boolean).join(' '),
     tags: [asset.modality, current?.audioKind ?? ''],
     aliases: asset.versions.flatMap(version => [
+      version.name ?? '',
       version.model ?? '',
       version.capabilityId ?? '',
       typeof version.parameters?.voice === 'string' ? version.parameters.voice : '',
@@ -82,7 +98,11 @@ export class AssetLibrary {
         return true;
       })
       .sort((a, b) => input.sort === 'name' ? a.name.localeCompare(b.name) : input.sort === 'oldest' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt);
-    const all = query ? rankSearchResults(filtered, query, toSearchDocument).map(result => result.item) : filtered;
+    const all = query
+      ? (MEDIA_FILENAME_QUERY_RE.test(query)
+        ? filterAssetsByFilename(filtered, query)
+        : rankSearchResults(filtered, query, toSearchDocument).map(result => result.item))
+      : filtered;
     if (query && input.sort) {
       all.sort((a, b) => input.sort === 'name' ? a.name.localeCompare(b.name) : input.sort === 'oldest' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt);
     }

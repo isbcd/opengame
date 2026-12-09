@@ -434,7 +434,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     [placeholderJobs, savedVersions],
   );
   const showLibraryPlaceholders = hasVisiblePendingJob && (!studio || !guide);
-  const leadingPlaceholderTiles = showLibraryPlaceholders && browser.page === 0
+  const leadingPlaceholderTiles = showLibraryPlaceholders && browser.page === 0 && !browser.query
     ? placeholderJobs.map(job => (
       <AssetGenerationPlaceholder
         key={`job:${job.id}`}

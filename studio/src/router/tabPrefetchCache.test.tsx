@@ -14,6 +14,7 @@ vi.mock('./lazyPages', () => ({
 
 import { designClient, clearDesignCatalogCache, peekCachedDesignSkills, peekCachedDesignTemplates, prefetchDesignScene } from '../design/designClient';
 import { useAssetBrowser } from '../motion/AssetBrowser';
+import { runCachedAssetList, type AssetListResult } from '../motion/assetCache';
 import {
   assetRequest,
   invalidateAssetHistoryCache,
@@ -251,6 +252,25 @@ describe('top-bar & chat tab prefetch caches', () => {
 
     await assetRequest({ action: 'delete', assetId: 'asset-img-1' });
     expect(peekCachedAssetList(listArgs)).toBeUndefined();
+  });
+
+  it('prevents a slower earlier list request from overwriting a newer forced refresh in cache', async () => {
+    const listArgs = { modality: 'image' as const, query: 'hero.png', sort: 'newest', offset: 0, limit: 40 };
+    let resolveSlow!: (value: AssetListResult) => void;
+    let resolveFast!: (value: AssetListResult) => void;
+    const slow = new Promise<AssetListResult>(resolve => { resolveSlow = resolve; });
+    const fast = new Promise<AssetListResult>(resolve => { resolveFast = resolve; });
+
+    const firstRun = runCachedAssetList(listArgs, () => slow);
+    const secondRun = runCachedAssetList(listArgs, () => fast, { force: true });
+
+    resolveFast({ assets: [], total: 0, nextOffset: null });
+    await secondRun;
+    expect(peekCachedAssetList(listArgs)).toEqual({ assets: [], total: 0, nextOffset: null });
+
+    resolveSlow({ assets: [sampleAsset], total: 1, nextOffset: null });
+    await firstRun;
+    expect(peekCachedAssetList(listArgs)).toEqual({ assets: [], total: 0, nextOffset: null });
   });
 
   it('caches Design Studio templates and skills via prefetchDesignScene', async () => {
