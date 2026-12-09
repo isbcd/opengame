@@ -128,7 +128,7 @@ export function EmbeddedAuthFormFallback(props: EmbeddedAuthFormProps) {
           void run(() => start(true));
         }}>{t('Resend code')}</Button>
       </>}
-      {step === 'profile' && needsName && <label>{t('Name')}<input className="om-field om-auth-control" name="name" autoComplete="name" required maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={isDisabled} /></label>}
+      {step === 'profile' && needsName && <label>{t('Your name')}<input className="om-field om-auth-control" name="name" autoComplete="name" required maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={isDisabled} /></label>}
       {(step === 'password' || step === 'profile') && <>
         <label>{t('Password')}<input className="om-field om-auth-control" type={showPassword ? 'text' : 'password'} name="password" autoComplete={step === 'profile' ? 'new-password' : 'current-password'} required minLength={step === 'profile' ? 8 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} disabled={isDisabled} /></label>
         <Button type="button" variant="ghost" onClick={() => setShowPassword(value => !value)}>{t(showPassword ? 'Hide password' : 'Show password')}</Button>

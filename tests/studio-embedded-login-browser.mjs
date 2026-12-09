@@ -157,7 +157,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             await modal.getByRole('alert').getByText('Incorrect verification code.').waitFor();
             await modal.getByLabel('Verification code').fill('123456');
             await modal.getByRole('button', { name: 'Verify', exact: true }).click();
-            await modal.getByLabel('Name', { exact: true }).fill('Fixture');
+            await modal.getByLabel('Your name', { exact: true }).fill('Fixture');
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
             await modal.getByRole('button', { name: 'Create account' }).click();
           } else {

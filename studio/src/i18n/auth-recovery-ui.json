@@ -47,7 +47,12 @@
     "Google may open an account selection or provider window.": "Google 可能打开账号选择或提供方窗口。",
     "Email sign-in continues on OpenDesign.": "邮箱登录将在 OpenDesign 继续。",
     "Welcome to OpenDesign": "登录或创建账号",
-    "Turn your ideas into designs.": "将你的想法变成设计。"
+    "Turn your ideas into designs.": "将你的想法变成设计。",
+    "Email": "邮箱",
+    "Password": "密码",
+    "Verify": "验证",
+    "and": "和",
+    "Your name": "你的名字"
   },
   "ja": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "ログイン状態を一時的に確認できません。セッションと下書きは保持されています。しばらくしてから再試行してください。",
@@ -97,7 +102,12 @@
     "Google may open an account selection or provider window.": "Google がアカウント選択またはプロバイダーのウィンドウを開く場合があります。",
     "Email sign-in continues on OpenDesign.": "メールでのサインインは OpenDesign で続行します。",
     "Welcome to OpenDesign": "OpenDesign へようこそ",
-    "Turn your ideas into designs.": "アイデアをデザインに。"
+    "Turn your ideas into designs.": "アイデアをデザインに。",
+    "Email": "メールアドレス",
+    "Password": "パスワード",
+    "Verify": "確認",
+    "and": "および",
+    "Your name": "お名前"
   },
   "ko": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "일시적으로 로그인 상태를 확인할 수 없습니다. 세션과 초안은 보존되어 있으니 잠시 후 다시 시도하세요.",
@@ -147,7 +157,12 @@
     "Google may open an account selection or provider window.": "Google에서 계정 선택 또는 제공업체 창을 열 수 있습니다.",
     "Email sign-in continues on OpenDesign.": "이메일 로그인은 OpenDesign에서 계속됩니다.",
     "Welcome to OpenDesign": "OpenDesign에 오신 것을 환영합니다",
-    "Turn your ideas into designs.": "아이디어를 디자인으로 만들어 보세요."
+    "Turn your ideas into designs.": "아이디어를 디자인으로 만들어 보세요.",
+    "Email": "이메일",
+    "Password": "비밀번호",
+    "Verify": "인증",
+    "and": "및",
+    "Your name": "이름"
   },
   "de": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Dein Anmeldestatus konnte vorübergehend nicht überprüft werden. Sitzung und Entwürfe bleiben erhalten – bitte versuche es gleich erneut.",
@@ -197,7 +212,12 @@
     "Google may open an account selection or provider window.": "Google öffnet möglicherweise ein Fenster zur Kontoauswahl oder ein Anbieterfenster.",
     "Email sign-in continues on OpenDesign.": "Die E-Mail-Anmeldung wird auf OpenDesign fortgesetzt.",
     "Welcome to OpenDesign": "Willkommen bei OpenDesign",
-    "Turn your ideas into designs.": "Verwandle deine Ideen in Designs."
+    "Turn your ideas into designs.": "Verwandle deine Ideen in Designs.",
+    "Email": "E-Mail-Adresse",
+    "Password": "Passwort",
+    "Verify": "Bestätigen",
+    "and": "und",
+    "Your name": "Dein Name"
   },
   "fr": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossible de vérifier votre connexion pour le moment. Votre session et vos brouillons sont conservés — veuillez réessayer dans un instant.",
@@ -247,7 +267,12 @@
     "Google may open an account selection or provider window.": "Google peut ouvrir une fenêtre de sélection de compte ou du fournisseur.",
     "Email sign-in continues on OpenDesign.": "La connexion par e-mail se poursuit sur OpenDesign.",
     "Welcome to OpenDesign": "Bienvenue sur OpenDesign",
-    "Turn your ideas into designs.": "Transformez vos idées en créations."
+    "Turn your ideas into designs.": "Transformez vos idées en créations.",
+    "Email": "Adresse e-mail",
+    "Password": "Mot de passe",
+    "Verify": "Vérifier",
+    "and": "et",
+    "Your name": "Votre nom"
   },
   "ru": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Временно не удаётся проверить статус входа. Ваша сессия и черновики сохранены — повторите попытку чуть позже.",
@@ -297,7 +322,12 @@
     "Google may open an account selection or provider window.": "Google может открыть окно выбора аккаунта или поставщика входа.",
     "Email sign-in continues on OpenDesign.": "Вход по электронной почте продолжится в OpenDesign.",
     "Welcome to OpenDesign": "Добро пожаловать в OpenDesign",
-    "Turn your ideas into designs.": "Воплощайте свои идеи в дизайне."
+    "Turn your ideas into designs.": "Воплощайте свои идеи в дизайне.",
+    "Email": "Электронная почта",
+    "Password": "Пароль",
+    "Verify": "Подтвердить",
+    "and": "и",
+    "Your name": "Ваше имя"
   },
   "es": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "No se puede verificar tu estado de inicio de sesión temporalmente. Tu sesión y borradores se conservan; inténtalo de nuevo en unos momentos.",
@@ -347,7 +377,12 @@
     "Google may open an account selection or provider window.": "Google puede abrir una ventana de selección de cuenta o del proveedor.",
     "Email sign-in continues on OpenDesign.": "El inicio de sesión por correo electrónico continúa en OpenDesign.",
     "Welcome to OpenDesign": "Te damos la bienvenida a OpenDesign",
-    "Turn your ideas into designs.": "Convierte tus ideas en diseños."
+    "Turn your ideas into designs.": "Convierte tus ideas en diseños.",
+    "Email": "Correo electrónico",
+    "Password": "Contraseña",
+    "Verify": "Verificar",
+    "and": "y",
+    "Your name": "Tu nombre"
   },
   "pt-BR": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Não foi possível verificar seu status de login temporariamente. Sua sessão e seus rascunhos foram preservados — tente novamente em instantes.",
@@ -397,7 +432,12 @@
     "Google may open an account selection or provider window.": "O Google pode abrir uma janela de seleção de conta ou do provedor.",
     "Email sign-in continues on OpenDesign.": "O login por e-mail continua no OpenDesign.",
     "Welcome to OpenDesign": "Boas-vindas ao OpenDesign",
-    "Turn your ideas into designs.": "Transforme suas ideias em designs."
+    "Turn your ideas into designs.": "Transforme suas ideias em designs.",
+    "Email": "E-mail",
+    "Password": "Senha",
+    "Verify": "Verificar",
+    "and": "e",
+    "Your name": "Seu nome"
   },
   "it": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossibile verificare temporaneamente lo stato di accesso. La sessione e le bozze sono state conservate — riprova tra poco.",
@@ -447,7 +487,12 @@
     "Google may open an account selection or provider window.": "Google potrebbe aprire una finestra di selezione dell'account o del provider.",
     "Email sign-in continues on OpenDesign.": "L'accesso tramite email continua su OpenDesign.",
     "Welcome to OpenDesign": "Benvenuto in OpenDesign",
-    "Turn your ideas into designs.": "Trasforma le tue idee in design."
+    "Turn your ideas into designs.": "Trasforma le tue idee in design.",
+    "Email": "Indirizzo email",
+    "Password": "Password di accesso",
+    "Verify": "Verifica",
+    "and": "e",
+    "Your name": "Il tuo nome"
   },
   "tr": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Oturum durumunuz geçici olarak doğrulanamıyor. Oturumunuz ve taslaklarınız korundu — lütfen biraz sonra yeniden deneyin.",
@@ -497,6 +542,11 @@
     "Google may open an account selection or provider window.": "Google, hesap seçimi veya sağlayıcı penceresi açabilir.",
     "Email sign-in continues on OpenDesign.": "E-posta ile oturum açma işlemi OpenDesign'da devam eder.",
     "Welcome to OpenDesign": "OpenDesign'a hoş geldiniz",
-    "Turn your ideas into designs.": "Fikirlerinizi tasarıma dönüştürün."
+    "Turn your ideas into designs.": "Fikirlerinizi tasarıma dönüştürün.",
+    "Email": "E-posta",
+    "Password": "Parola",
+    "Verify": "Doğrula",
+    "and": "ve",
+    "Your name": "Adınız"
   }
 }
