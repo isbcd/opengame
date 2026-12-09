@@ -8,8 +8,10 @@ import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from '../motion/campaignAttribution';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
+import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 
@@ -184,6 +186,8 @@ export function AgentModelPicker({
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
+  const { account } = useAccountSummary({ eager: open });
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
@@ -834,7 +838,7 @@ export function AgentModelPicker({
           )}
         </div>
 
-        {campaign && (
+        {campaign && !isUltra && (
           <a
             className="om-sa-model-yearend-bar"
             href={campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'game', modality: 'all' })}

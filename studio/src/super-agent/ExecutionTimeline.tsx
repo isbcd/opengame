@@ -3375,7 +3375,9 @@ export function GateActionCard({
     });
   }
 
-  const ctaLabel = (isConcurrency || isTierUpgrade) && campaign ? t('Upgrade · 60% OFF') : t(meta.cta);
+  const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
+  const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
     return (
@@ -3410,7 +3412,7 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after top-up')}</strong>
             </div>
           </div>
-          {campaign && (
+          {showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
@@ -3429,7 +3431,7 @@ export function GateActionCard({
               className="om-sa-action-card-ghost om-sa-action-card-btn"
               onClick={handleTrigger}
             >
-              {campaign ? t('Upgrade · 60% OFF') : t('More plans')}
+              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
             </Button>
             <Button
               variant="plain"
@@ -3474,7 +3476,7 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after upgrade')}</strong>
             </div>
           </div>
-          {campaign && (
+          {showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
@@ -3513,18 +3515,21 @@ export function GateActionCard({
 
   if (isTierUpgrade) {
     const planDisplay = formatPlanDisplayName(card.currentPlan);
-    const isUltraUpgrade = isMaxPlanTier(card.currentPlan) || isUltraPlanTier(card.currentPlan);
-    const requiredTier = isUltraUpgrade
+    const isAlreadyUltra = isUltraPlanTier(card.currentPlan);
+    const isUltraUpgrade = isMaxPlanTier(card.currentPlan);
+    const requiredTier = isAlreadyUltra
       ? 'Ultra'
-      : isProPlanTier(card.currentPlan)
-        ? 'Max'
-        : t('Pro or above');
+      : isUltraUpgrade
+        ? 'Ultra'
+        : isProPlanTier(card.currentPlan)
+          ? 'Max'
+          : t('Pro or above');
     const tierTitle = isUltraUpgrade ? t('Upgrade to OpenDesign Ultra') : t(meta.title);
     const tierDescription = isUltraUpgrade
       ? t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
       : t(meta.description);
-    const tierTag = isUltraUpgrade ? 'Max → Ultra' : (campaign ? t('60% OFF') : meta.tag);
-    const tierCta = isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
+    const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
+    const tierCta = isAlreadyUltra ? t('View plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
     return (
       <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" data-target-tier={isUltraUpgrade ? 'ultra' : undefined} role="group" aria-label={tierTitle}>
         <div className="om-sa-action-card-head">
@@ -3559,7 +3564,7 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after upgrade')}</strong>
             </div>
           </div>
-          {campaign && (
+          {showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />

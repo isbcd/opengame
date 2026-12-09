@@ -118,10 +118,10 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // These tests cover the regular Explore layout; the Black Friday hero takes it over from 2026-11-25 20:00 (UTC+8)
-  // until 2026-12-12, so pin a clock inside the campaign but before the hero. Hero tests set their own time.
+  // These tests cover the regular Explore layout; the legacy Explore hero runs until 2026-12-12, while the
+  // Year-End campaign runs 2026-12-10 through 2027-01-01, so pin a clock inside the campaign after the legacy hero.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   localStorage.clear();
   localStorage.setItem('openmotion.app-sidebar.studios-expanded', '1');
   history.replaceState(null, '', firstUrl);
@@ -2297,8 +2297,8 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 });
 
 it.each([
-  ['2026-11-25T12:00:00+08:00', false],
-  ['2026-11-25T20:00:00+08:00', true],
+  ['2026-12-15T12:00:00+08:00', false],
+  ['2026-12-10T12:00:00+08:00', true],
 ] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));
@@ -2321,7 +2321,8 @@ it.each([
     await click('Motion Studio');
     expect(banner()).toBeNull();
 
-    // Full-width creation pages without an expanded desktop sidebar display the top banner above HomeTopNav.
+    // Return to Explore, then open a full-width creation page without an expanded desktop sidebar to see the top banner above HomeTopNav.
+    await click('Explore');
     await click('Image');
     expect(banner()).not.toBeNull();
     expect(banner()!.parentElement?.classList.contains('om-app-shell')).toBe(true);

@@ -393,6 +393,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const lockedResolutions = options.filter(option => typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value)));
     const highestLocked = lockedResolutions[lockedResolutions.length - 1];
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
+    const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
     return (
       <Button
         variant="plain"
@@ -404,7 +405,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         }}
       >
         <RemixIcon name="flashlight-fill" size={11} />
-        <span className="om-resolution-yearend-hint-text">{t('Year-End 60% off · Unlock 4K & 8K')}</span>
+        <span className="om-resolution-yearend-hint-text">
+          {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+        </span>
         <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
       </Button>
     );

@@ -36,7 +36,7 @@ export function PricingEntry({
   const aria = showCampaignOffer
     ? (isMax
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
-      : t('Pricing · Year-End up to 60% off').replace(/^Pricing/, label))
+      : t('{label} · Year-End up to 60% off', { label }))
     : label;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {

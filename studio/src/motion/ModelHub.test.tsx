@@ -3,8 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
+const account = vi.hoisted(() => ({ state: 'signed-out' as string | null, plan: undefined as string | undefined }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state, ...(account.plan ? { plan: account.plan } : {}) }, error: false }) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] } }, failed: false, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { ModelHub } from './ModelHub';
@@ -346,7 +346,7 @@ it('renders Nano Banana 3 and Happywan showcase hubs first with lightbox remix h
 it('keeps the BF pill impression entry_id aligned with the first click when account status resolves afterwards', async () => {
   await loadReportingTransport();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in' })));
   vi.mocked(trackMotion).mockClear();
   const prevState = account.state;
@@ -401,6 +401,35 @@ it('keeps the BF pill impression entry_id aligned with the first click when acco
   } finally {
     account.state = prevState;
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('hides the Model Hub Year-End discount pill and skips its impression for Ultra subscribers', async () => {
+  await loadReportingTransport();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.mocked(trackMotion).mockClear();
+  const prevState = account.state;
+  const prevPlan = account.plan;
+  try {
+    account.state = 'signed-in';
+    account.plan = 'ultra';
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+    expect(container.querySelector('.om-hub-promo-pill')).toBeNull();
+    const impressions = vi.mocked(trackMotion).mock.calls.filter(([event, properties]) =>
+      event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'model_hub_bf_pill',
+    );
+    expect(impressions).toHaveLength(0);
+  } finally {
+    account.state = prevState;
+    account.plan = prevPlan;
     vi.useRealTimers();
   }
 });

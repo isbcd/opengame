@@ -20,7 +20,7 @@ beforeEach(async () => {
   localStorage.clear();
   await preloadAllLocales();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-12-03T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
   container = document.createElement('div');

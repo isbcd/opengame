@@ -9,7 +9,7 @@ import { attributedEntryId, currentProductId } from '../../../shared/product-ide
 import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { ExploreBlackFridayHero, resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import campaignUi from '../i18n/campaign-ui.json';
-import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, YEAR_END_CAMPAIGN_PREVIEW_KEY, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, resolveSettingsAttribution } from './entitlementAttribution';
 import { PricingEntry } from './PricingEntry';
 import { loadReportingTransport } from './reporting';
@@ -24,7 +24,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   // Inside the campaign window unless a test moves the clock.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   // Keep account status reads local to the test; individual cases override this response as needed.
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
@@ -41,13 +41,13 @@ const stripProductPrefix = (value: string) => currentProductId() === 'opengame' 
 const entryIdPattern = () => currentProductId() === 'opengame' ? /^opengame-[0-9a-f-]{36}$/ : /^[0-9a-f-]{36}$/;
 
 it('builds a Pricing link that carries the 4D od_* attribution without utm_* params', () => {
-  const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-11-22T00:00:00Z')));
+  const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z')));
   expect(url.origin + url.pathname).toBe('https://open-design.ai/zh/pricing/');
   expect(Object.fromEntries(url.searchParams)).toEqual({
     od_origin: currentProductId(),
     od_entry_source: 'bf_banner',
     od_entry_id: attributedEntryId('7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11'),
-    od_entry_at: '2026-11-22T00:00:00.000Z',
+    od_entry_at: '2026-12-15T00:00:00.000Z',
     od_placement_id: 'gui__studio__header__all',
     od_campaign_id: 'black_friday_2026',
   });
@@ -119,14 +119,24 @@ it('registers every reported campaign event in the closed schema', () => {
 });
 
 it('shows the campaign only inside its window and drops campaign fields afterwards', async () => {
-  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-11-21T18:00:00+08:00'));
+  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-12-10T00:00:00+08:00'));
+  expect(BLACK_FRIDAY_ENDS_AT).toBe(Date.parse('2027-01-02T00:00:00+08:00'));
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT)).toBe(true);
-  expect(blackFridayActive(Date.parse('2026-11-25T12:00:00+08:00'))).toBe(true);
+  expect(blackFridayActive(Date.parse('2026-12-25T12:00:00+08:00'))).toBe(true);
+  expect(blackFridayActive(Date.parse('2027-01-01T23:59:59+08:00'))).toBe(true);
   expect(blackFridayActive(BLACK_FRIDAY_ENDS_AT - 1)).toBe(true);
   expect(blackFridayActive(BLACK_FRIDAY_ENDS_AT)).toBe(false);
   expect(params(campaignPricingUrl('en', 'openmotion_header_pricing', 'x', new Date(BLACK_FRIDAY_ENDS_AT))).has('od_campaign_id')).toBe(false);
   expect(params(campaignPricingUrl('en', 'openmotion_header_pricing', 'x', new Date(BLACK_FRIDAY_ENDS_AT))).has('utm_campaign')).toBe(false);
+
+  // Early preview flag enables live campaign preview before scheduled launch without affecting explicit timestamps.
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
+  expect(blackFridayActive()).toBe(false);
+  localStorage.setItem(YEAR_END_CAMPAIGN_PREVIEW_KEY, '1');
+  expect(blackFridayActive()).toBe(true);
+  expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);
+  localStorage.removeItem(YEAR_END_CAMPAIGN_PREVIEW_KEY);
 
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
@@ -160,7 +170,7 @@ it('localizes the banner and the Pricing label in every supported language', () 
     // Signed out (the account request fails here): the entry is the localized Pricing label.
     const pricing = [...container.querySelectorAll('a[href*="pricing"]')].at(-1)!;
     expect(pricing.textContent).toContain(messages.Pricing);
-    expect(pricing.getAttribute('aria-label')).toBe(messages['Pricing · Year-End up to 60% off'].replace(/^Pricing/, messages.Pricing));
+    expect(pricing.getAttribute('aria-label')).toBe(messages['{label} · Year-End up to 60% off'].replace('{label}', messages.Pricing));
   }
 });
 
@@ -199,31 +209,31 @@ it('keeps the Pricing entry plain without promo or Free credits badge before the
   expect(container.textContent).toContain('Pricing');
 });
 
-it('repeats a 12-hour countdown anchored at 2026-11-21 18:00 +08:00 and expires after 2026-12-11 23:59:59 +08:00', async () => {
-  expect(readBlackFridayCountdown(Date.parse('2026-11-21T18:00:00+08:00'))).toEqual({
+it('repeats a 12-hour countdown anchored at 2026-12-10 00:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T00:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T00:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T06:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T05:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T11:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T06:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T12:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T18:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T00:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T18:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2027-01-01T18:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T23:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2027-01-01T23:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
 
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(Date.parse('2026-12-11T23:59:58+08:00'));
+  vi.setSystemTime(Date.parse('2027-01-01T23:59:58+08:00'));
   const onExpire = vi.fn();
   render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} onExpire={onExpire} />);
   const timeEl = container.querySelector('time')!;
@@ -444,4 +454,13 @@ it('renders the Year-End top banner copy and dismisses via close button', async 
   const close = container.querySelector<HTMLButtonElement>('button[aria-label]')!;
   await act(async () => { close.click(); });
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('hides the Year-End top banner for Ultra subscribers', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ultra@example.com' } })));
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
 });

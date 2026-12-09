@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Model, type ProviderState } from '../../../shared/gateway';
+import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { cn } from '../components/ui/cn';
@@ -16,10 +17,11 @@ import { useAccountSummary } from './AccountSettings';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { newTrackingId } from './reporting';
+import { openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
-import { imageModelBadge, isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
+import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
 import videoVfxLiquid from './scene-art/video-vfx-liquid.jpg';
@@ -191,6 +193,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const normalizedTier = normalizePlanTier(account?.plan ?? accountProviderPlan);
   const isFreePlanUser = signedInAccount && (normalizedTier === 'free' || normalizedTier === 'go' || (!normalizedTier && accountPrompt === 'upgrade'));
   const isPlusPlanUser = signedInAccount && normalizedTier === 'plus';
+  const isUltraPlanUser = signedInAccount && normalizedTier === 'ultra';
   const isProOrAbove = signedInAccount && (normalizedTier === 'pro' || normalizedTier === 'max' || normalizedTier === 'ultra');
   const rawBalance = account?.balance != null ? Number(account.balance) : null;
   const freeTrialActive = isFreePlanUser && (rawBalance == null || !Number.isFinite(rawBalance) || rawBalance > 0);
@@ -344,7 +347,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
-  const yearEndFooter = campaign ? (
+  const yearEndFooter = campaign && !isUltraPlanUser ? (
     <footer className="om-picker-footer om-picker-yearend-footer">
       <a
         className="om-picker-yearend-link"
@@ -435,8 +438,13 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = newTrackingId();
-                void openPlansDialogWith({ hookId: 'studio_generate', entryId, modality: model.modality }).catch(() => {
-                  window.open('https://open-design.ai/cloud/dashboard?billing=plan', '_blank', 'noopener,noreferrer');
+                const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
+                void openPlansDialogWith({ hookId: 'studio_generate', entryId, studioId: 'model_picker', modality: model.modality }).catch(() => {
+                  if (pricingLinkTargetProps().target) {
+                    void openExternalUrl(fallbackUrl);
+                  } else {
+                    window.location.assign(fallbackUrl);
+                  }
                 });
                 return;
               }

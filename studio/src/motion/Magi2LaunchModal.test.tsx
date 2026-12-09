@@ -71,7 +71,7 @@ function renderWithI18n(node: React.ReactNode, locale: Locale = 'zh-CN') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-11-27T12:00:00+08:00'));
+  vi.setSystemTime(new Date('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   clearCookies();
   window.sessionStorage.clear();
@@ -123,15 +123,15 @@ describe('OpenGame Magi2LaunchModal logic & assets', () => {
   });
 
   it('computes 12-hour rolling countdown with centiseconds', () => {
-    expect(readMagi2CountdownParts(Date.parse('2026-11-21T18:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
-    expect(readMagi2CountdownParts(Date.parse('2026-12-12T00:00:00+08:00'), false)).toEqual([0, 0, 0, 0]);
+    expect(readMagi2CountdownParts(Date.parse('2026-12-10T00:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
+    expect(readMagi2CountdownParts(Date.parse('2027-01-02T00:00:00+08:00'), false)).toEqual([0, 0, 0, 0]);
   });
 
   it('routes CTA directly to Cloud Console /cloud/dashboard?billing=plan while preserving UTMs and stripping control keys', () => {
     const url = new URL(
       buildMagi2ConsolePlanUrl('11111111-2222-3333-4444-555555555555', {
         locationHref: 'https://game.open-design.ai/explore?utm_source=twitter&gclid=abc&token=secret&redirect=https://evil.test&billing=hijack&partner=p1',
-        at: new Date('2026-11-27T04:00:00.000Z'),
+        at: new Date('2026-12-15T04:00:00.000Z'),
       }),
     );
     expect(url.origin).toBe('https://open-design.ai');
@@ -214,7 +214,7 @@ describe('OpenGame Magi2LaunchModal runtime behavior', () => {
   });
 
   it('stays closed outside the campaign window unless ?bf_modal_preview=1 forces preview', () => {
-    vi.setSystemTime(new Date('2026-12-13T12:00:00+08:00'));
+    vi.setSystemTime(new Date('2027-01-03T12:00:00+08:00'));
     renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
 
@@ -301,7 +301,7 @@ describe('OpenGame Magi2LaunchModal runtime behavior', () => {
   });
 
   it('updates countdown DOM segments only when their formatted value changes', () => {
-    vi.setSystemTime(new Date('2026-11-27T12:00:05+08:00'));
+    vi.setSystemTime(new Date('2026-12-15T18:00:05+08:00'));
     mockAccountState.account = { state: 'signed-out' };
     renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
     act(() => vi.advanceTimersToNextFrame());
@@ -400,29 +400,29 @@ describe('MAGI-2 modal daily cap', () => {
   });
 
   it('shows once, stays closed after a browser restart the same day, and shows again the next day', () => {
-    vi.setSystemTime(new Date(2026, 10, 28, 10, 0, 0));
+    vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
     renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
     expect(document.cookie).toContain(`${MAGI2_MODAL_SEEN_COOKIE}=1`);
 
-    vi.setSystemTime(new Date(2026, 10, 28, 22, 0, 0));
+    vi.setSystemTime(new Date(2026, 11, 15, 22, 0, 0));
     newBrowserSession();
     renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
 
-    vi.setSystemTime(new Date(2026, 10, 29, 9, 0, 0));
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 0, 0));
     newBrowserSession();
     renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
   });
 
   it('shows again after midnight in a tab that stayed open', () => {
-    vi.setSystemTime(new Date(2026, 10, 28, 23, 50, 0));
+    vi.setSystemTime(new Date(2026, 11, 15, 23, 50, 0));
     renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
 
     // Same tab after midnight: sessionStorage is kept, the cookie has expired.
-    vi.setSystemTime(new Date(2026, 10, 29, 0, 10, 0));
+    vi.setSystemTime(new Date(2026, 11, 16, 0, 10, 0));
     act(() => root.unmount());
     root = createRoot(host);
     renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
