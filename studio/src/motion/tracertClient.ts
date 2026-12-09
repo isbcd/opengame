@@ -6,6 +6,14 @@ import type {
   Properties,
   TracertConfig,
 } from '@powerformer/tracert';
+import { createWebLens, type WebLensClient } from '@powerformer/lens/web';
+import type { TracertClientLike as LensTracertClientLike } from '@powerformer/lens/plugins/tracert';
+import {
+  addObservabilityBreadcrumb,
+  captureBrowserException,
+  registerObservabilityIdentityProvider,
+  setObservabilityContext,
+} from '@openmotion/observability/browser';
 import {
   readTrackingRuntimeConfigFromDocument,
   type BrowserTracertConfig,
@@ -61,6 +69,7 @@ const MAX_TAG_LENGTH = 128;
 
 let activeConfig: BrowserTracertConfig | null = null;
 let activeClient: TracertClientLike | null = null;
+let activeLens: WebLensClient | null = null;
 let identityResetListener: (() => void) | null = null;
 let loadPromise: Promise<boolean> | null = null;
 let customLoader: TracertSdkLoader | null = null;
@@ -296,28 +305,98 @@ function initializeClientInstance(
   config: BrowserTracertConfig,
 ): boolean {
   try {
-    const client = new sdkModule.Tracert();
-    const initConfig: TracertConfig = {
-      spmA: config.spmA,
-      ...(config.endpoint ? { endpoint: config.endpoint } : {}),
+    let capturedClient: TracertClientLike | null = null;
+    const appName = `${currentProductId()}-cloud-web`;
+
+    const lens = createWebLens({
+      app: appName,
       environment: config.environment,
-      ...(config.appVersion ? { appVersion: config.appVersion } : {}),
-      enabled: true,
-      consent: { initial: 'granted' },
-      // Explicit closed-schema events only; avoid duplicate page_view/surface_view plugins.
-      plugins: [],
-    };
-    client.init(initConfig);
-    // Explicitly force-sync consent after init() so stale localStorage consent state
-    // cannot override the authoritative runtime/preference decision.
-    client.setConsent('granted');
+      ...(config.appVersion ? { release: config.appVersion } : {}),
+      ...(config.scopeId ? { scopeId: config.scopeId } : {}),
+      consent: 'granted',
+      autoPageHideFlush: false,
+      tracker: {
+        spmA: config.spmA,
+        ...(config.endpoint ? { endpoint: config.endpoint } : {}),
+        tracertModule: sdkModule as Record<string, unknown>,
+        createClient: (tracertCfg) => {
+          const client = new sdkModule.Tracert();
+          client.init({
+            ...(tracertCfg as unknown as TracertConfig),
+            environment: config.environment,
+            enabled: true,
+          });
+          capturedClient = client;
+          return client as unknown as LensTracertClientLike;
+        },
+        features: {
+          // Explicit `page_view` is owned by `pageTracking.ts`; enable 4-segment SPM auto-instrumentation,
+          // webPerformance, and same-origin API header propagation (X-Tracert-Session-Id / X-Tracert-Anonymous-Id).
+          pageViews: false,
+          webPerformance: true,
+          httpPropagation: {
+            targets: ['/api/', '/motion-api/', '/cloud-api/', '/auth/', '/mcp'],
+            exclude: ['/t/events'],
+          },
+          autoClick: true,
+          autoExpo: true,
+          autoSubmit: true,
+          autoChange: true,
+          autoDeadClick: true,
+          spmPre: true,
+        },
+      },
+      // Preserve OpenGame's existing `@openmotion/observability/browser` Sentry instance without double-init,
+      // while syncing Lens live `session_id`, `scope_id`, breadcrumbs, and `captureError` into Sentry.
+      monitor: {
+        name: 'opengame-sentry-bridge',
+        init(host) {
+          registerObservabilityIdentityProvider(() => host.getIdentity());
+          const sid = host.getIdentity().sessionId;
+          setObservabilityContext({
+            ...(host.scopeId ? { scopeId: host.scopeId } : {}),
+            ...(sid ? { tracertSessionId: sid } : {}),
+          });
+        },
+        captureError(error, ctx) {
+          const stringTags: Record<string, string> = {};
+          if (ctx?.tags) {
+            for (const [k, v] of Object.entries(ctx.tags)) {
+              stringTags[k] = String(v);
+            }
+          }
+          captureBrowserException(error, {
+            ...(ctx?.area ? { area: ctx.area } : {}),
+            ...(Object.keys(stringTags).length > 0 ? { tags: stringTags } : {}),
+            ...(ctx?.extra ? { extra: ctx.extra } : {}),
+          });
+        },
+        addPrivateBreadcrumb(crumb) {
+          addObservabilityBreadcrumb(crumb);
+        },
+      },
+    });
+
+    if (!capturedClient) {
+      throw new Error('Lens failed to initialize Tracert client');
+    }
+    const client: TracertClientLike = capturedClient;
     client.setContext('runtime', buildRuntimeContext(config));
     syncBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
     activeClient = client;
+    activeLens = lens;
+    const liveSessionId = lens.getContext().sessionId;
+    if (liveSessionId || config.scopeId) {
+      setObservabilityContext({
+        ...(liveSessionId ? { tracertSessionId: liveSessionId } : {}),
+        ...(config.scopeId ? { scopeId: config.scopeId } : {}),
+      });
+    }
     replayBootQueue(client);
     return true;
   } catch {
     activeClient = null;
+    activeLens = null;
     queuedOps = [];
     return false;
   }
@@ -390,6 +469,7 @@ export function configureTracert(
   const configChanged =
     Boolean(prevConfig) !== Boolean(config) ||
     prevConfig?.spmA !== config?.spmA ||
+    prevConfig?.scopeId !== config?.scopeId ||
     prevConfig?.endpoint !== config?.endpoint ||
     prevConfig?.environment !== config?.environment ||
     prevConfig?.appVersion !== config?.appVersion;
@@ -405,6 +485,7 @@ export function configureTracert(
         // Ignore destroy errors.
       }
       activeClient = null;
+      activeLens = null;
       lastIdentifiedUserId = null;
       lastUserContextKey = '';
     }
@@ -537,6 +618,10 @@ export function getTracertStatus() {
   };
 }
 
+export function getActiveCloudLens(): WebLensClient | null {
+  return activeLens;
+}
+
 /** Test-only hook to inject a deterministic fake or instrumented Tracert SDK module. */
 export function setTracertSdkLoaderForTests(loader: TracertSdkLoader | null): void {
   customLoader = loader;
@@ -559,6 +644,7 @@ export function resetTracertForTests(): void {
     }
     activeClient = null;
   }
+  activeLens = null;
   activeConfig = null;
   customLoader = null;
 }

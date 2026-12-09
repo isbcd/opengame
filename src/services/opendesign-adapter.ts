@@ -74,6 +74,10 @@ export interface OpenDesignGatewayOptions {
   mediaStreamer?: (url: string, init: RequestInit) => Promise<Response>;
   /** Optional Redis-backed model catalog cache. */
   cache?: ModelCatalogCache;
+  /** Optional provider returning correlation headers (e.g. `traceparent`, `X-Tracert-Session-Id`). */
+  getPropagationHeaders?: () => Record<string, string>;
+  /** Optional wrapper around the resolved fetcher (e.g. `lens.createFetch`) for CLIENT spans + header propagation while preserving SSRF pinning. */
+  wrapFetcher?: (base: Fetcher) => Fetcher;
 }
 
 function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
@@ -221,6 +225,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly fetcher: Fetcher;
   private readonly mediaStreamer: (url: string, init: RequestInit) => Promise<Response>;
   private readonly cache?: ModelCatalogCache;
+  private readonly getPropagationHeaders?: () => Record<string, string>;
   private readonly allowHttpTargets: boolean;
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
@@ -235,15 +240,17 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.workspaceHeaderName = options.workspaceHeaderName ?? 'x-vela-workspace-id';
     this.userHeaderName = options.userHeaderName ?? 'X-OpenDesign-User-Id';
     this.allowHttpTargets = Boolean(options.fetcher) || this.apiUrl.startsWith('http://');
-    this.fetcher =
+    const baseFetcher: Fetcher =
       options.fetcher ??
       (this.apiUrl.startsWith('https://') ? publicProviderFetch : fetch);
+    this.fetcher = options.wrapFetcher ? options.wrapFetcher(baseFetcher) : baseFetcher;
     this.mediaStreamer =
       options.mediaStreamer ??
       (options.fetcher
         ? (url, init) => options.fetcher!(url, { ...init, redirect: 'follow' })
         : (url, init) => streamMedia(url, init));
     this.cache = options.cache;
+    this.getPropagationHeaders = options.getPropagationHeaders;
   }
 
   /**
@@ -255,7 +262,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     extra: Record<string, string> = {},
   ): Record<string, string> {
+    const propagationHeaders = this.getPropagationHeaders ? this.getPropagationHeaders() : {};
     const headers: Record<string, string> = {
+      ...propagationHeaders,
       'x-internal-token': this.internalToken,
       Accept: 'application/json',
     };

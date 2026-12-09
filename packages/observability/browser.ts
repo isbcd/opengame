@@ -1,20 +1,13 @@
 import type * as SentryTypes from '@sentry/react';
 import type { ErrorInfo } from 'react';
+import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
+import type { WebMonitorPlugin } from '@powerformer/lens';
 import {
   readBrowserObservabilityConfig,
   type BrowserObservabilityConfig,
 } from './config.ts';
-import {
-  sanitizeSentryBreadcrumb,
-  sanitizeSentryEvent,
-  sanitizeText,
-  shouldDropBrowserEvent,
-  type SentryLikeBreadcrumb,
-  type SentryLikeEvent,
-  type SentryLikeEventHint,
-} from './sanitize.ts';
+import { sanitizeText } from './sanitize.ts';
 
-const MAX_ERROR_EVENTS_PER_SESSION = 50;
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
 // These API families can redirect to presigned storage. Trace headers attached
 // on the first hop travel to the bucket and turn a simple GET into a preflight.
@@ -55,6 +48,8 @@ export interface ObservabilityContextPatch {
   readonly workspaceRole?: string | null;
   readonly projectId?: string | null;
   readonly sessionId?: string | null;
+  readonly tracertSessionId?: string | null;
+  readonly scopeId?: string | null;
   readonly page?: string | null;
   readonly authMode?: string | null;
   readonly hostKind?: 'desktop' | 'connect-script' | 'web' | null;
@@ -93,14 +88,21 @@ type QueuedOperation =
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
 
 let activeSdk: SentryBrowserSdkLike | null = null;
+let activeMonitor: WebMonitorPlugin | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
 let loadPromise: Promise<boolean> | null = null;
-let sentErrorEvents = 0;
 let pendingContext: ObservabilityContextPatch = {};
 let queuedOperations: QueuedOperation[] = [];
 let removeEarlyBootListeners: (() => void) | null = null;
 let bootEpoch = 0;
+let liveIdentityProvider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null = null;
+
+export function registerObservabilityIdentityProvider(
+  provider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null,
+): void {
+  liveIdentityProvider = provider;
+}
 
 function extractOrigin(url: string | undefined | null): string | null {
   if (!url) return null;
@@ -189,6 +191,12 @@ function applyContextToSdk(sdk: SentryBrowserSdkLike, patch: ObservabilityContex
       patch.sessionId?.trim() ? { session_id: patch.sessionId.trim() } : null,
     );
   }
+  if ('tracertSessionId' in patch) {
+    sdk.setTag('session_id', patch.tracertSessionId?.trim() || undefined);
+  }
+  if ('scopeId' in patch) {
+    sdk.setTag('scope_id', patch.scopeId?.trim() || undefined);
+  }
 }
 
 function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
@@ -257,65 +265,26 @@ function initializeSdkInstance(
   sdk: SentryBrowserSdkLike,
   config: BrowserObservabilityConfig,
 ): boolean {
-  const sanitizeOptions = {
-    previewOrigin: config.previewOrigin ?? null,
-    dsnOrigin: extractOrigin(config.dsn),
-  };
-
   try {
-    const integrations =
-      config.tracesSampleRate > 0
-        ? [
-            sdk.browserTracingIntegration({
-              instrumentPageLoad: true,
-              instrumentNavigation: true,
-              enableLongTask: true,
-              enableLongAnimationFrame: true,
-            }),
-          ]
-        : [];
-
-    sdk.init({
+    // Delegate Sentry initialization to Lens `sentryPlugin` so `propagateTraceparent: true`,
+    // `/t/events` anti-loop filtering, PII scrubbing, session error quota, and live `session_id`
+    // linkage are enabled uniformly by default.
+    const monitor = sentryPlugin({
+      sdk: sdk as unknown as LensSentrySdkLike,
       dsn: config.dsn,
-      environment: config.environment,
-      ...(config.release ? { release: config.release } : {}),
-      dataCollection: {
-        userInfo: false,
-        cookies: false,
-        httpHeaders: false,
-        httpBodies: [],
-        urlQueryParams: false,
-      },
       tracesSampleRate: config.tracesSampleRate,
       tracePropagationTargets: resolveTracePropagationTargets(config),
-      integrations,
-      ignoreErrors: [/ResizeObserver loop/i, /MEDIA_ERR_SRC_NOT_SUPPORTED/i],
-      denyUrls: buildDenyUrls(config.previewOrigin),
-      beforeSend(event, hint) {
-        if (
-          shouldDropBrowserEvent(
-            event as unknown as SentryLikeEvent,
-            hint as SentryLikeEventHint,
-            sanitizeOptions,
-          )
-        ) {
-          return null;
-        }
-        if (sentErrorEvents >= MAX_ERROR_EVENTS_PER_SESSION) {
-          return null;
-        }
-        sentErrorEvents += 1;
-        return sanitizeSentryEvent(event as unknown as SentryLikeEvent, sanitizeOptions) as typeof event;
-      },
-      beforeSendTransaction(event) {
-        return sanitizeSentryEvent(event as unknown as SentryLikeEvent, sanitizeOptions) as typeof event;
-      },
-      beforeBreadcrumb(breadcrumb) {
-        return sanitizeSentryBreadcrumb(
-          breadcrumb as unknown as SentryLikeBreadcrumb,
-          sanitizeOptions,
-        ) as typeof breadcrumb | null;
-      },
+      previewOrigin: config.previewOrigin ?? null,
+      replay: false,
+    });
+
+    monitor.init({
+      app: 'opengame-cloud-web',
+      environment: config.environment,
+      ...(config.release ? { release: config.release } : {}),
+      consent: 'granted',
+      getIdentity: () =>
+        liveIdentityProvider?.() ?? { userId: null, sessionId: null, anonymousId: null },
     });
 
     sdk.setTag('app_surface', 'studio-web');
@@ -324,6 +293,7 @@ function initializeSdkInstance(
     sdk.setTag('embedded', isEmbeddedPresentation() ? 'true' : 'false');
 
     activeSdk = sdk;
+    activeMonitor = monitor;
     removeEarlyBootListeners?.();
     removeEarlyBootListeners = null;
     replayQueuedOperations(sdk);
@@ -334,6 +304,7 @@ function initializeSdkInstance(
     enabled = false;
     activeConfig = null;
     activeSdk = null;
+    activeMonitor = null;
     pendingContext = {};
     queuedOperations = [];
     return false;
@@ -554,10 +525,11 @@ export function resetBrowserObservabilityForTests(): void {
   removeEarlyBootListeners?.();
   removeEarlyBootListeners = null;
   activeSdk = null;
+  activeMonitor = null;
   activeConfig = null;
   enabled = false;
   loadPromise = null;
-  sentErrorEvents = 0;
   pendingContext = {};
   queuedOperations = [];
+  liveIdentityProvider = null;
 }

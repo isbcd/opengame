@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { parseTraceparent } from '@powerformer/lens/node';
 import {
   RUNTIME_CONFIG_GLOBAL_KEY,
   RUNTIME_CONFIG_PLACEHOLDER,
@@ -27,9 +29,19 @@ import {
   resolveStudioSourcemapOption,
 } from '../../packages/observability/vite.ts';
 import { createApiApp, serveStaticAsset, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
+import type { AuthStore } from '../../src/auth/store.ts';
+import { amrIdentityClientFromAppConfig } from '../../src/auth/amr-identity.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { createLogger } from '../../src/infra/logger.ts';
+import { createCloudNodeLens, lensLogContextProvider } from '../../src/infra/node-lens.ts';
+import { attachTraceCarrier, extractTraceCarrier, validateMediaGeneratePayload } from '../../src/infra/queues.ts';
+import {
+  gameServiceFetch,
+  registerGameRequestContextBridge,
+  withGameRequestHeaders,
+} from '../../gateway/cloud/shelf/request-context.ts';
 import { VERSION } from '../../shared/version.ts';
 
 const TEST_DSN = 'https://publickey@sentry.example.invalid/42';
@@ -481,5 +493,357 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const ogHtml = await (await ogApi.app.request('/')).text();
     assert.ok(ogHtml.includes(`"release":"opengame@${VERSION}"`), 'expected dynamic opengame Sentry release');
     assert.ok(ogHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
+  });
+
+  it('validates OTEL_EXPORTER_OTLP_TRACES_ENDPOINT and OTEL_TRACES_SAMPLE_RATE in parseConfig', () => {
+    const defaultCfg = parseConfig(baseDevEnv());
+    assert.equal(defaultCfg.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, undefined);
+    assert.equal(defaultCfg.OTEL_TRACES_SAMPLE_RATE, 1);
+
+    const configured = parseConfig(
+      baseDevEnv({
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:
+          'http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces',
+        OTEL_TRACES_SAMPLE_RATE: '0.5',
+      }),
+    );
+    assert.equal(
+      configured.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+      'http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces',
+    );
+    assert.equal(configured.OTEL_TRACES_SAMPLE_RATE, 0.5);
+
+    assert.throws(
+      () => parseConfig(baseDevEnv({ OTEL_TRACES_SAMPLE_RATE: '2' })),
+      /INVALID_CONFIG/,
+    );
+  });
+});
+
+describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', () => {
+  it('exports SERVER -> CLIENT (Shelf + AMR) -> CONSUMER (BullMQ) OTLP span tree over real HTTP while preserving /metrics and worker-render isolation', async (t) => {
+    const receivedBatches: Array<{
+      resourceSpans: Array<{
+        resource: { attributes: Array<{ key: string; value: Record<string, unknown> }> };
+        scopeSpans: Array<{
+          spans: Array<{
+            traceId: string;
+            spanId: string;
+            parentSpanId?: string;
+            name: string;
+            kind: number;
+            attributes: Array<{ key: string; value: Record<string, unknown> }>;
+            events?: Array<{ name: string; attributes: Array<{ key: string; value: Record<string, unknown> }> }>;
+            status: { code: number; message?: string };
+          }>;
+        }>;
+      }>;
+    }> = [];
+
+    const collector = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        if (req.method === 'POST' && req.url === '/v1/traces') {
+          receivedBatches.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise<void>((resolve) => collector.close(() => resolve())));
+    const addr = collector.address();
+    assert.ok(addr && typeof addr === 'object');
+    const collectorUrl = `http://127.0.0.1:${addr.port}/v1/traces`;
+
+    const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'om-lens-otlp-'));
+    t.after(() => rm(runtimeRoot, { recursive: true, force: true }));
+
+    const config = parseConfig(
+      baseDevEnv({
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: collectorUrl,
+        OTEL_TRACES_SAMPLE_RATE: '1',
+        SENTRY_ENVIRONMENT: 'test',
+        OPENDESIGN_API_URL: 'https://amr.internal.test',
+        OPENDESIGN_INTERNAL_API_TOKEN: 'test-internal-tok',
+      }),
+    );
+
+    const apiLens = createCloudNodeLens({
+      role: 'api',
+      config,
+      version: VERSION,
+      otlpOverrides: { flushIntervalMs: 0 },
+    });
+    const mediaWorkerLens = createCloudNodeLens({
+      role: 'worker-media',
+      config,
+      version: VERSION,
+      otlpOverrides: { flushIntervalMs: 0 },
+    });
+    const renderWorkerLens = createCloudNodeLens({
+      role: 'worker-render',
+      config,
+      version: VERSION,
+    });
+    t.after(async () => {
+      registerGameRequestContextBridge(null);
+      await Promise.all([apiLens.shutdown(2000), mediaWorkerLens.shutdown(2000), renderWorkerLens.shutdown(2000)]);
+    });
+
+    const logLines: Array<Record<string, unknown>> = [];
+    const logger = createLogger({
+      level: 'info',
+      bindings: { service: 'api', role: 'api' },
+      contextProvider: lensLogContextProvider(apiLens),
+      sink: (_level, line) => logLines.push(JSON.parse(line) as Record<string, unknown>),
+    });
+
+    const { app } = createApiApp({
+      config,
+      db: {} as unknown as Database,
+      storage: {} as unknown as StoragePort,
+      queues: {} as unknown as ApiQueuesPort,
+      eventBus: {
+        publish: async () => {},
+        subscribe: () => () => {},
+        checkHealth: async () => true,
+      } as unknown as ApiEventBusPort,
+      runtimeRoot,
+      logger,
+      lens: apiLens,
+      disableWelcomeBootstrap: true,
+    });
+
+    const incomingTraceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const incomingParentSpanId = '00f067aa0ba902b7';
+    const incomingTraceparent = `00-${incomingTraceId}-${incomingParentSpanId}-01`;
+
+    // 1. /metrics remains 100% functional (Prometheus untouched) and is ignored by OTLP server spans
+    const metricsRes = await app.request('http://127.0.0.1:4173/metrics');
+    assert.equal(metricsRes.status, 200);
+    const metricsBody = await metricsRes.text();
+    assert.ok(metricsBody.includes('opengame_http_requests_total'));
+
+    // 2. Normal API request echoes traceparent + x-request-id and injects trace_id/session_id into logs
+    const trackingRes = await app.request('/motion-api/tracking', {
+      headers: {
+        traceparent: incomingTraceparent,
+        'X-Tracert-Session-Id': 'sess_e2e_otlp_1',
+        'x-request-id': 'req_e2e_otlp_1',
+      },
+    });
+    assert.equal(trackingRes.status, 200);
+    const echoedTp = parseTraceparent(trackingRes.headers.get('traceparent'));
+    assert.equal(echoedTp?.traceId, incomingTraceId);
+    assert.notEqual(echoedTp?.spanId, incomingParentSpanId);
+    assert.equal(trackingRes.headers.get('x-request-id'), 'req_e2e_otlp_1');
+
+    const auditLog = logLines.find(
+      (entry) => entry.msg === 'HTTP request completed' && entry.method === 'GET' && entry.status === 200,
+    );
+    assert.ok(auditLog, 'expected structured HTTP request log');
+    assert.equal(auditLog.trace_id, incomingTraceId);
+    assert.equal(auditLog.span_id, echoedTp?.spanId);
+    assert.equal(auditLog.request_id, 'req_e2e_otlp_1');
+    assert.equal(auditLog.session_id, 'sess_e2e_otlp_1');
+
+    // 3. Unified Shelf gameServiceFetch (merged with withGameRequestHeaders) + AMR Identity + BullMQ worker carrier
+    const shelfCapturedHeaders: Record<string, string> = {};
+    const amrCapturedHeaders: Record<string, string> = {};
+
+    const unregisterShelf = registerGameRequestContextBridge({
+      fetchImpl: apiLens.createFetch({
+        spanNamePrefix: 'shelf',
+        fetchImpl: async (_url, init) => {
+          new Headers(init?.headers).forEach((v, k) => {
+            shelfCapturedHeaders[k.toLowerCase()] = v;
+          });
+          return new Response('{}', { status: 200 });
+        },
+      }),
+      hasActiveContext: () => Boolean(apiLens.getContext().traceId),
+    });
+    t.after(unregisterShelf);
+
+    const amrClient = amrIdentityClientFromAppConfig(
+      config,
+      undefined,
+      logger,
+      apiLens.createFetch({
+        spanNamePrefix: 'amr-identity',
+        fetchImpl: async (_url, init) => {
+          new Headers(init?.headers).forEach((v, k) => {
+            amrCapturedHeaders[k.toLowerCase()] = v;
+          });
+          return new Response(
+            JSON.stringify({
+              authUserId: 'amr-u-1',
+              appUserId: 'app-u-1',
+              accountStatus: 'active',
+              workspaces: [
+                {
+                  externalWorkspaceId: 'amr-ws-1',
+                  memberId: 'mem-1',
+                  role: 'owner',
+                  lifecycleState: 'active',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      }),
+    );
+    assert.ok(amrClient);
+
+    let apiParentSpanId = '';
+    let queuedPayload: Record<string, unknown> = {};
+
+    await apiLens.withContext(
+      {
+        traceId: incomingTraceId,
+        spanId: '1111111111111111',
+        requestId: 'req_downstream_1',
+        sessionId: 'sess_e2e_otlp_1',
+        userId: 'usr_e2e_1',
+      },
+      async () => {
+        apiParentSpanId = apiLens.getContext().spanId ?? '';
+        // Shelf call inside withGameRequestHeaders preserves x-open-design-run-id AND uses Lens child traceparent
+        await withGameRequestHeaders(
+          new Headers({
+            traceparent: incomingTraceparent,
+            'x-open-design-run-id': 'od-run-42',
+          }),
+          async () => {
+            await gameServiceFetch('http://shelf.internal/v1/projects/p1');
+          },
+        );
+        await amrClient.lookupIdentity('amr-u-1', { externalWorkspaceId: 'amr-ws-1' });
+        const rawJob = {
+          jobId: '10000000-0000-4000-8000-000000000010',
+          workspaceId: '10000000-0000-4000-8000-000000000011',
+          projectId: '10000000-0000-4000-8000-000000000012',
+          userId: '10000000-0000-4000-8000-000000000013',
+        };
+        queuedPayload = attachTraceCarrier(rawJob, apiLens.exportContext());
+      },
+    );
+
+    const shelfTp = parseTraceparent(shelfCapturedHeaders.traceparent);
+    assert.equal(shelfTp?.traceId, incomingTraceId);
+    assert.notEqual(shelfTp?.spanId, incomingParentSpanId);
+    assert.notEqual(shelfTp?.spanId, apiParentSpanId);
+    assert.equal(shelfCapturedHeaders['x-open-design-run-id'], 'od-run-42');
+    assert.equal(shelfCapturedHeaders['x-tracert-session-id'], 'sess_e2e_otlp_1');
+
+    const amrTp = parseTraceparent(amrCapturedHeaders.traceparent);
+    assert.equal(amrTp?.traceId, incomingTraceId);
+    assert.notEqual(amrTp?.spanId, apiParentSpanId);
+    assert.equal(amrCapturedHeaders['x-tracert-session-id'], 'sess_e2e_otlp_1');
+
+    // Validate BullMQ payload strips _trace before strict Zod schema check and restores carrier on worker-media
+    const { carrier } = extractTraceCarrier(queuedPayload);
+    assert.ok(carrier);
+    const validatedJob = validateMediaGeneratePayload('generate_media', queuedPayload);
+    assert.equal(validatedJob.jobId, '10000000-0000-4000-8000-000000000010');
+    assert.equal('_trace' in (validatedJob as Record<string, unknown>), false);
+
+    await mediaWorkerLens.withCarrier(
+      carrier,
+      async () => {
+        const snap = mediaWorkerLens.getContext();
+        assert.equal(snap.traceId, incomingTraceId);
+        assert.equal(snap.sessionId, 'sess_e2e_otlp_1');
+        assert.equal(snap.userId, 'usr_e2e_1');
+      },
+      { spanName: 'bullmq.media-generate.generate_media' },
+    );
+
+    // 4. Unhandled 500 error marks SERVER OTLP span as ERROR with exception event
+    const failingApp = createApiApp({
+      config,
+      db: {} as unknown as Database,
+      storage: {} as unknown as StoragePort,
+      queues: {} as unknown as ApiQueuesPort,
+      eventBus: {
+        publish: async () => {},
+        subscribe: () => () => {},
+        checkHealth: async () => true,
+      } as unknown as ApiEventBusPort,
+      authStore: {
+        findUserById: async () => {
+          throw new Error('Synthetic DB failure for OTLP error test');
+        },
+        findDefaultDevUser: async () => {
+          throw new Error('Synthetic DB failure for OTLP error test');
+        },
+      } as unknown as AuthStore,
+      runtimeRoot,
+      logger,
+      lens: apiLens,
+      disableWelcomeBootstrap: true,
+    });
+    const errRes = await failingApp.app.request('/api/projects', {
+      headers: { traceparent: incomingTraceparent },
+    });
+    assert.equal(errRes.status, 500);
+
+    // 5. worker-render keeps OTLP disabled even though config.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set
+    await renderWorkerLens.withCarrier(carrier, async () => {}, { spanName: 'bullmq.render-export.export_render' });
+
+    await Promise.all([apiLens.flush({ timeoutMs: 2000 }), mediaWorkerLens.flush({ timeoutMs: 2000 }), renderWorkerLens.flush({ timeoutMs: 2000 })]);
+
+    const allSpans = receivedBatches.flatMap((batch) =>
+      batch.resourceSpans.flatMap((rs) => {
+        const svc = rs.resource.attributes.find((a) => a.key === 'service.name')?.value.stringValue;
+        return rs.scopeSpans.flatMap((ss) => ss.spans.map((span) => ({ service: svc, ...span })));
+      }),
+    );
+
+    // Zero spans from /metrics and zero spans from isolated worker-render
+    assert.equal(allSpans.some((s) => s.name.includes('/metrics')), false);
+    assert.equal(allSpans.some((s) => s.service === 'opengame-worker-render'), false);
+
+    // API SERVER span for /motion-api/tracking
+    const trackingServerSpan = allSpans.find((s) => s.service === 'opengame-api' && s.name === 'GET /motion-api/tracking');
+    assert.ok(trackingServerSpan, 'expected API SERVER OTLP span');
+    assert.equal(trackingServerSpan.kind, 2);
+    assert.equal(trackingServerSpan.traceId, incomingTraceId);
+    assert.equal(trackingServerSpan.parentSpanId, incomingParentSpanId);
+
+    // Shelf CLIENT span + AMR CLIENT span
+    const shelfClientSpan = allSpans.find((s) => s.service === 'opengame-api' && s.name === 'shelf GET');
+    assert.ok(shelfClientSpan, 'expected Shelf CLIENT OTLP span');
+    assert.equal(shelfClientSpan.kind, 3);
+    assert.equal(shelfClientSpan.parentSpanId, apiParentSpanId);
+    assert.equal(shelfClientSpan.spanId, shelfTp?.spanId);
+
+    const amrClientSpan = allSpans.find((s) => s.service === 'opengame-api' && s.name === 'amr-identity GET');
+    assert.ok(amrClientSpan, 'expected AMR Identity CLIENT OTLP span');
+    assert.equal(amrClientSpan.kind, 3);
+    assert.equal(amrClientSpan.parentSpanId, apiParentSpanId);
+    assert.equal(amrClientSpan.spanId, amrTp?.spanId);
+
+    // Worker CONSUMER span parented to API span
+    const workerConsumerSpan = allSpans.find(
+      (s) => s.service === 'opengame-worker-media' && s.name === 'bullmq.media-generate.generate_media',
+    );
+    assert.ok(workerConsumerSpan, 'expected Worker CONSUMER OTLP span');
+    assert.equal(workerConsumerSpan.kind, 5);
+    assert.equal(workerConsumerSpan.traceId, incomingTraceId);
+    assert.equal(workerConsumerSpan.parentSpanId, apiParentSpanId);
+
+    // API 500 error span recorded exception + ERROR status
+    const errorServerSpan = allSpans.find((s) => s.service === 'opengame-api' && s.name === 'GET /api/projects');
+    assert.ok(errorServerSpan, 'expected failing API SERVER OTLP span');
+    assert.equal(errorServerSpan.status.code, 2);
+    assert.equal(errorServerSpan.events?.some((e) => e.name === 'exception'), true);
   });
 });
