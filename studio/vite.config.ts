@@ -62,7 +62,7 @@ function openmotionBootLoadingPlugin() {
         return html
           .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
           .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
-          .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
       },
     },
   }, {
@@ -71,7 +71,7 @@ function openmotionBootLoadingPlugin() {
     transformIndexHtml: {
       order: 'post' as const,
       handler(html: string) {
-        return html.replace('<!-- openmotion:boot-css -->', `<style>${bootCss}</style>`);
+        return html.replace('<!-- openmotion:boot-css -->', () => `<style>${bootCss}</style>`);
       },
     },
   }];

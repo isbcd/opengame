@@ -409,7 +409,7 @@ export function EntitlementPromoModal({
     >
       {redirecting ? (
         <div className="motion-loading" data-full-page role="status">
-          <OpenDesignLoadingMark height={32} />
+          <OpenDesignLoadingMark height={32} className="motion-loading-mark" />
           <span className="motion-loading-label">{t('Connecting…')}</span>
         </div>
       ) : <div className="om-epm-mask" onClick={e => { if (e.target === e.currentTarget) handleClose('backdrop'); }}>

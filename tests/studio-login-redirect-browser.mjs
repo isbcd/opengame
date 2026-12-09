@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
+const designSystem = new URL('../packages/design-system/', import.meta.url);
 const prompt = 'Race gliders through a canyon.';
 const agent = {
   id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in',
@@ -23,49 +24,111 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function assertNotBlank(cdp, phase) {
+async function capture(cdp) {
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
-  const image = Buffer.from(data, 'base64');
-  const pixels = await sharp(image).removeAlpha().resize(64, 36).raw().toBuffer();
-  let white = 0;
-  const darkColors = new Map();
-  for (let i = 0; i < pixels.length; i += 3) {
-    if (pixels[i] >= 245 && pixels[i + 1] >= 245 && pixels[i + 2] >= 245) white++;
-    if (pixels[i] < 48 && pixels[i + 1] < 48 && pixels[i + 2] < 48) {
-      const key = [pixels[i], pixels[i + 1], pixels[i + 2]].map(v => Math.round(v / 8)).join(',');
-      darkColors.set(key, (darkColors.get(key) ?? 0) + 1);
+  return sharp(Buffer.from(data, 'base64')).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+}
+
+function pixelAt({ data, info }, x, y) {
+  const offset = (Math.floor(y) * info.width + Math.floor(x)) * info.channels;
+  return Array.from(data.subarray(offset, offset + 3));
+}
+
+function contrast(a, b) {
+  return Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+}
+
+function assertNotBlankFrame(frame, phase) {
+  const colors = new Map();
+  // Sample the original pixels so a small but visible loading label isn't
+  // averaged away, and count uniform backgrounds of every shade.
+  for (let y = 0; y < frame.info.height; y += 2) {
+    for (let x = 0; x < frame.info.width; x += 2) {
+      const key = pixelAt(frame, x, y).map(v => Math.round(v / 8)).join(',');
+      colors.set(key, (colors.get(key) ?? 0) + 1);
     }
   }
-  const count = pixels.length / 3;
-  assert.ok(white / count < 0.995, phase + ': no full-window white frame');
-  assert.ok(Math.max(0, ...darkColors.values()) / count < 0.995, phase + ': no uniform dark frame');
+  const count = Math.ceil(frame.info.width / 2) * Math.ceil(frame.info.height / 2);
+  assert.ok(Math.max(...colors.values()) / count < 0.9998, phase + ': no uniform blank frame');
+}
+
+function visiblePixels(frame, rect, background) {
+  let count = 0;
+  for (let y = Math.ceil(rect.y); y < Math.floor(rect.y + rect.height); y++) {
+    for (let x = Math.ceil(rect.x); x < Math.floor(rect.x + rect.width); x++) {
+      if (contrast(pixelAt(frame, x, y), background) > 24) count++;
+    }
+  }
+  return count;
+}
+
+async function assertNotBlank(cdp, phase) {
+  assertNotBlankFrame(await capture(cdp), phase);
+}
+
+async function assertDepartingLoading(cdp, phase) {
+  // Chromium suspends Runtime.evaluate on the outgoing document once a
+  // navigation is pending, but the compositor can still capture that page.
+  // The full-page mark and label occupy the two centered regions of the
+  // shared loading surface. Require the surrounding surface to be uniform.
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    const frame = await capture(cdp);
+    const { width, height } = frame.info;
+    const background = pixelAt(frame, 24, 24);
+    const mark = { x: width / 2 - 100, y: height / 2 - 50, width: 200, height: 50 };
+    const label = { x: width / 2 - 100, y: height / 2, width: 200, height: 50 };
+    const shell = [[width - 24, 24], [24, height - 24], [width - 24, height - 24], [width / 2, 24]];
+    if (shell.every(([x, y]) => contrast(pixelAt(frame, x, y), background) < 8) &&
+        visiblePixels(frame, mark, background) >= 20 && visiblePixels(frame, label, background) >= 20) {
+      assertNotBlankFrame(frame, phase);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.fail(phase + ': centered loading mark and label are visible while the login response waits');
 }
 
 async function assertLoading(cdp, selector, phase) {
-  // CDP can observe the new document while its external module graph waits.
+  // CDP can inspect the new document while its external module graph waits.
   const deadline = Date.now() + 8_000;
-  let loading;
-  while (!loading && Date.now() < deadline) {
+  let loading, markPixels = 0, labelPixels = 0;
+  while (Date.now() < deadline) {
     const response = await cdp.send('Runtime.evaluate', {
       expression: `(() => {
         const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) return null;
-        const rect = el.getBoundingClientRect();
-        return { width: rect.width, height: rect.height, background: getComputedStyle(el).backgroundColor };
+        const mark = el?.querySelector('.motion-loading-mark');
+        const label = el?.querySelector('.motion-loading-label');
+        if (!el || !mark || !label) return null;
+        const box = node => {
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            visible: style.visibility === 'visible' && style.display !== 'none' && Number(style.opacity) > 0 };
+        };
+        return { surface: box(el), mark: box(mark), label: box(label),
+          background: getComputedStyle(el).backgroundColor };
       })()`,
       returnByValue: true,
     }).catch(() => null);
     loading = response?.result?.value;
-    if (!loading) await new Promise(resolve => setTimeout(resolve, 50));
+    if (loading && loading.surface.visible &&
+        loading.mark.visible && loading.mark.width > 0 && loading.mark.height > 0 &&
+        loading.label.visible && loading.label.width > 0 && loading.label.height > 0 &&
+        loading.background !== 'rgba(0, 0, 0, 0)') {
+      const frame = await capture(cdp);
+      const background = pixelAt(frame, loading.surface.x + 24, loading.surface.y + 24);
+      markPixels = visiblePixels(frame, loading.mark, background);
+      labelPixels = visiblePixels(frame, loading.label, background);
+      // Allow the pixel scan to enter, but require actual mark and label ink
+      // in the compositor, not just a nonwhite background or invisible DOM.
+      if (markPixels >= 20 && labelPixels >= 20) break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
   }
-  assert.ok(loading && loading.width > 1300 && loading.height > 700, phase + ': full loading surface');
-  assert.notEqual(loading.background, 'rgba(0, 0, 0, 0)', phase + ': shared theme is available');
-  // Let the new document's layout reach the compositor before sampling it;
-  // the DOM can exist while Chrome is still showing the previous document.
-  await cdp.send('Runtime.evaluate', {
-    expression: 'new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); setTimeout(resolve, 2000); })',
-    awaitPromise: true,
-  });
+  assert.ok(loading && loading.surface.width > 1300 && loading.surface.height > 700, phase + ': full loading surface');
+  assert.ok(markPixels >= 20, phase + ': loading mark has visible pixels');
+  assert.ok(labelPixels >= 20, phase + ': loading label has visible pixels');
   await assertNotBlank(cdp, phase);
 }
 
@@ -78,6 +141,8 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
     for (const [routePath, theme] of [['/explore', 'dark'], ['/studios/game', 'light']]) {
       const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en-US', serviceWorkers: 'block' });
       const returnAssets = deferred();
+      const loginResponse = deferred();
+      const loginStarted = deferred();
       let signedIn = false;
       let loginRequested = false;
       let invalidLogin = false;
@@ -89,7 +154,7 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
           const url = new URL(req.url, origin);
           const pathname = url.pathname;
           const send = (body, type = 'text/plain', status = 200) => {
-            res.writeHead(status, { 'Content-Type': type });
+            res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
             res.end(body);
           };
           const json = (value, status = 200) => send(JSON.stringify(value), 'application/json', status);
@@ -106,9 +171,17 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
               return send(await readFile(new URL('.' + pathname, build)), types[path.extname(pathname)] || 'application/octet-stream');
             } catch { return send('', 'text/plain', 404); }
           }
+          if (pathname.startsWith('/design-system/')) {
+            try {
+              return send(await readFile(new URL(pathname.slice('/design-system/'.length), designSystem)),
+                types[path.extname(pathname)] || 'application/octet-stream');
+            } catch { return send('', 'text/plain', 404); }
+          }
           if (pathname === '/auth/login') {
             loginRequested = true;
+            loginStarted.resolve();
             invalidLogin = url.searchParams.has('popup') || url.searchParams.has('popup_id') || url.searchParams.get('returnTo') !== returnTo;
+            await loginResponse.promise;
             return invalidLogin ? send('Incorrect return path', 'text/plain', 400) : redirect(idp + '/login');
           }
           if (pathname === '/auth/callback') {
@@ -168,6 +241,9 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         await assertNotBlank(cdp, routePath + ' outgoing gate');
         await page.getByRole('button', { name: 'Sign in now', exact: true }).click({ noWaitAfter: true });
         assert.equal(writes.length, 0);
+        await loginStarted.promise;
+        await assertDepartingLoading(cdp, routePath + ' departing');
+        loginResponse.resolve();
         await page.waitForURL(idp + '/login');
         assert.equal(loginRequested, true);
         assert.equal(invalidLogin, false);
@@ -190,6 +266,7 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         assert.ok(mainNavigations <= 3, 'no additional navigation except initial router history bookkeeping');
         assert.equal(writes.length, 0, 'authentication is not permission to send a generation');
       } finally {
+        loginResponse.resolve();
         returnAssets.resolve();
         await context.close();
         product.closeAllConnections(); identity.closeAllConnections();
