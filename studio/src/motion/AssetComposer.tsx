@@ -113,6 +113,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
   const modelId = studio?.destination.model ?? draft.model;
   const [busy, setBusy] = useState(false), [agentSending, setAgentSending] = useState(false);
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, ParameterDraft>>({});
+  useEffect(() => {
+    if (!draft.shotPreferences || draft.parameters) return;
+    setParameterDrafts(current => (Object.keys(current).length ? {} : current));
+  }, [draft.shotPreferences?.aspect, draft.shotPreferences?.duration, draft.parameters]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [syncing, setSyncing] = useState(false);

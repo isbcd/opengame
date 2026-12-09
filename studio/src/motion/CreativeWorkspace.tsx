@@ -19,32 +19,40 @@ import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, s
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { findSoundTab, isSfxModel, type SoundTabId } from './soundTabs';
+import type { MediaShowcaseHubId } from './mediaHubTargets';
+import type { StudioRouteTab } from './workspacePageRouting';
 
 export type StudioCreation = {
   destination: StudioDestination;
   catalog: ReturnType<typeof useMediaCatalog>;
   initialDraft?: AssetDraft;
   draftKey?: string;
+  initialTab?: StudioRouteTab | null;
+  communityHub?: MediaShowcaseHubId | null;
+  onSelectStudioTab?: (tab: StudioRouteTab | null, hub?: MediaShowcaseHubId | null, replace?: boolean) => void;
   soundTab?: SoundTabId;
   selectSoundTab?: (tabId: SoundTabId, nextDraft?: AssetDraft, model?: string | null) => void;
   remember: (draft: AssetDraft) => void;
   useAsFirstFrame?: (reference: AssetDraft['references'][number]) => void;
   reuseInScene?: (sceneId: StudioScene['id'], draft: AssetDraft, model?: string | null) => void;
-  chooseModel: (model: string) => void;
+  chooseModel: (model: string, replace?: boolean) => void;
   /** Opens the scene's generation page, optionally with a prompt already filled in. */
   openCreate?: (prompt?: string, scene?: StudioScene['id'] | 'sfx') => void;
   /** Scene switcher rendered directly above the floating dock in Image Studio. */
   dockSceneSwitcher?: ReactNode;
 };
 
-export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
+export function CreativeWorkspace({ destination, soundTab, studioTab, communityHub, onSelectStudioTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
   cinemaTemplate?: CinemaTemplate;
   cinemaTemplateId?: string | null;
+  studioTab?: StudioRouteTab | null;
+  communityHub?: MediaShowcaseHubId | null;
+  onSelectStudioTab?: (tab: StudioRouteTab | null, hub?: MediaShowcaseHubId | null, replace?: boolean) => void;
   onOpenBrandKit?: () => void;
   onSelectDesignScene?: (scene: DesignTabId) => void;
   soundTab?: SoundTabId | null;
   onOpenStudio: (next: StudioDestination) => void; breadcrumb?: ReactNode; onBackToExplore?: () => void;
-  skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null) => void; hasProject: boolean;
+  skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null, replace?: boolean) => void; hasProject: boolean;
 }) {
   const { t, locale } = useI18n();
   const landingTabsRef = useRef<HTMLElement>(null);
@@ -180,8 +188,8 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs,
-      remember: draft => drafts.current.set(draftKey, draft), chooseModel: model => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab), openCreate }} />
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs,
+      remember: draft => drafts.current.set(draftKey, draft), chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;
 }

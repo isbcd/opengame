@@ -30,7 +30,12 @@ vi.mock('./AssetsPage', () => ({
   }) => (
     <>
       {studio?.dockSceneSwitcher}
-      <input aria-label="Asset draft" defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'} />
+      <input
+        aria-label="Asset draft"
+        defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'}
+        data-studio-tab={studio?.initialTab ?? undefined}
+        data-community-hub={studio?.communityHub ?? undefined}
+      />
       {onBackToSource && <button type="button" onClick={onBackToSource}>{backLabel ?? 'Back'}</button>}
     </>
   ),
@@ -854,11 +859,13 @@ it('reports Explore once per arrival and its home blocks, index links and top na
   expect(clicks().at(-1)).toMatchObject({ page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses' });
   expect(genre.getAttribute('aria-pressed')).toBe('true');
   expect(exploreViews()).toHaveLength(1);
-  // A model card replaces the old spotlight slide as the way into a model hub.
+  // A model card on Explore routes media model hubs directly into the studio Community showcase.
   await waitForMount(() => container.querySelector('.om-home-model[data-hub="seedance-2-5"]'), 'model hub card');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!.click());
   expect(clicks().at(-1)).toMatchObject({ page_name: 'explore', area: 'explore_featured', element: 'open_studio', hub_id: 'seedance-2-5', nav_target: 'model-hub' });
-  expect(location.pathname).toBe('/model-hub/seedance-2-5');
+  expect(location.pathname).toBe('/create/text-to-video');
+  expect(new URLSearchParams(location.search).get('tab')).toBe('community');
+  expect(new URLSearchParams(location.search).get('hub')).toBe('seedance-2-5');
   await traverse(-1);
   expect(page().explore).toBe(true);
   await waitForMount(() => inside('.om-capability-index', 'Cinema Studio'), 'capability index');
@@ -2613,3 +2620,27 @@ it('returns to the originating Super Agent conversation from Assets back action 
   expect(location.pathname).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
 });
+
+it.each([
+  ['nano-banana-3', '/create/text-to-image'],
+  ['gpt-image-2-6', '/create/text-to-image'],
+  ['happywan', '/create/text-to-video'],
+  ['seedance-2-5', '/create/text-to-video'],
+] as const)('opens %s directly inside %s Community with Back to Explore', async (hubId, expectedPath) => {
+  await mount();
+  await click('Explore');
+  const origin = location.href;
+  const feed = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
+  await waitForMount(() => feed.querySelector(`.om-home-model[data-hub="${hubId}"]`), `${hubId} banner`);
+  await act(async () => feed.querySelector<HTMLButtonElement>(`.om-home-model[data-hub="${hubId}"]`)!.click());
+  expect(location.pathname).toBe(expectedPath);
+  expect(page()).toMatchObject({ studioTab: 'community', communityHub: hubId });
+  await waitForMount(
+    () => container.querySelector(`input[aria-label="Asset draft"][data-studio-tab="community"][data-community-hub="${hubId}"]`),
+    'community studio route props',
+  );
+  await waitForMount(() => container.querySelector('.om-back-to-explore'), 'Back to Explore');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-back-to-explore')!.click());
+  expect(location.href).toBe(origin);
+});
+

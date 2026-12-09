@@ -1741,3 +1741,135 @@ it('assigns first_frame and last_frame roles for dropped/pasted files in video f
   await flush();
   expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
 });
+
+it('opens Community showcase inside Image and Video generators, syncs composer models, and remixes templates in place', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const gptFlare = {
+    id: 'account:gpt-image-2.6-flare',
+    provider: 'account',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image' as const,
+    mode: 'text-to-image',
+    source: 'catalog' as const,
+  };
+  const nanoBanana3 = {
+    id: 'opendesign:nano-banana-3',
+    provider: 'opendesign',
+    modelId: 'nano-banana-3',
+    label: 'Nano Banana 3',
+    modality: 'image' as const,
+    mode: 'text-to-image',
+    source: 'catalog' as const,
+  };
+  const chooseImageModel = vi.fn();
+  const selectImageTab = vi.fn();
+  const rememberImage = vi.fn();
+  const imageStudio = {
+    destination: mediaEditorDestination('text-to-image'),
+    initialTab: 'community' as const,
+    communityHub: 'gpt-image-2-6' as const,
+    onSelectStudioTab: selectImageTab,
+    catalog: {
+      catalog: {
+        models: [gptFlare, nanoBanana3],
+        status: {
+          routes: {},
+          providers: [
+            { id: 'opendesign', label: 'OpenDesign Cloud', available: true },
+            { id: 'account', label: 'OpenDesign', available: true },
+          ],
+        },
+      },
+      failed: false,
+      retry: vi.fn(),
+    },
+    remember: rememberImage,
+    chooseModel: chooseImageModel,
+  };
+
+  await act(async () => root.render(<AssetsPage key="img-community" active studio={imageStudio} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
+
+  const headingTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')];
+  expect(headingTabs.map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
+  expect(headingTabs[2].getAttribute('aria-pressed')).toBe('true');
+
+  // Auto-selects the GPT Image composer model matching the initial hub.
+  expect(chooseImageModel).toHaveBeenCalledWith(gptFlare.id, true);
+  expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('gpt-image-2-6');
+
+  const modelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
+  expect(modelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Nano Banana 3', 'GPT Image 2.0']);
+  expect(modelTabs[2].getAttribute('data-active')).toBe('true');
+
+  // Switching to Nano Banana 3 switches the showcase wall and the composer model.
+  await act(async () => modelTabs[1].click());
+  await flush();
+  expect(selectImageTab).toHaveBeenCalledWith('community', 'nano-banana-3', true);
+  expect(chooseImageModel).toHaveBeenLastCalledWith(nanoBanana3.id, true);
+  expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('nano-banana-3');
+
+  // Remixing a template populates prompt and aspect ratio into the in-place draft.
+  const firstRemix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta');
+  expect(firstRemix).not.toBeNull();
+  await act(async () => firstRemix!.click());
+  await flush();
+  expect(rememberImage.mock.lastCall?.[0].prompt.length).toBeGreaterThan(0);
+  expect(rememberImage.mock.lastCall?.[0].shotPreferences?.aspect).toBeTruthy();
+
+  // Video studio with Happywan hub switches between Happywan/Wan 2.7 and Seedance 2.5 cleanly.
+  const seedanceModel = {
+    id: 'account:doubao-seedance-2-5-260628',
+    provider: 'account',
+    modelId: 'doubao-seedance-2-5-260628',
+    label: 'Seedance 2.5',
+    modality: 'video' as const,
+    mode: 'text-to-video',
+    source: 'catalog' as const,
+  };
+  const happywanModel = {
+    id: 'opendesign:happywan',
+    provider: 'opendesign',
+    modelId: 'happywan',
+    label: 'Happywan',
+    modality: 'video' as const,
+    mode: 'text-to-video',
+    source: 'catalog' as const,
+  };
+  const chooseVideoModel = vi.fn();
+  const videoStudio = {
+    destination: mediaEditorDestination('text-to-video'),
+    initialTab: 'community' as const,
+    communityHub: 'happywan' as const,
+    onSelectStudioTab: vi.fn(),
+    catalog: {
+      catalog: {
+        models: [seedanceModel, happywanModel],
+        status: {
+          routes: {},
+          providers: [
+            { id: 'opendesign', label: 'OpenDesign Cloud', available: true },
+            { id: 'account', label: 'OpenDesign', available: true },
+          ],
+        },
+      },
+      failed: false,
+      retry: vi.fn(),
+    },
+    remember: vi.fn(),
+    chooseModel: chooseVideoModel,
+  };
+  await act(async () => root.render(<AssetsPage key="vid-community" active studio={videoStudio} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
+
+  expect(chooseVideoModel).toHaveBeenCalledWith(happywanModel.id, true);
+  const videoModelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
+  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Happywan', 'Seedance 2.5']);
+  await act(async () => videoModelTabs[2].click());
+  await flush();
+  expect(chooseVideoModel).toHaveBeenLastCalledWith(seedanceModel.id, true);
+});
+
