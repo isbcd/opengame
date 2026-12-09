@@ -80,7 +80,21 @@ async function accountAction(label: string) {
   await act(async () => item!.click());
 }
 async function openMcp() {
-  await click('MCP');
+  if (button('MCP')) {
+    await click('MCP');
+    return;
+  }
+  await click('Search workspace');
+  await waitForMount(() => document.querySelector<HTMLInputElement>('[role="dialog"] input'), 'workspace search input');
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'MCP');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const findMcpAction = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"], [role="dialog"] button')]
+    .find(node => node.textContent?.includes('Connect MCP Agent'));
+  await waitForMount(findMcpAction, 'Connect MCP Agent');
+  await act(async () => findMcpAction()!.click());
 }
 async function clickWorkspaceBack() {
   await act(async () => { button('Back').click(); await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -621,9 +635,10 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(button('Open project list')).toBeUndefined();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Direct an editable Motion film');
   expect(container.querySelectorAll('.om-sa-motion-deck button')).toHaveLength(6);
-  // Unified top nav stays persistently visible alongside the docked workspace rail in studios.
+  // Entering Motion Studio switches to Studio Mode: hides top nav and docks the workspace sidebar.
   expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
-  expect(container.querySelector('.om-home-topnav')).not.toBeNull();
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  expect(container.querySelector('.om-app-sidebar-drawer-title')?.textContent?.trim()).toBe('Super Agent');
   await click('Open Motion Editor');
   expect(container.querySelector<HTMLElement>('.motion-workspace-content')?.hidden).toBe(false);
   expect(container.querySelector('#om-project-navigation')?.getAttribute('aria-hidden')).toBe('true');
@@ -787,6 +802,7 @@ it('opens Audio from the persistent top bar and switches to Text to speech witho
     if (path === '/motion-api/models/capabilities') return Response.json({ providers: [{ id: 'voice', available: true }], routes: {} });
     return fallback(input, init);
   });
+  history.replaceState(null, '', firstUrl.replace('#', '&page=explore#'));
   await mount();
   await click('Audio');
   expect(button('Audio').getAttribute('aria-current')).toBe('page');
@@ -797,6 +813,7 @@ it('opens Audio from the persistent top bar and switches to Text to speech witho
 
 it('opens a Video feature scene via Video tabs while keeping the persistent top bar full-width', async () => {
   await mount();
+  await click('Explore');
   await click('Video');
   await click('Multi-shot');
   expect(page().studio).toMatchObject({ studio: { id: 'cinema' }, scene: { id: 'video-multi-shot', modality: 'video' }, landing: true });
@@ -805,12 +822,12 @@ it('opens a Video feature scene via Video tabs while keeping the persistent top 
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
   expect(button('Video').getAttribute('aria-current')).toBe('page');
   expect(button('Image').getAttribute('aria-current')).toBeNull();
-  expect(button('Cinema Studio')).toBeUndefined();
+  expect(container.querySelector('.om-home-topnav button[data-studio="cinema"]')).toBeNull();
   expect(location.pathname).toBe('/create/video-multi-shot');
   expect(container.querySelector('.om-studio-bar')?.textContent).not.toContain('Open in');
-  await traverse(-2);
+  await traverse(-3);
   expect(editorProjectIdFromPath(location.pathname)).toBe(first);
-  await click('MCP');
+  await openMcp();
   expect(page()).toMatchObject({ explore: false, settings: 'mcp' });
 });
 
@@ -825,7 +842,7 @@ it('reports Explore once per arrival and its home blocks, index links and top na
   const inside = (selector: string, label: string) => [...container.querySelectorAll<HTMLButtonElement>(selector + ' button')]
     .find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label)!;
   await mount(); await click('Explore');
-  expect(clicks().at(-1)).toMatchObject({ page_name: 'studio', area: 'creative_nav', element: 'nav_explore', nav_target: 'explore', nav_layout: 'top' });
+  expect(clicks().at(-1)).toMatchObject({ page_name: 'studio', area: 'creative_nav', element: 'nav_explore', nav_target: 'explore', nav_layout: 'sidebar' });
   expect(exploreViews()).toHaveLength(1);
   expect(exploreViews()[0].properties).toMatchObject({ medium: 'all', has_project: true, nav_layout: 'top' });
   // The game shelf reports its genre filter and its library action as Explore catalogue ids.
@@ -1570,17 +1587,25 @@ const clickFromSidebar = async (label: string) => {
   await click(label);
 };
 
-it('lists primary destinations in the persistent top bar and keeps personal workspace items in the docked rail', async () => {
+it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
+  history.replaceState(null, '', '/explore');
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP']);
+  expect(container.querySelector('.om-app-sidebar')).toBeNull();
+
+  // Clicking a studio from the top bar enters Studio Mode: top bar hides, Super Agent sidebar docks with 3 studio switchers.
+  await click('Game Studio');
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  expect(container.querySelector('.om-app-sidebar-drawer-title')?.textContent?.trim()).toBe('Super Agent');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Library']);
+  expect(railDestinations).toEqual(['Library', 'Game Studio', 'Motion Studio', 'Design Studio']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('New task');
 
-  // Opening Image keeps the persistent top bar full-width without the studio workspace rail.
+  // Returning to Explore restores the top bar; opening Image keeps the top bar full-width without the studio workspace rail.
+  await click('Explore');
   await click('Image');
   expect(page().studio).toMatchObject({ studio: { id: 'design' }, scene: { id: 'text-to-image' }, landing: true, model: null });
   expect(button('Image').getAttribute('aria-current')).toBe('page');
@@ -1617,13 +1642,16 @@ it('lists primary destinations in the persistent top bar and keeps personal work
 });
 
 it('localizes every top navigation destination and workspace rail label in Chinese', async () => {
+  history.replaceState(null, '', '/explore');
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP']);
+  await click('游戏工作室');
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库']);
+  expect(railDestinations).toEqual(['库', '游戏工作室', 'Motion 工作室', '设计工作室']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
@@ -1632,6 +1660,7 @@ it.each([
   ['Video', 'cinema', 'Cinema Studio', 'text-to-video'],
   ['Audio', 'sound', null, 'music'],
 ])('opens the %s focused generator without double-highlighting its Studio and restores history', async (label, studio, studioTitle, scene) => {
+  history.replaceState(null, '', firstUrl.replace('#', '&page=explore#'));
   await mount();
   const origin = location.href;
   await click(label);
@@ -1646,13 +1675,13 @@ it.each([
   expect(button(label).getAttribute('aria-current')).toBe('page');
   expect(container.querySelector('.om-home-topnav')).not.toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
-  if (studio === 'cinema') expect(button('Cinema Studio')).toBeUndefined();
+  if (studio === 'cinema') expect(container.querySelector('.om-home-topnav button[data-studio="cinema"]')).toBeNull();
   const studioEntry = studioTitle && studio !== 'cinema' ? button(studioTitle) : undefined;
   if (studioEntry) {
     expect(studioEntry.getAttribute('aria-current')).toBeNull();
     await click(studioTitle!);
     expect(page()).toMatchObject({ superAgent: true, superAgentMode: 'design', studio: null });
-    expect(button(label).getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect(button(studioTitle!).getAttribute('aria-current')).toBe('page');
     await traverse(-2);
   } else {
@@ -1665,6 +1694,7 @@ it.each([
   ['Video', 'text-to-video'],
   ['Audio', 'music'],
 ])('opens the %s destination from the top bar without a breadcrumb', async (label, scene) => {
+  history.replaceState(null, '', firstUrl.replace('#', '&page=explore#'));
   await mount();
   await click(label);
   expect(page().studio).toMatchObject({
@@ -1734,7 +1764,7 @@ it('keeps the settings sidebar mounted across MCP, agent and provider sections',
   expect(container.querySelector('.om-settings-sections')).toBe(sidebar);
   expect(sidebar?.querySelector('[aria-current=page]')?.textContent).toBe('MCP · Connect Agent');
   expect(container.querySelector('.om-settings-main .om-mcp-page')).not.toBeNull();
-  expect(button('MCP').getAttribute('aria-current')).toBeNull();
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(settingsBack()).not.toBeNull();
   expect(button('Close settings')).toBeUndefined();
   expect(breadcrumb()).toBeNull();
@@ -1763,7 +1793,7 @@ it('keeps the settings sidebar mounted across MCP, agent and provider sections',
 });
 
 it('keeps the top-level Audio tab active for audio routes', async () => {
-  // Audio is a sidebar destination; home's top bar has no Audio entry.
+  history.replaceState(null, '', firstUrl.replace('#', '&page=explore#'));
   await mount();
   await click('Audio');
   expect(location.pathname).toBe('/audio/music');
@@ -2194,10 +2224,10 @@ it('opens Creators through a Community template credit and keeps its search and 
       { id: 'work-2', title: 'Second work', authorName: 'Jules', kind: 'builtin', tags: [] },
     ], next: null, catalogVersion: 'test' });
   });
-  // Community template credits are on the filtered Explore feed, which keeps the app sidebar.
+  // Community template credits are on the filtered Explore feed, which stays in browse mode with the top bar.
   history.replaceState(null, '', '/explore?medium=video');
   await mount();
-  const header = container.querySelector('.om-app-sidebar');
+  const topNav = container.querySelector('.om-home-topnav');
   const entry = container.querySelector<HTMLButtonElement>('.om-explore-feed [aria-label="Preview template First work"]')!;
   await act(async () => { entry.focus(); entry.click(); });
   await click('Jane');
@@ -2205,8 +2235,8 @@ it('opens Creators through a Community template credit and keeps its search and 
 
   const directory = container.querySelector<HTMLElement>('[data-workspace-gallery][aria-label="Creators"]')!;
   expect(page()).toMatchObject({ explore: true, templates: true, creators: true });
-  expect(container.querySelector('.om-app-sidebar')).toBe(header);
-  expect(container.querySelectorAll('.om-app-sidebar')).toHaveLength(1);
+  expect(container.querySelector('.om-home-topnav')).toBe(topNav);
+  expect(container.querySelector('.om-app-sidebar')).toBeNull();
   expect(container.querySelector<HTMLElement>('.om-explore-host')?.hidden).toBe(true);
   expect(directory.querySelector('.om-gallery-wordmark')).toBeNull();
   expect(directory.querySelector('.om-gallery-page-intro h1')?.textContent).toBe('Creators');
@@ -2287,11 +2317,9 @@ it.each([
 
     await click('Motion Studio');
     expect(banner()).not.toBeNull();
-    // Under unified top nav, the campaign banner sits full-width right beneath the top bar above the shell body.
-    expect(banner()!.parentElement?.classList.contains('om-app-shell')).toBe(true);
-    expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
-    const before = banner()!.previousElementSibling;
-    expect(before === null || before.classList.contains('om-home-topnav')).toBe(true);
+    // In Studio Mode (top nav hidden), the campaign banner sits inside the stage above the stage body.
+    expect(banner()!.parentElement?.classList.contains('om-app-stage')).toBe(true);
+    expect(banner()!.nextElementSibling?.classList.contains('om-app-stage-body')).toBe(true);
     expect(trackMotion.mock.calls.filter(([event, properties]) => event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'bf_banner'))
       .toEqual([['surface_view', expect.objectContaining({ area: 'campaign_banner', element: 'banner' })]]);
 
@@ -2473,37 +2501,33 @@ it('surfaces Game Studio on home through the top bar, the game shelf and the Age
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
-it('keeps New task studio-context aware across Library and restores general Agent from neutral pages', async () => {
+it('switches between the 3 studios in the workspace sidebar and opens blank Super Agent from New task', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  expect(container.querySelector('.om-app-sidebar-drawer-title')?.textContent?.trim()).toBe('Super Agent');
 
-  // Clicking Design Studio card updates route and highlights Design Studio in the top bar.
+  // Clicking Design Studio card switches to Design Studio and highlights Design Studio in the workspace sidebar.
   await act(async () => ([...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Design Studio'))!).click());
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
   expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
 
-  // Visiting Library from Design Studio preserves the studio context so New task returns to Design Studio.
+  // Visiting Library highlights Library, and clicking New task opens the blank Super Agent landing page.
   await click('Library');
   expect(location.pathname).toBe('/assets');
-  expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
-  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
-
-  // Switching to an explicit non-studio destination (Explore) clears the studio context so New task from Library opens general Agent.
-  await click('Explore');
-  expect(container.querySelector('.om-app-sidebar')).toBeNull();
-  await act(async () => {
-    history.pushState(null, '', '/assets');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    await new Promise(resolve => setTimeout(resolve, 0));
-  });
-  expect(location.pathname).toBe('/assets');
+  expect(button('Library').getAttribute('aria-current')).toBe('page');
+  expect(button('Design Studio').getAttribute('aria-current')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
+
+  // Returning to Explore restores the top bar and hides the docked workspace sidebar.
+  await click('Explore');
+  expect(container.querySelector('.om-app-sidebar')).toBeNull();
+  expect(container.querySelector('.om-home-topnav')).not.toBeNull();
 });
 
 it('returns to the originating Super Agent conversation from Assets back action and top-nav Super Agent', async () => {
@@ -2582,8 +2606,8 @@ it('returns to the originating Super Agent conversation from Assets back action 
   await click('Swan Coin Pond');
   expect(location.pathname).toBe(`/agent/${chatId}`);
 
-  // Clicking New task while on a game-intent conversation opens Game Studio directly.
+  // Clicking New task opens the blank Super Agent landing page directly.
   await click('New task');
-  expect(location.pathname).toBe('/studios/game');
-  expect(page().specialty?.id).toBe('game');
+  expect(location.pathname).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
 });
