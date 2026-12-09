@@ -199,19 +199,26 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     }, cache);
     const app = new Hono<AuthEnv>();
     app.route('/', createAuthRoutes({ config, store, cache, oidc }));
-    const login = async () => {
-      const redirect = await app.request('/auth/login');
+    const login = async (accept?: string) => {
+      const redirect = await app.request('/auth/login?returnTo=/studio');
       const authorize = new URL(redirect.headers.get('location')!);
       nonce = authorize.searchParams.get('nonce')!;
       const tx = extractCookieValue(redirect.headers.getSetCookie(), 'om_oidc_tx')!;
       return app.request(`/auth/callback?code=dummy&state=${authorize.searchParams.get('state')}`, {
-        headers: { Cookie: `om_oidc_tx=${encodeURIComponent(tx)}` },
+        headers: { Cookie: `om_oidc_tx=${encodeURIComponent(tx)}`, ...(accept ? { Accept: accept } : {}) },
       });
     };
 
     const denied = await login();
     assert.equal(denied.status, 403);
     assert.equal(extractCookieValue(denied.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    // A browser whose account AMR rejects is offered another account and keeps its destination (OPEND-6602).
+    const deniedPage = await login('text/html');
+    assert.equal(deniedPage.status, 403);
+    assert.match(deniedPage.headers.get('content-type') ?? '', /^text\/html/);
+    assert.equal(extractCookieValue(deniedPage.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    assert.ok(deniedPage.headers.getSetCookie().some((cookie) => cookie.startsWith('om_oidc_tx=;') && cookie.includes('Max-Age=0')));
+    assert.match(await deniedPage.text(), /href="\/auth\/login\?switch=1&amp;returnTo=%2Fstudio"/);
     responseStatus = 404;
     const missing = await login();
     assert.equal(missing.status, 403);
@@ -225,7 +232,7 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     status = 'active';
     const accepted = await login();
     assert.equal(accepted.status, 302, await accepted.clone().text());
-    assert.equal(resolve.mock.callCount(), 4);
+    assert.equal(resolve.mock.callCount(), 5);
     const session = extractCookieValue(accepted.headers.getSetCookie(), SESSION_COOKIE_NAME);
     assert.ok(session);
     const key = amrPilotSessionCacheKey(sha256Hex(session));
@@ -2113,5 +2120,29 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     const forgedSilentCb = await app.request('/auth/callback?code=bad&state=s.forged_without_cookie');
     assert.equal(forgedSilentCb.status, 302);
     assert.equal(forgedSilentCb.headers.get('location'), '/auth/silent-complete?od_sso=miss');
+
+    // 8. Expired or already-used interactive sign-in (OPEND-6602): a browser gets a sign-in page, API clients keep JSON
+    const staleLogin = await app.request(`/auth/login?switch=1&returnTo=/studio`);
+    const staleState = new URL(staleLogin.headers.get('location')!).searchParams.get('state')!;
+    const staleCookies = staleLogin.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    await cache.del(`om:oidc:tx:${staleState}`);
+    const staleCbUrl = `/auth/callback?code=stale&state=${encodeURIComponent(staleState)}&iss=${encodeURIComponent(config.OIDC_ISSUER!)}`;
+    const staleBrowserCb = await app.request(staleCbUrl, {
+      headers: { Cookie: staleCookies, Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    });
+    assert.equal(staleBrowserCb.status, 401);
+    assert.match(staleBrowserCb.headers.get('content-type') ?? '', /^text\/html/);
+    assert.equal(staleBrowserCb.headers.get('cache-control'), 'no-store');
+    assert.match(staleBrowserCb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+    const staleHtml = await staleBrowserCb.text();
+    assert.match(staleHtml, /Sign-in did not finish/);
+    assert.match(staleHtml, /href="\/auth\/login\?returnTo=%2F"/);
+    assert.match(staleHtml, /href="\/"/);
+    assert.doesNotMatch(staleHtml, /OIDC login session expired/);
+    const staleApiCb = await app.request(staleCbUrl, {
+      headers: { Cookie: staleCookies, Accept: 'application/json' },
+    });
+    assert.equal(staleApiCb.status, 401);
+    assert.equal((await staleApiCb.json() as { error: string }).error, 'OIDC login session expired or invalid state');
   });
 });
