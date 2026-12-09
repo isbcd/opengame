@@ -1105,7 +1105,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
               <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
               <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt om-dock-prompt-input" rows={2} />
               {mentionOpen && draft.references.length > 0 && (
-                <div className={cn('om-vertical-popover om-dock-mention-popover', formPopupClass)} role="menu" aria-label={t('Reference asset')}>
+                <div className={cn('om-vertical-popover om-dock-mention-popover', formPopupClass)} role="listbox" aria-label={t('Reference asset')}>
                   <div className="om-vertical-popover-head">
                     <strong>{t('Reference asset')}</strong>
                   </div>
