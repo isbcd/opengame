@@ -81,7 +81,7 @@ export async function readStudioEditSource(project: string, path: string) {
 
 /** Resolve the exact bytes used to prepare an edit. A changed base is never substituted. */
 export async function resolveEditSource(project: string, path: string, matches: (source: ConfirmedSource) => boolean,
-  attemptedContent: string, advertised = supportsProjectTextEdits(project)) {
+  attemptedContent: string, advertised = supportsProjectTextEdits(project), allowFetchedMismatch = false) {
   let source = confirmedSource(project, path);
   if (source && matches(source)) return source;
   if (!advertised) return;
@@ -92,7 +92,7 @@ export async function resolveEditSource(project: string, path: string, matches: 
     if (source && matches(source)) return source;
   }
   source = await observePendingSourceRead(project, path, fetchEditSource(project, path, attemptedContent));
-  if (source && !matches(source)) {
+  if (source && !matches(source) && !allowFetchedMismatch) {
     reconcileFileEdit(project, path, source.version);
     throw staleSource(path, source, attemptedContent);
   }
@@ -166,8 +166,10 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
       const shown = versions[path];
       const expected = shown && isolatedEditVersion(project, path, shown);
       const projected = drafts?.get(path);
+      // A legacy server may have advanced since the cached read. Fetch a mismatched
+      // base before reconstructing the conflict, rather than reporting stale cache bytes.
       const source = projected ?? await resolveEditSource(project, path,
-        current => ordered || expected !== undefined || current.version === expected, predicted?.(path) ?? '', true);
+        current => ordered || current.version === expected, predicted?.(path) ?? '', true, true);
       if (!source) return;
       const before = observedText?.(path);
       if (expected === undefined && before !== undefined && source.content !== before) {

@@ -1673,6 +1673,26 @@ describe("external file change coordinator", () => {
       expect(refreshFileViews.mock.calls[0]?.[0]).not.toHaveProperty("fileVersions");
     });
 
+    it.each([".", "index.html"])("reads fresh cloud content after an unversioned retained-conflict event for %s", async path => {
+      const readProjectFile = vi.fn(async () => "<html>Latest peer</html>");
+      const onUseExternalFile = vi.fn();
+      const { captured } = await mountCoordinator({ readProjectFile, onUseExternalFile });
+      await act(async () => {
+        captured.handle?.reportConflict?.(new StudioFileConflictError({
+          filePath: "index.html", currentVersion: "v2", currentContent: "<html>Old peer</html>",
+          attemptedContent: "<html>Local draft</html>",
+        }));
+        handler?.({ projectId: "project-a", path });
+      });
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict", error: { currentContent: null, attemptedContent: "<html>Local draft</html>" },
+      });
+      await act(async () => captured.handle?.useExternalFile());
+      expect(readProjectFile).toHaveBeenCalledWith("index.html");
+      expect(onUseExternalFile).toHaveBeenCalledWith("index.html", "<html>Latest peer</html>");
+      expect(captured.handle?.blocked).toBeNull();
+    });
+
     it("cancels an in-flight reconcileFileEdit drain when reportConflict arrives before the drain completes", async () => {
       let finishDrain!: () => void;
       const drainGate = new Promise<void>((resolve) => {
@@ -1833,7 +1853,7 @@ describe("external file change coordinator", () => {
 
       // An incoming peer SSE must not wipe the retained failed draft before the user retries Keep my changes.
       await act(async () => {
-        handler?.({ projectId: "project-a", path: "index.html", version: "v3" });
+        handler?.({ projectId: "project-a", paths: ["index.html", "styles.css"], fileVersions: { "index.html": "v3", "styles.css": "css-v2" } });
       });
       expect(captured.handle?.blocked).toMatchObject({
         status: "failed",
@@ -1845,8 +1865,9 @@ describe("external file change coordinator", () => {
 
       await act(async () => captured.handle?.keepStudioFile());
       expect(overwriteConflict).toHaveBeenCalledTimes(2);
+      expect(overwriteConflict.mock.calls[1][0]).toMatchObject({ currentVersion: "v3" });
       expect(captured.handle?.blocked).toBeNull();
-      expect(options.reloadPreview).toHaveBeenCalledExactlyOnceWith("index.html");
+      expect(options.reloadPreview).toHaveBeenCalledExactlyOnceWith(["index.html", "styles.css"]);
     });
 
     it("rejects a conflict reported by a save that outlived the project it started in", async () => {

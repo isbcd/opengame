@@ -170,7 +170,12 @@ export function useFileManager({
     async (conflict: StudioFileConflictError) => {
       await serializeStudioFileMutation(writeProjectFile, conflict.filePath, async () => {
         const pid = projectIdRef.current;
-        fileVersions.set(conflict.filePath, conflict.currentVersion);
+        // Null is the create-only sentinel, not an unknown version of existing content.
+        if (conflict.currentVersion == null && conflict.currentContent != null) {
+          fileVersions.delete(conflict.filePath);
+        } else {
+          fileVersions.set(conflict.filePath, conflict.currentVersion);
+        }
         if (pid) {
           const known = confirmedSource(pid, conflict.filePath);
           const matchesKnown =

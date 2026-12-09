@@ -306,11 +306,15 @@ function mergeRetainedConflict(
     (incomingPath === held.error.filePath ? readFileChangeVersion(payload) : null);
   const incomingContent =
     incomingPath === held.error.filePath ? readFileChangeContent(payload) : null;
-  const errorChanged = Boolean(incomingVersion && incomingVersion !== held.error.currentVersion);
+  const paths = changedFilePaths(payload);
+  const affectsConflict = !paths || paths.includes(held.error.filePath);
+  // A reconnect or unversioned file event may have superseded the cached cloud bytes.
+  const contentUncertain = affectsConflict && !incomingVersion && held.error.currentContent != null;
+  const errorChanged = Boolean(incomingVersion && incomingVersion !== held.error.currentVersion) || contentUncertain;
   const nextError = errorChanged
     ? new StudioFileConflictError({
         filePath: held.error.filePath,
-        currentVersion: incomingVersion,
+        currentVersion: incomingVersion ?? held.error.currentVersion,
         currentContent: incomingContent,
         attemptedContent: held.error.attemptedContent,
         syncLatest: held.error.syncLatest,
@@ -907,7 +911,7 @@ export function useExternalFileChangeCoordinator({
             readFileChangeContent(current.payload) ?? (await readProjectFile(current.path));
           conflict = new StudioFileConflictError({
             filePath: current.path,
-            currentVersion: readFileChangeVersion(current.payload),
+            currentVersion: changedFileVersion(current.payload, current.path) ?? readFileChangeVersion(current.payload),
             currentContent,
             attemptedContent: current.studioContent,
           });
