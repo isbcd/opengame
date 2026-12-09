@@ -457,7 +457,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       allowPrivateUrls: this.allowHttpTargets,
       submitRetry: { policy: 'conservative', maxBusyRetries: 0 },
       idempotentRetries: false,
-      ...(this.cache ? { throttleAdapter: createCacheThrottleAdapter(this.cache) } : {}),
+      ...(this.cache
+        ? {
+            concurrency: {
+              throttleAdapter: createCacheThrottleAdapter(this.cache),
+              maxBusyRequeues: 0,
+            },
+          }
+        : {}),
     });
   }
 
@@ -854,9 +861,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       maxResponseBytes: MAX_JSON_BYTES,
     };
 
-    try {
-      let receipt: { readonly taskId: string };
-
+    const executeSubmit = async (): Promise<{ readonly taskId: string }> => {
       if (input.modality === 'audio') {
         if (input.mode === 'text-to-speech') {
           const { voice, ...speechOptions } = resolved;
@@ -877,22 +882,22 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             speechOptions.voice_settings = { ...settings, speed: speechOptions.speed };
             delete speechOptions.speed;
           }
-          receipt = await this.sdkClient.audio.submitSpeech({
+          return this.sdkClient.audio.submitSpeech({
             model: input.modelId,
             voice: voice.trim(),
             text: input.prompt,
             parameters: speechOptions,
             ...baseControls,
           });
-        } else {
-          receipt = await this.sdkClient.audio.submitMusic({
-            model: input.modelId,
-            prompt: input.prompt,
-            parameters: musicWireParameters(resolved),
-            ...baseControls,
-          });
         }
-      } else if (input.modality === 'image') {
+        return this.sdkClient.audio.submitMusic({
+          model: input.modelId,
+          prompt: input.prompt,
+          parameters: musicWireParameters(resolved),
+          ...baseControls,
+        });
+      }
+      if (input.modality === 'image') {
         const wireParams = this.buildImageWireParameters(resolved);
         const { output, size, quality, images: paramImages, ...restParams } = wireParams;
         const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
@@ -911,26 +916,39 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           ...(typeof quality === 'string' ? { quality } : {}),
           ...baseControls,
         };
-        receipt =
-          allImageIds.length > 0
-            ? await this.sdkClient.images.submitEdit({
-                ...imageBase,
-                images: allImageIds.map((assetId) => ({ assetId })),
-              })
-            : await this.sdkClient.images.submit(imageBase);
-      } else {
-        const videoImages = input.inputs.map((entry) => ({
-          input: { assetId: entry.remoteAssetId },
-          role: entry.role ?? ('first_frame' as const),
-        }));
-        receipt = await this.sdkClient.videos.submit({
-          model: input.modelId,
-          prompt: input.prompt,
-          parameters: resolved,
-          ...(videoImages.length > 0 ? { images: videoImages } : {}),
-          ...baseControls,
-        });
+        return allImageIds.length > 0
+          ? this.sdkClient.images.submitEdit({
+              ...imageBase,
+              images: allImageIds.map((assetId) => ({ assetId })),
+            })
+          : this.sdkClient.images.submit(imageBase);
       }
+      const videoImages = input.inputs.map((entry) => ({
+        input: { assetId: entry.remoteAssetId },
+        role: entry.role ?? ('first_frame' as const),
+      }));
+      return this.sdkClient.videos.submit({
+        model: input.modelId,
+        prompt: input.prompt,
+        parameters: resolved,
+        ...(videoImages.length > 0 ? { images: videoImages } : {}),
+        ...baseControls,
+      });
+    };
+
+    try {
+      const scopeKey = ctx.externalWorkspaceId || ctx.workspaceId || 'global';
+      const receipt = this.sdkClient.scheduler
+        ? await this.sdkClient.scheduler.run(
+            {
+              scopeKey,
+              modality: input.modality,
+              model: input.modelId,
+              signal: ctx.signal,
+            },
+            executeSubmit,
+          )
+        : await executeSubmit();
 
       if (typeof receipt.taskId !== 'string' || !VALID_REMOTE_ID_REGEX.test(receipt.taskId)) {
         throw new GatewayError('provider_error', 'OpenDesign gateway did not return a valid task ID', {

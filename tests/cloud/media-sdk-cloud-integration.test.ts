@@ -306,4 +306,325 @@ describe('Cloud OpenDesignModelGateway (@opendesignai/media-sdk integration)', (
     assert.equal(polled.error?.category, 'policy_blocked');
     assert.match(polled.error?.message ?? '', /safety policy/i);
   });
+
+  it('S2S uploadReference sends internal + tenant headers ONLY to API hops and NEVER leaks them to presigned storage PUT', async () => {
+    const seen: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const toLowerHeaders = (raw: HeadersInit | undefined): Record<string, string> => {
+      const out: Record<string, string> = {};
+      new Headers(raw).forEach((v, k) => {
+        out[k.toLowerCase()] = v;
+      });
+      return out;
+    };
+
+    const fetcher: typeof fetch = async (input, init = {}) => {
+      const url = String(input);
+      const method = (init.method ?? 'GET').toUpperCase();
+      seen.push({ url, method, headers: toLowerHeaders(init.headers) });
+
+      if (url.endsWith('/api/v1/media/uploads') && method === 'POST') {
+        return Response.json({
+          asset_id: 'ast_s2s_iso_1',
+          upload_url: 'https://r2-presigned.storage.test/bucket/ast_s2s_iso_1?X-Amz-Signature=abc',
+          upload_expires_in_seconds: 300,
+        });
+      }
+      if (url.startsWith('https://r2-presigned.storage.test/') && method === 'PUT') {
+        return new Response(null, { status: 200 });
+      }
+      if (url.endsWith('/api/v1/media/uploads/ast_s2s_iso_1/commit') && method === 'POST') {
+        return Response.json({ asset_id: 'ast_s2s_iso_1', status: 'ready' });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-top-secret-token',
+      fetcher,
+    });
+
+    const res = await gateway.uploadReference(
+      {
+        workspaceId: randomUUID(),
+        externalWorkspaceId: 'ws_tenant_42',
+        externalUserId: 'usr_99',
+        amrWorkspaceMemberId: 'mem_77',
+        amrWorkspaceRole: 'admin',
+        amrWorkspaceLifecycleState: 'active',
+      },
+      {
+        bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        mimeType: 'image/png',
+        idempotencyKey: 'job-ref-upload-1',
+      },
+    );
+
+    assert.equal(res.remoteAssetId, 'ast_s2s_iso_1');
+    assert.equal(seen.length, 3);
+
+    const [presignCall, putCall, commitCall] = seen;
+    // API presign & commit MUST receive internal token, tenant 4-tuple, user header, and Idempotency-Key (never Bearer)
+    for (const apiCall of [presignCall, commitCall]) {
+      assert.equal(apiCall.headers['x-internal-token'], 's2s-top-secret-token');
+      assert.equal(apiCall.headers['x-vela-workspace-id'], 'ws_tenant_42');
+      assert.equal(apiCall.headers['x-workspace-team-id'], 'ws_tenant_42');
+      assert.equal(apiCall.headers['x-workspace-member-id'], 'mem_77');
+      assert.equal(apiCall.headers['x-opendesign-user-id'], 'usr_99');
+      assert.equal(apiCall.headers['authorization'], undefined);
+      assert.ok(apiCall.headers['idempotency-key']);
+    }
+
+    // Presigned storage PUT MUST NEVER receive ANY auth, internal token, tenant, or idempotency header
+    assert.equal(putCall.headers['authorization'], undefined);
+    assert.equal(putCall.headers['x-internal-token'], undefined);
+    assert.equal(putCall.headers['x-vela-workspace-id'], undefined);
+    assert.equal(putCall.headers['x-workspace-team-id'], undefined);
+    assert.equal(putCall.headers['x-workspace-member-id'], undefined);
+    assert.equal(putCall.headers['x-opendesign-user-id'], undefined);
+    assert.equal(putCall.headers['idempotency-key'], undefined);
+    assert.equal(putCall.headers['content-type'], 'image/png');
+  });
+
+  it('S2S downloadOutput sends auth/tenant headers on /content API hop and strips them on cross-origin 302 CDN hop', async () => {
+    const apiSeen: Record<string, string>[] = [];
+    const cdnSeen: Record<string, string>[] = [];
+    const toLowerHeaders = (raw: HeadersInit | undefined): Record<string, string> => {
+      const out: Record<string, string> = {};
+      new Headers(raw).forEach((v, k) => {
+        out[k.toLowerCase()] = v;
+      });
+      return out;
+    };
+
+    const fetcher: typeof fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url.startsWith('https://amr.example.test/api/v1/media/videos/tasks/vid_9/content')) {
+        apiSeen.push(toLowerHeaders(init.headers));
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://cdn.storage.test/videos/vid_9.mp4?sig=xyz' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const mediaStreamer = async (url: string, init: RequestInit): Promise<Response> => {
+      cdnSeen.push(toLowerHeaders(init.headers));
+      assert.equal(url, 'https://cdn.storage.test/videos/vid_9.mp4?sig=xyz');
+      return new Response(new Uint8Array([0x00, 0x00, 0x00, 0x18]), {
+        status: 200,
+        headers: { 'content-type': 'video/mp4' },
+      });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-dl-secret',
+      fetcher,
+      mediaStreamer,
+    });
+
+    const stream = await gateway.downloadOutput(
+      {
+        workspaceId: randomUUID(),
+        externalWorkspaceId: 'ws_dl_1',
+        externalUserId: 'usr_dl_1',
+        amrWorkspaceMemberId: 'mem_dl_1',
+      },
+      { contentPath: '/api/v1/media/videos/tasks/vid_9/content' },
+    );
+
+    const bytes = Buffer.from(await new Response(stream).arrayBuffer());
+    assert.deepEqual(bytes, Buffer.from([0x00, 0x00, 0x00, 0x18]));
+    assert.equal(apiSeen.length, 1);
+    assert.equal(cdnSeen.length, 1);
+
+    // Same-origin /content hop gets internal + tenant headers
+    assert.equal(apiSeen[0]['x-internal-token'], 's2s-dl-secret');
+    assert.equal(apiSeen[0]['x-vela-workspace-id'], 'ws_dl_1');
+    assert.equal(apiSeen[0]['x-opendesign-user-id'], 'usr_dl_1');
+
+    // Cross-origin 302 CDN hop MUST receive ZERO auth / tenant headers
+    assert.equal(cdnSeen[0]['authorization'], undefined);
+    assert.equal(cdnSeen[0]['x-internal-token'], undefined);
+    assert.equal(cdnSeen[0]['x-vela-workspace-id'], undefined);
+    assert.equal(cdnSeen[0]['x-workspace-team-id'], undefined);
+    assert.equal(cdnSeen[0]['x-workspace-member-id'], undefined);
+    assert.equal(cdnSeen[0]['x-opendesign-user-id'], undefined);
+  });
+
+  it('submitTask preserves stable Idempotency-Key across retries and passes video first_frame / last_frame roles end-to-end', async () => {
+    const requests: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const fetcher: typeof fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/media/videos/tasks')) {
+        const headers: Record<string, string> = {};
+        new Headers(init.headers).forEach((v, k) => {
+          headers[k.toLowerCase()] = v;
+        });
+        requests.push({
+          headers,
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        });
+        return Response.json({ task_id: 'vid_i2v_stable_1' }, { status: 202 });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      fetcher,
+    });
+
+    const jobId = randomUUID();
+    const ctx = { workspaceId: randomUUID(), externalWorkspaceId: 'ws_i2v' };
+    const input = {
+      jobId,
+      modality: 'video' as const,
+      mode: 'text-to-video' as const,
+      modelId: 'happywan-lite',
+      prompt: 'gentle camera push-in on ceramic cup',
+      parameters: {},
+      inputs: [
+        { remoteAssetId: 'ast_first_frame_1', role: 'first_frame' as const },
+        { remoteAssetId: 'ast_last_frame_2', role: 'last_frame' as const },
+      ],
+    };
+
+    const first = await gateway.submitTask(ctx, input);
+    const second = await gateway.submitTask(ctx, input);
+
+    assert.equal(first.remoteTaskId, 'vid_i2v_stable_1');
+    assert.equal(second.remoteTaskId, 'vid_i2v_stable_1');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].headers['idempotency-key'], jobId);
+    assert.equal(requests[1].headers['idempotency-key'], jobId);
+    assert.deepEqual(requests[0].body.images, [
+      { asset_id: 'ast_first_frame_1', role: 'first_frame' },
+      { asset_id: 'ast_last_frame_2', role: 'last_frame' },
+    ]);
+  });
+
+  it('multi-pod ThrottleStateAdapter writes shared 429 cooldown into Redis cache so peer Pod B observes cooldown', async () => {
+    const sharedCache = createMemoryCache();
+    let podBCalls = 0;
+
+    const podAFetcher: typeof fetch = async (input) => {
+      if (String(input).endsWith('/api/v1/media/images/generations')) {
+        return Response.json(
+          { error: { code: 'rate_limit_exceeded', message: 'Too many requests' } },
+          { status: 429, headers: { 'retry-after': '1' } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const podBFetcher: typeof fetch = async (input) => {
+      if (String(input).endsWith('/api/v1/media/images/generations')) {
+        podBCalls += 1;
+        return Response.json({ task_id: 'mit_pod_b_ok' }, { status: 202 });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const podA = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      fetcher: podAFetcher,
+      cache: sharedCache,
+    });
+    const podB = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      fetcher: podBFetcher,
+      cache: sharedCache,
+    });
+
+    const ctx = { workspaceId: randomUUID() };
+    await assert.rejects(
+      () =>
+        podA.submitTask(ctx, {
+          jobId: randomUUID(),
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'flux-pro',
+          prompt: 'rate limit trigger',
+          parameters: {},
+          inputs: [],
+        }),
+      (err: unknown) => err instanceof GatewayError && err.status === 429,
+    );
+
+    const throttleKeys = [...sharedCache.store.keys()].filter((k) => k.startsWith('om:gateway:throttle:'));
+    assert.ok(throttleKeys.length >= 1, 'Pod A must persist shared throttle cooldown to Redis cache');
+    const persisted = JSON.parse(sharedCache.store.get(throttleKeys[0])!) as {
+      cooldownUntil: number;
+      consecutive429s: number;
+    };
+    assert.ok(persisted.cooldownUntil > Date.now(), 'cooldownUntil must be in the future');
+    assert.equal(persisted.consecutive429s, 1);
+
+    // Pod B reads shared cooldown and succeeds after cooldown clears, clearing the shared throttle key on success.
+    const startedAt = Date.now();
+    const resB = await podB.submitTask(ctx, {
+      jobId: randomUUID(),
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'flux-pro',
+      prompt: 'peer pod call',
+      parameters: {},
+      inputs: [],
+    });
+    assert.equal(resB.remoteTaskId, 'mit_pod_b_ok');
+    assert.equal(podBCalls, 1);
+    assert.ok(Date.now() - startedAt >= 500, 'Pod B must honor Pod A shared 429 cooldown before dispatching');
+    assert.ok(sharedCache.deleted.includes(throttleKeys[0]), 'Pod B success must clear shared throttle key');
+  });
+
+  it('SWR catalog fallback never masks 401/403 authorization failures with stale cached models', async () => {
+    const cache = createMemoryCache();
+    let failStatus: number | null = null;
+
+    const fetcher: typeof fetch = async (input) => {
+      if (String(input).includes('/api/v1/media/models')) {
+        if (failStatus) {
+          return Response.json({ error: { code: failStatus === 401 ? 'unauthorized' : 'forbidden' } }, { status: failStatus });
+        }
+        return Response.json({ models: [{ model: 'flux-pro', kind: 'image', enabled: true }] });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      fetcher,
+      cache,
+    });
+
+    const ctx = { workspaceId: randomUUID(), externalWorkspaceId: 'ws-auth-guard', appUserId: 'u-auth-guard' };
+    const seeded = await gateway.listMediaModels(ctx);
+    assert.equal(seeded.length, 1);
+
+    cache.store.clear();
+    failStatus = 401;
+    await assert.rejects(
+      () => gateway.listMediaModels(ctx),
+      (err: unknown) => err instanceof GatewayError && err.status === 401,
+    );
+
+    failStatus = 403;
+    await assert.rejects(
+      () => gateway.listMediaModels(ctx),
+      (err: unknown) => err instanceof GatewayError && err.status === 403,
+    );
+  });
 });

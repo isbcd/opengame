@@ -1513,4 +1513,106 @@ describe('@opendesignai/media-sdk — concurrency queue, multi-tier limits & ada
     assert.equal(abortScheduler.stats().activeTotal, 0);
     assert.equal(abortScheduler.stats().queuedTotal, 0);
   });
+
+  it('multi-tenant burst stress with shared ThrottleStateAdapter + ConcurrencyLeaseAdapter isolates clean tenants and bounds tracked throttle lanes', async () => {
+    const sharedCooldowns = new Map<string, { cooldownUntil: number; consecutive429s: number }>();
+    const activeLeases = new Map<string, number>();
+    let leaseSeq = 0;
+
+    const makeLeaseAdapter = (): ConcurrencyLeaseAdapter => ({
+      tryAcquire(ctx) {
+        const current = activeLeases.get(ctx.scopeKey) ?? 0;
+        if (current >= ctx.limit) return null;
+        activeLeases.set(ctx.scopeKey, current + 1);
+        let released = false;
+        return {
+          leaseId: `lease_${++leaseSeq}`,
+          release() {
+            if (released) return;
+            released = true;
+            activeLeases.set(ctx.scopeKey, Math.max(0, (activeLeases.get(ctx.scopeKey) ?? 1) - 1));
+          },
+        };
+      },
+    });
+
+    const sharedThrottle: ThrottleStateAdapter = {
+      getCooldown(laneKey) {
+        const entry = sharedCooldowns.get(laneKey);
+        if (!entry || entry.cooldownUntil <= Date.now()) return null;
+        return { ...entry };
+      },
+      recordThrottle(laneKey, update) {
+        const prev = sharedCooldowns.get(laneKey);
+        const merged = {
+          cooldownUntil: Math.max(prev?.cooldownUntil ?? 0, update.cooldownUntil),
+          consecutive429s: Math.max(prev?.consecutive429s ?? 0, update.consecutive429s),
+        };
+        sharedCooldowns.set(laneKey, merged);
+        return merged;
+      },
+      recordSuccess(laneKey) {
+        sharedCooldowns.delete(laneKey);
+      },
+    };
+
+    const pod1 = createConcurrencyScheduler({
+      maxConcurrent: 2,
+      maxTrackedThrottleLanes: 8,
+      baseBusyCooldownMs: 80,
+      maxBusyCooldownMs: 200,
+      maxBusyRequeues: 1,
+      leaseAdapter: makeLeaseAdapter(),
+      throttleAdapter: sharedThrottle,
+    });
+    const pod2 = createConcurrencyScheduler({
+      maxConcurrent: 2,
+      maxTrackedThrottleLanes: 8,
+      baseBusyCooldownMs: 80,
+      maxBusyCooldownMs: 200,
+      maxBusyRequeues: 1,
+      leaseAdapter: makeLeaseAdapter(),
+      throttleAdapter: sharedThrottle,
+    });
+
+    // Tenant A hits 429 on Pod 1 -> propagates shared cooldown
+    const t0 = Date.now();
+    let tenantASecondPodStart = 0;
+    let tenantBSecondPodDone = 0;
+
+    const taskA1 = pod1.run({ scopeKey: 'tenant-A', modality: 'image', hasSubmittedTask: () => false }, async ctx => {
+      if (ctx.attempt === 1) {
+        throw new MediaSdkError('429 burst', { code: 'rate_limited', source: 'api', status: 429, retryable: true, retryAfterMs: 85 });
+      }
+      return 'A1-ok';
+    });
+
+    await new Promise(r => setTimeout(r, 15));
+
+    const taskA2 = pod2.run({ scopeKey: 'tenant-A', modality: 'image' }, async () => {
+      tenantASecondPodStart = Date.now() - t0;
+      return 'A2-ok';
+    });
+    const taskB = pod2.run({ scopeKey: 'tenant-B', modality: 'image' }, async () => {
+      tenantBSecondPodDone = Date.now() - t0;
+      return 'B-fast';
+    });
+
+    const [resA1, resA2, resB] = await Promise.all([taskA1, taskA2, taskB]);
+    assert.equal(resA1, 'A1-ok');
+    assert.equal(resA2, 'A2-ok');
+    assert.equal(resB, 'B-fast');
+    assert.ok(tenantBSecondPodDone < 55, `clean tenant-B must not be delayed by tenant-A 429; took ${tenantBSecondPodDone}ms`);
+    assert.ok(tenantASecondPodStart >= 70, `Pod 2 tenant-A must observe Pod 1 shared cooldown; started at ${tenantASecondPodStart}ms`);
+
+    // Flood 20 distinct throttle lanes and verify bounded LRU <= maxTrackedThrottleLanes (8)
+    for (let i = 0; i < 20; i++) {
+      pod1.recordBusy(`flood-tenant-${i}`, 'video', 500);
+    }
+    assert.ok(pod1.stats().throttledLanes.length <= 8, `throttles must stay <= 8, got ${pod1.stats().throttledLanes.length}`);
+    assert.equal(pod1.stats().activeTotal, 0);
+    assert.equal(pod2.stats().activeTotal, 0);
+    assert.equal(activeLeases.get('tenant-A') ?? 0, 0);
+    assert.equal(activeLeases.get('tenant-B') ?? 0, 0);
+  });
 });
