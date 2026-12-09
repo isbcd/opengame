@@ -4,6 +4,8 @@ import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type 
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
+import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
+import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
@@ -68,7 +70,7 @@ import {
   integrationHost,
 } from '../../shared/integration.ts';
 import { loadLibrarySkills, skillNextStep } from '../../shared/library-skill-catalog.ts';
-import { motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
+import { findAttachableMotionProject, motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -867,6 +869,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
             trailers: createPgGameTrailerStores(db),
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
+            // Attached Motion projects are checked against the workspace's projects before a turn starts (OPEND-6673).
+            motionProjects: { find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId) },
           }
         : {}),
       ...(db && cloudDesignStudioEnabled(config, true)
@@ -5872,6 +5876,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const catalogFilmstripBakeState = new RedisCatalogFilmstripBakeState(redisCmd);
   // Replicas keep separate Prism caches; share how to restore a publication pinned by a peer.
   setPrismPublicationIndex(new RedisPrismPublicationIndex(redisCmd));
+  // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
+  set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
   const rateLimiter = new RateLimiter(redisCmd);
   const authStore = createPgAuthStore(dbHandle.db);
   const authCache = createRedisAuthCache(redisCmd);
