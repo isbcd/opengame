@@ -74,6 +74,15 @@ test('worker-render records the staged revision and leaves clips, cover and a ma
     });
     assert.deepEqual(finished, [{ run: { workspaceId: owner.workspaceId, runId }, outcome: {} }]);
     assert.deepEqual(events, [{ channel: gameTrailerRecordChannel(runId), payload: { state: 'completed' } }], 'the api replica that follows the run hears of it');
+    assert.equal(objects.has(`${prefix}recording.json`), true, 'a run moved on to composing keeps its recording');
+
+    // A run that stopped recording meanwhile (failed by the api, or replaced) is never composed: nothing of it stays.
+    await processGameTrailerRecordJob(
+      { db: {} as never, storage, logger, eventBus, recordGameTrailerFn: record, finishRecording: async () => false },
+      { workspaceId: owner.workspaceId, runId, gameId: GAME, mode: 'default' },
+    );
+    assert.equal([...objects.keys()].filter(key => key.startsWith(prefix)).length, 0);
+    objects.set(`${prefix}game/game.json`, Buffer.from(JSON.stringify({ title: 'Pop' })));
 
     // A recording that fails fails the run, so the trailer shows why.
     const failures: unknown[] = [];

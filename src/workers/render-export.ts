@@ -351,9 +351,13 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
+const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
+const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
+
 /**
  * Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*` and `/tmp/om-filmstrip-*` folders, and the game copies
- * and browser profiles of game trailer recordings (`opengame-revision-*`, `openmotion-game-chrome-*`), left by hard OOM kills.
+ * and browser profiles of game trailer recordings (`opengame-revision-*`, `openmotion-game-chrome-*`, once an hour old),
+ * left by hard OOM kills.
  */
 export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger): Promise<number> {
   let removed = 0;
@@ -365,10 +369,14 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
         !entry.name.startsWith('om-render-') &&
         !entry.name.startsWith('om-thumb-') &&
         !entry.name.startsWith('om-filmstrip-') &&
-        !entry.name.startsWith('opengame-revision-') &&
-        !entry.name.startsWith('openmotion-game-chrome-')
+        !TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
       ) {
         continue;
+      }
+      // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
+      if (TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) {
+        const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
+        if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
       }
       await rm(path.join(tmpBaseDir, entry.name), { recursive: true, force: true }).catch(() => {});
       removed += 1;

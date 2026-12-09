@@ -121,16 +121,16 @@ export async function processGameTrailerRecordJob(
     const recording: GameTrailerRecording = { clips: recorded.clips, hasAudio: recorded.hasAudio, cover: { name: coverName, path: recorded.cover.path } };
     const manifest = Buffer.from(JSON.stringify(recording));
     await deps.storage.putObject(`${prefix}${GAME_TRAILER_RECORDING_FILE}`, manifest, 'application/json', manifest.byteLength);
-    await finish(deps.db, run, {});
+    // A run that is no longer recording (failed meanwhile, or replaced) is never composed; its staged copy goes now.
+    if (!(await finish(deps.db, run, {}))) await deps.storage.deletePrefix(prefix).catch(() => 0);
     await announce('completed');
     return { clips: recorded.clips.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn('Game trailer recording failed', { runId: payload.runId, error: message });
-    // A failed run is never composed, so its staged copy goes now; the api only cleans up runs it fails itself.
-    if (await finish(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => false)) {
-      await deps.storage.deletePrefix(prefix).catch(() => 0);
-    }
+    // A failed run is never composed, so its staged copy goes now.
+    await finish(deps.db, run, { error: `Recording failed: ${message}` }).catch(() => false);
+    await deps.storage.deletePrefix(prefix).catch(() => 0);
     await announce('failed');
     throw error;
   } finally {
