@@ -6,7 +6,7 @@
  * Returns null for an ID that is not there; throws a 503 when the catalog is not bound yet or cannot be read.
  * An attached Motion project is looked up in the workspace's projects (OPEND-6673).
  */
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull, or } from 'drizzle-orm';
 import { loadLibrarySkills, loadSkillCards } from '../../shared/library-skill-catalog.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -58,14 +58,28 @@ export type AttachableMotionProjectSummary = {
 };
 
 /**
+ * Narrows the listed projects to the ones the caller may see (OPEND-6781). An OAuth agent only reaches its own
+ * projects and legacy ownerless workspace projects, matching `agentProjectFilter`; other callers see the workspace.
+ */
+export type AttachableMotionProjectVisibility = { restrictToOwnerUserId?: string };
+
+/**
  * Lists non-trashed Motion projects of a workspace that a cloud turn can attach (OPEND-6781).
  * Returns an empty list for an invalid workspace ID; database failures are thrown.
  */
 export async function listAttachableMotionProjects(
   db: DbExecutor,
   workspaceId: string,
+  visibility?: AttachableMotionProjectVisibility,
 ): Promise<AttachableMotionProjectSummary[]> {
   if (!isUuid(workspaceId)) return [];
+  const ownerUserId = visibility?.restrictToOwnerUserId;
+  // A malformed caller ID reaches no project of anyone, only the legacy ownerless ones.
+  const ownerFilter = ownerUserId === undefined
+    ? undefined
+    : isUuid(ownerUserId)
+      ? or(isNull(projects.ownerUserId), eq(projects.ownerUserId, ownerUserId))
+      : isNull(projects.ownerUserId);
   const rows = await db
     .select({
       id: projects.id,
@@ -73,7 +87,11 @@ export async function listAttachableMotionProjects(
       templateId: projects.templateId,
     })
     .from(projects)
-    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.trashed, false)))
+    .where(and(
+      eq(projects.workspaceId, workspaceId),
+      eq(projects.trashed, false),
+      ...(ownerFilter ? [ownerFilter] : []),
+    ))
     .orderBy(desc(projects.createdAt), desc(projects.id));
   return rows.map((row) => ({
     id: row.id,

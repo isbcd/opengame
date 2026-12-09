@@ -42,7 +42,13 @@ import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
-import { setMotionProjectLister, setMotionProjectLookup, type CloudMotionProjectSummary } from './cloud/motion-projects.ts';
+import {
+  runWithMotionProjectScope,
+  setMotionProjectLister,
+  setMotionProjectLookup,
+  type CloudMotionProjectScope,
+  type CloudMotionProjectSummary,
+} from './cloud/motion-projects.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
@@ -132,12 +138,18 @@ export type CloudBridgeOptions = {
    */
   motionProjects?: {
     find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
-    list?(workspaceId: string): Promise<CloudMotionProjectSummary[]>;
+    list?(workspaceId: string, scope?: CloudMotionProjectScope): Promise<CloudMotionProjectSummary[]>;
   };
   /** Tracking v2 cloud hooks (work_created, work_usable_reached, turn_finished, feedback_submitted). */
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
   resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+};
+
+/** How one cloud request reaches `server.ts` beyond the owner it acts for. */
+export type CloudBridgeRequestOptions = {
+  /** A verified non-cookie OAuth bearer token: the caller sees only its own Motion projects (OPEND-6781). */
+  oauthRestricted?: boolean;
 };
 
 export type CloudBridge = {
@@ -163,6 +175,7 @@ export type CloudBridge = {
     owner: CloudDataOwner,
     session?: AmrPilotSession,
     trackingActor?: CloudTrackingBridgeActor,
+    requestOptions?: CloudBridgeRequestOptions,
   ): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /**
@@ -328,7 +341,8 @@ export async function createCloudBridge(
       if (motionProjects) {
         setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
         if (motionProjects.list) {
-          setMotionProjectLister(store.directory, () => motionProjects.list!(owner.workspaceId));
+          // The scope is the caller's, known only while one request runs (OPEND-6781).
+          setMotionProjectLister(store.directory, scope => motionProjects.list!(owner.workspaceId, scope));
         }
       }
       const library = options.library;
@@ -484,7 +498,7 @@ export async function createCloudBridge(
       const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
       return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
     },
-    async handleRequest(req, res, owner, session, trackingActor) {
+    async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"code":"SHUTTING_DOWN"}');
         return;
@@ -504,8 +518,14 @@ export async function createCloudBridge(
       // even when a proxy rewrote the Host header.
       req.headers.host = publicOrigin.host;
       const pilotAccess = pilotAuthorization?.access(session);
-      await runWithCloudTrackingActor(trackingActor, store.directory, () =>
-        server.handler(req, res, store, context, pilotAccess),
+      // An OAuth agent only reaches the workspace's Motion projects of its own person (OPEND-6781).
+      const motionScope: CloudMotionProjectScope | undefined = requestOptions?.oauthRestricted
+        ? { restrictToOwnerUserId: owner.userId }
+        : undefined;
+      await runWithMotionProjectScope(motionScope, () =>
+        runWithCloudTrackingActor(trackingActor, store.directory, () =>
+          server.handler(req, res, store, context, pilotAccess),
+        ),
       );
     },
     async isPilotTurnActive(claims) {

@@ -72,6 +72,11 @@ describe('Motion project lookup for cloud turn attachments (OPEND-6673, OPEND-67
   it('returns an empty list for a malformed workspace ID without hitting the database', async () => {
     const unusedDb = {} as Parameters<typeof listAttachableMotionProjects>[0];
     assert.deepEqual(await listAttachableMotionProjects(unusedDb, 'not-a-uuid'), []);
+    assert.deepEqual(
+      await listAttachableMotionProjects(unusedDb, 'not-a-uuid', { restrictToOwnerUserId: randomUUID() }),
+      [],
+      'a narrowed list still answers a malformed workspace without the database',
+    );
   });
 
   it('finds and lists only projects of the workspace that are not in the trash', { skip: !connectionString }, async () => {
@@ -79,21 +84,32 @@ describe('Motion project lookup for cloud turn attachments (OPEND-6673, OPEND-67
     const { runMigrations } = await import('../../src/db/migrate.ts');
     await runMigrations({ connectionString });
     const { pool, db, close } = createDbHandle({ connectionString: connectionString! });
-    const user = randomUUID(), workspace = randomUUID(), other = randomUUID(), session = randomUUID(), otherSession = randomUUID();
-    const live = randomUUID(), trashed = randomUUID(), theirs = randomUUID();
+    const user = randomUUID(), teammate = randomUUID(), workspace = randomUUID(), other = randomUUID(), session = randomUUID(), otherSession = randomUUID();
+    const live = randomUUID(), legacy = randomUUID(), trashed = randomUUID(), theirs = randomUUID(), shared = randomUUID(), sharedTrashed = randomUUID();
     try {
-      await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)', [user, user]);
+      for (const id of [user, teammate]) await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)', [id, id]);
       for (const [id, sessionId] of [[workspace, session], [other, otherSession]]) {
         await pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3)', [id, id, user]);
         await pool.query("INSERT INTO sessions(id,workspace_id,title) VALUES ($1,$2,'test')", [sessionId, id]);
       }
-      const insert = (id: string, workspaceId: string, sessionId: string, title: string, isTrashed = false) => pool.query(
-        'INSERT INTO projects(id,workspace_id,session_id,title,revision,trashed,trashed_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [id, workspaceId, sessionId, title, '0'.repeat(64), isTrashed, isTrashed ? new Date() : null],
+      const insert = (
+        id: string,
+        workspaceId: string,
+        sessionId: string,
+        title: string,
+        ownerUserId: string | null = null,
+        isTrashed = false,
+      ) => pool.query(
+        'INSERT INTO projects(id,workspace_id,session_id,title,revision,owner_user_id,trashed,trashed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [id, workspaceId, sessionId, title, '0'.repeat(64), ownerUserId, isTrashed, isTrashed ? new Date() : null],
       );
-      await insert(live, workspace, session, 'Promo cut');
-      await insert(trashed, workspace, session, 'Old cut', true);
-      await insert(theirs, other, otherSession, 'Their cut');
+      await insert(live, workspace, session, 'Promo cut', user);
+      await insert(legacy, workspace, session, 'Legacy cut');
+      await insert(trashed, workspace, session, 'Old cut', user, true);
+      await insert(theirs, other, otherSession, 'Their cut', user);
+      // A teammate's own projects of the same workspace, one of them in the trash.
+      await insert(shared, workspace, session, 'Team cut', teammate);
+      await insert(sharedTrashed, workspace, session, 'Team old cut', teammate, true);
 
       assert.deepEqual(await findAttachableMotionProject(db, workspace, live), { title: 'Promo cut' });
       assert.equal(await findAttachableMotionProject(db, workspace, trashed), null, 'a project in the trash');
@@ -101,10 +117,28 @@ describe('Motion project lookup for cloud turn attachments (OPEND-6673, OPEND-67
       assert.equal(await findAttachableMotionProject(db, workspace, randomUUID()), null, 'a project that does not exist');
       assert.equal(await findAttachableMotionProject(db, workspace, 'not-a-uuid'), null, 'a malformed ID');
 
+      // Titles rather than order: projects created in the same instant share their ordering key.
+      const titles = (rows: Array<{ title: string }>) => rows.map(row => row.title).sort();
+
       assert.deepEqual(
-        await listAttachableMotionProjects(db, workspace),
-        [{ id: live, title: 'Promo cut' }],
-        'lists only non-trashed projects of the requested workspace',
+        titles(await listAttachableMotionProjects(db, workspace)),
+        ['Legacy cut', 'Promo cut', 'Team cut'],
+        'an unscoped caller lists the non-trashed projects of the requested workspace',
+      );
+      assert.deepEqual(
+        titles(await listAttachableMotionProjects(db, workspace, { restrictToOwnerUserId: user })),
+        ['Legacy cut', 'Promo cut'],
+        'an OAuth agent lists its own projects and legacy ownerless ones, not a teammate project',
+      );
+      assert.deepEqual(
+        titles(await listAttachableMotionProjects(db, workspace, { restrictToOwnerUserId: teammate })),
+        ['Legacy cut', 'Team cut'],
+        'and the same for the teammate',
+      );
+      assert.deepEqual(
+        titles(await listAttachableMotionProjects(db, workspace, { restrictToOwnerUserId: 'not-a-uuid' })),
+        ['Legacy cut'],
+        'a malformed caller ID reaches only the legacy ownerless projects',
       );
     } finally {
       await close();

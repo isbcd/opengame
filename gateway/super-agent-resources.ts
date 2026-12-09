@@ -33,7 +33,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary, assetSearchDocument } from './asset-library.ts';
 import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
-import { motionProjectListerFor } from './cloud/motion-projects.ts';
+import { currentMotionProjectScope, motionProjectListerFor } from './cloud/motion-projects.ts';
 import { gatewayFor } from './service.ts';
 
 const STATIC_CACHE_TTL_MS = 30_000;
@@ -460,7 +460,8 @@ export async function collectWorkspaceResources(
       : Promise.resolve(null),
     (wanted.has('motion-project') || needAllCounts) && includeMotionProjects
       ? (cloud && motionLister
-          ? motionLister()
+          // The lister narrows to the caller's own projects for an OAuth agent (OPEND-6781).
+          ? motionLister(currentMotionProjectScope())
           : Promise.resolve(rootStore.projectCatalog().projects.filter(project => !project.trashedAt)))
       : Promise.resolve(null),
     needAllCounts

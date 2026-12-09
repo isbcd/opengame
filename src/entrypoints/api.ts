@@ -81,6 +81,7 @@ import {
   findAttachableMotionProject,
   listAttachableMotionProjects,
   motionAttachmentCatalog,
+  type AttachableMotionProjectVisibility,
   type MotionAttachmentCatalogSource,
 } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
@@ -600,6 +601,7 @@ interface CloudBridge {
     owner: CloudDataOwner,
     session?: AmrPilotSession,
     trackingActor?: CloudTrackingBridgeActor,
+    requestOptions?: { oauthRestricted?: boolean },
   ): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game; 503 while shutting down. */
@@ -663,7 +665,7 @@ interface CloudBridgeModule {
     };
     motionProjects?: {
       find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
-      list?(workspaceId: string): Promise<Array<{ id: string; title: string; templateId?: string }>>;
+      list?(workspaceId: string, visibility?: AttachableMotionProjectVisibility): Promise<Array<{ id: string; title: string; templateId?: string }>>;
     };
     library?: {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
@@ -894,7 +896,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
             // Attached Motion projects are listed and checked against the workspace's projects (OPEND-6673, OPEND-6781).
             motionProjects: {
               find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
-              list: (workspaceId: string) => listAttachableMotionProjects(db, workspaceId),
+              list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>
+                listAttachableMotionProjects(db, workspaceId, visibility),
             },
           }
         : {}),
@@ -5311,6 +5314,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         email: auth.email ?? null,
         traceId: c.req.header(V2_HEADER_NAMES.traceId) ?? c.req.header('x-request-id') ?? null,
       },
+      // An OAuth agent token reads the workspace's Motion projects of its own person only (OPEND-6781).
+      { oauthRestricted: auth.authMethod === 'oauth_bearer' },
     );
     return RESPONSE_ALREADY_SENT;
   };
