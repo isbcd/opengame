@@ -312,7 +312,8 @@ export function SoundComposer({
     }
   };
 
-  const settingsButton = (
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const settingsButton = modelProvidersEnabled ? (
     <Tooltip label={t('Model providers')}>
       <IconButton
         type="button"
@@ -323,7 +324,7 @@ export function SoundComposer({
         icon={<RemixIcon name="settings-3-line" size={14} />}
       />
     </Tooltip>
-  );
+  ) : null;
 
   const providerHeading = (
     <div className="om-creation-row">
@@ -567,7 +568,7 @@ export function SoundComposer({
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
-                onManageProviders={openModelSettings}
+                onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
                 onConfigureProvider={providerId => providerId === 'account'
                   ? (openAccountSettings ?? openModelSettings)()
                   : openProviderSettings ? openProviderSettings(providerId) : openModelSettings()}
