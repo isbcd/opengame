@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import { act, type ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+
+const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
+vi.mock('./AccountSettings', () => ({
+  probeHostedAccountAfterSignIn: confirmed,
+  useAccountSummary: () => ({ account: { state: 'signed-out' }, error: false }),
+  buildLoginUrl: () => '/auth/login?returnTo=%2Fexplore',
+}));
+vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: () => null }));
+
+let host: HTMLElement;
+let root: Root;
+let fetcher: ReturnType<typeof vi.fn>;
+const defaultBegin = { providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
+
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json(defaultBegin);
+    if (url.endsWith('/cancel') || url.endsWith('/finish')) return new Response(null, { status: 204 });
+    if (url.endsWith('/start')) return Response.json({ kind: 'password' });
+    return Response.json({ authenticated: true });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  confirmed.mockClear();
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render(props: Partial<ComponentProps<typeof EmbeddedLoginModal>> = {}) {
+  await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="header_signin" onClose={() => {}} {...props} />));
+}
+async function fill(name: string, value: string) {
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function submit() {
+  await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+}
+
+it('confirms the server session, restores the draft, and never invokes a saved send callback', async () => {
+  const onCompleted = vi.fn();
+  const onAuthSuccess = vi.fn();
+  const onBeforeAuthRedirect = vi.fn();
+  await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect });
+  expect(host.textContent).toContain('GitHub · Opens provider page');
+  expect(host.textContent).toContain('Apple · Opens provider page');
+  await fill('email', 'fixture@example.test');
+  await submit();
+  await fill('password', 'fixture-password');
+  await submit();
+  expect(confirmed).toHaveBeenCalledTimes(1);
+  expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
+  expect(onAuthSuccess).not.toHaveBeenCalled();
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {
+  let attempts = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json(defaultBegin);
+    if (url.endsWith('/cancel') || url.endsWith('/finish')) return new Response(null, { status: 204 });
+    if (url.endsWith('/start')) return Response.json({ kind: 'register' });
+    if (url.endsWith('/resend')) return Response.json({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 60 }, { status: 429 });
+    if (url.endsWith('/verify') && ++attempts === 1) return Response.json({ code: 'INVALID_OTP' }, { status: 400 });
+    if (url.endsWith('/verify')) return Response.json({ stage: 'profile', needsName: true });
+    return Response.json({ authenticated: true });
+  });
+  const onCompleted = vi.fn();
+  await render({ onCompleted });
+  await fill('email', 'fixture@example.test');
+  await submit();
+  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Resend code')!.click(); });
+  expect(host.textContent).toContain('Please wait before requesting another code.');
+  await fill('otp', '000000');
+  await submit();
+  expect(host.textContent).toContain('Incorrect verification code.');
+  expect(onCompleted).not.toHaveBeenCalled();
+  await fill('otp', '123456');
+  await submit();
+  await fill('name', 'Fixture');
+  await fill('password', 'fixture-password');
+  await submit();
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+});
+
+it('cancels an uncommitted attempt on close without confirming a session', async () => {
+  const onClose = vi.fn();
+  await render({ onClose });
+  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click(); });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  act(() => root.unmount());
+  expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/cancel')).toBe(true);
+  expect(confirmed).not.toHaveBeenCalled();
+  root = createRoot(host);
+});

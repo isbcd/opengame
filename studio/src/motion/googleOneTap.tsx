@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
-import { isCloudOneTapDisabled, setCloudAuthHint } from '../utils/cloudRuntime';
+import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
@@ -18,6 +18,7 @@ import {
   trackV2ElementViewed,
 } from './trackingV2';
 import { readWorkspacePage } from './workspacePageRouting';
+import { ENTITLEMENT_MODAL_OPEN_EVENT, isEntitlementModalOpen } from './entitlementModalBus';
 import { mapCreativePageToV2Page, resolveNavTrackingPage } from '../router/routeRegistry';
 
 export const GOOGLE_GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client' as const;
@@ -110,6 +111,7 @@ export interface GoogleAccountsIdInitializeConfig {
   auto_select?: boolean;
   cancel_on_tap_outside?: boolean;
   prompt_parent_id?: string;
+  use_fedcm_for_button?: boolean;
 }
 
 export interface GoogleAccountsIdApi {
@@ -117,6 +119,7 @@ export interface GoogleAccountsIdApi {
   prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
   cancel?: () => void;
   disableAutoSelect?: () => void;
+  renderButton?: (parent: HTMLElement, options: { type: 'standard'; theme: 'outline'; size: 'large'; text: 'continue_with'; width?: number }) => void;
 }
 
 declare global {
@@ -648,11 +651,13 @@ export interface UseMotionGoogleOneTapOptions {
   refreshAccount: () => Promise<void>;
   hostChrome?: boolean;
   onError?: (message: string, errorCode?: RegisteredLoginErrorCode) => void;
-  onSuccess?: () => void;
+  onSuccess?: () => void | Promise<void>;
   /** Studio locale; selects the localized Pricing page for Free/Go accounts after sign-in. */
   locale?: string;
   /** Opens Pricing after a Free/Go sign-in. Defaults to a same-tab navigation. */
   navigateToPricing?: (url: string) => void;
+  stayOnPage?: boolean;
+  explicitButton?: HTMLElement | null;
   /** Milliseconds since the page was entered; the prompt waits until the page is `delayMs` old. */
   pageAgeMs?: () => number;
   delayMs?: number;
@@ -678,6 +683,8 @@ export function useMotionGoogleOneTap({
   onSuccess,
   locale = 'en',
   navigateToPricing = navigateCurrentTab,
+  stayOnPage = false,
+  explicitButton = null,
   pageAgeMs = currentPageAgeMs,
   delayMs = MOTION_ONETAP_DELAY_MS,
   loadTimeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS,
@@ -754,8 +761,17 @@ export function useMotionGoogleOneTap({
   }, []);
 
   const silentSyncPending = useOdSilentSignInPending();
+  const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
+  useEffect(() => {
+    const update = () => setModalOpen(isEntitlementModalOpen());
+    window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
+    return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
+  }, []);
+  const stayOnPageRef = useRef(stayOnPage);
+  stayOnPageRef.current = stayOnPage;
   const eligible =
-    !silentSyncPending &&
+    (!silentSyncPending || Boolean(explicitButton)) &&
+    (!isEmbeddedAuthEnabled() || !modalOpen || Boolean(explicitButton)) &&
     !hostChrome &&
     !isDesktopApp() &&
     !isCloudOneTapDisabled() &&
@@ -792,7 +808,7 @@ export function useMotionGoogleOneTap({
   useEffect(() => {
     if (!eligible) return;
 
-    const isExplicitRetry = retrySeq > 0;
+    const isExplicitRetry = retrySeq > 0 || Boolean(explicitButton);
     const attemptId = crypto.randomUUID();
     const oneTapEntryId = crypto.randomUUID();
     const resolveCurrentV2Page = () => {
@@ -996,6 +1012,7 @@ export function useMotionGoogleOneTap({
 
       // Initialize GIS (no deprecated use_fedcm_for_prompt; auto_select=false; cancel_on_tap_outside=false).
       gis.initialize({
+        ...(explicitButton ? { use_fedcm_for_button: true } : {}),
         client_id: challenge.clientId,
         nonce: challenge.nonce,
         auto_select: false,
@@ -1098,6 +1115,13 @@ export function useMotionGoogleOneTap({
 
             if (isStale()) return;
 
+            // The explicit modal owns server-backed session confirmation and draft restoration.
+            // Avoid a competing global refresh or a growth navigation before that confirmation.
+            if (explicitButton) {
+              await onSuccessRef.current?.();
+              return;
+            }
+
             // Identify the new account before reporting the sign-in so Tracert attributes it; PostHog
             // attribution comes from the session cookie this exchange just set.
             const appUserId = data.user?.appUserId ?? null;
@@ -1119,7 +1143,7 @@ export function useMotionGoogleOneTap({
             // OPEND-5751 post-login destination: Free and Go accounts continue to Pricing, while paid accounts and
             // unknown tiers stay signed in on the current page.
             const planTier = normalizeDesktopHandoffPlanTier(data.planTier);
-            const redirectToPricing = planTier === 'free' || planTier === 'go';
+            const redirectToPricing = !explicitButton && !stayOnPageRef.current && (planTier === 'free' || planTier === 'go');
 
             const successTracked = trackMotion('onetap_login_success', {
               surface: 'motion_web',
@@ -1170,6 +1194,15 @@ export function useMotionGoogleOneTap({
         suppressed: false,
       });
 
+      if (explicitButton) {
+        if (gis.renderButton) {
+          gis.renderButton(explicitButton, {
+            type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
+            width: Math.min(400, Math.max(200, explicitButton.clientWidth)),
+          });
+        }
+        return;
+      }
       gis.prompt((notification: GooglePromptMomentNotification) => {
         if (isStale()) return;
         if (notification?.isDisplayed?.()) {
@@ -1188,8 +1221,9 @@ export function useMotionGoogleOneTap({
       window.removeEventListener('pagehide', onPageHide);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
+      explicitButton?.replaceChildren();
     };
-  }, [eligible, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq]);
+  }, [eligible, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
 }
 
 export function MotionGoogleOneTap(props: UseMotionGoogleOneTapOptions) {

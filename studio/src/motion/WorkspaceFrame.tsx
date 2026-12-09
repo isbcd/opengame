@@ -1243,6 +1243,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={editorActive || page.explore || page.superAgent || Boolean(page.studio)}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1420,12 +1421,14 @@ export function WorkspaceGoogleOneTap({
   showToast,
   dismissToast,
   navigateToLogin,
+  stayOnPage,
 }: {
   bfBannerVisible: boolean;
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
   navigateToLogin?: (url: string) => void;
+  stayOnPage?: boolean;
 }) {
   const { locale, t } = useI18n();
   const { account, error, refresh } = useAccountSummary();
@@ -1478,6 +1481,7 @@ export function WorkspaceGoogleOneTap({
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={stayOnPage}
       refreshAccount={async () => { await refresh(false); }}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}

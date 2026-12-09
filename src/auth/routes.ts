@@ -16,6 +16,7 @@ import {
   type AuthPopupStatus,
 } from '../../shared/auth-popup.ts';
 import { amrPilotAuthFromConfig } from './amr-pilot-auth.ts';
+import { createEmbeddedAuthRoutes, embeddedAuthConfigured, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
@@ -710,6 +711,21 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return localEpoch > startedEpoch;
   };
 
+  if (embeddedAuthConfigured(deps.config) && deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) {
+    app.route('/auth/embedded', createEmbeddedAuthRoutes({
+      config: deps.config, cache: deps.cache, store: deps.store, identity: deps.amrIdentity, pilot: amrPilotAuth,
+      cancelSilent: async cookies => {
+        await cancelPendingSilentSignIns(cookies);
+        for (const [name, value] of Object.entries(cookies)) {
+          if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) {
+            await revokeOneTapBinding(sha256Hex(value));
+          }
+        }
+      }, rotateIntent: rotateSignInIntent,
+      nextEpoch: nextBarrierEpoch, loggedOut: hasUserLoggedOutSince,
+    }));
+  }
+
   // -------------------------------------------------------------------------
   // RFC 9728 & RFC 8414 Well-Known Metadata
   // -------------------------------------------------------------------------
@@ -923,7 +939,10 @@ function renderAuthPopupCallbackResponse(options: {
     if (!deps.oidc) {
       return c.json({ code: 'SERVICE_UNAVAILABLE', error: 'OIDC service is not configured' }, 503);
     }
-    if (!silent) await cancelPendingSilentSignIns(cookies);
+    if (!silent) {
+      await revokeEmbeddedAttempt(deps.cache, cookies);
+      await cancelPendingSilentSignIns(cookies);
+    }
     const { authorizationUrl, txCookieValue, state } = await deps.oidc.startLogin(returnTo, {
       popup, popupAttemptId,
       prompt: switchAccount ? 'login' : prompt,
@@ -1231,6 +1250,7 @@ function renderAuthPopupCallbackResponse(options: {
       }
     }
 
+    await revokeEmbeddedAttempt(deps.cache, cookies);
     await cancelPendingSilentSignIns(cookies);
     let cachedIdToken: string | null = null;
     if (rawSession) {
@@ -1329,6 +1349,19 @@ function renderAuthPopupCallbackResponse(options: {
     const amrIdentity = deps.amrIdentity;
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
 
+    app.post('/auth/one-tap/cancel', async (c) => {
+      c.header('Cache-Control', 'no-store');
+      if (c.req.header('origin') !== expectedOrigin) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
+      const cookies = parseCookies(c.req.header('cookie'));
+      for (const [name, value] of Object.entries(cookies)) {
+        if (name !== ONETAP_CTX_COOKIE_NAME && !name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) continue;
+        await revokeOneTapBinding(sha256Hex(value));
+        c.header('Set-Cookie', clearCookie(name, secureCookie, '/auth'), { append: true });
+        if (name === ONETAP_CTX_COOKIE_NAME) c.header('Set-Cookie', clearCookie(name, secureCookie, '/auth/one-tap'), { append: true });
+      }
+      return c.body(null, 204);
+    });
+
     app.post('/auth/one-tap/challenge', async (c) => {
       c.header('Cache-Control', 'no-store');
       c.header('Pragma', 'no-cache');
@@ -1390,7 +1423,7 @@ function renderAuthPopupCallbackResponse(options: {
       try {
         const challenge = await amrIdentity.requestOneTapChallenge({
           expectedOrigin,
-          surface: 'cloud_web',
+          surface: 'motion_web',
           attemptId,
           browserBindingHash,
         });
@@ -1621,13 +1654,15 @@ function renderAuthPopupCallbackResponse(options: {
           challengeId,
           idToken,
           expectedOrigin,
-          surface: 'cloud_web',
+          surface: 'motion_web',
           browserBindingHash,
           attribution,
           ...(referralCode ? { referralCode } : {}),
           v2Headers,
         });
 
+        const pilotIdentity = await amrPilotAuth?.resolveIdentity(exchanged.authUserId);
+        if (pilotIdentity && !deps.cache) throw new CloudError('AUTH_UNAVAILABLE', 'Unable to save your AMR session.', { status: 503 });
         const { membership } = await amrIdentity.resolveAndProjectLogin(deps.store, {
           authUserId: exchanged.authUserId,
           email: exchanged.email,
@@ -1660,6 +1695,15 @@ function renderAuthPopupCallbackResponse(options: {
           workspaceId: membership.workspace.id,
           ttlSec: DEFAULT_SESSION_TTL_SEC,
         });
+
+        if (pilotIdentity) {
+          try {
+            await deps.cache!.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(pilotIdentity), DEFAULT_SESSION_TTL_SEC);
+          } catch {
+            await revokeBrowserSession(deps.store, { rawToken: session.token }, deps.cache);
+            throw new CloudError('AUTH_UNAVAILABLE', 'Unable to save your AMR session.', { status: 503 });
+          }
+        }
 
         // Close the TOCTOU window across both DB session commit AND Redis sessionProof save:
         // check after commit, persist sessionProof, then run a final logout barrier check

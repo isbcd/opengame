@@ -1,0 +1,18 @@
+[data-motion-studio] .om-embedded-auth {
+  width: min(424px, calc(100vw - var(--motion-space-32)));
+  max-height: calc(100dvh - var(--motion-space-32));
+  overflow: auto;
+  box-sizing: border-box;
+}
+.om-embedded-auth::backdrop { background: var(--motion-overlay); }
+.om-embedded-auth-heading,
+.om-embedded-auth-account { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); }
+.om-embedded-auth-heading { margin-bottom: var(--motion-space-16); }
+.om-embedded-auth-form { display: grid; gap: var(--motion-space-12); min-width: 0; }
+.om-embedded-auth-form label { display: grid; gap: var(--motion-space-6); }
+.om-embedded-auth-form input { width: 100%; min-width: 0; }
+.om-embedded-auth-form .om-muted { text-align: center; }
+.om-embedded-auth-account span { overflow-wrap: anywhere; min-width: 0; }
+.om-embedded-auth-error { color: var(--motion-danger); }
+.om-embedded-auth-loading { display: flex; align-items: center; justify-content: center; gap: var(--motion-space-8); padding-block: var(--motion-space-32); }
+.om-embedded-auth-google { width: 100%; min-width: 0; }
