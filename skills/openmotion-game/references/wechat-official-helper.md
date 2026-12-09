@@ -1,10 +1,10 @@
 # WeChat official Mini Game developer helper
 
-WeChat publishes its own Agent Skill and CLI for building, debugging and launching Mini Games. OpenGame does not bundle either one. This guide says when to use them next to OpenGame's own WeChat path ([wechat-minigame-port.md](wechat-minigame-port.md)), how the user installs them, what to do when they cannot be installed, and which tool owns each step.
+WeChat publishes its own Agent Skill and CLI for building, debugging and launching Mini Games. OpenGame does not bundle either one. This guide says when to use them next to OpenGame's own WeChat path (`wechat-minigame-port.md`, workflow section `wechat`), how the user installs them, what to do when they cannot be installed, and which tool owns each step.
 
 ## When to read this
 
-Read it when the user wants to make, preview, debug or upload a WeChat Mini Game and mentions any of: the official helper or `minigame-helper`, previewing or debugging the WeChat port in a browser, reading its console logs or screenshots, the WeChat developer tools, VS Code preview, or WeChat's guided filing (备案), qualification or review forms. Typical phrases: 「做个微信小游戏」「发到微信」「在微信里预览一下」「上传到微信」「微信小游戏开发者助手」「用官方工具调试」. For a plain publish request, follow [wechat-minigame-port.md](wechat-minigame-port.md) first; this guide only adds the official tools on top.
+Read it when the user wants to make, preview, debug or upload a WeChat Mini Game and mentions any of: the official helper or `minigame-helper`, previewing or debugging the WeChat port in a browser, reading its console logs or screenshots, the WeChat developer tools, VS Code preview, or WeChat's guided filing (备案), qualification or review forms. Typical phrases: 「做个微信小游戏」「发到微信」「在微信里预览一下」「上传到微信」「微信小游戏开发者助手」「用官方工具调试」. For a plain publish request, follow `wechat-minigame-port.md` first; this guide only adds the official tools on top.
 
 ## What it is
 
@@ -44,7 +44,7 @@ OpenGame stays the default inside Studio and for games made with OpenGame. Use t
 
 | Need | Use | Why |
 | --- | --- | --- |
-| Port a web game to `wechat-minigame/` and pass the node smoke test | OpenGame ([port rules](wechat-minigame-port.md)) | Same game rules, numbers and copy as the web game; the publish status reads `port-report.json`. |
+| Port a web game to `wechat-minigame/` and pass the node smoke test | OpenGame (port rules in `wechat-minigame-port.md`) | Same game rules, numbers and copy as the web game; the publish status reads `port-report.json`. |
 | See the ported game running before a device test: browser preview, console logs, screenshots, frame bursts | Official CLI, read-only: `minigame-helper preview start --project "<game>/wechat-minigame"`, then `preview logs --lines 100`, `preview screenshot`, `preview stop` | The smoke test only checks logic in node. The preview shows layout, the capsule safe area and runtime errors. Fix issues in the OpenGame port and rerun its smoke test. |
 | AppID, upload key, IP allowlist, preview QR code and development upload | OpenGame WeChat publish action (`openmotion_game_wechat`, or `opendesign_publish(target="wechat_minigame")` on Kernel v2) | The key stays in `~/.config/opendesign-wechat/` and the Studio panel tracks steps from the same status. |
 | Service category, review copy, filing (备案), qualification and release | OpenGame steps, plus the official onboarding panel (`minigame-helper onboarding open`) when the user wants WeChat's guided forms | The official panel walks WeChat's own forms; the account owner still submits them. |
