@@ -440,7 +440,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
 });
 
 export type AppNavigationProps = {
-  currentPage: 'explore' | 'mcp' | 'agent' | null;
+  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
   activeChatId: string | null;
   activeGameId?: string | null;
   destination: StudioDestination | null;
@@ -455,7 +455,7 @@ export type AppNavigationProps = {
   onNewTask: () => void;
   onOpenAgentStart?: (mode: SuperAgentRouteMode | null) => void;
   onSelectChat: (chatId: string) => void;
-  onOpenPage: (page: 'explore' | 'mcp' | 'agent', client?: McpClient) => void;
+  onOpenPage: (page: 'explore' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
   onNavigate: (destination: StudioDestination | null) => void;
   onNavigateSound?: (destination: StudioDestination, soundTab?: SoundTabId | null) => void;
   onChooseStudio: (studio: CreativeStudio, kind?: Modality) => void;
@@ -580,7 +580,7 @@ export function useEffectiveStudioContext({
   soundTab,
   activeChatIntent,
 }: {
-  currentPage: 'explore' | 'mcp' | 'agent' | null;
+  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
   activeChatId?: string | null;
   specialty?: { id: string } | null;
   motionActive?: boolean;
