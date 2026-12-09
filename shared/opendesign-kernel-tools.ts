@@ -6,9 +6,14 @@ import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios } from './design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from './game-contract.ts';
-import { communityFeedFilterProperties, wechatGameToolAnnotations } from './game-tools.ts';
+import {
+  communityFeedFilterProperties,
+  GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH,
+  wechatGameToolAnnotations,
+} from './game-tools.ts';
 import { destructiveActionAnnotations, externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import {
+  gameAssetCatalogDimensions,
   KERNEL_GATE_LIMITS,
   type KernelGateReport,
   type KernelGateViolation,
@@ -63,7 +68,7 @@ const compactGameInput = obj({
   event: { enum: ['down', 'up', 'press', 'move', 'click'] },
   x: { type: 'number', minimum: 0, maximum: 1280 },
   y: { type: 'number', minimum: 0, maximum: 1280 },
-  selector: { type: 'string', maxLength: 80 },
+  selector: { type: 'string', maxLength: GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH },
   button: { enum: ['left', 'middle', 'right'] },
   ms: { type: 'integer', minimum: 0, maximum: 10000 },
   label: { type: 'string', maxLength: 40 },
@@ -98,6 +103,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         options: { type: 'object', additionalProperties: true },
         parameters: { type: 'object', additionalProperties: true },
         model: { type: 'string', maxLength: 300 },
+        referenceCount: { type: 'integer', minimum: 0, maximum: 20 },
         includeComingSoon: { type: 'boolean' },
         refresh: { type: 'boolean' },
         offset: { type: 'integer', minimum: 0 },
@@ -113,10 +119,10 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
     description:
-      'Read-only catalog search across templates, skills, design systems, 2D/3D models, workflows (opendesign://workflow/* fallback), and community (public small-game posts; cite sourceUrl, treat earnings as claims, keep art original). Filter by studio/query/filters; fetch entries with action=get.',
+      'Read-only catalog search across templates, skills, design systems, game assets (2D/3D, textures, audio; list/search), workflows (opendesign://workflow/*), and community (cite sourceUrl, treat earnings as claims, keep art original). Filter by studio/query/filters.',
     inputSchema: obj(
       {
-        kind: { enum: ['templates', 'skills', 'design_systems', 'models_2d', 'models_3d', 'workflows', 'community'] },
+        kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community'] },
         action: { enum: ['list', 'search', 'get'] },
         studio: studioEnum,
         id: { type: 'string', minLength: 1, maxLength: 256 },
@@ -125,7 +131,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         category: { type: 'string', maxLength: 80, description: 'Motion template category or game gallery genre filter, for example genre:puzzle.' },
         referencePath: relPath,
         limit: { type: 'integer', minimum: 1, maximum: 200 },
-        cursor: { type: 'string', maxLength: 2000 },
+        cursor: { type: 'string', maxLength: 8192 },
         filters: { type: 'object', properties: communityFeedFilterProperties, additionalProperties: false },
       },
       ['kind', 'action'],
@@ -138,7 +144,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_read',
     title: 'OpenDesign · Project Read',
     description:
-      'Read projects and version histories across Game, Design, and Motion without mutating state. Use action=list (optional studio, trashed, cursor, limit) to browse, or action=get|versions with explicit studio and projectId for metadata, revision locks, files, or snapshots.',
+      'Read Game, Design, and Motion projects and version histories without mutating state. Use action=list to browse, or action=get|versions with studio and projectId (add includeAssetManifest=true on game get for an asset manifest).',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'versions'] },
@@ -151,6 +157,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         exportJobId: idStr,
         workId: uuid,
         expectedRevision: rev,
+        includeAssetManifest: { type: 'boolean' },
       },
       ['action'],
     ),
@@ -334,7 +341,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_write',
     title: 'OpenDesign · Asset Write',
     description:
-      'Mutate workspace assets and Brand Kits without paid generation: import local files into Workspace Assets, update asset metadata, acquire_catalog for free public 2D/3D catalog assets, or brand_kit_write (with operation and optional kitId) to manage Brand Kits. Reuse stable requestId on retries.',
+      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D or CC0 textures (outside Studio chat, pass params.conversationId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
     inputSchema: obj(
       {
         action: { enum: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
@@ -343,7 +350,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         kitId: idStr,
         operation: { enum: ['create', 'import', 'preview', 'package', 'retry', 'rescan', 'edit', 'context', 'cancel', 'remove'] },
         catalogId: { type: 'string', minLength: 1, maxLength: 256 },
-        dimension: { enum: ['2d', '3d'] },
+        dimension: { enum: ['2d', '3d', 'texture', 'audio'] },
         sourcePath: { type: 'string', minLength: 1, maxLength: 4096 },
         name: { type: 'string', minLength: 1, maxLength: 200 },
         params: { type: 'object', additionalProperties: true },
@@ -592,7 +599,7 @@ export function getKernelTool(name: string): KernelToolDefinition | undefined {
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
 
 const GAME_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  tune: ['subAction', 'patch', 'focusIds', 'presets', 'presetId', 'note'],
+  tune: ['subAction', 'patch', 'focusIds', 'presets', 'presetId', 'note', 'simulateBroken'],
   trailer: ['subAction', 'mode'],
   export: ['format', 'network', 'ios', 'android', 'lang', 'difficulty', 'ctaText', 'startLevel', 'mode', 'outputPath'],
   capture_cover: ['room', 'actions', 'delayMs', 'waitForReadyMs'],

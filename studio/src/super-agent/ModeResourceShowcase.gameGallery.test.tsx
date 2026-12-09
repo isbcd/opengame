@@ -78,7 +78,6 @@ it('retains loaded and failed game covers while appending a delayed hosted page'
 });
 
 it.each([
-  // The news tab is labelled Community since the Community filter merged into it (#631).
   { browseGameNews: true, gameStudio: true, expectedTab: 'Community' },
   { browseGameNews: false, gameStudio: true, expectedTab: 'Community' },
   { browseGameNews: true, gameStudio: false, expectedTab: 'Templates' },

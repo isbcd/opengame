@@ -41,9 +41,72 @@ export function previewUrl(id: string) {
   return `/motion-api/publish/wechat/preview-image/${encodeURIComponent(id)}`;
 }
 
+export type WechatAdUnitInput = {
+  rewardedUnitId?: string;
+  interstitialUnitId?: string;
+  bannerUnitId?: string;
+  adUnits?: Record<string, string>;
+};
+
+export interface WechatAdsConfigSummary {
+  rewardedUnitId: string;
+  interstitialUnitId: string;
+  bannerUnitId: string;
+  declaredPlacements: Array<{ id: string; kind: 'rewarded' | 'interstitial' | 'banner'; label?: string }>;
+}
+
+export function parseWechatAdUnits(input: any): WechatAdUnitInput {
+  const out: WechatAdUnitInput = {};
+  for (const field of ['rewardedUnitId', 'interstitialUnitId', 'bannerUnitId'] as const) {
+    if (input?.[field] !== undefined) {
+      if (typeof input[field] !== 'string' || input[field].length > 128) {
+        throw new PublishError(400, 'INVALID_REQUEST', `${field} must be a string of at most 128 characters`);
+      }
+      const trimmed = input[field].trim();
+      if (/\s/.test(trimmed)) {
+        throw new PublishError(400, 'INVALID_REQUEST', 'Ad unit IDs cannot contain spaces.');
+      }
+      // Preserve explicit empty string so callers can clear a previously saved default ad unit ID.
+      out[field] = trimmed;
+    }
+  }
+  if (input?.adUnits !== undefined) {
+    if (!input.adUnits || typeof input.adUnits !== 'object' || Array.isArray(input.adUnits)) {
+      throw new PublishError(400, 'INVALID_REQUEST', 'adUnits must be an object mapping placement IDs to ad unit IDs');
+    }
+    const entries = Object.entries(input.adUnits);
+    if (entries.length > 32) {
+      throw new PublishError(400, 'INVALID_REQUEST', 'adUnits accepts at most 32 entries');
+    }
+    const cleaned: Record<string, string> = {};
+    for (const [key, val] of entries) {
+      if (!key || key.length > 64 || typeof val !== 'string' || val.length > 128) {
+        throw new PublishError(400, 'INVALID_REQUEST', 'adUnits entries must map placement IDs (<=64 chars) to string ad unit IDs (<=128 chars)');
+      }
+      const trimmed = val.trim();
+      if (/\s/.test(trimmed)) {
+        throw new PublishError(400, 'INVALID_REQUEST', 'Ad unit IDs cannot contain spaces.');
+      }
+      cleaned[key] = trimmed;
+    }
+    out.adUnits = cleaned;
+  }
+  return out;
+}
+
+export function hasWechatAdUnitInput(adInput: WechatAdUnitInput): boolean {
+  return (
+    adInput.rewardedUnitId !== undefined
+    || adInput.interstitialUnitId !== undefined
+    || adInput.bannerUnitId !== undefined
+    || adInput.adUnits !== undefined
+  );
+}
+
 export type WechatAction = {
   id: string; action: 'status' | 'set_appid' | 'confirm' | 'confirm_upload' | 'ip_check' | 'preview' | 'upload';
   appid?: string; step?: ConfirmStep; present?: boolean; version?: string; desc?: string; confirmMissing?: boolean;
+  rewardedUnitId?: string; interstitialUnitId?: string; bannerUnitId?: string; adUnits?: Record<string, string>;
 };
 
 const NON_CONFIRM_STEP_HINTS: Readonly<Record<Exclude<StepKey, ConfirmStep>, string>> = {
@@ -66,11 +129,12 @@ function invalidStepError(step: unknown): PublishError {
 export function validateWechatAction(input: any): asserts input is WechatAction {
   const actions = ['status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'];
   if (!input || typeof input !== 'object' || Array.isArray(input)
-    || Object.keys(input).some(key => !['id', 'action', 'appid', 'step', 'version', 'desc', 'confirmMissing', 'present'].includes(key))
+    || Object.keys(input).some(key => !['id', 'action', 'appid', 'step', 'version', 'desc', 'confirmMissing', 'present', 'rewardedUnitId', 'interstitialUnitId', 'bannerUnitId', 'adUnits'].includes(key))
     || !actions.includes(input.action)
     || typeof input.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}$/.test(input.id)) {
     throw new PublishError(400, 'INVALID_REQUEST', 'A game id and valid WeChat action are required');
   }
+  parseWechatAdUnits(input);
   if (input.appid !== undefined) appId(input.appid);
   if (input.version !== undefined && (typeof input.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(input.version))) throw new PublishError(400, 'INVALID_VERSION', 'Version must have the form 1.0.0');
   if (input.desc !== undefined && (typeof input.desc !== 'string' || input.desc.length > 200)) throw new PublishError(400, 'INVALID_DESC', 'Description must be at most 200 characters');
@@ -107,7 +171,8 @@ export type WechatProjectStatus = {
 };
 
 export function wechatPublishStatus(id: string, state: PublishState, project: WechatProjectStatus,
-  game: { title: string; description: string; controls?: string }, hasKey: boolean, keyRejected: boolean) {
+  game: { title: string; description: string; controls?: string }, hasKey: boolean, keyRejected: boolean,
+  adsConfig?: WechatAdsConfigSummary) {
   const steps = stepKeys.map(key => {
     let status: 'done' | 'todo' | 'blocked' | 'unknown' = 'todo';
     let at: string | undefined, detail: string | undefined;
@@ -137,7 +202,7 @@ export function wechatPublishStatus(id: string, state: PublishState, project: We
     gameId: id, appid: state.appid ?? null, hasKey, keyRejected,
     project: { exists: project.exists, hasGameJs: project.hasGameJs, hasGameJson: project.hasGameJson,
       totalBytes: project.totalBytes, mainPackageLimitBytes: project.mainPackageLimitBytes, portReady: project.portReady },
-    steps, current,
+    steps, current, ...(adsConfig ? { adsConfig } : {}),
     ipCheck: state.ipCheck ?? null, preview: state.preview ? { createdAt: state.preview.createdAt, qrcodeUrl: previewUrl(id) } : null,
     upload: state.upload ?? null, uploadedVersion: state.uploadedVersion ?? null, nextVersion,
     game: { title: game.title, description: game.description, controls: game.controls },
