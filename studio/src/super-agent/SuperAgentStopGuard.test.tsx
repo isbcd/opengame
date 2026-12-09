@@ -571,4 +571,149 @@ describe('Super Agent Stop deduplication and stale snapshot guard (OPEND-6423)',
     await flush();
     expect(container!.querySelector('[data-stop]')).toBeNull();
   });
+
+  it('keeps Stop disabled while cloud fast-ack reports stopRequested and clears once SSE delivers cancelled (OPEND-6617)', async () => {
+    const chatId = '77777777-7777-4777-8777-777777777777';
+    const inputRecord = { requestId: `og-turn:${chatId}:req-1`, sessionId: 's-1', startedAt: 1000 };
+    const runningR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const stoppingR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const cancelledR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'cancelled',
+      updatedAt: 3500,
+      remote: {},
+    });
+    const { stopCalls } = installWorkspaceFetch({
+      initialChat: runningR1,
+      onStop: async () => jsonResponse({ conversation: stoppingR1 }),
+    });
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={chatId}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const stopBtn = container!.querySelector<HTMLButtonElement>('[data-stop]')!;
+    await act(async () => { stopBtn.click(); });
+    await flush();
+
+    // Fast-ack HTTP 200 resolved with stopRequested=true: Stop button must remain disabled & busy.
+    expect(stopCalls).toHaveLength(1);
+    const stoppingBtn = container!.querySelector<HTMLButtonElement>('[data-stop]')!;
+    expect(stoppingBtn).toBeTruthy();
+    expect(stoppingBtn.disabled).toBe(true);
+    expect(stoppingBtn.getAttribute('aria-busy')).toBe('true');
+
+    // Clicking again while server is stopping must not send a duplicate POST /stop.
+    await act(async () => { stoppingBtn.click(); });
+    await flush();
+    expect(stopCalls).toHaveLength(1);
+
+    // SSE eventually delivers terminal cancelled state.
+    const sse = FakeEventSource.instances.at(-1)!;
+    await act(async () => { sse.emit('chat', cancelledR1, '2'); });
+    await flush();
+    expect(container!.querySelector('[data-stop]')).toBeNull();
+  });
+
+  it('unlocks Stop and shows retry toast once when SSE reverts stopRequested after blackhole timeout (OPEND-6617)', async () => {
+    const chatId = '88888888-8888-4888-8888-888888888888';
+    const inputRecord = { requestId: `og-turn:${chatId}:req-1`, sessionId: 's-1', startedAt: 1000 };
+    const runningR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const stoppingR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const revertedR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 4000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const cancelledR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'cancelled',
+      updatedAt: 5000,
+      remote: {},
+    });
+    let attempt = 0;
+    const { stopCalls } = installWorkspaceFetch({
+      initialChat: runningR1,
+      onStop: async () => {
+        attempt += 1;
+        return jsonResponse({ conversation: attempt === 1 ? stoppingR1 : cancelledR1 });
+      },
+    });
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={chatId}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    await act(async () => { container!.querySelector<HTMLButtonElement>('[data-stop]')!.click(); });
+    await flush();
+    expect(stopCalls).toHaveLength(1);
+    expect(container!.querySelector<HTMLButtonElement>('[data-stop]')!.disabled).toBe(true);
+
+    // Server blackhole timeout clears stopRequested on the same activeInput via SSE.
+    const sse = FakeEventSource.instances.at(-1)!;
+    await act(async () => { sse.emit('chat', revertedR1, '2'); });
+    await flush();
+
+    const recoveredBtn = container!.querySelector<HTMLButtonElement>('[data-stop]')!;
+    expect(recoveredBtn).toBeTruthy();
+    expect(recoveredBtn.disabled).toBe(false);
+    expect(document.body.textContent).toContain('Could not stop Agent');
+
+    // User can click Stop again to retry.
+    await act(async () => { recoveredBtn.click(); });
+    await flush();
+    expect(stopCalls).toHaveLength(2);
+    expect(container!.querySelector('[data-stop]')).toBeNull();
+  });
 });

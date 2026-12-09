@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  SuperAgentCluster,
-  SuperAgentClusterOwner,
-  SuperAgentControlCommand,
-  SuperAgentControlRequestCommand,
-  SuperAgentControlResult,
-  SuperAgentOwnerCluster,
-  SuperAgentStreamPacket,
+import {
+  DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS,
+  type SuperAgentCluster,
+  type SuperAgentClusterOwner,
+  type SuperAgentControlCommand,
+  type SuperAgentControlRequestCommand,
+  type SuperAgentControlResult,
+  type SuperAgentOwnerCluster,
+  type SuperAgentStreamPacket,
 } from '../contracts/super-agent-cluster.ts';
 import type { EventBusListener } from '../infra/redis.ts';
 import { PROCESS_TURN_HOLDER } from './agent-turns.ts';
 
 /** How long a queued message's session key stays in Redis waiting for its turn to drain. */
 const QUEUED_SESSION_TTL_SEC = 24 * 60 * 60;
-/** Default wait for the turn-holding replica to acknowledge a cross-Pod control command. */
-export const DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS = 2_500;
+export { DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS };
 
 export interface SuperAgentClusterRedisHash {
   hset(key: string, field: string, value: string): Promise<unknown>;

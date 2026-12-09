@@ -1292,12 +1292,33 @@ export function SuperAgentWorkspace({
   // Apply chat snapshot and sync tabs / agent choices
   const upsertGlobalConversation = agentTasks?.upsertConversation;
 
+  const isChatServerStopping = (chat: SuperAgentChat | null | undefined): boolean => Boolean(
+    chat
+    && (chat.state === 'running' || chat.state === 'waiting')
+    && chat.remote?.activeInput?.stopRequested,
+  );
+
   const applyChatSnapshot = useCallback((next: SuperAgentChat, isInitialLoad = false) => {
     if (!isInitialLoad) {
       if (routedChatIdRef.current && next.id !== routedChatIdRef.current) return;
       if (!routedChatIdRef.current && latestSnapshot.current?.id !== next.id) return;
     }
-    if (isStaleSuperAgentSnapshot(latestSnapshot.current, next)) return;
+    const previous = latestSnapshot.current;
+    if (isStaleSuperAgentSnapshot(previous, next)) return;
+    // Detect an async Stop revert (OPEND-6617): fast-ack returned stopRequested=true, then Pilot
+    // failed to accept cancel before confirm timeout and the server cleared stopRequested on the
+    // same still-running input so the Stop button becomes retryable again.
+    const revertedAsyncStop = Boolean(
+      !isInitialLoad
+      && previous
+      && previous.id === next.id
+      && !stoppingChatMapRef.current.has(next.id)
+      && isChatServerStopping(previous)
+      && (next.state === 'running' || next.state === 'waiting')
+      && previous.remote?.activeInput?.requestId
+      && next.remote?.activeInput?.requestId === previous.remote.activeInput.requestId
+      && !next.remote?.activeInput?.stopRequested,
+    );
     // Unlock Stop only once the stopped turn actually leaves the active state via SSE,
     // or a genuinely new turn (distinct latest user message) starts running. Same-turn
     // streaming progress ticks (and cloud stopRequested persistence) keep Stop locked.
@@ -1325,6 +1346,9 @@ export function SuperAgentWorkspace({
       setConversations(prev => upsertChatSummary(prev, next));
     }
     setPermissionMode(next.permissionMode);
+    if (revertedAsyncStop) {
+      showToast('Could not stop Agent');
+    }
 
     if (isInitialLoad && next.messages.length > 0) {
       setSelection({
@@ -1431,7 +1455,7 @@ export function SuperAgentWorkspace({
       refreshResources();
     }
     prevBusyRef.current = busy;
-  }, [refreshResources, setConversations, upsertGlobalConversation]);
+  }, [refreshResources, setConversations, showToast, upsertGlobalConversation]);
 
   const backgroundActiveChatId = !active && activeChat && (activeChat.state === 'running' || activeChat.state === 'waiting')
     ? activeChat.id
@@ -1931,8 +1955,8 @@ export function SuperAgentWorkspace({
   const handleStop = async () => {
     if (!activeChat) return;
     const targetId = activeChat.id;
-    if (stoppingChatMapRef.current.has(targetId)) return;
     const currentSnapshot = latestSnapshot.current?.id === targetId ? latestSnapshot.current : activeChat;
+    if (stoppingChatMapRef.current.has(targetId) || isChatServerStopping(currentSnapshot)) return;
     const baseLastUserMessageId = [...currentSnapshot.messages].reverse().find(msg => msg.role === 'user')?.id ?? null;
     const stopEntry = { token: ++stopSeqRef.current, baseUpdatedAt: currentSnapshot.updatedAt, baseLastUserMessageId };
     stoppingChatMapRef.current.set(targetId, stopEntry);
@@ -3840,7 +3864,7 @@ export function SuperAgentWorkspace({
             loading={loadingChat}
             loadFailed={loadFailed}
             sending={sending}
-            stopping={Boolean(activeChat && stoppingChatIds.has(activeChat.id))}
+            stopping={Boolean(activeChat && (stoppingChatIds.has(activeChat.id) || isChatServerStopping(activeChat)))}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}

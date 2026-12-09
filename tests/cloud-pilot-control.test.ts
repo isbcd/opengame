@@ -72,9 +72,14 @@ class FakePilot {
   events_: SettledEvent[] = [];
   drafts: StreamUpdate[] = [];
   cancels = 0;
+  readonly cancelRequestIds: string[] = [];
   reachable = true;
   /** Whether a cancel ends the inputs Pilot is running. */
   obeysCancel = true;
+  /** Optional delay after cancel acceptance before inputs transition to cancelled. */
+  cancelTerminalDelayMs = 0;
+  /** Optional hook invoked inside `cancel().execute(signal)` before marking inputs cancelled. */
+  onCancel?: (sessionId: string, requestId: string, signal?: AbortSignal) => Promise<void> | void;
   initialInputState: 'queued' | 'processing' = 'processing';
   private readonly changed = new Set<() => void>();
 
@@ -142,14 +147,25 @@ class FakePilot {
     };
   }
 
-  cancel(_sessionId: string, requestId = `cancel-${this.cancels}`) {
+  cancel(sessionId: string, requestId = `cancel-${this.cancels}`) {
     return {
       requestId,
-      execute: async () => {
+      execute: async (signal?: AbortSignal) => {
+        this.cancelRequestIds.push(requestId);
+        if (this.onCancel) {
+          await this.onCancel(sessionId, requestId, signal);
+        }
         this.ask();
         this.cancels += 1;
         if (this.obeysCancel) {
-          for (const [id, held] of this.inputs) if (held.state === 'processing' || held.state === 'queued') this.finish(id, 'cancelled', 'aborted');
+          const markCancelled = () => {
+            for (const [id, held] of this.inputs) if (held.state === 'processing' || held.state === 'queued') this.finish(id, 'cancelled', 'aborted');
+          };
+          if (this.cancelTerminalDelayMs > 0) {
+            setTimeout(markCancelled, this.cancelTerminalDelayMs).unref();
+          } else {
+            markCancelled();
+          }
         }
         return { commandId: `cmd-${requestId}` };
       },
@@ -238,8 +254,8 @@ const sendId = pilotInputRequestId('chat-1', 'req-2');
 const earlierRecord = (): SuperAgentPilotInput => ({ requestId: 'og-turn:chat-1:req-1', sessionId: 's-1', startedAt: 1 });
 const settle = async () => { for (let i = 0; i < 5; i += 1) await delay(5); };
 /** Waits for something the service does in the background. */
-const until = async (done: () => boolean | Promise<boolean>, what: string) => {
-  for (let i = 0; i < 400 && !await done(); i += 1) await delay(5);
+const until = async (done: () => boolean | Promise<boolean>, what: string, maxAttempts = 400) => {
+  for (let i = 0; i < maxAttempts && !await done(); i += 1) await delay(5);
   assert.ok(await done(), `timed out waiting until ${what}`);
 };
 
@@ -1968,6 +1984,7 @@ async function withTwoCloudPods(
     runtimeFor: (sessionKey: string) => any;
     grants: PilotGrants & { openedSessions: string[]; adoptedSessions: string[] };
   }) => Promise<void>,
+  podOptions?: { pilotStopConfirmMs?: number; pilotStopFastAckMs?: number },
 ) {
   const savedEnv = { ...process.env };
   process.env.APP_DEPLOYMENT_MODE = 'cloud';
@@ -2025,8 +2042,12 @@ async function withTwoCloudPods(
   setSuperAgentCluster(storeB.directory, clusterB.forOwner(CLUSTER_TEST_OWNER));
   setSuperAgentPilotAccessResolver(storeB.directory, accessFor);
 
-  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60 });
-  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60 });
+  const serviceOpts = {
+    pilotStopConfirmMs: podOptions?.pilotStopConfirmMs ?? 60,
+    ...(podOptions?.pilotStopFastAckMs !== undefined ? { pilotStopFastAckMs: podOptions.pilotStopFastAckMs } : {}),
+  };
+  const replicaA = new SuperAgentConversations(storeA, serviceOpts);
+  const replicaB = new SuperAgentConversations(storeB, serviceOpts);
   try {
     await run({ replicaA, replicaB, clusterA, clusterB, turns, conversations, runtimeFor, grants });
   } finally {
@@ -2207,11 +2228,15 @@ test('multi-replica (OPEND-6159): stop, approve, steer, sendQueuedMessageNow, co
       assert.equal(approvedFromB.state, 'running');
       assert.deepEqual(approvedFromB.approvals, []);
 
-      // 3. Cross-Pod stop from Replica B cancels Turn 1 on Replica A and leaves queued messages paused.
+      // 3. Cross-Pod stop from Replica B fast-acks stopping on Replica A, settles to cancelled, and leaves queued messages paused.
       await replicaB.enqueueMessage(chat.id, { requestId: 'q-paused', text: 'Keep queued on user stop' }, runtimeFor('sess-b').pilotAccess);
       const stoppedFromB = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
-      assert.equal(stoppedFromB.state, 'cancelled');
+      assert.ok(
+        stoppedFromB.state === 'cancelled' || (stoppedFromB.state === 'running' && stoppedFromB.remote?.activeInput?.stopRequested === true),
+        'user Stop returns stopping fast-ack or settled cancelled snapshot',
+      );
       await until(() => !replicaA.active.has(chat.id) && !turns.holds.has(chat.id), 'Replica A released Turn 1');
+      assert.equal((await replicaB.get(chat.id)).state, 'cancelled');
       assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
       assert.equal((await replicaB.get(chat.id)).queuedMessages?.length, 1, 'user-cancelled turn does not auto-drain');
 
@@ -2266,7 +2291,12 @@ test('multi-replica (OPEND-6159): stop, approve, steer, sendQueuedMessageNow, co
       // If frozen Replica A wakes up after lease takeover, renewHold fences and detaches it locally without touching B's hold.
       await (replicaA as unknown as { renewHold(id: string, active: unknown): Promise<void> }).renewHold(chat2.id, crashedActive);
       const stoppedAfterCrash = await replicaB.stop(chat2.id, undefined, 'cancelled', { userCancelled: true });
-      assert.equal(stoppedAfterCrash.state, 'cancelled');
+      assert.ok(
+        stoppedAfterCrash.state === 'cancelled' || (stoppedAfterCrash.state === 'running' && stoppedAfterCrash.remote?.activeInput?.stopRequested === true),
+        'user Stop returns stopping fast-ack or settled cancelled snapshot after takeover',
+      );
+      await until(() => !replicaB.active.has(chat2.id) && !turns.holds.has(chat2.id), 'Replica B finished taken-over stop');
+      assert.equal((await replicaB.get(chat2.id)).state, 'cancelled');
       assert.equal(pilot.inputs.get(reqCrash)?.state, 'cancelled', 'Replica B stopped the taken-over Pilot turn via sealed grant');
       assert.equal(turns.grants.has(chat2.id), false, 'sealed grant was cleaned up');
 
@@ -2318,9 +2348,13 @@ test('multi-replica (OPEND-6159): stop, approve, steer, sendQueuedMessageNow, co
       try {
         const retriedStop = await replicaB.stop(chat4.id, undefined, 'cancelled', { userCancelled: true });
         assert.equal(stopAttempts, 2, 'retried requestChatControl once after lost ack');
-        assert.equal(retriedStop.state, 'cancelled');
-        assert.equal(pilot.inputs.get(reqLiveLostAck)?.state, 'cancelled');
+        assert.ok(
+          retriedStop.state === 'cancelled' || (retriedStop.state === 'running' && retriedStop.remote?.activeInput?.stopRequested === true),
+          'retried user Stop returns stopping fast-ack or settled cancelled snapshot',
+        );
         await until(() => !replicaA.active.has(chat4.id), 'Replica A active turn ended after retried stop');
+        assert.equal((await replicaB.get(chat4.id)).state, 'cancelled');
+        assert.equal(pilot.inputs.get(reqLiveLostAck)?.state, 'cancelled');
       } finally {
         ownerClusterB.requestChatControl = realRequestControl;
       }
@@ -2401,3 +2435,277 @@ test('OPEND-6456: cloud steer rejects before appending a follow-up when Pilot ha
     );
   });
 }));
+
+test('OPEND-6617: cross-replica user Stop fast-acks in ~1s when Pilot cancel takes 6s + terminal 4s and settles to cancelled over SSE', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    pilot.cancelTerminalDelayMs = 4_000;
+    pilot.onCancel = async (_sid, _reqId, signal) => {
+      await delay(6_000, undefined, { signal });
+    };
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, turns, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sseOnB = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sseOnB.res as any);
+      try {
+        await replicaA.start(chat.id, { requestId: 'req-slow-stop', text: 'Long running cloud turn' }, runtimeFor('sess-a'));
+        const req1 = pilotInputRequestId(chat.id, 'req-slow-stop');
+        await until(() => pilot.inputs.has(req1), 'Turn 1 running on Pilot');
+
+        const startedAt = Date.now();
+        const fastAck = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        const elapsedMs = Date.now() - startedAt;
+
+        assert.ok(elapsedMs < 2_000, `expected fast-ack around ~1s without 503, took ${elapsedMs}ms`);
+        assert.equal(fastAck.state, 'running');
+        assert.equal(fastAck.remote?.activeInput?.stopRequested, true);
+
+        // Background cancel finishes at 6s and terminal cancelled arrives at 10s, flowing to Replica B over SSE.
+        await until(
+          () => !replicaA.active.has(chat.id) && !turns.holds.has(chat.id),
+          'Replica A finished cancelling Turn 1',
+          2_600,
+        );
+        await until(
+          () => foldStreamFrames(sseOnB.frames).state === 'cancelled',
+          'Replica B SSE subscriber folded to terminal cancelled state',
+          400,
+        );
+        const settled = await replicaB.get(chat.id);
+        assert.equal(settled.state, 'cancelled');
+        assert.equal(settled.remote?.activeInput, undefined);
+        assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+        assert.equal(pilot.cancels, 1);
+      } finally {
+        sseOnB.res.end();
+      }
+    }, { pilotStopConfirmMs: 12_000, pilotStopFastAckMs: 1_000 });
+  })));
+
+test('OPEND-6617: same-replica user Stop returns immediately once Pilot accepts cancel without waiting for terminal state', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    pilot.cancelTerminalDelayMs = 300;
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-local-fast', text: 'Build a puzzle' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-local-fast');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      const startedAt = Date.now();
+      const fastAck = await replicaA.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.ok(elapsedMs < 150, `expected immediate ack after cancel acceptance, took ${elapsedMs}ms`);
+      assert.equal(fastAck.state, 'running');
+      assert.equal(fastAck.remote?.activeInput?.stopRequested, true);
+
+      await until(async () => (await replicaA.get(chat.id)).state === 'cancelled', 'Turn settled to cancelled');
+      assert.equal((await replicaA.get(chat.id)).remote?.activeInput, undefined);
+      assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+    }, { pilotStopConfirmMs: 5_000, pilotStopFastAckMs: 1_000 });
+  })));
+
+test('OPEND-6617: user Stop reports 503 honestly when Pilot rejects or is unreachable and allows retrying once Pilot recovers', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-reject', text: 'Build a racer' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-reject');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      // Pilot immediately refuses / unreachable: both cross-replica and same-replica user Stop must reject with 503.
+      pilot.reachable = false;
+      await assert.rejects(
+        () => replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true }),
+        (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'TURN_CONTROL_UNAVAILABLE',
+      );
+      const afterCrossFailure = await replicaB.get(chat.id);
+      assert.equal(afterCrossFailure.state, 'running');
+      assert.notEqual(afterCrossFailure.remote?.activeInput?.stopRequested, true, 'failed cancel must not leave stopRequested stuck true');
+
+      await assert.rejects(
+        () => replicaA.stop(chat.id, undefined, 'cancelled', { userCancelled: true }),
+        (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'TURN_CONTROL_UNAVAILABLE',
+      );
+      const afterSameFailure = await replicaA.get(chat.id);
+      assert.equal(afterSameFailure.state, 'running');
+      assert.notEqual(afterSameFailure.remote?.activeInput?.stopRequested, true);
+
+      // Once Pilot recovers, retrying Stop succeeds and settles to cancelled.
+      pilot.reachable = true;
+      const retried = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      assert.ok(
+        retried.state === 'cancelled' || (retried.state === 'running' && retried.remote?.activeInput?.stopRequested === true),
+      );
+      await until(async () => (await replicaB.get(chat.id)).state === 'cancelled', 'Turn cancelled after Pilot recovered');
+      assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+    }, { pilotStopConfirmMs: 5_000, pilotStopFastAckMs: 1_000 });
+  })));
+
+test('OPEND-6617: blackhole cancel failing after fast-ack retries with same requestId, then reverts stopRequested on timeout so Stop is retryable', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    let cancelCalls = 0;
+    pilot.onCancel = async (_sid, _reqId, signal) => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        // Hang past the 1s fast-ack window, then fail at 2s.
+        await delay(2_000, undefined, { signal });
+      }
+      throw sdkError('network');
+    };
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sseOnB = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sseOnB.res as any);
+      try {
+        await replicaA.start(chat.id, { requestId: 'req-blackhole', text: 'Turn hitting blackhole cancel' }, runtimeFor('sess-a'));
+        const req1 = pilotInputRequestId(chat.id, 'req-blackhole');
+        await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+        const startedAt = Date.now();
+        const fastAck = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        const elapsedMs = Date.now() - startedAt;
+
+        assert.ok(elapsedMs >= 900 && elapsedMs < 1_800, `expected ~1s fast-ack, took ${elapsedMs}ms`);
+        assert.equal(fastAck.state, 'running');
+        assert.equal(fastAck.remote?.activeInput?.stopRequested, true);
+
+        // After 2s failure, background retries with the same requestId; after confirmMs (3.5s) it reverts stopRequested.
+        await until(
+          async () => {
+            const current = await replicaB.get(chat.id);
+            return current.state === 'running' && !current.remote?.activeInput?.stopRequested;
+          },
+          'stopRequested reverted after blackhole confirm window expired',
+          1_200,
+        );
+        await until(
+          () => !foldStreamFrames(sseOnB.frames).remote?.activeInput?.stopRequested,
+          'Replica B SSE received reverted snapshot without stopRequested',
+          400,
+        );
+        assert.ok(pilot.cancelRequestIds.length >= 2, `expected background cancel retries, got ${pilot.cancelRequestIds.length}`);
+        assert.equal(new Set(pilot.cancelRequestIds).size, 1, 'all cancel retries must reuse the exact same requestId');
+        assert.equal(replicaA.active.has(chat.id), true, 'turn remains running when Pilot never accepted cancel');
+
+        // Once Pilot recovers, user can click Stop again and cancel cleanly.
+        pilot.onCancel = undefined;
+        await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        await until(async () => (await replicaB.get(chat.id)).state === 'cancelled', 'Retry Stop succeeded after recovery');
+        assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+      } finally {
+        sseOnB.res.end();
+      }
+    }, { pilotStopConfirmMs: 3_500, pilotStopFastAckMs: 1_000 });
+  })));
+
+test('OPEND-6617: blackhole cancel failing after fast-ack recovers when a background retry with the same requestId succeeds', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    let cancelCalls = 0;
+    pilot.onCancel = async (_sid, _reqId, signal) => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        await delay(350, undefined, { signal });
+        throw sdkError('network');
+      }
+      // Second attempt succeeds immediately.
+    };
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-blackhole-recover', text: 'Recover on retry' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-blackhole-recover');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      const fastAck = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      assert.equal(fastAck.state, 'running');
+      assert.equal(fastAck.remote?.activeInput?.stopRequested, true);
+
+      await until(async () => (await replicaB.get(chat.id)).state === 'cancelled', 'Turn cancelled on retry');
+      assert.equal(pilot.cancelRequestIds.length, 2);
+      assert.equal(new Set(pilot.cancelRequestIds).size, 1, 'retry reused the original cancel requestId');
+      assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+    }, { pilotStopConfirmMs: 3_000, pilotStopFastAckMs: 150 });
+  })));
+
+test('OPEND-6617: cross-replica initiator returns stopping instead of 503 when control ack is lost after stopRequested is persisted', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    pilot.cancelTerminalDelayMs = 200;
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-lost-ack-persisted', text: 'Persisted stop fallback' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-lost-ack-persisted');
+      await until(() => pilot.inputs.has(req1), 'Turn running on Pilot');
+
+      const ownerClusterB = (replicaB as unknown as {
+        cluster: { requestChatControl: (chatId: string, cmd: unknown, timeoutMs?: number) => Promise<unknown> };
+      }).cluster;
+      const realRequestControl = ownerClusterB.requestChatControl.bind(ownerClusterB);
+      let forwarded = false;
+      ownerClusterB.requestChatControl = async (targetChatId, cmd, timeoutMs) => {
+        if (!forwarded) {
+          forwarded = true;
+          // Deliver the stop to Replica A, wait until stopRequested is persisted, then simulate a lost ack reply.
+          void realRequestControl(targetChatId, cmd, timeoutMs);
+          await until(async () => (await replicaB.get(targetChatId)).remote?.activeInput?.stopRequested === true, 'stopRequested persisted');
+        }
+        return null;
+      };
+      try {
+        const res = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        assert.ok(
+          res.state === 'cancelled' || (res.state === 'running' && res.remote?.activeInput?.stopRequested === true),
+          'initiator returns stopping snapshot from DB instead of false 503',
+        );
+        await until(async () => (await replicaB.get(chat.id)).state === 'cancelled', 'Turn settled to cancelled');
+        assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+      } finally {
+        ownerClusterB.requestChatControl = realRequestControl;
+      }
+    }, { pilotStopConfirmMs: 3_000, pilotStopFastAckMs: 1_000 });
+  })));
+
+test('OPEND-6617: cross-replica steer does not fast-ack, rejects with previousTurnRunning when Pilot has not confirmed cancel, and starts turn when confirmed', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    pilot.obeysCancel = false;
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'turn-1', text: 'Make a dog battle game' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'turn-1');
+      await until(() => pilot.inputs.has(req1), 'Turn 1 running on Pilot');
+
+      // 1. Pilot refuses to settle cancellation -> cross-replica steer must reject BEFORE appending the follow-up message.
+      await assert.rejects(
+        () => replicaB.start(chat.id, { requestId: 'turn-2', text: 'Cross-replica steer draft', followUpBehavior: 'steer' }, runtimeFor('sess-b')),
+        { message: PILOT_MESSAGES.previousTurnRunning },
+      );
+      const savedAfterReject = await replicaB.get(chat.id);
+      assert.notEqual(savedAfterReject.state, 'failed', 'chat must not enter failed state');
+      assert.deepEqual(
+        savedAfterReject.messages.filter(msg => msg.role === 'user').map(msg => msg.text),
+        ['Make a dog battle game'],
+        'follow-up draft must not be appended when Pilot has not confirmed cancellation',
+      );
+      assert.equal(pilot.sent.length, 1, 'no second input was sent to Pilot');
+
+      // 2. Pilot confirms cancellation (even with delayed terminal state) -> cross-replica steer waits for confirmation and starts Turn 2 cleanly.
+      pilot.finish(req1, 'cancelled', 'aborted');
+      await replicaA.start(chat.id, { requestId: 'turn-3', text: 'Third turn on A' }, runtimeFor('sess-a'));
+      const req3 = pilotInputRequestId(chat.id, 'turn-3');
+      await until(() => pilot.inputs.has(req3), 'Turn 3 running on Pilot');
+
+      pilot.obeysCancel = true;
+      pilot.cancelTerminalDelayMs = 120;
+      await replicaB.start(chat.id, { requestId: 'turn-4', text: 'Confirmed cross-replica steer', followUpBehavior: 'steer' }, runtimeFor('sess-b'));
+      const req4 = pilotInputRequestId(chat.id, 'turn-4');
+      await until(() => pilot.inputs.has(req4), 'Steered Turn 4 running on Replica B');
+      assert.equal(pilot.inputs.get(req3)?.state, 'cancelled');
+      assert.equal(replicaA.active.has(chat.id), false);
+      assert.equal(replicaB.active.has(chat.id), true);
+    }, { pilotStopConfirmMs: 300, pilotStopFastAckMs: 50 });
+  })));

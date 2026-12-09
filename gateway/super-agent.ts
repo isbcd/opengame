@@ -191,22 +191,25 @@ import {
   type ChatStreamState,
   type SuperAgentChatPatch,
 } from '../shared/super-agent-stream.ts';
-import type {
-  SuperAgentControlCommand,
-  SuperAgentControlResult,
-  SuperAgentOwnerCluster,
-  SuperAgentStreamPacket,
+import {
+  DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS,
+  type SuperAgentControlCommand,
+  type SuperAgentControlResult,
+  type SuperAgentOwnerCluster,
+  type SuperAgentStreamPacket,
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
 import {
   cancelPilotInput,
   PILOT_MESSAGES,
   PILOT_STOP_CONFIRM_MS,
+  PILOT_STOP_FAST_ACK_MS,
   pilotInputRequestId,
   pilotTurnLimitMs,
   pilotTurnTokenAccess,
   resumePilotTurn,
   runPilotTurn,
+  type PilotInputClient,
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
@@ -325,9 +328,13 @@ export type ClaudeTurnRunner = (options: {
 type StopOptions = {
   skipAutoDequeue?: boolean;
   userCancelled?: boolean;
+  /** Wait synchronously for Pilot confirmation instead of returning fast-ack (used by steer and delete). */
+  waitForConfirmation?: boolean;
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
 };
+const TURN_STOP_UNAVAILABLE_MESSAGE =
+  'Could not reach the running conversation right now. Try stopping again in a moment.';
 type ApprovalDecision =
   | { accepted: true }
   | { accepted: false; reason: 'declined' | 'timed_out' | 'forbidden' | 'budget_cap_fail_fast' | 'aborted' | 'stopped'; timeoutMs?: number };
@@ -341,7 +348,14 @@ interface ActiveSuperAgentChat {
   /** The request ID of the input this turn sent to Pilot. */
   pilotRequestId?: string;
   /** Set once Stop has asked Pilot to cancel the input; keeps what Stop was called with for the turn's end. */
-  pilotStop?: { promise: Promise<SuperAgentChat>; error?: string | Error; options?: StopOptions };
+  pilotStop?: {
+    promise: Promise<SuperAgentChat>;
+    fastAck?: Promise<SuperAgentChat>;
+    error?: string | Error;
+    options?: StopOptions;
+    syncRequested?: boolean;
+    wakeForDelete?: () => void;
+  };
   rpc?: AssetAgentRpc;
   abortController?: AbortController;
   chat: SuperAgentChat;
@@ -2677,6 +2691,8 @@ export class SuperAgentConversations {
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
     pilotStopConfirmMs?: number;
+    /** How long a user Stop waits for Pilot's cancel receipt before fast-acking; defaults to `PILOT_STOP_FAST_ACK_MS`. */
+    pilotStopFastAckMs?: number;
   };
 
   constructor(store: WorkspaceStore, options: SuperAgentConversations['options'] = {}) {
@@ -2726,11 +2742,12 @@ export class SuperAgentConversations {
   private async requestRemoteChatControl(
     id: string,
     command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
+    timeoutMs?: number,
   ): Promise<SuperAgentControlResult | null> {
     if (!this.cluster) return null;
-    let ack = await this.cluster.requestChatControl(id, command);
+    let ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     if (!ack && await this.turns.heldElsewhere(id)) {
-      ack = await this.cluster.requestChatControl(id, command);
+      ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     }
     return ack;
   }
@@ -2769,6 +2786,7 @@ export class SuperAgentConversations {
           const chat = await this.stop(id, undefined, 'cancelled', {
             skipAutoDequeue: command.skipAutoDequeue,
             userCancelled: command.userCancelled ?? true,
+            ...(command.waitForConfirmation ? { waitForConfirmation: true } : {}),
           });
           return { ok: true, chat: chat as unknown as StoredChat };
         }
@@ -2797,7 +2815,7 @@ export class SuperAgentConversations {
             active.persistTimer = undefined;
           }
           active.persistDirty = false;
-          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true });
+          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true, waitForConfirmation: true });
           if (active.inFlightTools.size) {
             await Promise.allSettled([...active.inFlightTools]);
           }
@@ -3631,7 +3649,7 @@ export class SuperAgentConversations {
         live.persistTimer = undefined;
       }
       live.persistDirty = false;
-      await this.stop(id, undefined, 'cancelled', { userCancelled: true });
+      await this.stop(id, undefined, 'cancelled', { userCancelled: true, waitForConfirmation: true });
       if (live.inFlightTools.size) {
         await Promise.allSettled([...live.inFlightTools]);
       }
@@ -4616,7 +4634,7 @@ export class SuperAgentConversations {
         }
         this.steering.add(id);
         try {
-          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true });
+          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true, waitForConfirmation: true });
           await existing.done;
         } finally {
           this.steering.delete(id);
@@ -4663,6 +4681,7 @@ export class SuperAgentConversations {
     let releaseControl: (() => Promise<void>) | undefined;
     // Set while this call holds the turn and has not handed the hold to a running turn yet.
     let holding = false;
+    let steeredAcrossReplicas = false;
     try {
       if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
       let acquiredHold = await this.turns.hold(id, holdToken);
@@ -4684,11 +4703,17 @@ export class SuperAgentConversations {
           }
           this.steering.add(id);
           try {
+            // Steer must wait for Pilot confirmation before opening a new turn (OPEND-6617).
+            const steerTimeoutMs = Math.max(
+              DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS,
+              (this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS) + DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS,
+            );
             const ack = await this.requestRemoteChatControl(id, {
               kind: 'stop',
               skipAutoDequeue: true,
               userCancelled: true,
-            });
+              waitForConfirmation: true,
+            }, steerTimeoutMs);
             if (ack && !ack.ok) throw this.controlResultError(ack);
             if (!ack) {
               if (await this.turns.heldElsewhere(id)) {
@@ -4700,6 +4725,10 @@ export class SuperAgentConversations {
               }
               await this.stopDetachedPilot(id);
             }
+            const ackChat = ack?.ok ? (ack.chat as unknown as SuperAgentChat | undefined) : undefined;
+            if (deploymentMode() === 'cloud' && ackChat?.remote?.activeInput) {
+              throw new Error(PILOT_MESSAGES.previousTurnRunning);
+            }
             for (let waitAttempt = 0; waitAttempt < 40 && !acquiredHold; waitAttempt += 1) {
               acquiredHold = await this.turns.hold(id, holdToken);
               if (!acquiredHold) await delay(25);
@@ -4708,6 +4737,7 @@ export class SuperAgentConversations {
             this.steering.delete(id);
           }
           if (!acquiredHold) throw new Error('This Agent is already working');
+          steeredAcrossReplicas = true;
         } else {
           throw new Error('This Agent is already working');
         }
@@ -4718,6 +4748,11 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      // Mirror the same-replica steer guard (OPEND-6456 / OPEND-6617): if Pilot has not confirmed
+      // stopping the earlier input, fail before appending the follow-up message so the draft stays intact.
+      if (steeredAcrossReplicas && deploymentMode() === 'cloud' && chat.remote?.activeInput) {
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
@@ -6649,44 +6684,266 @@ export class SuperAgentConversations {
   }
 
   /**
-   * Stops a turn whose input Pilot holds (OPEND-6093): asks Pilot to cancel it and lets the turn end on
-   * Pilot's answer, which may be that the input had already completed. Without an answer in time the turn
-   * ends here and the input stays recorded as stopped; the next message settles it first.
+   * Stops a turn whose input Pilot holds (OPEND-6093 / OPEND-6617):
+   * - User Stop (`userCancelled` without `waitForConfirmation` / delete): persists `stopRequested` first,
+   *   sends Pilot `cancel` with a fixed `requestId`, and returns an accepted "stopping" snapshot as soon as
+   *   Pilot accepts cancel or the short fast-ack window (~1s) elapses, letting SSE / turn-end deliver the
+   *   terminal `cancelled` state. Fast rejections within the window revert `stopRequested` and throw 503.
+   *   If cancel was still in flight past the window and later fails (blackhole boundary), background retries
+   *   reuse the same `requestId` with backoff up to `PILOT_STOP_CONFIRM_MS`; if still unaccepted, `stopRequested`
+   *   is reverted and broadcast so the user can retry Stop.
+   * - Synchronous Stop (steer, delete, logout, timeout, internal calls): waits up to `PILOT_STOP_CONFIRM_MS`
+   *   for Pilot's final answer before ending locally and leaving `activeInput.stopRequested` set if unconfirmed.
    */
   private stopPilot(active: ActiveSuperAgentChat, error?: string | Error, options?: StopOptions): Promise<SuperAgentChat> {
-    if (active.pilotStop) return active.pilotStop.promise;
+    const useFastAck = Boolean(options?.userCancelled && !options?.waitForConfirmation && !active.deleted);
+    const existing = active.pilotStop;
+    if (existing) {
+      if (options?.skipAutoDequeue) {
+        existing.options = { ...existing.options, skipAutoDequeue: true };
+      }
+      if (!useFastAck) {
+        existing.syncRequested = true;
+        if (active.deleted) existing.wakeForDelete?.();
+        return existing.promise;
+      }
+      if (existing.fastAck) {
+        return existing.fastAck.then(() => structuredClone(active.chat));
+      }
+      return existing.promise;
+    }
+
     const id = active.chat.id;
-    const run = async () => {
-      const record = active.chat.remote!.activeInput!;
+    const confirmMs = this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+
+    if (!useFastAck) {
+      const stopEntry: NonNullable<ActiveSuperAgentChat['pilotStop']> = {
+        promise: Promise.resolve(structuredClone(active.chat)),
+        error,
+        options,
+        syncRequested: true,
+      };
+      active.pilotStop = stopEntry;
+      const runSync = async () => {
+        const record = active.chat.remote!.activeInput!;
+        record.stopRequested = true;
+        await this.persist(active, true);
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), confirmMs);
+        try {
+          let sent: Awaited<ReturnType<typeof cancelPilotInput>> = 'unreachable';
+          try {
+            sent = await cancelPilotInput(this.pilotSessionsFor(active).createPilotClient(active), record, deadline.signal);
+          } catch {
+            // No Pilot client: the turn ends here and the input stays recorded.
+          }
+          // A deleted conversation does not wait for Pilot's answer.
+          if (sent === 'sent' && !active.deleted) {
+            await Promise.race([active.done, delay(confirmMs, undefined, { signal: deadline.signal }).catch(() => {})]);
+          }
+        } finally {
+          clearTimeout(timer);
+          deadline.abort();
+        }
+        if (this.active.get(id) === active && !active.stopped) {
+          return this.stop(id, error, 'cancelled', { ...stopEntry.options, pilotAnswered: true });
+        }
+        await active.done;
+        return structuredClone(active.chat);
+      };
+      const promise = runSync();
+      stopEntry.promise = promise;
+      return promise;
+    }
+
+    const fastAckMs = Math.max(0, Math.min(confirmMs, this.options.pilotStopFastAckMs ?? PILOT_STOP_FAST_ACK_MS));
+    const cancelRequestId = `og-cancel:${id}:${randomUUID()}`;
+    let resolveFastAck!: (chat: SuperAgentChat) => void;
+    let rejectFastAck!: (err: unknown) => void;
+    let fastAckSettled = false;
+    const fastAck = new Promise<SuperAgentChat>((resolve, reject) => {
+      resolveFastAck = (chat) => {
+        if (fastAckSettled) return;
+        fastAckSettled = true;
+        resolve(chat);
+      };
+      rejectFastAck = (err) => {
+        if (fastAckSettled) return;
+        fastAckSettled = true;
+        reject(err);
+      };
+    });
+
+    const phaseBAbort = new AbortController();
+    const stopEntry: NonNullable<ActiveSuperAgentChat['pilotStop']> = {
+      promise: Promise.resolve(structuredClone(active.chat)),
+      fastAck,
+      error,
+      options,
+      syncRequested: false,
+      wakeForDelete: () => phaseBAbort.abort(),
+    };
+    active.pilotStop = stopEntry;
+
+    const runFastAck = async (): Promise<SuperAgentChat> => {
+      const record = active.chat.remote?.activeInput;
+      if (!record || active.stopped || this.active.get(id) !== active) {
+        await active.done;
+        const snapshot = structuredClone(active.chat);
+        resolveFastAck(snapshot);
+        return snapshot;
+      }
+
+      // Persist stopRequested before calling Pilot so cross-replica fallbacks and SSE see stopping state.
       record.stopRequested = true;
       await this.persist(active, true);
-      const confirmMs = this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
-      const deadline = new AbortController();
-      const timer = setTimeout(() => deadline.abort(), confirmMs);
-      try {
-        let sent: Awaited<ReturnType<typeof cancelPilotInput>> = 'unreachable';
-        try {
-          sent = await cancelPilotInput(this.pilotSessionsFor(active).createPilotClient(active), record, deadline.signal);
-        } catch {
-          // No Pilot client: the turn ends here and the input stays recorded.
+      if (active.stopped || this.active.get(id) !== active) {
+        await active.done;
+        const snapshot = structuredClone(active.chat);
+        resolveFastAck(snapshot);
+        return snapshot;
+      }
+
+      const stopUnavailableError = () => new CloudTurnError(
+        503,
+        'TURN_CONTROL_UNAVAILABLE',
+        TURN_STOP_UNAVAILABLE_MESSAGE,
+      );
+
+      const revertStopRequested = async () => {
+        if (active.pilotStop === stopEntry) active.pilotStop = undefined;
+        if (this.active.get(id) === active && !active.stopped && active.chat.remote?.activeInput === record) {
+          delete record.stopRequested;
+          await this.persist(active, true);
         }
-        // A deleted conversation does not wait for Pilot's answer.
-        if (sent === 'sent' && !active.deleted) {
-          await Promise.race([active.done, delay(confirmMs, undefined, { signal: deadline.signal }).catch(() => {})]);
+      };
+
+      let client: PilotInputClient | undefined;
+      try {
+        client = this.pilotSessionsFor(active).createPilotClient(active);
+      } catch {
+        client = undefined;
+      }
+      if (!client) {
+        if (stopEntry.syncRequested || active.deleted) {
+          const finalized = this.active.get(id) === active && !active.stopped
+            ? await this.stop(id, error, 'cancelled', { ...stopEntry.options, pilotAnswered: true })
+            : (await active.done, structuredClone(active.chat));
+          resolveFastAck(finalized);
+          return finalized;
+        }
+        await revertStopRequested();
+        rejectFastAck(stopUnavailableError());
+        return structuredClone(active.chat);
+      }
+
+      // Phase A: Send cancel with one fixed requestId; wait up to fastAckMs for quick acceptance or rejection,
+      // then keep waiting/retrying with backoff up to confirmMs in the background if still in flight.
+      const phaseADeadlineAt = Date.now() + confirmMs;
+      const phaseAAbort = new AbortController();
+      const phaseATimer = setTimeout(() => phaseAAbort.abort(), confirmMs);
+      phaseATimer.unref();
+      void active.done.then(() => phaseAAbort.abort());
+
+      const fastAckTimer = fastAckMs < confirmMs
+        ? setTimeout(() => {
+            if (!fastAckSettled && !active.stopped && this.active.get(id) === active) {
+              resolveFastAck(structuredClone(active.chat));
+            }
+          }, fastAckMs)
+        : undefined;
+      fastAckTimer?.unref();
+
+      let cancelOutcome: 'sent' | 'gone' | 'unreachable' = 'unreachable';
+      let retryDelayMs = Math.min(200, Math.max(20, Math.floor(confirmMs / 8)));
+      try {
+        while (!active.stopped && this.active.get(id) === active && !phaseAAbort.signal.aborted) {
+          cancelOutcome = await cancelPilotInput(client, record, phaseAAbort.signal, cancelRequestId);
+          if (active.stopped || this.active.get(id) !== active) break;
+          if (cancelOutcome === 'sent' || cancelOutcome === 'gone') {
+            if (fastAckTimer) clearTimeout(fastAckTimer);
+            resolveFastAck(structuredClone(active.chat));
+            break;
+          }
+          // Pilot rejected or was unreachable before the fast-ack window elapsed: fail honestly.
+          if (!fastAckSettled) {
+            if (fastAckTimer) clearTimeout(fastAckTimer);
+            if (stopEntry.syncRequested || active.deleted) break;
+            await revertStopRequested();
+            rejectFastAck(stopUnavailableError());
+            return structuredClone(active.chat);
+          }
+          // Fast-ack already returned while cancel was in flight: retry the same requestId with backoff.
+          const remainingMs = phaseADeadlineAt - Date.now();
+          if (remainingMs <= 0 || phaseAAbort.signal.aborted) break;
+          const waitMs = Math.min(retryDelayMs, remainingMs);
+          retryDelayMs = Math.min(2_000, retryDelayMs * 2);
+          await delay(waitMs, undefined, { signal: phaseAAbort.signal }).catch(() => {});
         }
       } finally {
-        clearTimeout(timer);
-        deadline.abort();
+        if (fastAckTimer) clearTimeout(fastAckTimer);
+        clearTimeout(phaseATimer);
+        phaseAAbort.abort();
+      }
+
+      if (active.stopped || this.active.get(id) !== active) {
+        await active.done;
+        const snapshot = structuredClone(active.chat);
+        resolveFastAck(snapshot);
+        return snapshot;
+      }
+
+      // Phase A expired without Pilot ever accepting cancel.
+      if (cancelOutcome === 'unreachable') {
+        if (stopEntry.syncRequested || active.deleted) {
+          const finalized = await this.stop(id, error, 'cancelled', { ...stopEntry.options, pilotAnswered: true });
+          resolveFastAck(finalized);
+          return finalized;
+        }
+        console.warn('[super-agent] Pilot did not accept Stop within confirm window; reverting stopRequested', {
+          chatId: id,
+          requestId: record.requestId,
+          cancelRequestId,
+          code: 'TURN_CONTROL_UNAVAILABLE',
+        });
+        await revertStopRequested();
+        if (!fastAckSettled) {
+          rejectFastAck(stopUnavailableError());
+        }
+        return structuredClone(active.chat);
+      }
+
+      // Phase B: Pilot accepted cancel ('sent' or 'gone'). Let the event stream finish or finalize after confirmMs.
+      resolveFastAck(structuredClone(active.chat));
+      if (cancelOutcome === 'sent' && !active.deleted) {
+        const phaseBTimer = setTimeout(() => phaseBAbort.abort(), confirmMs);
+        phaseBTimer.unref();
+        void active.done.then(() => phaseBAbort.abort());
+        try {
+          await Promise.race([
+            active.done,
+            delay(confirmMs, undefined, { signal: phaseBAbort.signal }).catch(() => {}),
+          ]);
+        } finally {
+          clearTimeout(phaseBTimer);
+          phaseBAbort.abort();
+        }
       }
       if (this.active.get(id) === active && !active.stopped) {
-        return this.stop(id, error, 'cancelled', { ...options, pilotAnswered: true });
+        return this.stop(id, error, 'cancelled', { ...stopEntry.options, pilotAnswered: true });
       }
       await active.done;
       return structuredClone(active.chat);
     };
-    const promise = run();
-    active.pilotStop = { promise, error, options };
-    return promise;
+
+    const donePromise = runFastAck().catch((err) => {
+      if (!fastAckSettled) rejectFastAck(err);
+      throw err;
+    });
+    // Background completion after fast-ack must never surface as an unhandled rejection.
+    donePromise.catch(() => {});
+    stopEntry.promise = donePromise;
+    return fastAck;
   }
 
   /**
@@ -10340,11 +10597,13 @@ export class SuperAgentConversations {
         return this.get(id);
       }
       let ack: SuperAgentControlResult | null = null;
+      const fastAckUserStop = state === 'cancelled' && Boolean(options?.userCancelled && !options?.waitForConfirmation);
       if (state === 'cancelled' && await this.turns.heldElsewhere(id)) {
         ack = await this.requestRemoteChatControl(id, {
           kind: 'stop',
           skipAutoDequeue: options?.skipAutoDequeue,
           userCancelled: options?.userCancelled,
+          ...(options?.waitForConfirmation ? { waitForConfirmation: true } : {}),
         });
         if (ack && !ack.ok) throw this.controlResultError(ack);
         if (ack?.ok && ack.chat) {
@@ -10353,10 +10612,16 @@ export class SuperAgentConversations {
       }
       if (state === 'cancelled' && !ack) {
         if (await this.turns.heldElsewhere(id)) {
+          if (fastAckUserStop) {
+            const current = await this.get(id);
+            if (current.remote?.activeInput?.stopRequested || (current.state !== 'running' && current.state !== 'waiting')) {
+              return current;
+            }
+          }
           throw new CloudTurnError(
             503,
             'TURN_CONTROL_UNAVAILABLE',
-            'Could not reach the running conversation right now. Try stopping again in a moment.',
+            TURN_STOP_UNAVAILABLE_MESSAGE,
           );
         }
         await this.stopDetachedPilot(id);

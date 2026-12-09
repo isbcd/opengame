@@ -63,6 +63,12 @@ const PILOT_QUEUE_CHECK_MS = 5_000;
 /** After Stop, how long Pilot gets to report the input's final state before the turn is ended locally. */
 export const PILOT_STOP_CONFIRM_MS = 10_000;
 
+/**
+ * How long a user-initiated Stop waits for Pilot's cancel receipt before returning an accepted
+ * "stopping" snapshot while continuing to confirm or retry cancellation in the background (OPEND-6617).
+ */
+export const PILOT_STOP_FAST_ACK_MS = 1_000;
+
 /** After the input completes, how long the event stream gets to deliver the rest before history fills it in. */
 export const PILOT_STREAM_SETTLE_MS = 5_000;
 /** After the SDK gives up reconnecting, the turn's events are subscribed to again after this pause. */
@@ -310,16 +316,17 @@ class TurnStopped extends Error {}
 class PilotQueueTimeout extends Error {}
 
 /**
- * Asks Pilot to cancel what the session is running. `gone` means Pilot no longer has the session. Each call
- * is a new cancel command, so one that arrived before the input can be repeated after it.
+ * Asks Pilot to cancel what the session is running. `gone` means Pilot no longer has the session. Passing a
+ * `requestId` lets retries deduplicate the same cancel intent on Pilot; omitting it starts a new cancel command.
  */
 export async function cancelPilotInput(
   client: Pick<PilotInputClient, 'cancel'>,
   record: SuperAgentPilotInput,
   signal?: AbortSignal,
+  requestId?: string,
 ): Promise<'sent' | 'gone' | 'unreachable'> {
   try {
-    await observePilotRequest('cancel', () => client.cancel(record.sessionId).execute(signal));
+    await observePilotRequest('cancel', () => client.cancel(record.sessionId, requestId).execute(signal));
     return 'sent';
   } catch (error) {
     return errorCode(error) === 'not_found' ? 'gone' : 'unreachable';

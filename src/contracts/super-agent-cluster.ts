@@ -1,5 +1,8 @@
 import type { StoredChat } from './agent-conversations.ts';
 
+/** Default wait for the turn-holding replica to acknowledge a cross-Pod control command. */
+export const DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS = 2_500;
+
 export interface SuperAgentClusterOwner {
   workspaceId: string;
   userId: string;
@@ -19,7 +22,7 @@ export interface SuperAgentStreamPacket {
 }
 
 export type SuperAgentControlCommand =
-  | { kind: 'stop'; skipAutoDequeue?: boolean; userCancelled?: boolean }
+  | { kind: 'stop'; skipAutoDequeue?: boolean; userCancelled?: boolean; waitForConfirmation?: boolean }
   | { kind: 'approve'; approvalId: string; accepted: boolean; alwaysAllow: boolean }
   | { kind: 'remove' }
   | { kind: 'sync-snapshot' };

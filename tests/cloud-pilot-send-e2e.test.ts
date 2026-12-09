@@ -511,7 +511,13 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     complete = false;
     await turn(path, 'stop');
     await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(3)}`));
-    assert.equal((await expectOk(await request(`${path}/stop`, {}))).conversation.state, 'cancelled');
+    const stoppedRes = await expectOk(await request(`${path}/stop`, {}));
+    assert.ok(
+      stoppedRes.conversation.state === 'cancelled'
+      || (stoppedRes.conversation.state === 'running' && stoppedRes.conversation.remote?.activeInput?.stopRequested === true),
+    );
+    await waitFor(async () => (await expectOk(await request(path))).conversation.state === 'cancelled');
+    await waitFor(() => authorizations.some(call => call.path.endsWith('/grant-3') && call.method === 'DELETE'));
 
     const logoutPath = await createChat();
     await turn(logoutPath, 'logout');
