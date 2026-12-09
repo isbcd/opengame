@@ -71,6 +71,11 @@ describe('Studio document CSP frame-src allowlist', () => {
     assert.ok(!scripts.includes("'unsafe-eval'"), 'JavaScript eval must remain blocked');
     const connections = sources.find(([directive]) => directive === 'connect-src')!.slice(1);
     assert.ok(connections.includes("'self'"), 'Automatically injected Web Analytics posts to same-origin /cdn-cgi/rum');
+    assert.ok(connections.includes('blob:'), 'Local model previews fetch validated blob URLs');
+    assert.deepEqual(connections, [
+      "'self'", 'blob:', 'https://accounts.google.com/gsi/', 'http://127.0.0.1:*',
+      'http://localhost:*', 'https:', 'wss:', options.previewOrigin,
+    ], 'No other connection sources are added');
     assert.ok(!scripts.some(source => source.includes('*')), 'No wildcard script host is introduced');
 
   });
