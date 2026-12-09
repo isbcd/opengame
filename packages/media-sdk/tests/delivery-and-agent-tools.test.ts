@@ -862,3 +862,136 @@ test('Round-2 P1-2: single-use stream + scheduler NEVER requeues on storage PUT 
   assert.equal(putCalls, 2);
   assert.equal(commitCalls, 1);
 });
+
+test('Durable Delivery multi-step recovery chain: deliveryTimeoutMs timeout -> expired signed URL 403 refresh via getTask -> sink success with strictly 1 paid submit', async () => {
+  let submitCalls = 0;
+  let getTaskCalls = 0;
+  let downloadCalls = 0;
+  let sinkMode: 'timeout' | 'write' = 'timeout';
+
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/api/v1/media/images/generations') && init?.method === 'POST') {
+      submitCalls += 1;
+      return jsonResponse({ task_id: 'mit_chain_1', status: 'queued' }, 202);
+    }
+    if (url.endsWith('/api/v1/media/images/tasks/mit_chain_1')) {
+      getTaskCalls += 1;
+      const assetUrl =
+        getTaskCalls === 1
+          ? 'https://cdn.open-design.ai/img/expired-v1.png?sig=old_secret'
+          : 'https://cdn.open-design.ai/img/fresh-v2.png?sig=fresh_secret';
+      return jsonResponse({
+        task_id: 'mit_chain_1',
+        status: 'succeeded',
+        assets: [{ asset_id: 'ma_chain_0', url: assetUrl, mime_type: 'image/png' }],
+      });
+    }
+    if (url.startsWith('https://cdn.open-design.ai/img/expired-v1.png')) {
+      downloadCalls += 1;
+      return jsonResponse({ error: 'Signature expired' }, 403);
+    }
+    if (url.startsWith('https://cdn.open-design.ai/img/fresh-v2.png')) {
+      downloadCalls += 1;
+      return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const client = createMediaClient({ auth: 'secret-token', fetcher, pollIntervalMs: 10 });
+  const stagingStore = createMemoryStagingStore<{ readonly size: number }>();
+
+  const deliveredFiles: Uint8Array[] = [];
+  const sink: DeliverySink<{ readonly size: number }> = {
+    async deliver(ctx) {
+      if (sinkMode === 'timeout') {
+        await new Promise<void>((_, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new Error('sink aborted by deliveryTimeoutMs')), { once: true });
+        });
+      }
+      const res = await ctx.downloadBytes();
+      deliveredFiles.push(res.bytes);
+      return { size: res.bytes.byteLength };
+    },
+  };
+
+  // Step 1: Paid generation succeeds, staged, then sink exceeds deliveryTimeoutMs -> delivery_failed with preserved taskId
+  const task = await client.images.generate({ model: 'nano-banana-3-lite', prompt: 'durable chain' });
+  const remoteOutput = extractRemoteTaskOutput(task, { mediaApiBase: client.config.mediaApiBase });
+  await assert.rejects(
+    () => deliverRemoteOutput(client, remoteOutput, { stagingStore, sink, deliveryTimeoutMs: 25 }),
+    err => isMediaSdkError(err) && err.category === 'delivery_failed' && err.taskId === 'mit_chain_1',
+  );
+  assert.equal(submitCalls, 1);
+  assert.equal(getTaskCalls, 1);
+
+  // Step 2: Recovery runs with normal sink; old signed URL returns 403 -> recoverDelivery refreshes URL via getTask & completes!
+  sinkMode = 'write';
+  const recovered = await recoverDelivery(client, 'mit_chain_1', {
+    stagingStore,
+    sink,
+    deliveryTimeoutMs: 5_000,
+  });
+  assert.equal(recovered.status, 'delivered');
+  assert.deepEqual(recovered.receipts, [{ size: PNG_BYTES.byteLength }]);
+  assert.equal(submitCalls, 1, 'MUST NEVER re-submit paid generation during recovery chain');
+  assert.equal(getTaskCalls, 2, 'recoverDelivery refreshes expired URL via a second getTask call');
+  assert.ok(downloadCalls >= 2, 'attempted stale URL then downloaded refreshed URL');
+  assert.equal(deliveredFiles.length, 1);
+  assert.deepEqual(deliveredFiles[0], PNG_BYTES);
+});
+
+test('/agent-tools generate error taxonomy: classifies policy_blocked, auth_or_billing, tenant_concurrency, and provider_capacity cleanly with zero secret leakage', async () => {
+  const cases: Array<{
+    name: string;
+    status: number;
+    body: Record<string, unknown>;
+    expectedCategory: string;
+  }> = [
+    {
+      name: 'policy_blocked',
+      status: 422,
+      body: { error: { code: 'content_policy_violation', message: 'Blocked by safety policy for Bearer top-secret-token' } },
+      expectedCategory: 'policy_blocked',
+    },
+    {
+      name: 'auth_or_billing',
+      status: 402,
+      body: { error: { code: 'insufficient_credits', message: 'Not enough credits' } },
+      expectedCategory: 'auth_or_billing',
+    },
+    {
+      name: 'tenant_concurrency',
+      status: 429,
+      body: { error: { code: 'concurrency_limit_exceeded', message: 'Too many active jobs for tenant' } },
+      expectedCategory: 'tenant_concurrency',
+    },
+    {
+      name: 'provider_capacity',
+      status: 503,
+      body: { error: { code: 'upstream_overloaded', message: 'Provider queue full' } },
+      expectedCategory: 'provider_capacity',
+    },
+  ];
+
+  for (const tc of cases) {
+    const client = createMediaClient({
+      auth: 'top-secret-token',
+      fetcher: async () => jsonResponse(tc.body, tc.status),
+    });
+    const tools = createMediaAgentTools(client);
+    let caught: unknown;
+    try {
+      await tools.generate({
+        modality: 'image',
+        model: 'nano-banana-3-lite',
+        prompt: `trigger ${tc.name}`,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(isMediaSdkError(caught), `expected MediaSdkError for ${tc.name}`);
+    assert.equal(caught.category, tc.expectedCategory, `wrong category for ${tc.name}`);
+    assert.ok(!JSON.stringify(caught.toJSON()).includes('top-secret-token'), `secret leaked in toJSON for ${tc.name}`);
+  }
+});

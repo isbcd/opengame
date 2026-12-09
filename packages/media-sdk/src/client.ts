@@ -745,6 +745,7 @@ export function createMediaClient(options: MediaClientOptions) {
         readonly auth?: AuthProvider;
         readonly workspaceId?: string;
         readonly scopeKey?: string;
+        readonly headers?: Record<string, string>;
       },
     ) => ctx.openDownloadStream(url, dlOptions),
     /** Download any signed asset URL with SSRF & redirect safety (strips Authorization automatically). */
@@ -760,6 +761,7 @@ export function createMediaClient(options: MediaClientOptions) {
         readonly auth?: AuthProvider;
         readonly workspaceId?: string;
         readonly scopeKey?: string;
+        readonly headers?: Record<string, string>;
         readonly onProgress?: MediaClientOptions['onProgress'];
       },
     ) => ctx.downloadBytes(url, dlOptions),

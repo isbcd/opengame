@@ -652,6 +652,8 @@ test('Round-2 P1-3: createNodeHttpFetch strips ALL internal/tenant/cookie header
       'x-workspace-member-id': 'mem_123',
       'x-workspace-team-id': 'team_456',
       'x-workspace-role': 'admin',
+      'X-OpenDesign-User-Id': 'usr_secret_789',
+      'x-opendesign-session-id': 'sess_secret_000',
       'X-Safe-Header': 'keep-me',
     },
   });
@@ -664,6 +666,8 @@ test('Round-2 P1-3: createNodeHttpFetch strips ALL internal/tenant/cookie header
   assert.equal(receivedHeaders['x-workspace-member-id'], undefined);
   assert.equal(receivedHeaders['x-workspace-team-id'], undefined);
   assert.equal(receivedHeaders['x-workspace-role'], undefined);
+  assert.equal(receivedHeaders['x-opendesign-user-id'], undefined);
+  assert.equal(receivedHeaders['x-opendesign-session-id'], undefined);
   assert.equal(receivedHeaders['x-safe-header'], 'keep-me');
 
   // Authenticated apiJson rejects unexpected 3xx redirects by default (`redirect: 'error'`)

@@ -111,6 +111,8 @@ export type ResolvedClientContext = {
       auth?: AuthProvider;
       workspaceId?: string;
       scopeKey?: string;
+      /** Extra API headers sent ONLY on same-origin authenticated API hops (NEVER forwarded to cross-origin CDN redirects). */
+      headers?: Record<string, string>;
       taskId?: string;
     },
   ): Promise<{
@@ -133,6 +135,7 @@ export type ResolvedClientContext = {
       auth?: AuthProvider;
       workspaceId?: string;
       scopeKey?: string;
+      headers?: Record<string, string>;
       modality?: MediaModality;
       taskId?: string;
       onProgress?: RequestControlOptions['onProgress'];
@@ -1049,6 +1052,7 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
             auth: dlOptions.auth,
             workspaceId: dlOptions.workspaceId,
             scopeKey: dlOptions.scopeKey,
+            initHeaders: dlOptions.headers,
           });
         }
         if (dlOptions.range) {
@@ -1166,6 +1170,7 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
           auth: dlOptions.auth,
           workspaceId: dlOptions.workspaceId,
           scopeKey: dlOptions.scopeKey,
+          headers: dlOptions.headers,
           taskId: dlOptions.taskId,
         });
         try {

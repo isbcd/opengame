@@ -401,13 +401,24 @@ export function createUploadsNamespace(ctx: ResolvedClientContext) {
 
       // Step 1: Presign — NEVER auto-retried because AMR allocates a new asset_id per POST /uploads.
       const createKey = keySuffix ? deriveChildIdempotencyKey(baseKey, keySuffix) : baseKey;
+      const buildApiHeaders = (idempotencyKey: string): Record<string, string> => {
+        const merged: Record<string, string> = {};
+        if (options.headers) {
+          for (const [key, value] of Object.entries(options.headers)) {
+            if (key.toLowerCase() === 'idempotency-key') continue;
+            merged[key] = value;
+          }
+        }
+        merged['Idempotency-Key'] = idempotencyKey;
+        return merged;
+      };
       const { data: created } = await ctx.apiJson<{
         asset_id?: unknown;
         upload_url?: unknown;
         upload_expires_in_seconds?: unknown;
       }>('/uploads', {
         method: 'POST',
-        headers: { 'Idempotency-Key': createKey },
+        headers: buildApiHeaders(createKey),
         body: JSON.stringify({ size_bytes: byteLength, mime_type: mime }),
         signal: options.signal,
         timeoutMs: options.timeoutMs ?? ctx.timeouts.request,
@@ -557,7 +568,7 @@ export function createUploadsNamespace(ctx: ResolvedClientContext) {
               `/uploads/${encodeURIComponent(assetId)}/commit`,
               {
                 method: 'POST',
-                headers: { 'Idempotency-Key': commitKey },
+                headers: buildApiHeaders(commitKey),
                 body: '{}',
                 signal: options.signal,
                 timeoutMs: options.timeoutMs ?? ctx.timeouts.request,

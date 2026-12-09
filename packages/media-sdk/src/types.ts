@@ -416,6 +416,8 @@ export type UploadOptions = {
   readonly auth?: AuthProvider;
   readonly workspaceId?: string;
   readonly scopeKey?: string;
+  /** Extra API headers sent ONLY to OpenDesign API upload/commit endpoints (NEVER forwarded to presigned storage PUT). */
+  readonly headers?: Record<string, string>;
   readonly maxResponseBytes?: number;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
 };

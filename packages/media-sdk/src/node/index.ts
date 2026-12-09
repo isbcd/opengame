@@ -450,6 +450,7 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
             || lower === 'x-internal-token'
             || lower === 'x-vela-workspace-id'
             || lower.startsWith('x-workspace-')
+            || lower.startsWith('x-opendesign-')
           ) {
             continue;
           }

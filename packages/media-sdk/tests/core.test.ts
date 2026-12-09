@@ -1637,3 +1637,294 @@ test('Wave-2: streaming uploads (ReadableStream, AsyncIterable, replayable creat
   );
   assert.equal(uploadSeq, seqBeforeValidation, 'invalid streaming inputs must fail locally before POST /uploads');
 });
+
+test('S2S UploadOptions.headers: forwards only to /uploads & /commit, strips from presigned storage PUT (including 413 retry), and prevents caller Idempotency-Key spoofing', async t => {
+  const presignReqs: Array<{ headers: http.IncomingHttpHeaders }> = [];
+  const putReqs: Array<{ headers: http.IncomingHttpHeaders }> = [];
+  const commitReqs: Array<{ headers: http.IncomingHttpHeaders }> = [];
+
+  const storageServer = await startServer((req, res) => {
+    putReqs.push({ headers: { ...req.headers } });
+    res.writeHead(200);
+    res.end();
+  });
+  t.after(() => storageServer.close());
+
+  let presignSeq = 0;
+  const apiServer = await startServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/api/v1/media/uploads') {
+      presignReqs.push({ headers: { ...req.headers } });
+      presignSeq += 1;
+      if (presignSeq === 1) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'payload_too_large', message: 'Image too large' } }));
+        return;
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        asset_id: `ma_s2s_${presignSeq}`,
+        upload_url: `${storageServer.url}/presigned-obj-${presignSeq}`,
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url?.endsWith('/commit')) {
+      commitReqs.push({ headers: { ...req.headers } });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ready' }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  t.after(() => apiServer.close());
+
+  const largePng = new Uint8Array(2 * 1024 * 1024 + 64);
+  largePng.set(PNG_BYTES, 0);
+
+  const client = createMediaClient({
+    baseUrl: apiServer.url,
+    auth: { kind: 'internal', internalToken: 's2s-internal-secret' },
+    allowPrivateUrls: true,
+    prepareUpload: async ({ bytes, mimeType, attempt }) => ({
+      bytes: attempt === 2 ? PNG_BYTES : bytes,
+      mimeType,
+    }),
+  });
+
+  const uploaded = await client.uploads.upload(largePng, {
+    idempotencyKey: 'sdk_real_upload_key_123456',
+    workspaceId: 'ws_cloud_01',
+    headers: {
+      'x-workspace-member-id': 'mem_cloud_01',
+      'X-OpenDesign-User-Id': 'usr_cloud_99',
+      'idempotency-key': 'spoofed-lowercase-key',
+      'Idempotency-Key': 'spoofed-title-key',
+    },
+  });
+  assert.equal(uploaded.assetId, 'ma_s2s_2');
+  assert.equal(presignReqs.length, 2, '413 prepareUpload retry issues second POST /uploads');
+  assert.equal(putReqs.length, 1);
+  assert.equal(commitReqs.length, 1);
+
+  for (const req of [...presignReqs, ...commitReqs]) {
+    assert.equal(req.headers['authorization'], undefined);
+    assert.equal(req.headers['x-internal-token'], 's2s-internal-secret');
+    assert.equal(req.headers['x-vela-workspace-id'], 'ws_cloud_01');
+    assert.equal(req.headers['x-workspace-member-id'], 'mem_cloud_01');
+    assert.equal(req.headers['x-opendesign-user-id'], 'usr_cloud_99');
+    assert.notEqual(req.headers['idempotency-key'], 'spoofed-lowercase-key');
+    assert.notEqual(req.headers['idempotency-key'], 'spoofed-title-key');
+    assert.ok(String(req.headers['idempotency-key']).startsWith('sdk_real_upload_key_123456'));
+  }
+
+  // Presigned storage PUT MUST NEVER receive API auth, workspace, S2S custom headers, or Idempotency-Key
+  const putHeaders = putReqs[0].headers;
+  assert.equal(putHeaders['authorization'], undefined);
+  assert.equal(putHeaders['x-internal-token'], undefined);
+  assert.equal(putHeaders['x-vela-workspace-id'], undefined);
+  assert.equal(putHeaders['x-workspace-member-id'], undefined);
+  assert.equal(putHeaders['x-opendesign-user-id'], undefined);
+  assert.equal(putHeaders['idempotency-key'], undefined);
+});
+
+test('S2S download headers (openDownloadStream & downloadUrl): forwards only on same-origin authenticated hops, strips on multi-hop 302 cross-origin CDN and unauthenticated/third-party URLs', async t => {
+  const apiHops: Array<{ url: string; headers: http.IncomingHttpHeaders }> = [];
+  const cdnHops: Array<{ url: string; headers: http.IncomingHttpHeaders }> = [];
+
+  const cdnServer = await startServer((req, res) => {
+    cdnHops.push({ url: req.url ?? '', headers: { ...req.headers } });
+    res.writeHead(200, { 'Content-Type': 'video/mp4' });
+    res.end(MP4_BYTES);
+  });
+  t.after(() => cdnServer.close());
+
+  const apiServer = await startServer((req, res) => {
+    apiHops.push({ url: req.url ?? '', headers: { ...req.headers } });
+    if (req.url === '/api/v1/media/videos/tasks/vt_s2s/content') {
+      res.writeHead(302, { Location: '/api/v1/media/videos/tasks/vt_s2s/signed' });
+      res.end();
+      return;
+    }
+    if (req.url === '/api/v1/media/videos/tasks/vt_s2s/signed') {
+      res.writeHead(302, { Location: `${cdnServer.url}/signed.mp4?token=cdn-sig` });
+      res.end();
+      return;
+    }
+    if (req.url === '/api/v1/media/public-sample') {
+      res.writeHead(200, { 'Content-Type': 'video/mp4' });
+      res.end(MP4_BYTES);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  t.after(() => apiServer.close());
+
+  const client = createMediaClient({
+    baseUrl: apiServer.url,
+    auth: { kind: 'internal', internalToken: 's2s-dl-secret' },
+    allowPrivateUrls: true,
+  });
+
+  const s2sHeaders = {
+    'x-workspace-member-id': 'mem_dl_1',
+    'X-OpenDesign-User-Id': 'usr_dl_42',
+  };
+
+  // 1. openDownloadStream: same-origin hop 0 -> same-origin hop 1 -> cross-origin CDN hop 2
+  const opened = await client.openDownloadStream(`${apiServer.url}/api/v1/media/videos/tasks/vt_s2s/content`, {
+    authenticated: true,
+    workspaceId: 'ws_dl_1',
+    headers: s2sHeaders,
+    range: 'bytes=0-23',
+  });
+  try {
+    assert.equal(opened.status, 200);
+    await opened.response.arrayBuffer();
+  } finally {
+    opened.cleanup();
+  }
+  assert.equal(apiHops.length, 2);
+  assert.equal(cdnHops.length, 1);
+  for (const hop of apiHops) {
+    assert.equal(hop.headers['authorization'], undefined);
+    assert.equal(hop.headers['x-internal-token'], 's2s-dl-secret');
+    assert.equal(hop.headers['x-vela-workspace-id'], 'ws_dl_1');
+    assert.equal(hop.headers['x-workspace-member-id'], 'mem_dl_1');
+    assert.equal(hop.headers['x-opendesign-user-id'], 'usr_dl_42');
+    assert.equal(hop.headers['range'], 'bytes=0-23');
+  }
+  assert.equal(cdnHops[0].headers['authorization'], undefined);
+  assert.equal(cdnHops[0].headers['x-internal-token'], undefined);
+  assert.equal(cdnHops[0].headers['x-vela-workspace-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-workspace-member-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-opendesign-user-id'], undefined);
+  assert.equal(cdnHops[0].headers['range'], 'bytes=0-23');
+
+  // 2. downloadUrl preserves exact same isolation
+  apiHops.length = 0;
+  cdnHops.length = 0;
+  const dl = await client.downloadUrl(`${apiServer.url}/api/v1/media/videos/tasks/vt_s2s/content`, {
+    authenticated: true,
+    workspaceId: 'ws_dl_2',
+    headers: s2sHeaders,
+  });
+  assert.deepEqual(dl.bytes, MP4_BYTES);
+  assert.equal(apiHops[0].headers['x-opendesign-user-id'], 'usr_dl_42');
+  assert.equal(apiHops[0].headers['x-vela-workspace-id'], 'ws_dl_2');
+  assert.equal(cdnHops[0].headers['x-opendesign-user-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-workspace-member-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-internal-token'], undefined);
+
+  // 3. authenticated: false on same-origin & direct third-party URL with authenticated: true NEVER leak S2S headers
+  apiHops.length = 0;
+  cdnHops.length = 0;
+  await client.downloadUrl(`${apiServer.url}/api/v1/media/public-sample`, {
+    authenticated: false,
+    workspaceId: 'ws_dl_3',
+    headers: s2sHeaders,
+  });
+  assert.equal(apiHops[0].headers['x-internal-token'], undefined);
+  assert.equal(apiHops[0].headers['x-workspace-member-id'], undefined);
+  assert.equal(apiHops[0].headers['x-opendesign-user-id'], undefined);
+
+  await client.downloadUrl(`${cdnServer.url}/direct-third-party.mp4`, {
+    authenticated: true,
+    workspaceId: 'ws_dl_3',
+    headers: s2sHeaders,
+  });
+  assert.equal(cdnHops[0].headers['x-internal-token'], undefined);
+  assert.equal(cdnHops[0].headers['x-vela-workspace-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-workspace-member-id'], undefined);
+  assert.equal(cdnHops[0].headers['x-opendesign-user-id'], undefined);
+});
+
+test('Multi-tenant concurrency isolation: single shared MediaClient isolates dynamic internal auth, workspaceId, attribution, and S2S headers across concurrent tenants', async t => {
+  const recorded: Array<{ path: string; headers: http.IncomingHttpHeaders; prompt?: string }> = [];
+
+  const apiServer = await startServer(async (req, res, body) => {
+    const parsed = body.length > 0 ? (JSON.parse(body.toString('utf8')) as Record<string, unknown>) : {};
+    recorded.push({ path: req.url ?? '', headers: { ...req.headers }, prompt: typeof parsed.prompt === 'string' ? parsed.prompt : undefined });
+    // Interleave response latency across tenants so requests overlap in flight
+    await new Promise(r => setTimeout(r, parsed.prompt === 'alpha-prompt' ? 25 : 5));
+    if (req.method === 'POST' && req.url === '/api/v1/media/images/generations') {
+      const taskId = parsed.prompt === 'alpha-prompt' ? 'mit_alpha_1' : 'mit_beta_1';
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ task_id: taskId, status: 'queued' }));
+      return;
+    }
+    if (req.method === 'GET' && (req.url === '/api/v1/media/images/tasks/mit_alpha_1' || req.url === '/api/v1/media/images/tasks/mit_beta_1')) {
+      const taskId = req.url.endsWith('mit_alpha_1') ? 'mit_alpha_1' : 'mit_beta_1';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        task_id: taskId,
+        status: 'succeeded',
+        assets: [{ asset_id: `ma_${taskId}`, url: `https://cdn.open-design.ai/${taskId}.png`, mime_type: 'image/png' }],
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  t.after(() => apiServer.close());
+
+  const client = createMediaClient({
+    baseUrl: apiServer.url,
+    allowPrivateUrls: true,
+    pollIntervalMs: 10,
+    auth: async (ctx: AuthRequestContext) => {
+      await new Promise(r => setTimeout(r, ctx.scopeKey === 'tenant-alpha' ? 15 : 2));
+      return {
+        kind: 'internal',
+        internalToken: `tok_${ctx.scopeKey}`,
+        headers: { 'x-workspace-member-id': `mem_${ctx.scopeKey}` },
+      };
+    },
+  });
+
+  const [resA, resB] = await Promise.all([
+    client.images.generate({
+      model: 'nano-banana-3-lite',
+      prompt: 'alpha-prompt',
+      scopeKey: 'tenant-alpha',
+      workspaceId: 'ws_alpha',
+      attribution: { sourceProduct: 'opengame', jobId: deterministicAttributionUuid('alpha-job') },
+      headers: { 'X-OpenDesign-User-Id': 'usr_alpha' },
+    }),
+    client.images.generate({
+      model: 'nano-banana-3-lite',
+      prompt: 'beta-prompt',
+      scopeKey: 'tenant-beta',
+      workspaceId: 'ws_beta',
+      attribution: { sourceProduct: 'pilot', jobId: deterministicAttributionUuid('beta-job') },
+      headers: { 'X-OpenDesign-User-Id': 'usr_beta' },
+    }),
+  ]);
+
+  assert.equal(resA.taskId, 'mit_alpha_1');
+  assert.equal(resB.taskId, 'mit_beta_1');
+
+  const alphaReq = recorded.find(r => r.prompt === 'alpha-prompt');
+  const betaReq = recorded.find(r => r.prompt === 'beta-prompt');
+  const alphaPoll = recorded.find(r => r.path === '/api/v1/media/images/tasks/mit_alpha_1');
+  const betaPoll = recorded.find(r => r.path === '/api/v1/media/images/tasks/mit_beta_1');
+  assert.ok(alphaReq && betaReq && alphaPoll && betaPoll);
+
+  assert.equal(alphaReq.headers['x-internal-token'], 'tok_tenant-alpha');
+  assert.equal(alphaReq.headers['x-workspace-member-id'], 'mem_tenant-alpha');
+  assert.equal(alphaReq.headers['x-vela-workspace-id'], 'ws_alpha');
+  assert.equal(alphaReq.headers['x-opendesign-user-id'], 'usr_alpha');
+  assert.equal(alphaReq.headers['x-source-product'], 'opengame');
+  assert.equal(alphaReq.headers['x-openmotion-job-id'], deterministicAttributionUuid('alpha-job'));
+  assert.equal(alphaPoll.headers['x-internal-token'], 'tok_tenant-alpha');
+  assert.equal(alphaPoll.headers['x-vela-workspace-id'], 'ws_alpha');
+
+  assert.equal(betaReq.headers['x-internal-token'], 'tok_tenant-beta');
+  assert.equal(betaReq.headers['x-workspace-member-id'], 'mem_tenant-beta');
+  assert.equal(betaReq.headers['x-vela-workspace-id'], 'ws_beta');
+  assert.equal(betaReq.headers['x-opendesign-user-id'], 'usr_beta');
+  assert.equal(betaReq.headers['x-source-product'], 'pilot');
+  assert.equal(betaReq.headers['x-openmotion-job-id'], deterministicAttributionUuid('beta-job'));
+  assert.equal(betaPoll.headers['x-internal-token'], 'tok_tenant-beta');
+  assert.equal(betaPoll.headers['x-vela-workspace-id'], 'ws_beta');
+});

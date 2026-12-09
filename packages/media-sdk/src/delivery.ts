@@ -801,6 +801,71 @@ function hasExpiredSignedArtifact(output: RemoteTaskOutput, now = Date.now(), sa
   });
 }
 
+function isExpiredDownloadError(error: unknown): boolean {
+  if (!isMediaSdkError(error)) return false;
+  const check = (err: MediaSdkError): boolean =>
+    (err.source === 'download' && (err.status === 403 || err.status === 410))
+    || err.code === 'content_expired'
+    || err.code === 'video_content_expired';
+  if (check(error)) return true;
+  if (isMediaSdkError(error.cause) && check(error.cause)) return true;
+  return false;
+}
+
+async function refreshRemoteOutputForRecovery<TReceipt>(
+  client: MediaClient,
+  target: {
+    readonly taskId: string;
+    readonly modality: MediaModality;
+    readonly model?: string;
+    readonly includeLastFrame?: boolean;
+  },
+  options: RecoverDeliveryOptions<TReceipt>,
+): Promise<RemoteTaskOutput> {
+  const remoteResult = await fetchRemoteResultForRecovery(
+    client,
+    { taskId: target.taskId, modality: target.modality, model: target.model },
+    options,
+  );
+  const extracted = extractRemoteTaskOutput(remoteResult, {
+    modality: target.modality,
+    mediaApiBase: client.config.mediaApiBase,
+    includeLastFrame: target.includeLastFrame,
+  });
+  return !extracted.model && target.model ? { ...extracted, model: target.model } : extracted;
+}
+
+async function deliverWithSignedUrlRefresh<TReceipt>(
+  client: MediaClient,
+  output: RemoteTaskOutput,
+  options: RecoverDeliveryOptions<TReceipt>,
+  alreadyRefreshed = false,
+): Promise<DeliveredResult<TReceipt>> {
+  let activeOutput = output;
+  let refreshed = alreadyRefreshed;
+  if (!refreshed && hasExpiredSignedArtifact(activeOutput)) {
+    activeOutput = await refreshRemoteOutputForRecovery(
+      client,
+      { taskId: activeOutput.taskId, modality: activeOutput.modality, model: activeOutput.model },
+      options,
+    );
+    refreshed = true;
+  }
+  try {
+    return await deliverRemoteOutput(client, activeOutput, options);
+  } catch (error) {
+    if (!refreshed && isExpiredDownloadError(error)) {
+      const nextOutput = await refreshRemoteOutputForRecovery(
+        client,
+        { taskId: activeOutput.taskId, modality: activeOutput.modality, model: activeOutput.model },
+        options,
+      );
+      return deliverRemoteOutput(client, nextOutput, options);
+    }
+    throw error;
+  }
+}
+
 /**
  * Idempotently recover delivery of an already-submitted remote media task WITHOUT re-submitting generation.
  *
@@ -839,7 +904,7 @@ export async function recoverDelivery<TReceipt = unknown>(
     if (!force && record.state === 'delivered' && record.receipts !== undefined) {
       return cachedDeliveredResult(record);
     }
-    return deliverRemoteOutput(client, record.remoteOutput, options);
+    return deliverWithSignedUrlRefresh(client, record.remoteOutput, options);
   }
 
   // 2. DeliveryRecord -> check store or record state for idempotent short-circuit
@@ -851,7 +916,7 @@ export async function recoverDelivery<TReceipt = unknown>(
     if (!force && input.state === 'delivered' && input.receipts !== undefined) {
       return cachedDeliveredResult(input);
     }
-    return deliverRemoteOutput(client, stored?.remoteOutput ?? input.remoteOutput, options);
+    return deliverWithSignedUrlRefresh(client, stored?.remoteOutput ?? input.remoteOutput, options);
   }
 
   // 3. RemoteTaskOutput -> check store for idempotent short-circuit, otherwise deliver
@@ -860,7 +925,7 @@ export async function recoverDelivery<TReceipt = unknown>(
     if (!force && stored?.state === 'delivered' && stored.receipts !== undefined) {
       return cachedDeliveredResult(stored);
     }
-    return deliverRemoteOutput(client, input, options);
+    return deliverWithSignedUrlRefresh(client, input, options);
   }
 
   // 4. Remote reference `{ taskId, modality, model?, includeLastFrame? }`
@@ -870,21 +935,19 @@ export async function recoverDelivery<TReceipt = unknown>(
     return cachedDeliveredResult(stored);
   }
   if (stored?.remoteOutput && !force && !hasExpiredSignedArtifact(stored.remoteOutput)) {
-    return deliverRemoteOutput(client, stored.remoteOutput, options);
+    return deliverWithSignedUrlRefresh(client, stored.remoteOutput, options);
   }
 
-  const remoteResult = await fetchRemoteResultForRecovery(
+  const remoteOutput = await refreshRemoteOutputForRecovery(
     client,
-    { taskId, modality: input.modality, model: input.model },
+    {
+      taskId,
+      modality: input.modality,
+      model: input.model,
+      includeLastFrame: input.includeLastFrame,
+    },
     options,
   );
-  const extracted = extractRemoteTaskOutput(remoteResult, {
-    modality: input.modality,
-    mediaApiBase: client.config.mediaApiBase,
-    includeLastFrame: input.includeLastFrame,
-  });
-  const remoteOutput: RemoteTaskOutput =
-    !extracted.model && input.model ? { ...extracted, model: input.model } : extracted;
 
-  return deliverRemoteOutput(client, remoteOutput, options);
+  return deliverWithSignedUrlRefresh(client, remoteOutput, options, true);
 }
