@@ -372,7 +372,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   ): Promise<Model[]> {
     const cacheKey = modelCatalogCacheKey(ctx);
     if (this.cache && !options.refresh) {
-      const cached = await this.cache.get(cacheKey);
+      let cached: string | null = null;
+      try {
+        cached = await this.cache.get(cacheKey);
+      } catch {
+        // Cache unavailable; fall through to live fetch.
+      }
       if (cached) {
         try {
           const parsed = JSON.parse(cached) as Model[];
@@ -443,10 +448,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }
 
       if (this.cache) {
-        if (liveModels.length > 0) {
-          await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
-        } else {
-          await this.cache.del?.(cacheKey);
+        try {
+          if (liveModels.length > 0) {
+            await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
+          } else {
+            await this.cache.del?.(cacheKey);
+          }
+        } catch {
+          // Best-effort cache write; do not fail a successful live catalog fetch.
         }
       }
 

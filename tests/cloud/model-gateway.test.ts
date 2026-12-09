@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import sharp from 'sharp';
 import { mediaType } from '../../gateway/network.ts';
 import {
+  InMemoryAuthCache,
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
   createAuthMiddleware,
@@ -12,6 +13,7 @@ import {
   createPat,
   type AuthEnv,
 } from '../../src/auth/index.ts';
+import { createWorkerModelGateway } from '../../src/entrypoints/worker.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
@@ -1373,6 +1375,134 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
       (err: unknown) => !(err instanceof GatewayError) && err instanceof Error && err.message === 'COMMAND_CANCELLED',
     );
     assert.equal(cancelledCatalogCalls, 1, 'caller cancellation must not be retried');
+  });
+
+  it('shares the Redis-compatible model catalog cache between API and worker gateway and degrades cleanly if cache errors', async () => {
+    const sharedCache = new InMemoryAuthCache();
+    let apiCatalogFetches = 0;
+    let workerCatalogFetches = 0;
+    const workerPosts: Array<Record<string, unknown>> = [];
+
+    const catalogPayload = {
+      models: [
+        {
+          model: 'seedream-5.5',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '2K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const apiGateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache: sharedCache,
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          apiCatalogFetches += 1;
+          return Response.json(catalogPayload);
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const workerConfig = makeGatewayConfig({
+      WORKER_ROLE: 'media',
+      MODEL_GATEWAY_MODE: 'opendesign',
+      OPENDESIGN_API_URL: 'https://amr-api.open-design.ai',
+      OPENDESIGN_LINK_URL: 'https://amr-link.open-design.ai',
+      OPENDESIGN_S2S_API_KEY: 'test-token',
+    });
+    const workerGateway = createWorkerModelGateway(workerConfig, {
+      catalogCache: sharedCache,
+      opendesign: {
+        fetcher: async (input, init = {}) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            workerCatalogFetches += 1;
+            return Response.json(catalogPayload);
+          }
+          if (url.pathname === '/api/v1/media/images/generations') {
+            workerPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+            return Response.json({ task_id: 'worker_cached_task_1' }, { status: 202 });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      },
+    });
+
+    const ctx = {
+      workspaceId: randomUUID(),
+      externalWorkspaceId: 'ext-ws-shared-cache',
+      appUserId: 'app-user-shared-cache',
+      amrWorkspaceMemberId: 'mem-shared-cache',
+    };
+
+    // API populates the shared cache when the user opens Image Studio.
+    const listed = await apiGateway.listMediaModels(ctx);
+    assert.equal(listed.length, 1);
+    assert.equal(apiCatalogFetches, 1);
+
+    // Media worker reuses the cached catalog entry with ZERO live catalog fetches.
+    const submitted = await workerGateway.submitTask(ctx, {
+      jobId: 'job-shared-cache-1',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'Cached worker submit',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(submitted.remoteTaskId, 'worker_cached_task_1');
+    assert.equal(workerCatalogFetches, 0, 'worker must reuse API-populated catalog cache');
+    assert.deepEqual(workerPosts[0]?.output, { aspect_ratio: '16:9', resolution: '2K' });
+
+    // Best-effort cache degradation: a failing Redis cache falls through to live catalog fetch instead of failing the job.
+    let fallbackCatalogFetches = 0;
+    const degradedGateway = createWorkerModelGateway(workerConfig, {
+      catalogCache: {
+        async get() { throw new Error('Redis connection closed'); },
+        async set() { throw new Error('Redis connection closed'); },
+        async del() { throw new Error('Redis connection closed'); },
+      },
+      opendesign: {
+        fetcher: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/v1/media/models') {
+            fallbackCatalogFetches += 1;
+            return Response.json(catalogPayload);
+          }
+          if (url.pathname === '/api/v1/media/images/generations') {
+            return Response.json({ task_id: 'worker_degraded_task_1' }, { status: 202 });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      },
+    });
+    const degradedSubmitted = await degradedGateway.submitTask(ctx, {
+      jobId: 'job-degraded-cache-1',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'Redis down fallback',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(degradedSubmitted.remoteTaskId, 'worker_degraded_task_1');
+    assert.equal(fallbackCatalogFetches, 1);
   });
 });
 
