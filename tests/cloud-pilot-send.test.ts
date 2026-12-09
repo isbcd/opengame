@@ -354,6 +354,14 @@ test('pilot turn: records the send ID before sending, then sends user text with 
   assert.equal((writes.at(-1) as any).activeInput, undefined);
 });
 
+test('pilot turn: does not send an input whose record could not be stored (OPEND-6664)', async () => {
+  const { pilot, turn, deps } = setup();
+  const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+  deps.record = async () => { throw saveFailed; };
+  await assert.rejects(runPilotTurn(turn, turnInput, deps), saveFailed);
+  assert.equal(pilot.sends.length, 0);
+});
+
 const WORKSPACE_ID = '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab';
 const USER_ID = '7a6b5c4d-3e2f-4a1b-8c9d-abcdef012345';
 const SECRET = 'pilot-turn-token-test-secret-0123456789';
@@ -563,18 +571,18 @@ test('pilot turn: when Pilot does not hold the input after uncertain sends, it i
   assert.equal(pilot.held.get('s-1')?.size, 1);
 });
 
-test('pilot turn: a send that stays uncertain fails the turn and keeps the send record', async () => {
+test('pilot turn: a send that stays uncertain concludes nothing and keeps the send record (OPEND-6671)', async () => {
   const { record, pilot, turn, deps } = setup();
   pilot.steps = ['hang', 'hang', 'hang'];
   const outcome = await runPilotTurn(turn, turnInput, deps);
-  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(outcome, { state: 'unreachable' });
   assert.equal(pilot.sends.length, 3);
   assert.equal(record.remote?.activeInput?.requestId, sendId);
 
   const second = setup();
   second.pilot.steps = ['uncertain', 'uncertain'];
   second.pilot.lookupError = new FakeSdkError('result_uncertain', true);
-  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'unreachable' });
   assert.equal(second.pilot.sends.length, 2);
   assert.equal(second.record.remote?.activeInput?.requestId, sendId);
 });
@@ -615,7 +623,7 @@ test('pilot turn: stopping during the send does not retry and keeps the send rec
 });
 
 for (const exit of ['wait failure', 'local Stop'] as const) {
-  test(`pilot turn: after ${exit} the next turn resumes from the last applied event`, async t => {
+  test(`pilot turn: after ${exit} the next turn starts after the earlier input's last settled event`, async t => {
     const cursor = { sessionId: 's-1', value: '0' };
     const { record, pilot, writes, turn, deps, controller } = setup({ chat: chat({ remote: { cursor } }) });
     const subscriptions: Array<[string, string | null | undefined]> = [];
@@ -648,10 +656,15 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
       }
       return { requestId, state: 'completed', finalCursor: requestId === sendId ? '1' : '2', reason: null };
     });
+    // The earlier input ended without a final cursor, so the next turn reads where the session's history ends.
+    t.mock.method(pilot, 'readHistory', async () => ({ items: [{
+      v: 1, cursor: '1', type: 'assistant', entryId: 1, text: 'Answer 1', calls: [],
+      usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop',
+    }], next: null }));
     deps.onEvent = event => { if (event.type === 'message.complete') messages.push(event.text); };
 
     assert.deepEqual(await runPilotTurn(turn, turnInput, deps), exit === 'local Stop'
-      ? { state: 'stopped' } : { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+      ? { state: 'stopped' } : { state: 'unreachable' });
     assert.equal(streamClosed, true);
     const persisted = writes.at(-1) as NonNullable<SuperAgentChat['remote']>;
     assert.equal(persisted.activeInput?.requestId, sendId);
