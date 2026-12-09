@@ -845,7 +845,11 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   </section>;
 }
 
-export function AccountSettings({ subscription = false, openProviders }: { subscription?: boolean; openProviders: () => void }) {
+export function AccountSettings({ subscription = false, openProviders, onHome }: {
+  subscription?: boolean;
+  openProviders: () => void;
+  onHome?: () => void;
+}) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
   const cloud = useCloudDisklessMode();
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
@@ -862,6 +866,13 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
   const showGuestAvatar = !signedIn;
   const accountKey = `${account?.userId ?? email ?? ''}:${account?.activeWorkspace?.id ?? ''}`;
   return <div className="om-settings-page">
+    {onHome && (
+      <header className="om-settings-actions">
+        <Button type="button" variant="secondary" onClick={onHome} icon={<RemixIcon name="arrow-left-line" size={16} />}>
+          {t('Back to home')}
+        </Button>
+      </header>
+    )}
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
       <div className="om-account-identity">
         <span className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}><RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} /></span>

@@ -123,6 +123,7 @@ import {
   readSuperAgentFileContent,
   superAgentBrowserEndpoint,
   uploadSuperAgentAnnotationImage,
+  tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
 import {
   MotionProjectArtifactView,
@@ -462,6 +463,7 @@ function ProjectPreviewCodeView({
   frameRef,
   iframeRef,
   onIframeLoad,
+  fitTrialFrame = false,
   loadingBrand = false,
   revealTimeoutMs,
   onRevealTimeout,
@@ -490,6 +492,7 @@ function ProjectPreviewCodeView({
   frameRef?: RefObject<HTMLDivElement | null>;
   iframeRef?: RefObject<HTMLIFrameElement | null>;
   onIframeLoad?: () => void;
+  fitTrialFrame?: boolean;
   loadingBrand?: boolean;
   revealTimeoutMs?: number;
   onRevealTimeout?: () => void;
@@ -763,12 +766,12 @@ function ProjectPreviewCodeView({
   }
 
   const preset = designViewports.find(item => item.id === viewport) ?? designViewports[0];
-  const frameStyle = preset.width && preset.height
+  const frameStyle = !fitTrialFrame && preset.width && preset.height
     ? { width: preset.width, height: preset.height, maxWidth: '100%', maxHeight: '100%' }
     : undefined;
 
   return (
-    <div className="om-sa-iframe-stage" data-viewport={viewport}>
+    <div className="om-sa-iframe-stage" data-viewport={viewport} data-fit-trial-frame={fitTrialFrame || undefined}>
       <div className="om-sa-iframe-frame" ref={frameRef} style={frameStyle}>
         {!frameLoaded && !frameRevealTimedOut && (previewUrl || srcDoc || awaitingSource) && (
           <div
@@ -1118,7 +1121,7 @@ function useIframePreviewBridge({
     return () => window.removeEventListener('message', onMessage);
   }, [matchesEvent, rawPreviewPath, pageTitle]);
 
-  const captureCanvasOrSnapshot = useCallback(async (): Promise<string | null> => {
+  const captureCanvasOrSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     const win = iframeRef.current?.contentWindow;
     if (win) {
       const requestId = `cap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1142,7 +1145,7 @@ function useIframePreviewBridge({
       if (canvasUrl) return canvasUrl;
     }
 
-    if (chatId && rawPreviewPath) {
+    if (chatId && rawPreviewPath && !signal?.aborted) {
       // Strip isolated origin, signed preview token path segments, and query params so server-side
       // snapshot endpoints receive a canonical relative `/motion-api/games/:id/play/...` path.
       const sanitizedPath = sanitizeGamePreviewPageUrl(rawPreviewPath);
@@ -1156,7 +1159,7 @@ function useIframePreviewBridge({
       const w = Math.max(240, Math.round(frameRef.current?.clientWidth ?? 1280));
       const h = Math.max(240, Math.round(frameRef.current?.clientHeight ?? 800));
       try {
-        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h);
+        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h, signal);
         return shot.dataUrl || null;
       } catch {
         return null;
@@ -1253,7 +1256,10 @@ function getGamePreviewBuildState(
     || artifact?.playableRevision,
   );
   const unfinishedLocalGame = Boolean(artifact?.projectId && game?.source === 'mine' && !isPlayableGameCopy(game) && !isPlayableRemixDraft(game));
-  const unfinishedBuild = unfinishedLocalGame && game?.status === 'building' && !hasPlayablePreview;
+  const unfinishedBuild = !hasPlayablePreview && (
+    (unfinishedLocalGame && game?.status === 'building')
+    || (artifact?.buildPhase === 'building' && (!game || (unfinishedLocalGame && game.status === 'draft')))
+  );
   const isBuilding = unfinishedBuild && (chatId ? chatRunning === true : true);
   // Keep the stopped card when the turn ended without producing a playable preview.
   const stalledBuild = unfinishedBuild && !isBuilding && artifact?.buildPhase === 'building';
@@ -1888,12 +1894,12 @@ function GameProjectArtifactView({
       <GameBuildWaitStage
         startedAt={buildStartedAt}
         followKey={{ chatId, artifactId: artifact.id }}
-        onPlayWhileWaiting={onPlayWhileBuilding && gameMeta ? () => {
+        onPlayWhileWaiting={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'play_while_waiting', gameMeta);
           onPlayWhileBuilding(artifact, 'play');
         } : undefined}
         // Both entries need a chat to follow; a standalone preview offers neither.
-        onEnableNotifications={onPlayWhileBuilding && gameMeta ? () => {
+        onEnableNotifications={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'enable_notifications', gameMeta);
           onPlayWhileBuilding(artifact, 'follow');
         } : undefined}
@@ -1956,6 +1962,7 @@ function GameProjectArtifactView({
       allow="fullscreen; gamepad; autoplay; clipboard-write"
       mode={effectiveMode}
       viewport={viewport}
+      fitTrialFrame={isTrial}
       files={code.files}
       totalFiles={code.totalFiles}
       selectedFile={code.selectedFile}
@@ -2677,7 +2684,7 @@ export function ArtifactBrowserPane({
   onClosePane: () => void;
   onAttachArtifact: (artifact: SuperAgentArtifact) => void;
   onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
-  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
+  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => void | Promise<GameCard | null | void>;
   pendingDeployArtifactId?: string | null;
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
@@ -2817,9 +2824,11 @@ export function ArtifactBrowserPane({
     },
     [activeGameArtifactId],
   );
-  const isGameTrial = isTrialGameArtifact(activeArtifact, gameMeta?.source);
+  const matchingFeedGame = activeArtifact ? matchCurrentFeedGame(activeArtifact, gameFeed?.currentGame) : null;
+  const gameSource = matchingFeedGame?.source ?? gameMeta?.source;
+  const isGameTrial = isTrialGameArtifact(activeArtifact, gameSource);
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
-  const publishGameId = resolvePublishableGameId(activeArtifact, gameMeta?.source);
+  const publishGameId = resolvePublishableGameId(activeArtifact, gameSource);
   const publishSession = useGamePublishSession(publishGameId ? activeArtifact?.id : null);
   const publishPanelOpen = Boolean(publishGameId && publishSession?.open);
   const gameCloudTarget = resolveGameCloudTarget(activeArtifact);
@@ -3035,11 +3044,6 @@ export function ArtifactBrowserPane({
   const trialPin = requestedPublication
     ?? (gameFeed?.currentGame?.id === activeGameProjectId ? gameFeed?.currentGame?.templatePublicationId : undefined)
     ?? gameMeta?.game?.templatePublicationId;
-  const toolbarGameAction = isGameTrial && !isMultiplayerGame && !isPlayOnlyExternalGame && onUseGameInAgent
-    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => overrides
-      ? onUseGameInAgent(artifact, trialPin, overrides, firstPrompt)
-      : trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact)
-    : undefined;
 
   const webColorScheme: BrowserColorScheme = webState?.colorScheme ?? 'auto';
   const webZoom = webState?.zoom ?? 1;
@@ -3081,10 +3085,10 @@ export function ArtifactBrowserPane({
     };
   }, []);
 
-  const captureWebBaseScreenshot = useCallback(async (): Promise<string | null> => {
+  const captureWebBaseScreenshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     if (activeArtifact?.kind !== 'web' || !webRef.current) return null;
     try {
-      const shot = await webRef.current.screenshot();
+      const shot = await webRef.current.screenshot(undefined, signal);
       return shot.dataUrl;
     } catch {
       return null;
@@ -3096,22 +3100,13 @@ export function ArtifactBrowserPane({
     sendImmediately: boolean,
   ) => {
     if (!onAttachBrowserAnnotation) return;
-    let screenshotUrl: string | undefined;
-    let screenshotPath: string | undefined;
-    if (payload.compositedDataUrl) {
-      try {
-        const uploadDataUrl = await compressAnnotationPngDataUrl(payload.compositedDataUrl);
-        const uploaded = await uploadSuperAgentAnnotationImage(
-          chatId,
-          uploadDataUrl,
-          effectivePreviewBrowserSessionId,
-        );
-        screenshotUrl = uploaded.screenshotUrl;
-        screenshotPath = uploaded.screenshotPath;
-      } catch {
-        // Proceed with DOM/element/comment metadata even if screenshot upload fails.
-      }
-    }
+    const uploaded = await tryUploadSuperAgentAnnotationScreenshot(
+      chatId,
+      payload.captureScreenshot,
+      effectivePreviewBrowserSessionId,
+    );
+    const screenshotUrl = uploaded?.screenshotUrl;
+    const screenshotPath = uploaded?.screenshotPath;
     if (!screenshotUrl) {
       // Some games cannot be captured (the cloud has no browser to take the picture): say what is sent instead.
       onNotify?.(t('The screenshot could not be taken, so only your selection and note are sent.'), 'info');
@@ -3588,10 +3583,16 @@ export function ArtifactBrowserPane({
         : undefined)
     : undefined;
   const sourceCredit = communityMatch?.external;
-  const matchingFeedGame = activeArtifact ? matchCurrentFeedGame(activeArtifact, gameFeed?.currentGame) : null;
   const gameSnapshot = deliveryCard ?? gameMeta?.game ?? bundledMatch ?? communityMatch ?? matchingFeedGame;
   const previewBuild = getGamePreviewBuildState(activeArtifact, gameSnapshot, chatId, chatRunning);
   const trialFeedGame = matchingFeedGame ?? gameSnapshot;
+  const toolbarGameAction = isGameTrial && !isMultiplayerGame && !trialFeedGame?.multiplayer && !isPlayOnlyExternalGame && onUseGameInAgent
+    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => {
+      if (overrides || firstPrompt) return onUseGameInAgent(artifact, trialPin, overrides, firstPrompt);
+      if (trialFeedGame) return onUseGameInAgent(artifact, trialPin, undefined, undefined, trialFeedGame);
+      return trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact);
+    }
+    : undefined;
   const trialActionRail = activeArtifact && isGameTrial && gameFeed && trialFeedGame
     && (activeGameProjectId || activeArtifact.url)
     && (!sourceCredit || sourceCredit.embeddable)
