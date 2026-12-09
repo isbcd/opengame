@@ -1,10 +1,10 @@
 [data-motion-studio] .om-embedded-auth {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   margin: auto;
   height: fit-content;
   width: min(calc(424px + 2 * var(--motion-space-24)), calc(100vw - var(--motion-space-32)));
-  max-height: calc(100dvh - var(--motion-space-32));
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-32));
   overflow: auto;
   box-sizing: border-box;
 }

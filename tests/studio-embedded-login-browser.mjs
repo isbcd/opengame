@@ -45,7 +45,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           if (pathname === '/explore' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
               '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
-              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true }));
+              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin }));
           }
           if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
             try {
