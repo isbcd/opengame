@@ -450,7 +450,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           if (mounted.current) {
             setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
             for (const job of createdJobs) onCreated(job);
-            if (firstFailure) onError((firstFailure as Error).message);
+            if (firstFailure) {
+              const gate = handleMonetizationGateError(
+                firstFailure,
+                { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
+                { openModal: mounted.current },
+              );
+              if (!gate) onError((firstFailure as Error).message);
+            }
           }
           tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
         } else if (firstFailure) {
@@ -671,19 +678,25 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
-  const modelPicker = gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
-    ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
+  const hasModelPicker = Boolean(gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0));
+  const modelPickerNotice = !hasModelPicker && !failed && gateway
+    ? (cloudUpgradeNeeded ? subscriptionNotice
+      : cloudFeatureUnavailable ? cloudFeatureNotice
+        : openDesignMissing ? openDesignSetup
+          : accountNotIncluded ? null : manageProvidersNotice)
+    : undefined;
+  const modelPickerControl = hasModelPicker ? (studio
+    ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
       accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
-    : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />) : <>
-    {!isDock && modelHeading}
-    {failed
+    : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
+    : failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
-      : !gateway ? <Skeleton className="om-asset-model-skeleton" />
-        : cloudUpgradeNeeded ? subscriptionNotice
-          : cloudFeatureUnavailable ? cloudFeatureNotice
-            : openDesignMissing ? openDesignSetup
-              : accountNotIncluded ? null : manageProvidersNotice}
+      : !gateway ? <Skeleton className="om-asset-model-skeleton" /> : null;
+  const modelPicker = hasModelPicker ? modelPickerControl : <>
+    {!isDock && modelHeading}
+    {modelPickerControl}
+    {modelPickerNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
@@ -1078,7 +1091,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable)
       )),
     );
-    const hasDockNotices = Boolean(providerNotice || hasSetupContent || unknownReferences || cloudModelMissing);
+    const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
@@ -1105,6 +1118,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
           {showDockReferenceStrip && renderReferenceSection()}
           {providerNotice}
+          {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
           {(unknownReferences || cloudModelMissing) && modelNotice}
         </div>
@@ -1149,7 +1163,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   />
                 </Tooltip>
               )}
-              <div className="om-creation-model om-dock-model-slot">{modelPicker}</div>
+              {modelPickerControl && <div className="om-creation-model om-dock-model-slot">{modelPickerControl}</div>}
               {generationSettings}
             </div>
             <div className="om-dock-actions">

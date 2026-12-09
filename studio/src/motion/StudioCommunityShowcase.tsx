@@ -1,11 +1,15 @@
 import './sceneDiscovery.css';
 import { Button } from 'open-design-ui/button';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
 import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
+import { useAccountSummary } from './AccountSettings';
+import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { studioDestination } from './creativeStudios';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { reportHubClick } from './exploreTracking';
 import {
   isMediaShowcaseHubId,
   mediaShowcaseHubsForModality,
@@ -15,7 +19,9 @@ import {
 } from './mediaHubTargets';
 import { findModelHub, type ModelHub } from './modelHubs';
 import { aspectRatioLabel, ModelShowcaseGallery, type ShowcaseCaseEntry } from './ModelShowcaseGallery';
+import { send, slugField } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
+import { routeUpgradeClick } from './upgradeRouting';
 
 const cinemaTextToVideo = studioDestination(findMediaStudio('cinema')!, 'text-to-video');
 
@@ -85,6 +91,14 @@ export function StudioCommunityShowcase({
   onToast,
 }: StudioCommunityShowcaseProps) {
   const { t, locale } = useI18n();
+  const bfActive = useBlackFridayActive();
+  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const account = useAccountSummary();
+  const signedIn = account.account?.state === 'signed-in';
+  const accountKnown = account.account !== null || account.error;
+  const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
+  const bfPillReportedRef = useRef<string | null>(null);
+  const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
 
   useEffect(() => {
     if (locale) void ensureLocaleNamespaces(locale, ['model-hub']);
@@ -93,6 +107,72 @@ export function StudioCommunityShowcase({
   const targets = mediaShowcaseHubsForModality(modality);
   const selectedTarget = selectedHubId ? targets.find(item => item.id === selectedHubId) : undefined;
   const selectedHub = selectedTarget ? findModelHub(selectedTarget.id) : undefined;
+  const promoBadgeText = selectedHub?.promoBadge ? t(selectedHub.promoBadge) : undefined;
+  const showBfPill = Boolean(selectedHub && bfActive && promoBadgeText);
+
+  useEffect(() => {
+    if (!selectedHub || !showBfPill) {
+      bfPillImpressionEntryRef.current = null;
+      return;
+    }
+    if (bfPillImpressionEntryRef.current?.hubId !== selectedHub.id) {
+      bfPillImpressionEntryRef.current = { hubId: selectedHub.id, entryId };
+    }
+  }, [selectedHub, showBfPill, entryId]);
+
+  useEffect(() => {
+    if (!selectedHub || !showBfPill) {
+      bfPillReportedRef.current = null;
+      return;
+    }
+    if (!accountKnown || bfPillReportedRef.current === selectedHub.id) return;
+    bfPillReportedRef.current = selectedHub.id;
+    const impressionEntryId = bfPillImpressionEntryRef.current?.hubId === selectedHub.id
+      ? bfPillImpressionEntryRef.current.entryId
+      : entryId;
+    send('surface_view', {
+      page_name: 'model_hub',
+      area: 'hub_header',
+      element: 'banner',
+      hook_id: 'model_hub_bf_pill',
+      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      entry_id: impressionEntryId,
+      ...slugField('hub_id', selectedHub.id),
+      signed_in: signedIn,
+    });
+  }, [selectedHub, showBfPill, accountKnown, entryId, signedIn]);
+
+  const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
+  const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!selectedHub) return;
+    const clickedId = entryId;
+    if (bfPillImpressionEntryRef.current?.hubId !== selectedHub.id) {
+      bfPillImpressionEntryRef.current = { hubId: selectedHub.id, entryId: clickedId };
+    }
+    markBfPillCheckoutReturn(clickedId);
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId);
+    routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, {
+      report: destination => reportHubClick(selectedHub.id, 'hub_header', 'claim_offer', {
+        signedIn,
+        hookId: 'model_hub_bf_pill',
+        entryId: clickedId,
+        campaignId: BLACK_FRIDAY_CAMPAIGN,
+        destination,
+      }),
+    });
+    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+  };
+  const headerPromo = showBfPill ? (
+    <a
+      className="om-hub-promo-pill"
+      href={pricingHref}
+      {...pricingLinkTargetProps()}
+      onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
+      onClick={claimBfOffer}
+    >
+      {promoBadgeText}
+    </a>
+  ) : undefined;
 
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const modelHubsForModality = targets
@@ -168,6 +248,7 @@ export function StudioCommunityShowcase({
         emptyKind={modality}
         headingLevel={2}
         topSlot={modelSwitcher}
+        headerPromo={headerPromo}
         showCardModelBadge={!selectedTarget}
         onToast={onToast}
         onRemix={(item, promptText) => {

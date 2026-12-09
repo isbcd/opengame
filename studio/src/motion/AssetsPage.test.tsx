@@ -1899,6 +1899,12 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   await act(async () => videoModelTabs[2].click());
   await flush();
   expect(chooseVideoModel).not.toHaveBeenCalled();
+  // Seedance 2.5 preserves its Black Friday promo pill inside the in-studio Community showcase.
+  const bfPill = container.querySelector<HTMLAnchorElement>('.om-hub-promo-pill');
+  expect(bfPill).not.toBeNull();
+  expect(bfPill!.textContent).toContain('Black Friday 50% Off');
+  expect(bfPill!.href).toContain('od_entry_source=model_hub_bf_pill');
+  expect(bfPill!.href).toContain('od_campaign_id=black_friday_2026');
   // Clicking Remix on a Seedance 2.5 template DOES switch the composer to Seedance 2.5.
   const seedanceRemix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta');
   expect(seedanceRemix).not.toBeNull();
