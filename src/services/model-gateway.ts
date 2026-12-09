@@ -297,9 +297,10 @@ export function buildGatewayStatus(
   }
 
   const grantState = signupGrantState(billing?.signupGrant);
+  const signupGrantCoversLite = billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
   const nonIncluded = billing?.mediaEntitlement === 'not-included';
   const liteEntitled = billing?.plan === 'go'
-    || (billing?.plan === 'free' && grantState === 'active' && billing.signupGrant?.allowedModels.includes(NB3_LITE_MODEL));
+    || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
   // Preserve Go's previously authorized Lite route, without unlocking the flagship.
   // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
   const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
@@ -330,6 +331,7 @@ export function buildGatewayStatus(
               ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
               ...(nonIncluded ? {
                 signupGrantState: grantState,
+                ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),
                 ...(billing.signupGrant ? { signupGrantExpiresAt: billing.signupGrant.expiresAt } : {}),
                 entitledModelIds,
               } : billing.mediaEntitlement === 'unknown' ? { signupGrantState: 'unknown' as const, entitledModelIds } : {}),

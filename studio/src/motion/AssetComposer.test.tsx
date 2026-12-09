@@ -3110,6 +3110,7 @@ it.each([
   ['none', false, 'No active signup gift remains.'],
   ['expired', false, 'Your signup gift has expired.'],
   ['unknown', false, 'Signup gift status is unavailable.'],
+  ['not-covered', false, 'This signup gift does not cover Nano Banana 3 Lite.'],
 ] as const)('uses the scoped live NB3 Lite model for a Free hub draft only when the gift is %s', async (state, runnable, message) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
@@ -3117,7 +3118,7 @@ it.each([
   const lite: Model = { ...preview, source: 'live' };
   const provider: ProviderState = {
     ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
-    signupGrantState: state, signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    signupGrantState: state === 'not-covered' ? 'active' : state, signupGrantCoversLite: state !== 'not-covered', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
     entitledModelIds: runnable ? [lite.id] : [],
   };
   const draft: AssetDraft = { modality: 'image', prompt: 'A glass orchid', preferredModel: 'hub:nano-banana-3', references: [], shotPreferences: { aspect: '4:3' } };

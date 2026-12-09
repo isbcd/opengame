@@ -59,6 +59,7 @@ export type AccountMediaEntitlement = {
   /** Advisory status of the current workspace's AMR signup gift (no balance amounts). */
   signupGrantState?: SignupGrantState;
   signupGrantExpiresAt?: string;
+  signupGrantCoversLite?: boolean;
 };
 export type ProviderState = { id: ProviderId; label: string; enabled: boolean; configured: boolean;
   available: boolean; credentialSource: 'stored' | 'environment' | 'local-agent' | 'account' | 'none';

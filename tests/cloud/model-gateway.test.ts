@@ -1068,6 +1068,7 @@ describe('NB3 Lite signup gift projection', () => {
     const status = buildGatewayStatus([live], {}, billing).providers[0]!;
     assert.equal(status.mediaEntitlement, 'not-included');
     assert.equal(status.signupGrantState, 'active');
+    assert.equal(status.signupGrantCoversLite, true);
     assert.deepEqual(status.entitledModelIds, [live.id]);
     assert.ok(!JSON.stringify(status).includes('0.09'));
     assert.deepEqual(buildGatewayStatus([preview], {}, billing).providers[0]!.entitledModelIds, []);
@@ -1083,6 +1084,7 @@ describe('NB3 Lite signup gift projection', () => {
       const nextBilling = await gateway.getBillingSummary(ctx, { refresh: true });
       const nextStatus = buildGatewayStatus([live], {}, nextBilling).providers[0]!;
       assert.equal(nextStatus.signupGrantState, state);
+      if (state === 'active') assert.equal(nextStatus.signupGrantCoversLite, false);
       assert.deepEqual(nextStatus.entitledModelIds, []);
     }
   });
