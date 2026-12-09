@@ -143,7 +143,7 @@ function baseTestEnv(overrides: Record<string, string | undefined> = {}): NodeJS
 }
 
 describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', () => {
-  it('fails closed in NODE_ENV=production when APP_TRACKING_ENV is missing, and defaults off in local dev', () => {
+  it('fails closed in NODE_ENV=production when both APP_TRACKING_ENV and APP_PUBLIC_ORIGIN are missing, and defaults off in local dev', () => {
     const prodMissing = createCloudTracking('1.0.0', {
       NODE_ENV: 'production',
       APP_TRACKING_ENABLED: '1',
@@ -151,12 +151,100 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     });
     assert.equal(prodMissing.isEnabled(), false);
 
+    // Secondary vars alone (without APP_PUBLIC_ORIGIN or APP_TRACKING_ENV) must not silently promote to production.
+    const secondaryOnly = createCloudTracking('1.0.0', {
+      NODE_ENV: 'production',
+      APP_TRACKING_ENABLED: '1',
+      APP_POSTHOG_TOKEN: 'phc_prod_key',
+      SENTRY_ENVIRONMENT: 'production',
+      PRISM_CONTENT_ENV: 'prod',
+    });
+    assert.equal(secondaryOnly.isEnabled(), false);
+
     const localDefault = createCloudTracking('1.0.0', {
       NODE_ENV: 'development',
       APP_TRACKING_ENABLED: '1',
       APP_POSTHOG_TOKEN: 'phc_dev_key',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
     });
     assert.equal(localDefault.isEnabled(), false);
+  });
+
+  it('infers tracking env from APP_PUBLIC_ORIGIN in NODE_ENV=production when APP_TRACKING_ENV is unset', () => {
+    const baseProdContainer: NodeJS.ProcessEnv = {
+      NODE_ENV: 'production',
+      APP_TRACKING_ENABLED: '1',
+      APP_POSTHOG_TOKEN: 'phc_prod_valid_key',
+      APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+    };
+
+    // 1. Production HTTPS origin in default allowlist -> production (consistent across api / worker-media / worker-render)
+    const fromProdOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    assert.equal(fromProdOrigin.isEnabled(), true);
+    assert.equal(fromProdOrigin.env(), 'production');
+
+    // 2. Test / lane origin -> test (even if SENTRY_ENVIRONMENT is left at production)
+    const fromTestOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://opengame.powerformer.net',
+      SENTRY_ENVIRONMENT: 'production',
+    });
+    assert.equal(fromTestOrigin.isEnabled(), true);
+    assert.equal(fromTestOrigin.env(), 'test');
+
+    // 3. Insecure HTTP prod-looking origin -> test (never promoted to production)
+    const fromInsecureHttpProdOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'http://apps.open-design.ai',
+    });
+    assert.equal(fromInsecureHttpProdOrigin.isEnabled(), true);
+    assert.equal(fromInsecureHttpProdOrigin.env(), 'test');
+
+    // 4. Custom prod host allowlist allows self-hosted HTTPS production origin
+    const fromCustomProdHost = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://studio.custom-domain.example',
+      APP_TRACKING_PROD_HOSTS: 'studio.custom-domain.example',
+    });
+    assert.equal(fromCustomProdHost.isEnabled(), true);
+    assert.equal(fromCustomProdHost.env(), 'production');
+
+    // 5. Loopback origin -> development (never production)
+    const fromLoopback = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173',
+    });
+    assert.equal(fromLoopback.isEnabled(), true);
+    assert.equal(fromLoopback.env(), 'development');
+
+    // 6. Malformed APP_PUBLIC_ORIGIN fails closed
+    const fromMalformedOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'not-a-valid-url',
+    });
+    assert.equal(fromMalformedOrigin.isEnabled(), false);
+
+    // 7. Key isolation still fires on inferred production/test env when PostHog is active
+    const inferredKeyMismatch = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+      APP_POSTHOG_TOKEN: 'phc_nonprod_key',
+      APP_TRACKING_PROD_API_KEY: 'phc_prod_key',
+      APP_TRACKING_NONPROD_API_KEY: 'phc_nonprod_key',
+    });
+    assert.equal(inferredKeyMismatch.isEnabled(), false);
+
+    // 8. Explicit APP_TRACKING_ENV still overrides inferred origin
+    const explicitOverride = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+      APP_TRACKING_ENV: 'test',
+    });
+    assert.equal(explicitOverride.isEnabled(), true);
+    assert.equal(explicitOverride.env(), 'test');
   });
 
   it('alerts and disables on unregistered APP_TRACKING_ENV (e.g. staging)', () => {
@@ -3215,23 +3303,59 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     };
     assert.doesNotThrow(() => parseConfig(baseProdEnv));
 
-    // Enabling a sink in production without APP_TRACKING_ENV must still fail closed.
-    const activeSinkMissingEnv: NodeJS.ProcessEnv = {
+    // Enabling a sink in production without APP_TRACKING_ENV infers from APP_PUBLIC_ORIGIN (no startup crash).
+    const activeSinkInferredProd: NodeJS.ProcessEnv = {
       ...baseProdEnv,
       APP_TRACKING_ENABLED: '1',
       APP_POSTHOG_TOKEN: ['phc', 'testtoken123456'].join('_'),
       APP_TRACERT_SPM_A: 'a1234',
       APP_TRACKING_ENV: '',
     };
-    assert.throws(() => parseConfig(activeSinkMissingEnv), /Missing APP_TRACKING_ENV/);
+    assert.doesNotThrow(() => parseConfig(activeSinkInferredProd));
+    const inferredProdTracking = createCloudTracking('1.0.0', activeSinkInferredProd);
+    assert.equal(inferredProdTracking.isEnabled(), true);
+    assert.equal(inferredProdTracking.env(), 'production');
 
-    // Emergency kill switches (APP_TELEMETRY=0 or DO_NOT_TRACK=1) disable sinks cleanly at boot even when APP_TRACKING_ENV is unset.
-    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingEnv, APP_TELEMETRY: '0' }));
-    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingEnv, DO_NOT_TRACK: '1' }));
+    // Test origin without APP_TRACKING_ENV infers test cleanly.
+    const activeSinkInferredTest: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_PUBLIC_ORIGIN: 'https://opengame.powerformer.net',
+    };
+    assert.doesNotThrow(() => parseConfig(activeSinkInferredTest));
+    const inferredTestTracking = createCloudTracking('1.0.0', activeSinkInferredTest);
+    assert.equal(inferredTestTracking.isEnabled(), true);
+    assert.equal(inferredTestTracking.env(), 'test');
+
+    // Enabling a sink in production with NO APP_TRACKING_ENV and NO APP_PUBLIC_ORIGIN still fails closed.
+    const activeSinkMissingAllEnvSignals: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_PUBLIC_ORIGIN: undefined,
+    };
+    assert.throws(() => parseConfig(activeSinkMissingAllEnvSignals), /Missing APP_TRACKING_ENV/);
+
+    // Emergency kill switches (APP_TELEMETRY=0 or DO_NOT_TRACK=1) and disabled tracking bypass key-isolation checks cleanly at boot.
+    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingAllEnvSignals, APP_TELEMETRY: '0' }));
+    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingAllEnvSignals, DO_NOT_TRACK: '1' }));
+    const mismatchedKeyEnv: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_POSTHOG_TOKEN: 'phc_nonprod_key',
+      APP_TRACKING_PROD_API_KEY: 'phc_prod_key',
+      APP_TRACKING_NONPROD_API_KEY: 'phc_nonprod_key',
+    };
+    assert.throws(() => parseConfig(mismatchedKeyEnv), /Tracking key isolation violation/);
+    assert.doesNotThrow(() => parseConfig({ ...mismatchedKeyEnv, APP_TELEMETRY: '0' }));
+    assert.doesNotThrow(() => parseConfig({ ...mismatchedKeyEnv, DO_NOT_TRACK: '1' }));
+    assert.doesNotThrow(() =>
+      parseConfig({ ...mismatchedKeyEnv, APP_TRACKING_ENABLED: '0', APP_TRACERT_SPM_A: '' }),
+    );
+    // Tracert-only with APP_TRACKING_ENABLED=0 must not trip PostHog activeApiKey mismatch.
+    assert.doesNotThrow(() =>
+      parseConfig({ ...mismatchedKeyEnv, APP_TRACKING_ENABLED: '0', APP_TRACERT_SPM_A: 'a1234' }),
+    );
 
     // Explicitly invalid APP_TRACKING_ENV still fails closed even under emergency opt-out.
     assert.throws(
-      () => parseConfig({ ...activeSinkMissingEnv, APP_TELEMETRY: '0', APP_TRACKING_ENV: 'staging' }),
+      () => parseConfig({ ...activeSinkMissingAllEnvSignals, APP_TELEMETRY: '0', APP_TRACKING_ENV: 'staging' }),
       /Unregistered APP_TRACKING_ENV/,
     );
 

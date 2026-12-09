@@ -210,6 +210,17 @@ export const DEFAULT_PROD_HOST_ALLOWLIST: readonly string[] = [
   'share.open-design.app',
 ];
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+export function parseProdHostList(raw?: string | null): readonly string[] {
+  if (!raw?.trim()) return DEFAULT_PROD_HOST_ALLOWLIST;
+  const extras = raw
+    .split(',')
+    .map((h) => h.trim())
+    .filter(Boolean);
+  return [...DEFAULT_PROD_HOST_ALLOWLIST, ...extras];
+}
+
 export interface EnvGateResolution {
   enabled: boolean;
   env: V2Env;
@@ -220,6 +231,8 @@ export interface EnvGateResolution {
 export interface ResolveEnvGateInput {
   rawTrackingEnv?: string | null;
   nodeEnv?: string | null;
+  publicOrigin?: string | null;
+  prodHostAllowlist?: readonly string[];
   hasAnySinkConfigured: boolean;
   activeApiKey?: string | null;
   prodApiKey?: string | null;
@@ -227,12 +240,82 @@ export interface ResolveEnvGateInput {
   onUnregisteredEnv?: (rawEnv: string) => void;
 }
 
+function inferEnvFromPublicOrigin(
+  rawOrigin: string | null | undefined,
+  prodHostAllowlist: readonly string[] | undefined,
+): V2Env | undefined {
+  const trimmed = rawOrigin?.trim();
+  if (!trimmed) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+    return undefined;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname) return undefined;
+  if (LOOPBACK_HOSTS.has(hostname)) {
+    return 'development';
+  }
+  const hostGate = new ProdHostAllowlistGate(prodHostAllowlist ?? DEFAULT_PROD_HOST_ALLOWLIST);
+  if (parsed.protocol === 'https:' && hostGate.checkClientHost('production', parsed.origin).allowed) {
+    return 'production';
+  }
+  return 'test';
+}
+
+function validateTrackingKeyIsolation(
+  env: V2Env,
+  input: ResolveEnvGateInput,
+): EnvGateResolution {
+  if (!input.hasAnySinkConfigured) {
+    return {
+      enabled: false,
+      env,
+    };
+  }
+  const prodKey = input.prodApiKey?.trim();
+  const nonProdKey = input.nonProdApiKey?.trim();
+  const activeKey = input.activeApiKey?.trim();
+  if (prodKey && nonProdKey && prodKey === nonProdKey) {
+    return {
+      enabled: false,
+      env,
+      startupError: 'Tracking key isolation violation: production and non-production API keys must be distinct.',
+    };
+  }
+  if (activeKey && env === 'production' && nonProdKey && activeKey === nonProdKey) {
+    return {
+      enabled: false,
+      env,
+      startupError: 'Tracking key isolation violation: production environment cannot use the non-production API key.',
+    };
+  }
+  if (activeKey && env !== 'production' && prodKey && activeKey === prodKey) {
+    return {
+      enabled: false,
+      env,
+      startupError: `Tracking key isolation violation: ${env} environment cannot use the production API key.`,
+    };
+  }
+  return {
+    enabled: true,
+    env,
+  };
+}
+
 /**
  * Gate 1 & Gate 2 startup resolution:
  * - Strict 3-state env: production | test | development (never silently coerces unknown to production)
- * - In production container (NODE_ENV=production) with tracking configured: missing/unknown APP_TRACKING_ENV fails fast
+ * - Explicit APP_TRACKING_ENV takes precedence and fails fast on unregistered values
+ * - In production container (NODE_ENV=production) when APP_TRACKING_ENV is unset: infers from
+ *   APP_PUBLIC_ORIGIN (shared across api, worker-media, and worker-render) checked against the
+ *   production host allowlist, and still fails fast if APP_PUBLIC_ORIGIN is missing or invalid
  * - In local/non-production without APP_TRACKING_ENV: defaults OFF (never falls back to production)
- * - Enforces key isolation if both prod and non-prod keys are passed
+ * - Enforces key isolation when tracking sinks are active and prod/non-prod keys are configured
  */
 export function resolveTrackingEnvironmentGate(input: ResolveEnvGateInput): EnvGateResolution {
   const raw = input.rawTrackingEnv?.trim();
@@ -249,44 +332,23 @@ export function resolveTrackingEnvironmentGate(input: ResolveEnvGateInput): EnvG
         startupError: `Unregistered APP_TRACKING_ENV "${raw}". Allowed values: ${V2_ENVS.join(', ')}.`,
       };
     }
-    const env = normalized as V2Env;
-    const prodKey = input.prodApiKey?.trim();
-    const nonProdKey = input.nonProdApiKey?.trim();
-    const activeKey = input.activeApiKey?.trim();
-    if (prodKey && nonProdKey && prodKey === nonProdKey) {
-      return {
-        enabled: false,
-        env,
-        startupError: 'Tracking key isolation violation: production and non-production API keys must be distinct.',
-      };
-    }
-    if (activeKey && env === 'production' && nonProdKey && activeKey === nonProdKey) {
-      return {
-        enabled: false,
-        env,
-        startupError: 'Tracking key isolation violation: production environment cannot use the non-production API key.',
-      };
-    }
-    if (activeKey && env !== 'production' && prodKey && activeKey === prodKey) {
-      return {
-        enabled: false,
-        env,
-        startupError: `Tracking key isolation violation: ${env} environment cannot use the production API key.`,
-      };
-    }
-    return {
-      enabled: input.hasAnySinkConfigured,
-      env,
-    };
+    return validateTrackingKeyIsolation(normalized as V2Env, input);
   }
 
   // APP_TRACKING_ENV is unset
-  if (isProdContainer && input.hasAnySinkConfigured) {
-    return {
-      enabled: false,
-      env: 'development',
-      startupError: 'Missing APP_TRACKING_ENV in production container while tracking sinks are configured.',
-    };
+  if (isProdContainer) {
+    const inferred = inferEnvFromPublicOrigin(input.publicOrigin, input.prodHostAllowlist);
+    if (inferred) {
+      return validateTrackingKeyIsolation(inferred, input);
+    }
+    if (input.hasAnySinkConfigured) {
+      return {
+        enabled: false,
+        env: 'development',
+        startupError:
+          'Missing APP_TRACKING_ENV (and could not infer environment from APP_PUBLIC_ORIGIN) in production container while tracking sinks are configured.',
+      };
+    }
   }
 
   // Local development default-off (never fall back to production!)
