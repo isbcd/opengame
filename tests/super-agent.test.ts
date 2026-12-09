@@ -8175,18 +8175,38 @@ test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and
     tags: ['Motion techniques'],
   });
   assert.equal(motionSkillHandoff.mode, 'motion');
-  const designLibrarySkillHandoff = buildSuperAgentHandoff({
+  const neutralDesignNameSkillHandoff = buildSuperAgentHandoff({
     kind: 'skill',
     id: 'openmotion-design-styles',
     title: 'Design Styles',
+    tags: ['Brand & covers'],
   });
-  assert.equal(designLibrarySkillHandoff.mode, 'design');
+  assert.equal(neutralDesignNameSkillHandoff.mode, undefined);
+  assert.ok(neutralDesignNameSkillHandoff.hiddenInstructions?.includes('studio="motion"'));
+  const motionLibraryDesignSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-design-styles',
+    title: 'Design Styles',
+    tags: ['Brand & covers'],
+    studio: 'motion',
+  });
+  assert.equal(motionLibraryDesignSkillHandoff.mode, 'motion');
+  assert.ok(
+    motionLibraryDesignSkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="motion", id="openmotion-design-styles")',
+    ),
+  );
   const gameLibrarySkillHandoff = buildSuperAgentHandoff({
     kind: 'skill',
     id: 'openmotion-game-polish',
     title: 'Game Polish',
   });
   assert.equal(gameLibrarySkillHandoff.mode, 'game');
+  assert.ok(
+    gameLibrarySkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="game", id="openmotion-game-polish")',
+    ),
+  );
 
   const multiWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'black-friday', title: 'Black Friday', category: 'campaign' });
   assert.equal(multiWorkflowHandoff.mode, undefined);

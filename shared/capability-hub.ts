@@ -372,14 +372,21 @@ export function buildResourceMcpPrompt(
         customPrompt ? `Brief: ${customPrompt}` : null,
         localeLine || null,
       ].filter(Boolean).join('\n');
-    case 'skill':
+    case 'skill': {
+      const skillStudio = skillCatalogStudio(ref);
+      const createLine = skillStudio === 'design'
+        ? `2. Create a design project with opendesign_project_write(action="create", studio="design", params={scenario:"prototype"}) and apply the skill via opendesign_file_write(action="write", studio="design", ...).`
+        : skillStudio === 'game'
+          ? '2. Build or update the game with opendesign_project_write(action="create", studio="game", ...) and opendesign_file_write(action="write", studio="game", ...).'
+          : '2. Create a native project with opendesign_project_write(action="create", studio="motion", params={projectType:"natural_language"}) and build it via opendesign_file_write(action="write", studio="motion", ...).';
       return [
         `Use OpenDesign MCP tools to apply Creative Skill "${ref.title}" (${ref.id}).`,
-        `1. Call opendesign_catalog(kind="skills", action="get", studio="motion", id="${ref.id}") and read its instructions carefully.`,
-        '2. Create a native project with opendesign_project_write(action="create", studio="motion", params={projectType:"natural_language"}) and build it via opendesign_file_write(action="write", studio="motion", ...).',
+        `1. Call opendesign_catalog(kind="skills", action="get", studio="${skillStudio}", id="${ref.id}") and read its instructions carefully.`,
+        createLine,
         customPrompt ? `Brief: ${customPrompt}` : null,
         localeLine || null,
       ].filter(Boolean).join('\n');
+    }
     case 'design-skill':
       return [
         `Use OpenDesign MCP tools to apply Design Skill "${ref.title}" (${ref.id}).`,
@@ -462,13 +469,17 @@ function inferSkillMode(ref: Extract<CapabilityResourceRef, { kind: 'skill' }>):
   if (ref.studio) return ref.studio;
   const id = ref.id.trim().toLowerCase();
   if (/^(?:openmotion-game|opengame-)/.test(id) || /(?:^|[-_])game(?:$|[-_])/.test(id)) return 'game';
-  if (/^openmotion-design/.test(id) || /(?:^|[-_])design(?:$|[-_])/.test(id)) return 'design';
   if (id === 'motionmaxxing' || /^openmotion-motion/.test(id)) return 'motion';
   const tags = (ref.tags ?? []).map(tag => tag.trim().toLowerCase());
   if (tags.some(tag => tag === 'game' || tag === 'game studio')) return 'game';
-  if (tags.some(tag => tag === 'design' || tag === 'design studio')) return 'design';
   if (tags.some(tag => tag === 'motion techniques' || tag === 'motion' || tag === 'motion studio')) return 'motion';
   return undefined;
+}
+
+function skillCatalogStudio(ref: Extract<CapabilityResourceRef, { kind: 'skill' }>): 'game' | 'motion' | 'design' {
+  if (ref.studio) return ref.studio;
+  const inferred = inferSkillMode(ref);
+  return inferred === 'game' || inferred === 'design' ? inferred : 'motion';
 }
 
 function inferWorkflowMode(ref: Extract<CapabilityResourceRef, { kind: 'workflow' }>): SuperAgentHandoffPayload['mode'] {
@@ -506,8 +517,10 @@ function buildCompactResourceDirective(ref: CapabilityResourceRef): string {
       return `Use Motion Studio template "${ref.title}" (id="${ref.id}"). Read workflow "${ref.workflow || 'template'}" if needed, build an editable Motion project inspired by this template, and present it with opendesign_present(target="artifact", studio="motion", ...).`;
     case 'design-template':
       return `Use Design Studio template "${ref.title}" (id="${ref.id}", scenario="${ref.scenario || 'prototype'}"). Create the design project from it with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title, scenario="${ref.scenario || 'prototype'}", templateId="${ref.id}"), edit the project's files, and present the finished design project.`;
-    case 'skill':
-      return `Apply OpenDesign library Skill "${ref.title}" (id="${ref.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
+    case 'skill': {
+      const skillStudio = skillCatalogStudio(ref);
+      return `Apply OpenDesign library Skill "${ref.title}" (id="${ref.id}") via opendesign_catalog(kind="skills", action="get", studio="${skillStudio}", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
+    }
     case 'design-skill':
       return `Apply Design Studio Skill "${ref.title}" (id="${ref.id}"${ref.scenario ? `, scenario="${ref.scenario}"` : ''}): read it via opendesign_catalog(kind="skills", action="get", studio="design", id="${ref.id}") first, then create the design project with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title${ref.scenario ? `, scenario="${ref.scenario}"` : ''}), edit the project's files, and present the finished design project.`;
     case 'brand-kit': {

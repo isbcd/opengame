@@ -2154,8 +2154,8 @@ export function isGreetingOrSmallTalkPrompt(text: string): boolean {
   return GREETING_OR_SMALL_TALK_RE.test(normalized);
 }
 
-const EXPLICIT_IMAGE_CREATION_RE = /(?:\b(?:generate|create|draw|edit|remove background|relight)\b.{0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail|cover)\b|生成.*?(?:图片|图|海报|插画|封面)|生图|画一张|画一只|画一个|画一幅|做一张.*?(?:图|海报)|修图|海报)/i;
-const EXPLICIT_GAME_CREATION_RE = /(?:\b(?:make|build|create|code|develop|design)\b.{0,32}\bgame\b|(?:做|写|开发|制作|打造|来)[^，。！？,.!?]{0,16}(?:小游戏|游戏))/i;
+const EXPLICIT_IMAGE_CREATION_RE = /(?:\b(?:generate|create|make|design|draw|paint|sketch|render|illustrate|edit|remove background|relight)\b(?:(?!\b(?:website|landing page|web app|mobile app|dashboard|slides?|deck|presentation|motion video|video reel)\b).){0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail|cover(?!\s+letter\b))\b|^(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}\b(?:poster|illustration|artwork|thumbnail|cover\s+(?:image|art|artwork)|(?:game|book|album|magazine|podcast|article)\s+cover)\b|(?:生成|制作|做|设计).*?(?:图片|海报|插画|封面)|生图|画一张|画一只|画一个|画一幅|做一张.*?(?:图|海报)|修图|海报)/i;
+const EXPLICIT_GAME_CREATION_RE = /(?:\b(?:make|build|create|code|develop|design)\b(?:(?!\b(?:image|poster|illustration|artwork|photo|thumbnail|cover|icon|sprite|banner|logo|art|for|of|about)\b).){0,32}\bgame\b(?!\s+(?:cover|poster|image|illustration|artwork|photo|thumbnail|icon|sprite|banner|logo|art)\b)|(?:做|写|开发|制作|打造|来)(?:(?!海报|封面|配图|插画|图片|图|图标|立绘|壁纸|张|幅)[^，。！？,.!?]){0,16}(?:小游戏|游戏)(?!\s*(?:封面|海报|配图|插画|图片|图|图标|头像|立绘|壁纸)))/i;
 
 export function detectIntentFromPrompt(
   text: string,

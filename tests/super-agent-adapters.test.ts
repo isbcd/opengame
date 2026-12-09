@@ -798,10 +798,18 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('Create a 15s motion video launch reel'), 'video');
   assert.equal(detectIntentFromPrompt('Generate a poster image for autumn coffee'), 'image');
   assert.equal(detectIntentFromPrompt('Generate a cover image for a cozy farming game'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a game cover'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a poster for my game'), 'image');
+  assert.equal(detectIntentFromPrompt('create a cover image for the game'), 'image');
+  assert.equal(detectIntentFromPrompt('make a poster for a music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('A poster for a weekend music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('Build a 2D game and generate a cover image for it'), 'game');
   assert.equal(detectIntentFromPrompt('帮我生成一张游戏封面图'), 'image');
+  assert.equal(detectIntentFromPrompt('做一张游戏海报'), 'image');
   assert.equal(detectIntentFromPrompt('画一只橘猫'), 'image');
   assert.equal(detectIntentFromPrompt('Compose ambient synth music soundtrack'), 'audio');
   assert.equal(detectIntentFromPrompt('Create a brand kit for our studio'), 'brand');
+  assert.equal(detectIntentFromPrompt('A cover letter for my application'), 'chat');
   assert.equal(detectIntentFromPrompt('What is the capital of France?'), 'chat');
 
   // Pure greetings vs creative briefs
@@ -814,6 +822,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   // Text-first precedence for creative studio priors while preserving explicit non-studio modes and bound projects
   assert.equal(resolveTurnChatIntent({ mode: 'game', text: '你好' }), 'chat');
   assert.equal(resolveTurnChatIntent({ mode: 'game', text: '帮我生成一张猫的图片' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'image', text: 'A poster for a weekend music festival' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: 'A poster for a weekend music festival' }), 'image');
   assert.equal(resolveTurnChatIntent({ mode: 'game', text: '太空像素风生存挑战' }), 'game');
   assert.equal(resolveTurnChatIntent({ mode: 'design', text: '帮我做一个 15 秒动效宣传片' }), 'video');
   assert.equal(resolveTurnChatIntent({ mode: 'motion', text: '帮我写一个贪吃蛇小游戏' }), 'game');
