@@ -4,9 +4,10 @@
  * Zero Node-only built-ins: safe for Cloud, Edge/Workers, Browser, Deno, Bun, and Node 20+.
  *
  * Subpath exports:
- *   - `@opendesignai/media-sdk`              — Full client + unified AMR capability/schema engine
+ *   - `@opendesignai/media-sdk`              — Full client + unified AMR capability/schema engine + Durable Delivery
  *   - `@opendesignai/media-sdk/capabilities` — Standalone AMR capability normalizer, UI/Agent parameter discovery & opt-in preflight validator
  *   - `@opendesignai/media-sdk/registry`     — Pure-data AMR fallback registry (extensible via remote JSON)
+ *   - `@opendesignai/media-sdk/agent-tools`  — Light runtime-neutral Agent / Pilot / Super Agent toolset
  *   - `@opendesignai/media-sdk/node`         — Node.js 17-min HTTP transport & atomic resumable file upload/download
  *   - `@opendesignai/media-sdk/types`        — Types-only import
  */
@@ -21,16 +22,37 @@ export {
 export {
   MediaSdkError,
   isMediaSdkError,
+  classifyMediaErrorCategory,
   redactSecrets,
   parseRetryAfterMs,
+  type MediaErrorCategory,
+  type MediaErrorClassificationInput,
   type MediaErrorSource,
+  type MediaSdkErrorSource,
   type MediaSdkErrorOptions,
   type MediaValidationIssue,
 } from './errors.ts';
 
 export {
+  DEFAULT_DELIVERY_TIMEOUT_MS,
+  createMemoryStagingStore,
+  extractRemoteTaskOutput,
+  deliverRemoteOutput,
+  recoverDelivery,
+  type DeliverRemoteOutputOptions,
+  type DeliveredResult,
+  type DeliverySink,
+  type DeliverySinkContext,
+  type ExtractRemoteTaskOutputOptions,
+  type MemoryStagingStore,
+  type RecoverDeliveryInput,
+  type RecoverDeliveryOptions,
+} from './delivery.ts';
+
+export {
   AMR_UPLOAD_MEDIA_KINDS,
   AMR_DEFAULT_UPLOAD_LIMITS,
+  SUPPORTED_UPLOAD_MIME_TYPES,
   detectMediaType,
   detectUploadMime,
   uploadKindForMime,
@@ -40,6 +62,7 @@ export {
 
 export {
   createIdempotencyKey,
+  deterministicAttributionUuid,
   normalizeMediaBaseUrl,
   assertSafeDownloadUrl,
   isTransientTransportError,
@@ -58,7 +81,11 @@ export {
   type LaneThrottleSnapshot,
   type MediaConcurrencyOptions,
   type MediaConcurrencyScheduler,
+  type ScheduleRequeueInfo,
+  type ScheduleRunContext,
   type ScheduleTaskOptions,
+  type SharedThrottleSnapshot,
+  type ThrottleStateAdapter,
 } from './scheduler.ts';
 
 export {
@@ -66,6 +93,7 @@ export {
   fetchPublicMediaCatalog,
   getSnapshotPublicCatalog,
   clearPublicCatalogCache,
+  invalidatePublicCatalogCache,
   normalizeMediaModel,
   normalizeCatalog,
   describeKnownModel,
@@ -121,8 +149,15 @@ export type {
 } from './modalities/catalog.ts';
 
 export type {
+  AuthCredential,
   AuthProvider,
+  AuthRequestContext,
   BinaryUploadSource,
+  DeliveryArtifactDescriptor,
+  DeliveryArtifactKind,
+  DeliveryErrorSummary,
+  DeliveryRecord,
+  DeliveryState,
   DownloadedMedia,
   ImageCancelResult,
   ImageEditRequest,
@@ -132,8 +167,10 @@ export type {
   ImageParameterSpec,
   ImageTaskState,
   MediaAssetInput,
+  MediaAttribution,
   MediaCatalogModel,
   MediaClientOptions,
+  MediaDownloadOptions,
   MediaInputLimits,
   MediaModality,
   MediaModelKind,
@@ -147,9 +184,11 @@ export type {
   MediaSpatialParameter,
   MediaSpeechVoice,
   MediaTaskCheckpoint,
+  MediaTaskResult,
   MediaTelemetryEvent,
   MediaTelemetryFailurePhase,
   MediaTimeouts,
+  MediaUploadInput,
   MediaVideoAudioFallback,
   OmniReferenceTaskType,
   OutputProfile,
@@ -160,18 +199,26 @@ export type {
   PricingEstimateRequest,
   PricingEstimateResult,
   RemoteMediaAsset,
+  RemoteTaskOutput,
+  ReplayableStreamUploadSource,
   RequestControlOptions,
+  SingleUseStreamUploadSource,
   SpatialArtifact,
   SpatialDomain,
   SpatialDownloadOptions,
   SpatialGenerateRequest,
   SpatialGenerationResult,
   SpatialTaskState,
+  StagingStore,
+  StreamUploadSource,
+  SubmitRetryOptions,
+  SubmitRetryPolicy,
   TaskSubmissionReceipt,
   UploadByteLimits,
   UploadedAsset,
   UploadMediaKind,
   UploadOptions,
+  UploadSource,
   VideoDownloadOptions,
   VideoGenerateRequest,
   VideoGenerationResult,

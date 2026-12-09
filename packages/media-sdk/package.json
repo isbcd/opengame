@@ -1,11 +1,8 @@
 {
   "name": "@opendesignai/media-sdk",
   "version": "0.1.0",
-  "private": false,
+  "private": true,
   "license": "Apache-2.0",
-  "publishConfig": {
-    "access": "public"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nexu-io/opengame.git",
@@ -58,6 +55,12 @@
       "import": "./dist/registry.mjs",
       "require": "./dist/registry.cjs",
       "default": "./dist/registry.mjs"
+    },
+    "./agent-tools": {
+      "types": "./dist/agent-tools/index.d.ts",
+      "import": "./dist/agent-tools.mjs",
+      "require": "./dist/agent-tools.cjs",
+      "default": "./dist/agent-tools.mjs"
     }
   }
 }

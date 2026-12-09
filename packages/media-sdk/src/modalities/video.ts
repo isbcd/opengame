@@ -11,12 +11,20 @@
 import { MediaSdkError } from '../errors.ts';
 import {
   createIdempotencyKey,
+  deriveChildIdempotencyKey,
+  resolveDeadlineAt,
   validateIdempotencyKey,
   validateTaskId,
   type ResolvedClientContext,
 } from '../http.ts';
-import { pollTaskUntilTerminal, submitMediaTask } from '../tasks.ts';
+import {
+  pollTaskUntilTerminal,
+  resolveCachedAssetId,
+  submitMediaTask,
+  type InternalExecutionContext,
+} from '../tasks.ts';
 import type {
+  AuthProvider,
   DownloadedMedia,
   RequestControlOptions,
   TaskSubmissionReceipt,
@@ -63,6 +71,11 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       range: options.range,
       signal: options.signal,
       timeoutMs: options.timeoutMs ?? ctx.timeouts.download,
+      deadlineAt: options.deadlineAt,
+      maxBytes: options.maxBytes,
+      auth: options.auth,
+      workspaceId: options.workspaceId,
+      scopeKey: options.scopeKey,
       modality: 'video',
       taskId: id,
       onProgress: options.onProgress,
@@ -83,6 +96,11 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       range: options.range,
       signal: options.signal,
       timeoutMs: options.timeoutMs ?? ctx.timeouts.download,
+      deadlineAt: options.deadlineAt,
+      maxBytes: options.maxBytes,
+      auth: options.auth,
+      workspaceId: options.workspaceId,
+      scopeKey: options.scopeKey,
       modality: 'video',
       taskId: id,
       onProgress: options.onProgress,
@@ -99,7 +117,10 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
     downloadLastFrame: (options = {}) => downloadLastFrame(state.taskId, options),
   });
 
-  const submit = async (request: VideoGenerateRequest): Promise<TaskSubmissionReceipt> => {
+  const submitInternal = async (
+    request: VideoGenerateRequest,
+    execCtx?: InternalExecutionContext,
+  ): Promise<TaskSubmissionReceipt> => {
     if (!request.model?.trim()) {
       throw new MediaSdkError('Video request requires a non-empty model', {
         code: 'invalid_request',
@@ -112,15 +133,33 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       ? validateIdempotencyKey(request.idempotencyKey)
       : createIdempotencyKey('vid');
 
+    const sharedDeadline =
+      request.deadlineAt !== undefined && request.timeoutMs !== undefined
+        ? Math.min(request.deadlineAt, Date.now() + request.timeoutMs)
+        : request.deadlineAt !== undefined
+          ? request.deadlineAt
+          : request.timeoutMs !== undefined
+            ? Date.now() + request.timeoutMs
+            : undefined;
+
+    const uploadControls = {
+      signal: request.signal,
+      deadlineAt: sharedDeadline,
+      auth: request.auth,
+      workspaceId: request.workspaceId,
+      scopeKey: request.scopeKey,
+      maxResponseBytes: request.maxResponseBytes,
+      onProgress: request.onProgress,
+    };
+
     let imageRefs: Array<{ asset_id: string; role?: string }> | undefined;
     if (request.images?.length) {
       imageRefs = [];
       for (let i = 0; i < request.images.length; i++) {
         const entry = request.images[i];
-        const assetId = await uploads.resolveAssetId(entry.input, {
-          idempotencyKey: `${idempotencyKey}-img${i}`,
-          signal: request.signal,
-          onProgress: request.onProgress,
+        const assetId = await resolveCachedAssetId(uploads, execCtx?.uploadCache, `img:${i}`, entry.input, {
+          ...uploadControls,
+          idempotencyKey: deriveChildIdempotencyKey(idempotencyKey, `-img${i}`),
         });
         imageRefs.push({
           asset_id: assetId,
@@ -133,10 +172,9 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
     if (request.videos?.length) {
       videoRefs = [];
       for (let i = 0; i < request.videos.length; i++) {
-        const assetId = await uploads.resolveAssetId(request.videos[i], {
-          idempotencyKey: `${idempotencyKey}-vid${i}`,
-          signal: request.signal,
-          onProgress: request.onProgress,
+        const assetId = await resolveCachedAssetId(uploads, execCtx?.uploadCache, `vid:${i}`, request.videos[i], {
+          ...uploadControls,
+          idempotencyKey: deriveChildIdempotencyKey(idempotencyKey, `-vid${i}`),
         });
         videoRefs.push({ asset_id: assetId });
       }
@@ -146,10 +184,9 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
     if (request.audios?.length) {
       audioRefs = [];
       for (let i = 0; i < request.audios.length; i++) {
-        const assetId = await uploads.resolveAssetId(request.audios[i], {
-          idempotencyKey: `${idempotencyKey}-aud${i}`,
-          signal: request.signal,
-          onProgress: request.onProgress,
+        const assetId = await resolveCachedAssetId(uploads, execCtx?.uploadCache, `aud:${i}`, request.audios[i], {
+          ...uploadControls,
+          idempotencyKey: deriveChildIdempotencyKey(idempotencyKey, `-aud${i}`),
         });
         audioRefs.push({ asset_id: assetId });
       }
@@ -172,29 +209,49 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       ...(request.returnLastFrame !== undefined ? { return_last_frame: request.returnLastFrame } : {}),
     };
 
+    const submitControls: RequestControlOptions =
+      sharedDeadline !== undefined ? { ...request, deadlineAt: sharedDeadline } : request;
     return submitMediaTask(ctx, {
       modality: 'video',
       model: request.model,
       endpoint: '/videos/tasks',
       payload,
       keyPrefix: 'vid',
+      operation: 'generations',
       idempotencyKey,
-      controls: request,
+      controls: submitControls,
+      execCtx,
     });
   };
 
+  const submit = (request: VideoGenerateRequest) => submitInternal(request);
+
   const getTask = async (
     taskId: string,
-    options: { signal?: AbortSignal; timeoutMs?: number; deadlineAt?: number } = {},
+    options: {
+      readonly signal?: AbortSignal;
+      readonly timeoutMs?: number;
+      readonly deadlineAt?: number;
+      readonly auth?: AuthProvider;
+      readonly workspaceId?: string;
+      readonly scopeKey?: string;
+      readonly headers?: Record<string, string>;
+      readonly maxResponseBytes?: number;
+    } = {},
   ): Promise<VideoTaskState> => {
     const id = validateTaskId(taskId, 'video taskId');
     const { data } = await ctx.apiJson<Record<string, unknown>>(
       `/videos/tasks/${encodeURIComponent(id)}`,
       {
         method: 'GET',
+        headers: options.headers,
         signal: options.signal,
         timeoutMs: options.timeoutMs ?? ctx.timeouts.request,
         deadlineAt: options.deadlineAt,
+        auth: options.auth,
+        workspaceId: options.workspaceId,
+        scopeKey: options.scopeKey,
+        maxResponseBytes: options.maxResponseBytes,
       },
     );
     return normalizeVideoTaskState(id, data);
@@ -202,7 +259,11 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
 
   const wait = async (
     taskId: string,
-    options: RequestControlOptions & { readonly model?: string; readonly idempotencyKey?: string } = {},
+    options: RequestControlOptions & {
+      readonly model?: string;
+      readonly idempotencyKey?: string;
+      readonly operation?: string;
+    } = {},
   ): Promise<VideoGenerationResult> => {
     const id = validateTaskId(taskId, 'video taskId');
     const finalState = await pollTaskUntilTerminal(ctx, {
@@ -214,17 +275,35 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       deadlineAt: options.deadlineAt,
       signal: options.signal,
       onProgress: options.onProgress,
-      fetchState: () => getTask(id, { signal: options.signal, deadlineAt: options.deadlineAt }),
+      fetchState: effectiveDeadline =>
+        getTask(id, {
+          signal: options.signal,
+          deadlineAt: effectiveDeadline,
+          auth: options.auth,
+          workspaceId: options.workspaceId,
+          scopeKey: options.scopeKey,
+          headers: options.headers,
+          maxResponseBytes: options.maxResponseBytes,
+        }),
       getStatus: s => s.status,
       getError: s => s.error,
     });
     return attachResultHelpers(finalState, options.idempotencyKey);
   };
 
-  const generate = async (request: VideoGenerateRequest): Promise<VideoGenerationResult> => {
-    const receipt = await submit(request);
-    return wait(receipt.taskId, {
+  const generate = async (
+    request: VideoGenerateRequest,
+    execCtx?: InternalExecutionContext,
+  ): Promise<VideoGenerationResult> => {
+    const effectiveDeadline = resolveDeadlineAt(request.timeoutMs, request.deadlineAt, ctx.timeouts.video);
+    const scopedRequest: VideoGenerateRequest = {
       ...request,
+      timeoutMs: undefined,
+      deadlineAt: effectiveDeadline,
+    };
+    const receipt = await submitInternal(scopedRequest, execCtx);
+    return wait(receipt.taskId, {
+      ...scopedRequest,
       model: receipt.model,
       idempotencyKey: receipt.idempotencyKey,
     });

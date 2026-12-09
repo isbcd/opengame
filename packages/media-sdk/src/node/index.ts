@@ -15,17 +15,17 @@ import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, type Writable } from 'node:stream';
 import { createMediaClient, type MediaClient } from '../client.ts';
 import { MediaSdkError, isMediaSdkError } from '../errors.ts';
 import { isTransientTransportError, sleep } from '../http.ts';
 import { detectMediaType, extensionForContentType } from '../media-type.ts';
-import type { MediaClientOptions, MediaProgressEvent, UploadedAsset, UploadOptions } from '../types.ts';
+import type { AuthProvider, MediaClientOptions, MediaProgressEvent, UploadedAsset, UploadOptions } from '../types.ts';
 
 export const DEFAULT_NODE_HEADERS_TIMEOUT_MS = 1_020_000; // 17 minutes (clears 15m 3D/Video budgets safely)
 
 export type NodeHttpFetchOptions = {
-  /** Socket/headers inactivity timeout in ms (defaults to 17 minutes, eliminating undici's 300s cliff). */
+  /** Response headers wait timeout in ms (cleared as soon as response headers arrive so slow body streams are never killed; defaults to 17 minutes, eliminating undici's 300s cliff). */
   readonly headersTimeoutMs?: number;
   /** Optional custom HTTP Agent. */
   readonly httpAgent?: http.Agent;
@@ -54,6 +54,82 @@ function headersToObject(headers?: HeadersInit): Record<string, string> {
   return out;
 }
 
+type NodeRequestBody =
+  | { readonly kind: 'buffer'; readonly data: Buffer }
+  | { readonly kind: 'stream'; readonly stream: ReadableStream<Uint8Array> };
+
+function isReadableStreamBody(body: BodyInit | null | undefined): body is ReadableStream<Uint8Array> {
+  return (
+    Boolean(body)
+    && typeof body === 'object'
+    && typeof (body as ReadableStream<Uint8Array>).getReader === 'function'
+  );
+}
+
+function hasExplicitContentLength(headers: Record<string, string>): boolean {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'content-length') {
+      const trimmed = value.trim();
+      return /^\d+$/.test(trimmed);
+    }
+  }
+  return false;
+}
+
+function waitForRequestDrain(
+  req: http.ClientRequest,
+  signal: AbortSignal | undefined,
+  registerStop: (fn: () => void) => () => void,
+): Promise<void> {
+  if (req.destroyed || req.writableEnded) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    let finished = false;
+    const unregisterStop = registerStop(() => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve();
+    });
+    const cleanup = () => {
+      req.off('drain', onDrain);
+      req.off('error', onError);
+      req.off('close', onClose);
+      signal?.removeEventListener('abort', onAbort);
+      unregisterStop();
+    };
+    const onDrain = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      reject(err);
+    };
+    const onClose = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+    };
+    req.once('drain', onDrain);
+    req.once('error', onError);
+    req.once('close', onClose);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function bodyToBuffer(body: BodyInit | null | undefined): Promise<Buffer | undefined> {
   if (body === null || body === undefined) return undefined;
   if (typeof body === 'string') return Buffer.from(body, 'utf8');
@@ -67,8 +143,8 @@ async function bodyToBuffer(body: BodyInit | null | undefined): Promise<Buffer |
   if (body instanceof URLSearchParams) {
     return Buffer.from(body.toString(), 'utf8');
   }
-  if (typeof (body as ReadableStream<Uint8Array>).getReader === 'function') {
-    const reader = (body as ReadableStream<Uint8Array>).getReader();
+  if (isReadableStreamBody(body)) {
+    const reader = body.getReader();
     const chunks: Buffer[] = [];
     try {
       for (;;) {
@@ -102,16 +178,22 @@ function incomingHeadersToWeb(raw: http.IncomingHttpHeaders): Headers {
 
 /**
  * Create a Fetch-compatible transport backed by native `node:http` / `node:https`.
- * Eliminates Node/undici's implicit 300s `headersTimeout` failure on long-running 3D/video or local bridge calls.
+ * Eliminates Node/undici's implicit 300s `headersTimeout` failure on long-running 3D/video or local bridge calls,
+ * and streams `ReadableStream` bodies with explicit `Content-Length` directly to `req.write()` honoring `drain` backpressure.
  */
 export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {}): typeof fetch {
-  const headersTimeoutMs = Math.max(1_000, transportOptions.headersTimeoutMs ?? DEFAULT_NODE_HEADERS_TIMEOUT_MS);
+  const rawHeadersTimeout = transportOptions.headersTimeoutMs;
+  const headersTimeoutMs =
+    typeof rawHeadersTimeout === 'number' && Number.isFinite(rawHeadersTimeout)
+      ? Math.max(1_000, rawHeadersTimeout)
+      : DEFAULT_NODE_HEADERS_TIMEOUT_MS;
 
   const singleRequest = async (
     urlStr: string,
     method: string,
     reqHeaders: Record<string, string>,
-    bodyBuf: Buffer | undefined,
+    body: NodeRequestBody | undefined,
+    redirectMode: RequestRedirect,
     signal: AbortSignal | undefined,
   ): Promise<Response> => {
     const url = new URL(urlStr);
@@ -121,8 +203,8 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
     }
 
     const headers: Record<string, string> = { ...reqHeaders };
-    if (bodyBuf && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) {
-      headers['Content-Length'] = String(bodyBuf.byteLength);
+    if (body?.kind === 'buffer' && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) {
+      headers['Content-Length'] = String(body.data.byteLength);
     }
 
     return new Promise<Response>((resolve, reject) => {
@@ -134,10 +216,38 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
       }
 
       let settled = false;
+      let headersTimer: ReturnType<typeof setTimeout> | undefined;
+      const stopCallbacks = new Set<() => void>();
+      const registerStop = (fn: () => void) => {
+        stopCallbacks.add(fn);
+        return () => {
+          stopCallbacks.delete(fn);
+        };
+      };
+      const triggerStop = () => {
+        for (const fn of stopCallbacks) {
+          try {
+            fn();
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        stopCallbacks.clear();
+      };
+
+      const clearHeadersTimer = () => {
+        if (headersTimer !== undefined) {
+          clearTimeout(headersTimer);
+          headersTimer = undefined;
+        }
+      };
+
       const finishReject = (err: unknown) => {
         if (settled) return;
         settled = true;
+        clearHeadersTimer();
         if (signal) signal.removeEventListener('abort', onAbort);
+        triggerStop();
         reject(err);
       };
 
@@ -151,37 +261,55 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
           method,
           headers,
           agent: isHttps ? transportOptions.httpsAgent : transportOptions.httpAgent,
-          timeout: headersTimeoutMs,
         },
         res => {
+          clearHeadersTimer();
+          req.setTimeout(0);
           if (settled) {
+            res.on('error', () => {});
             res.resume();
             return;
           }
+          if (signal?.aborted) {
+            res.on('error', () => {});
+            res.destroy();
+            const abortErr = new Error('The operation was aborted');
+            abortErr.name = 'AbortError';
+            finishReject(abortErr);
+            return;
+          }
           settled = true;
+          if (signal) signal.removeEventListener('abort', onAbort);
+          triggerStop();
+
           const status = res.statusCode ?? 500;
           const webHeaders = incomingHeadersToWeb(res.headers);
-          const onResponseAbort = () => {
-            res.destroy(new Error('The operation was aborted'));
-          };
-          if (signal) {
-            signal.removeEventListener('abort', onAbort);
-            if (signal.aborted) {
-              res.destroy(new Error('The operation was aborted'));
-            } else {
-              signal.addEventListener('abort', onResponseAbort, { once: true });
-              res.once('close', () => signal.removeEventListener('abort', onResponseAbort));
-              res.once('end', () => signal.removeEventListener('abort', onResponseAbort));
-            }
-          }
+          const shouldDrainRedirect =
+            [301, 302, 303, 307, 308].includes(status)
+            && (redirectMode === 'error' || (redirectMode === 'follow' && webHeaders.has('location')));
 
-          if (NULL_BODY_STATUSES.has(status) || method === 'HEAD' || [301, 302, 303, 307, 308].includes(status)) {
+          if (NULL_BODY_STATUSES.has(status) || method === 'HEAD' || shouldDrainRedirect) {
+            res.on('error', () => {});
             res.resume();
             resolve(new Response(null, { status, statusText: res.statusMessage, headers: webHeaders }));
             return;
           }
 
           const webStream = Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>;
+          if (signal) {
+            const onResponseAbort = () => {
+              const abortErr = new Error('The operation was aborted');
+              abortErr.name = 'AbortError';
+              res.destroy(abortErr);
+            };
+            const cleanupResponseAbort = () => {
+              signal.removeEventListener('abort', onResponseAbort);
+            };
+            signal.addEventListener('abort', onResponseAbort, { once: true });
+            res.once('close', cleanupResponseAbort);
+            res.once('end', cleanupResponseAbort);
+          }
+
           resolve(new Response(webStream, { status, statusText: res.statusMessage, headers: webHeaders }));
         },
       );
@@ -195,21 +323,68 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
 
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-      req.on('timeout', () => {
-        const timeoutErr = new Error(`Node HTTP headers timeout after ${headersTimeoutMs}ms`) as Error & { code?: string };
-        timeoutErr.code = 'UND_ERR_HEADERS_TIMEOUT';
-        req.destroy(timeoutErr);
-        finishReject(timeoutErr);
-      });
+      req.once('close', clearHeadersTimer);
 
       req.on('error', err => {
         finishReject(err);
       });
 
-      if (bodyBuf && bodyBuf.byteLength > 0) {
-        req.write(bodyBuf);
+      headersTimer = setTimeout(() => {
+        const timeoutErr = new Error(`Node HTTP headers timeout after ${headersTimeoutMs}ms`) as Error & { code?: string };
+        timeoutErr.code = 'UND_ERR_HEADERS_TIMEOUT';
+        req.destroy(timeoutErr);
+        finishReject(timeoutErr);
+      }, headersTimeoutMs);
+
+      if (body?.kind === 'stream') {
+        const reader = body.stream.getReader();
+        const unregisterReaderStop = registerStop(() => {
+          void reader.cancel().catch(() => {});
+        });
+        void (async () => {
+          try {
+            for (;;) {
+              if (settled || signal?.aborted || req.destroyed) {
+                await reader.cancel().catch(() => {});
+                return;
+              }
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value || value.byteLength === 0) continue;
+              if (settled || signal?.aborted || req.destroyed) {
+                await reader.cancel().catch(() => {});
+                return;
+              }
+              const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+              if (!req.write(chunk)) {
+                await waitForRequestDrain(req, signal, registerStop);
+              }
+            }
+            if (!settled && !req.destroyed && !req.writableEnded) {
+              req.end();
+            }
+          } catch (streamErr) {
+            await reader.cancel().catch(() => {});
+            if (!settled) {
+              const err = streamErr instanceof Error ? streamErr : new Error(String(streamErr));
+              req.destroy(err);
+              finishReject(err);
+            }
+          } finally {
+            unregisterReaderStop();
+            try {
+              reader.releaseLock();
+            } catch {
+              // ignore if already released
+            }
+          }
+        })();
+      } else {
+        if (body?.kind === 'buffer' && body.data.byteLength > 0) {
+          req.write(body.data);
+        }
+        req.end();
       }
-      req.end();
     });
   };
 
@@ -224,15 +399,34 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
     const reqHeaders = headersToObject(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow');
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const bodyBuf = await bodyToBuffer(init?.body ?? null);
+    const rawBody =
+      init?.body !== undefined
+        ? init.body
+        : input instanceof Request && method !== 'GET' && method !== 'HEAD'
+          ? input.body
+          : null;
+
+    let currentBody: NodeRequestBody | undefined;
+    if (isReadableStreamBody(rawBody) && hasExplicitContentLength(reqHeaders)) {
+      currentBody = { kind: 'stream', stream: rawBody };
+    } else {
+      const bodyBuf = await bodyToBuffer(rawBody);
+      currentBody = bodyBuf ? { kind: 'buffer', data: bodyBuf } : undefined;
+    }
 
     let currentUrl = urlStr;
     let currentMethod = method;
     let currentHeaders = reqHeaders;
-    let currentBody = bodyBuf;
 
     for (let hop = 0; hop <= 5; hop++) {
-      const response = await singleRequest(currentUrl, currentMethod, currentHeaders, currentBody, signal ?? undefined);
+      const response = await singleRequest(
+        currentUrl,
+        currentMethod,
+        currentHeaders,
+        currentBody,
+        redirectMode,
+        signal ?? undefined,
+      );
       if (![301, 302, 303, 307, 308].includes(response.status)) {
         return response;
       }
@@ -248,13 +442,26 @@ export function createNodeHttpFetch(transportOptions: NodeHttpFetchOptions = {})
       if (nextUrl.origin !== prevOrigin) {
         const stripped: Record<string, string> = {};
         for (const [k, v] of Object.entries(currentHeaders)) {
-          if (k.toLowerCase() !== 'authorization') stripped[k] = v;
+          const lower = k.toLowerCase();
+          if (
+            lower === 'authorization'
+            || lower === 'proxy-authorization'
+            || lower === 'cookie'
+            || lower === 'x-internal-token'
+            || lower === 'x-vela-workspace-id'
+            || lower.startsWith('x-workspace-')
+          ) {
+            continue;
+          }
+          stripped[k] = v;
         }
         currentHeaders = stripped;
       }
       if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === 'POST')) {
         currentMethod = 'GET';
         currentBody = undefined;
+      } else if (currentBody?.kind === 'stream') {
+        throw new TypeError('Cannot follow redirect after streaming request body');
       }
       currentUrl = nextUrl.href;
     }
@@ -316,8 +523,19 @@ export type DownloadFileTarget =
   | { readonly kind: 'asset'; readonly assetId: string };
 
 export type DownloadToFileOptions = {
+  /**
+   * Explicitly enable or disable API authentication for string or `{ kind: 'url' }` targets.
+   * When omitted on a string URL (or `{ kind: 'url' }` with `target.authenticated === undefined`),
+   * URLs matching the exact `client.config.mediaApiBase` origin + path prefix auto-authenticate,
+   * while third-party/CDN origins never receive credentials.
+   */
+  readonly authenticated?: boolean;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly deadlineAt?: number;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly scopeKey?: string;
   readonly maxAttempts?: number;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
 };
@@ -329,11 +547,36 @@ export type DownloadedFileResult = {
   readonly extension: string;
 };
 
-function resolveTargetUrl(client: MediaClient, target: DownloadFileTarget): { url: string; authenticated: boolean } {
-  if (typeof target === 'string') return { url: target, authenticated: false };
+function isSameOriginMediaApiUrl(client: MediaClient, rawUrl: string): boolean {
+  let targetUrl: URL;
+  let apiBaseUrl: URL;
+  try {
+    targetUrl = new URL(rawUrl);
+    apiBaseUrl = new URL(client.config.mediaApiBase);
+  } catch {
+    return false;
+  }
+  if (targetUrl.username || targetUrl.password) return false;
+  if (targetUrl.origin !== apiBaseUrl.origin) return false;
+  const apiBasePath = apiBaseUrl.pathname.replace(/\/+$/u, '');
+  return targetUrl.pathname.startsWith(`${apiBasePath}/`);
+}
+
+function resolveTargetUrl(
+  client: MediaClient,
+  target: DownloadFileTarget,
+  options: DownloadToFileOptions = {},
+): { url: string; authenticated: boolean } {
+  if (typeof target === 'string') {
+    const authenticated = options.authenticated ?? isSameOriginMediaApiUrl(client, target);
+    return { url: target, authenticated };
+  }
   switch (target.kind) {
-    case 'url':
-      return { url: target.url, authenticated: target.authenticated === true };
+    case 'url': {
+      const authenticated =
+        target.authenticated ?? options.authenticated ?? isSameOriginMediaApiUrl(client, target.url);
+      return { url: target.url, authenticated };
+    }
     case 'video':
       return {
         url: `${client.config.mediaApiBase}/videos/tasks/${encodeURIComponent(target.taskId)}/content`,
@@ -367,6 +610,78 @@ function resolveTargetUrl(client: MediaClient, target: DownloadFileTarget): { ur
 }
 
 /**
+ * Wait for a Node `Writable` stream to emit `'drain'`, rejecting immediately on stream `'error'`,
+ * premature `'close'`, or `AbortSignal` abort, and always removing all attached listeners.
+ */
+export function waitForWritableDrain(ws: Writable, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      new MediaSdkError('Download aborted while waiting for file write drain', {
+        code: 'aborted',
+        source: 'local',
+        retryable: false,
+        cause: signal.reason,
+      }),
+    );
+  }
+  if (ws.errored) {
+    return Promise.reject(ws.errored);
+  }
+  if (ws.destroyed || ws.closed || ws.writableEnded || ws.writableFinished) {
+    return Promise.reject(
+      new MediaSdkError('Writable stream closed before draining', {
+        code: 'download_write_closed',
+        source: 'local',
+        retryable: false,
+      }),
+    );
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      ws.off('drain', onDrain);
+      ws.off('error', onError);
+      ws.off('close', onClose);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(
+        ws.errored ?? new MediaSdkError('Writable stream closed before draining', {
+          code: 'download_write_closed',
+          source: 'local',
+          retryable: false,
+        }),
+      );
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(
+        new MediaSdkError('Download aborted while waiting for file write drain', {
+          code: 'aborted',
+          source: 'local',
+          retryable: false,
+          cause: signal?.reason,
+        }),
+      );
+    };
+
+    ws.on('drain', onDrain);
+    ws.on('error', onError);
+    ws.on('close', onClose);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
  * Stream-download media to disk atomically (`.part` -> `rename`) with HTTP `Range` resume on mid-stream drops.
  * Uses `client.openDownloadStream()` so authentication, 302 cross-origin Auth stripping, SSRF guards, and
  * Range resumption work uniformly across videos, 3D GLBs, worlds, assets, and signed CDN URLs.
@@ -377,7 +692,7 @@ export async function downloadToFile(
   destPath: string,
   options: DownloadToFileOptions = {},
 ): Promise<DownloadedFileResult> {
-  const { url, authenticated } = resolveTargetUrl(client, target);
+  const { url, authenticated } = resolveTargetUrl(client, target, options);
   await mkdir(path.dirname(destPath), { recursive: true });
   const partPath = `${destPath}.part-${randomUUID().slice(0, 8)}`;
   const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
@@ -395,6 +710,10 @@ export async function downloadToFile(
           ...(writtenBytes > 0 ? { range: `bytes=${writtenBytes}-` } : {}),
           signal: options.signal,
           timeoutMs: options.timeoutMs,
+          deadlineAt: options.deadlineAt,
+          auth: options.auth,
+          workspaceId: options.workspaceId,
+          scopeKey: options.scopeKey,
         });
         try {
           const isAppend = opened.status === 206 && writtenBytes > 0;
@@ -410,9 +729,39 @@ export async function downloadToFile(
 
           const ws = createWriteStream(partPath, { flags: isAppend ? 'a' : 'w' });
           const wsFinished = new Promise<void>((resolve, reject) => {
-            ws.once('finish', resolve);
-            ws.once('error', reject);
+            const cleanup = () => {
+              ws.off('finish', onFinish);
+              ws.off('error', onError);
+              ws.off('close', onClose);
+            };
+            const onFinish = () => {
+              cleanup();
+              resolve();
+            };
+            const onError = (err: Error) => {
+              cleanup();
+              reject(err);
+            };
+            const onClose = () => {
+              cleanup();
+              if (ws.writableFinished) {
+                resolve();
+              } else {
+                reject(
+                  ws.errored ?? new MediaSdkError('File write stream closed before finishing', {
+                    code: 'download_write_closed',
+                    source: 'local',
+                    retryable: false,
+                  }),
+                );
+              }
+            };
+            ws.once('finish', onFinish);
+            ws.once('error', onError);
+            ws.once('close', onClose);
           });
+          // Mark handled so an async write error before `await wsFinished` never triggers UnhandledPromiseRejection.
+          wsFinished.catch(() => {});
 
           try {
             if (!opened.body) {
@@ -420,7 +769,9 @@ export async function downloadToFile(
               if (headerSample.byteLength < 64) {
                 headerSample = Buffer.concat([headerSample, buf]).subarray(0, 64);
               }
-              ws.write(buf);
+              if (!ws.write(buf)) {
+                await waitForWritableDrain(ws, options.signal);
+              }
               writtenBytes += buf.byteLength;
               await options.onProgress?.({
                 phase: 'downloading',
@@ -440,7 +791,7 @@ export async function downloadToFile(
                     headerSample = Buffer.concat([headerSample, chunk]).subarray(0, 64);
                   }
                   if (!ws.write(chunk)) {
-                    await new Promise<void>(resolve => ws.once('drain', resolve));
+                    await waitForWritableDrain(ws, options.signal);
                   }
                   writtenBytes += chunk.byteLength;
                   await options.onProgress?.({
@@ -450,6 +801,9 @@ export async function downloadToFile(
                     ...(totalExpected !== undefined ? { totalBytes: totalExpected } : {}),
                   });
                 }
+              } catch (readOrWriteErr) {
+                await reader.cancel().catch(() => {});
+                throw readOrWriteErr;
               } finally {
                 reader.releaseLock();
               }
@@ -457,8 +811,12 @@ export async function downloadToFile(
             ws.end();
             await wsFinished;
           } catch (streamErr) {
-            // Flush already-buffered bytes to disk cleanly so the next HTTP Range retry matches exact on-disk byte offset.
-            ws.end();
+            // Abort immediately destroys the stream; otherwise flush buffered bytes cleanly so Range retry matches exact on-disk offset.
+            if (options.signal?.aborted) {
+              ws.destroy();
+            } else if (!ws.destroyed && !ws.writableEnded) {
+              ws.end();
+            }
             await wsFinished.catch(() => {});
             const flushed = await stat(partPath).catch(() => undefined);
             writtenBytes = flushed?.size ?? 0;

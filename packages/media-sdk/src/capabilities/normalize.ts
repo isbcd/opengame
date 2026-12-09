@@ -14,7 +14,11 @@
  */
 
 import { MediaSdkError } from '../errors.ts';
-import { defaultAmrRegistry } from '../registry/index.ts';
+import {
+  defaultAmrRegistry,
+  emptyMediaRegistry,
+  getRegistryModelFallbackOverride,
+} from '../registry/index.ts';
 import type {
   ImageParameterSpec,
   MediaCatalogModel,
@@ -28,7 +32,7 @@ import type {
   OutputProfileEnvelope,
   VideoImageRole,
 } from '../types.ts';
-import { AMR_PUBLIC_CATALOG_SNAPSHOT } from './snapshot.generated.ts';
+import { getAmrPublicCatalogSnapshot } from './snapshot.generated.ts';
 import {
   canonicalModelKind,
   classifyParameterTier,
@@ -65,28 +69,36 @@ import type {
   SpatialOperationSpec,
 } from './types.ts';
 
-const NATIVE_IMAGE_PARAMETER_KEYS = [
+const IMAGE_ENVELOPE_SKIP_KEYS: ReadonlySet<string> = new Set([
+  'model',
+  'prompt',
+  'images',
+  'image',
+  'image_asset_ids',
+  'output',
+  'size',
+  'quality',
+  'aspect_ratio',
+  'resolution',
+  'parameters',
+]);
+
+const VIDEO_HANDLED_PUBLIC_KEYS: ReadonlySet<string> = new Set([
+  'model',
+  'prompt',
+  'images',
+  'videos',
+  'audios',
+  'ratio',
+  'resolution',
+  'duration',
+  'generate_audio',
   'output_format',
-  'background',
-  'complexity',
-  'moderation',
-  'n',
-  'frame_count',
-  'frame_duration_ms',
-  'mask_asset_id',
-  'markup_asset_id',
-  'seed',
-  'negative_prompt',
-  'optimize_prompt',
-  'prompt_optimization_mode',
-  'thinking_level',
-  'task',
-  'web_search',
-  'image_search',
-  'temperature',
-  'top_p',
   'watermark',
-] as const;
+  'return_last_frame',
+  'omni_reference_task_type',
+  'parameters',
+]);
 
 const DEFAULT_VIDEO_IMAGE_ROLES: readonly VideoImageRole[] = Object.freeze([
   'first_frame',
@@ -101,43 +113,41 @@ const DEFAULT_OMNI_TASK_TYPES: readonly OmniReferenceTaskType[] = Object.freeze(
   'extend',
 ]);
 
-const HY_3D_BASE_OPS = Object.freeze(['text_to_model', 'image_to_model', 'multiview_to_model']);
-const HY_3D_POST_OPS = Object.freeze(['retopology', 'component', 'texture', 'uv', 'rig', 'format']);
+const STANDARD_3D_BASE_OPS: readonly string[] = Object.freeze([
+  'text_to_model',
+  'image_to_model',
+  'multiview_to_model',
+]);
 
-const HY_3D_PARAM_OPERATION_SCOPES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  generate_type: HY_3D_BASE_OPS,
-  face_count: HY_3D_BASE_OPS,
-  face_strict_mode: HY_3D_BASE_OPS,
-  style: Object.freeze(['text_to_model']),
-  enable_pbr: HY_3D_BASE_OPS,
-  seam_less: HY_3D_BASE_OPS,
-  tex_res: HY_3D_BASE_OPS,
-  tex_fmt: HY_3D_BASE_OPS,
-  bake_lighting: HY_3D_BASE_OPS,
-  ao_strength: Object.freeze(['multiview_to_model']),
-  result_format: HY_3D_BASE_OPS,
-  image_url: Object.freeze(['image_to_model']),
-  image_base64: Object.freeze(['image_to_model']),
-  view_types: Object.freeze(['multiview_to_model']),
-  multi_view_images: Object.freeze(['multiview_to_model']),
-  file: Object.freeze(['uv', 'component', 'format']),
-  file_3d: Object.freeze(['retopology', 'texture', 'rig']),
-  polygon_type: Object.freeze(['retopology']),
-  face_level: Object.freeze(['retopology']),
-  motion_type: Object.freeze(['rig']),
-  image: Object.freeze(['texture']),
-  texture_size: Object.freeze(['texture']),
-  duration: Object.freeze(['motion']),
-  enable_mesh: Object.freeze(['motion']),
-  original_model_task_id: HY_3D_POST_OPS,
-  original_model_artifact: HY_3D_POST_OPS,
-  format: Object.freeze(['format']),
-});
+const normalizedModelRegistries = new WeakMap<NormalizedMediaModel, MediaRegistry>();
 
-const TRIPO_BASE_OPS = Object.freeze(['text_to_model', 'image_to_model', 'multiview_to_model']);
+function resolveActiveRegistry(registryOption: MediaRegistry | false | undefined): {
+  readonly registry: MediaRegistry;
+  readonly active: boolean;
+} {
+  if (registryOption === false || registryOption === emptyMediaRegistry) {
+    return { registry: emptyMediaRegistry, active: false };
+  }
+  return { registry: registryOption ?? defaultAmrRegistry, active: true };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasNonEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.some(item => item !== undefined && item !== null && (typeof item !== 'string' || item.trim().length > 0));
+  }
+  return true;
 }
 
 function publishedStrings(
@@ -272,13 +282,27 @@ function extractProfilesFromPublicSchema(inputSchema: unknown): OutputProfileEnv
   return profiles.length ? { profiles } : undefined;
 }
 
+function parseStringListMap(raw: unknown): Record<string, readonly string[]> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, readonly string[]> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Array.isArray(value)) continue;
+    const list = value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+    if (list.length) out[key] = list;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function parseImageParameterSpec(raw: unknown): ImageParameterSpec | undefined {
   if (!isRecord(raw)) return undefined;
   const validTypes = new Set(['enum', 'integer', 'number', 'boolean', 'asset', 'string']);
+  const rawType = Array.isArray(raw.type)
+    ? raw.type.find((t): t is string => typeof t === 'string' && t !== 'null')
+    : raw.type;
   let type: ImageParameterSpec['type'] | undefined;
-  if (typeof raw.type === 'string' && validTypes.has(raw.type)) {
-    type = raw.type as ImageParameterSpec['type'];
-  } else if (Array.isArray(raw.enum) && raw.enum.length > 0 && raw.type !== 'boolean') {
+  if (typeof rawType === 'string' && validTypes.has(rawType)) {
+    type = rawType as ImageParameterSpec['type'];
+  } else if (Array.isArray(raw.enum) && raw.enum.length > 0 && rawType !== 'boolean') {
     type = 'enum';
   }
   if (!type) return undefined;
@@ -305,12 +329,8 @@ function parseImageParameterSpec(raw: unknown): ImageParameterSpec | undefined {
   const requiresFormat = Array.isArray(raw.requires_format)
     ? raw.requires_format.filter((f): f is string => typeof f === 'string')
     : undefined;
-  const disallowedFormatsWhen = isRecord(raw.disallowed_formats_when)
-    ? (raw.disallowed_formats_when as Record<string, readonly string[]>)
-    : undefined;
-  const requiredInputMimeTypesWhen = isRecord(raw.required_input_mime_types_when)
-    ? (raw.required_input_mime_types_when as Record<string, readonly string[]>)
-    : undefined;
+  const disallowedFormatsWhen = parseStringListMap(raw.disallowed_formats_when);
+  const requiredInputMimeTypesWhen = parseStringListMap(raw.required_input_mime_types_when);
   return {
     type,
     ...(values?.length ? { values } : {}),
@@ -344,12 +364,125 @@ function parsePublishedAudio(raw: unknown): { values: boolean[]; default?: boole
     const def = parseAudioBoolean(raw.default);
     return { values, ...(def !== undefined ? { default: def } : {}) };
   }
-  const envelope = publishedStrings(raw, true);
-  if (!envelope) return undefined;
-  const values = [...new Set(envelope.values.map(parseAudioBoolean).filter((v): v is boolean => v !== undefined))];
-  if (!values.length) return undefined;
-  const def = envelope.default !== undefined ? parseAudioBoolean(envelope.default) : undefined;
-  return { values, ...(def !== undefined ? { default: def } : {}) };
+  if (Array.isArray(raw)) {
+    const values = [...new Set(raw.map(parseAudioBoolean).filter((v): v is boolean => v !== undefined))];
+    if (!values.length) return undefined;
+    return { values, default: values[0] };
+  }
+  if (isRecord(raw) && Array.isArray(raw.values)) {
+    const values = [...new Set(raw.values.map(parseAudioBoolean).filter((v): v is boolean => v !== undefined))];
+    if (!values.length) return undefined;
+    const def = raw.default !== undefined ? parseAudioBoolean(raw.default) : undefined;
+    return { values, ...(def !== undefined ? { default: def } : {}) };
+  }
+  return undefined;
+}
+
+function readSchemaOperations(rawProp: Record<string, unknown>): readonly string[] | undefined {
+  const rawOps = Array.isArray(rawProp.operations)
+    ? rawProp.operations
+    : Array.isArray(rawProp['x-operations'])
+      ? rawProp['x-operations']
+      : undefined;
+  if (!rawOps) return undefined;
+  const ops = rawOps.filter((op): op is string => typeof op === 'string' && op.trim().length > 0);
+  return ops.length ? ops : undefined;
+}
+
+function buildSchemaFieldFromJsonSchema(
+  key: string,
+  rawProp: Record<string, unknown>,
+  required: boolean,
+  modality: MediaModality,
+  location: 'top_level' | 'parameters',
+  uiOrder: number,
+  fallbackOps?: readonly string[],
+): MediaParameterField {
+  const enumValues = Array.isArray(rawProp.enum)
+    ? rawProp.enum.filter(
+        (v): v is string | number | boolean =>
+          typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean',
+      )
+    : undefined;
+  const type = inferJsonSchemaFieldType(rawProp, enumValues);
+  const standardKey = mapWireKeyToStandard(key);
+  const tier = classifyParameterTier(modality, key, standardKey);
+  const def =
+    typeof rawProp.default === 'string' ||
+    typeof rawProp.default === 'number' ||
+    typeof rawProp.default === 'boolean'
+      ? rawProp.default
+      : undefined;
+  const min = typeof rawProp.minimum === 'number' ? rawProp.minimum : undefined;
+  const max = typeof rawProp.maximum === 'number' ? rawProp.maximum : undefined;
+  const step = typeof rawProp.multipleOf === 'number' ? rawProp.multipleOf : type === 'integer' ? 1 : undefined;
+  const description = typeof rawProp.description === 'string' ? rawProp.description.trim() : undefined;
+
+  let nestedFields: MediaParameterField[] | undefined;
+  if (type === 'object' && isRecord(rawProp.properties)) {
+    const nestedReq = Array.isArray(rawProp.required)
+      ? rawProp.required.filter((r): r is string => typeof r === 'string')
+      : [];
+    nestedFields = extractSchemaPropertyFields(
+      rawProp.properties,
+      nestedReq,
+      modality,
+      'parameters',
+      new Set(),
+      0,
+    );
+  }
+
+  let minItems: number | undefined;
+  let maxItems: number | undefined;
+  let itemField: MediaParameterField | undefined;
+  if (type === 'array') {
+    if (typeof rawProp.minItems === 'number' && Number.isInteger(rawProp.minItems) && rawProp.minItems >= 0) {
+      minItems = rawProp.minItems;
+    }
+    if (typeof rawProp.maxItems === 'number' && Number.isInteger(rawProp.maxItems) && rawProp.maxItems >= 0) {
+      maxItems = rawProp.maxItems;
+    }
+    if (isRecord(rawProp.items)) {
+      itemField = buildSchemaFieldFromJsonSchema(
+        `${key}[]`,
+        rawProp.items,
+        false,
+        modality,
+        'parameters',
+        0,
+      );
+    }
+  }
+
+  const choices: CapabilityFieldChoice[] | undefined =
+    enumValues && enumValues.length > 0 && type !== 'boolean'
+      ? enumValues.map(value => ({ value, label: String(value) }))
+      : undefined;
+
+  const ops = readSchemaOperations(rawProp) ?? fallbackOps;
+
+  return {
+    key,
+    ...(standardKey ? { standardKey } : {}),
+    tier,
+    location,
+    label: humanizeParameterKey(key),
+    type,
+    required,
+    ...(def !== undefined ? { default: def } : {}),
+    ...(choices ? { choices } : {}),
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(step !== undefined ? { step } : {}),
+    ...(minItems !== undefined ? { minItems } : {}),
+    ...(maxItems !== undefined ? { maxItems } : {}),
+    ...(itemField ? { itemField } : {}),
+    ...(description ? { description } : {}),
+    ...(ops ? { operations: ops } : {}),
+    ...(nestedFields?.length ? { nestedFields } : {}),
+    uiOrder,
+  };
 }
 
 function extractSchemaPropertyFields(
@@ -367,66 +500,18 @@ function extractSchemaPropertyFields(
 
   for (const [key, rawProp] of Object.entries(properties)) {
     if (skipKeys.has(key) || !isRecord(rawProp)) continue;
-    const enumValues = Array.isArray(rawProp.enum)
-      ? rawProp.enum.filter(
-          (v): v is string | number | boolean =>
-            typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean',
-        )
-      : undefined;
-    const type = inferJsonSchemaFieldType(rawProp, enumValues);
-    const standardKey = mapWireKeyToStandard(key);
-    const tier = classifyParameterTier(modality, key, standardKey);
-    const def =
-      typeof rawProp.default === 'string' ||
-      typeof rawProp.default === 'number' ||
-      typeof rawProp.default === 'boolean'
-        ? rawProp.default
-        : undefined;
-    const min = typeof rawProp.minimum === 'number' ? rawProp.minimum : undefined;
-    const max = typeof rawProp.maximum === 'number' ? rawProp.maximum : undefined;
-    const step = typeof rawProp.multipleOf === 'number' ? rawProp.multipleOf : type === 'integer' ? 1 : undefined;
-    const description = typeof rawProp.description === 'string' ? rawProp.description.trim() : undefined;
-
-    let nestedFields: MediaParameterField[] | undefined;
-    if (type === 'object' && isRecord(rawProp.properties)) {
-      const nestedReq = Array.isArray(rawProp.required)
-        ? rawProp.required.filter((r): r is string => typeof r === 'string')
-        : [];
-      nestedFields = extractSchemaPropertyFields(
-        rawProp.properties,
-        nestedReq,
+    const fallbackOps = operationScopes && Object.hasOwn(operationScopes, key) ? operationScopes[key] : undefined;
+    fields.push(
+      buildSchemaFieldFromJsonSchema(
+        key,
+        rawProp,
+        requiredSet.has(key),
         modality,
-        'parameters',
-        new Set(),
-        0,
-      );
-    }
-
-    const choices: CapabilityFieldChoice[] | undefined =
-      enumValues && enumValues.length > 0 && type !== 'boolean'
-        ? enumValues.map(value => ({ value, label: String(value) }))
-        : undefined;
-
-    const ops = operationScopes && Object.hasOwn(operationScopes, key) ? operationScopes[key] : undefined;
-
-    fields.push({
-      key,
-      ...(standardKey ? { standardKey } : {}),
-      tier,
-      location,
-      label: humanizeParameterKey(key),
-      type,
-      required: requiredSet.has(key),
-      ...(def !== undefined ? { default: def } : {}),
-      ...(choices ? { choices } : {}),
-      ...(min !== undefined ? { min } : {}),
-      ...(max !== undefined ? { max } : {}),
-      ...(step !== undefined ? { step } : {}),
-      ...(description ? { description } : {}),
-      ...(ops ? { operations: ops } : {}),
-      ...(nestedFields?.length ? { nestedFields } : {}),
-      uiOrder: order++,
-    });
+        location,
+        order++,
+        fallbackOps,
+      ),
+    );
   }
 
   return fields;
@@ -480,16 +565,61 @@ function defaultEndpointsForKind(kind: MediaModelKind, supportsEdits?: boolean, 
   }
 }
 
+function deriveSpatialParamOperationScopes(
+  paramProps: Record<string, unknown> | undefined,
+  operationSchemas: Record<string, Record<string, unknown>> | undefined,
+  registryScopes: Readonly<Record<string, readonly string[]>> | undefined,
+): Record<string, readonly string[]> | undefined {
+  const scopes: Record<string, string[]> = {};
+  const schemaDefinedKeys = new Set<string>();
+
+  if (paramProps) {
+    for (const [key, rawProp] of Object.entries(paramProps)) {
+      if (!isRecord(rawProp)) continue;
+      const ops = readSchemaOperations(rawProp);
+      if (ops?.length) {
+        scopes[key] = [...ops];
+        schemaDefinedKeys.add(key);
+      }
+    }
+  }
+
+  if (operationSchemas) {
+    for (const [op, rawSchema] of Object.entries(operationSchemas)) {
+      if (!isRecord(rawSchema) || !isRecord(rawSchema.properties)) continue;
+      const paramsNode = rawSchema.properties.parameters;
+      if (!isRecord(paramsNode) || !isRecord(paramsNode.properties)) continue;
+      for (const paramKey of Object.keys(paramsNode.properties)) {
+        if (schemaDefinedKeys.has(paramKey)) continue;
+        const list = scopes[paramKey] ?? [];
+        if (!list.includes(op)) list.push(op);
+        scopes[paramKey] = list;
+      }
+    }
+  }
+
+  // Fallback-only registry scopes for keys not already scoped by schema
+  if (registryScopes) {
+    for (const [key, ops] of Object.entries(registryScopes)) {
+      if (!Object.hasOwn(scopes, key) && ops.length > 0) {
+        scopes[key] = [...ops];
+      }
+    }
+  }
+
+  return Object.keys(scopes).length > 0 ? scopes : undefined;
+}
+
 function parseSpatialOperationSpecs(
   modelId: string,
   operations: readonly string[],
   operationSchemas: Record<string, Record<string, unknown>> | undefined,
   registry: MediaRegistry,
-  meshFaceKey?: 'face_count' | 'face_limit',
+  meshFaceOperations?: readonly string[],
 ): Record<string, SpatialOperationSpec> {
   const specs: Record<string, SpatialOperationSpec> = {};
   const fallback = registry.getSpatialFallback(modelId);
-  const baseOpsSet = new Set<string>(modelId === 'hy-3d-3.6' ? HY_3D_BASE_OPS : TRIPO_BASE_OPS);
+  const baseOpsSet = meshFaceOperations ? new Set<string>(meshFaceOperations) : undefined;
 
   for (const op of operations) {
     const rawSchema = operationSchemas?.[op];
@@ -568,7 +698,7 @@ function parseSpatialOperationSpecs(
       ...(anyOfTopOrParams.length ? { anyOfTopLevelOrParams: anyOfTopOrParams } : {}),
       ...(anyOfParams.length ? { anyOfParams } : {}),
       ...(maxPromptLength !== undefined ? { maxPromptLength } : {}),
-      ...(meshFaceKey ? { acceptsMeshFaceParam: baseOpsSet.has(op) } : {}),
+      ...(baseOpsSet ? { acceptsMeshFaceParam: baseOpsSet.has(op) } : {}),
     };
   }
   return specs;
@@ -582,9 +712,12 @@ export function normalizeMediaModel(
   rawModel: MediaCatalogModel,
   options: NormalizeModelOptions = {},
 ): NormalizedMediaModel {
-  const snapshot = options.snapshot ?? AMR_PUBLIC_CATALOG_SNAPSHOT;
-  const registry = options.registry ?? defaultAmrRegistry;
-  const patchedRaw = registry.patchCatalogModel(rawModel);
+  const snapshot = options.snapshot ?? getAmrPublicCatalogSnapshot();
+  const { registry, active: registryActive } = resolveActiveRegistry(options.registry);
+  const patchedRaw = registryActive ? registry.patchCatalogModel(rawModel) : rawModel;
+  const registryOverride = registryActive
+    ? getRegistryModelFallbackOverride(registry, patchedRaw.model)
+    : undefined;
   const kind = canonicalModelKind(patchedRaw.kind);
   const modality = modalityForKind(kind);
   const snapEntry: AmrSnapshotModel | undefined = Object.hasOwn(snapshot.models, patchedRaw.model)
@@ -592,12 +725,10 @@ export function normalizeMediaModel(
     : undefined;
   const pubEntry: PublicCatalogModel | undefined = options.publicModel;
   const caps = isRecord(patchedRaw.capabilities) ? patchedRaw.capabilities : {};
-  const publicInputSchema = isRecord(pubEntry?.input_schema)
-    ? pubEntry.input_schema
-    : isRecord(snapEntry?.inputSchema)
-      ? snapEntry.inputSchema
-      : undefined;
+  const livePublicInputSchema = isRecord(pubEntry?.input_schema) ? pubEntry.input_schema : undefined;
+  const publicInputSchema = livePublicInputSchema ?? (isRecord(snapEntry?.inputSchema) ? snapEntry.inputSchema : undefined);
   const publicProps = isRecord(publicInputSchema?.properties) ? publicInputSchema.properties : undefined;
+  const livePublicProps = isRecord(livePublicInputSchema?.properties) ? livePublicInputSchema.properties : undefined;
 
   // Merge limits (live server wins over public catalog wins over snapshot)
   const limits: MediaInputLimits = {
@@ -621,6 +752,8 @@ export function normalizeMediaModel(
   let audio: NormalizedAudioCapabilities | undefined;
   let spatial: NormalizedSpatialCapabilities | undefined;
   let inputs: ModelInputContract;
+  let resolvedSpatialParamSchema: Record<string, unknown> | undefined;
+  let resolvedSpatialOpScopes: Record<string, readonly string[]> | undefined;
 
   if (kind === 'image') {
     const snapImg = snapEntry?.imageCapabilities;
@@ -663,9 +796,11 @@ export function normalizeMediaModel(
         ? caps.max_input_images
         : typeof snapImg?.max_input_images === 'number'
           ? snapImg.max_input_images
-          : caps.edits === true
-            ? (registry.getImageReferenceCap(patchedRaw.model) ?? 1)
-            : 0;
+          : isRecord(publicProps?.images) && typeof publicProps.images.maxItems === 'number'
+            ? publicProps.images.maxItems
+            : caps.edits === true
+              ? (registry.getImageReferenceCap(patchedRaw.model) ?? 1)
+              : 0;
     const supportsEdits =
       typeof caps.edits === 'boolean'
         ? caps.edits
@@ -673,11 +808,12 @@ export function normalizeMediaModel(
           ? snapImg.edits
           : maxInputImages > 0;
 
-    // Merge native image parameters: live server `capabilities.parameters` > snapshot `imageCapabilities.parameters` > public `input_schema`
+    // Merge native image parameters: live server `capabilities.parameters` > snapshot `imageCapabilities.parameters` > public `input_schema` > fallback-only registry
     const nativeParameters: Record<string, ImageParameterSpec> = {};
     if (publicProps) {
-      for (const key of NATIVE_IMAGE_PARAMETER_KEYS) {
-        const spec = parseImageParameterSpec(publicProps[key]);
+      for (const [key, rawProp] of Object.entries(publicProps)) {
+        if (IMAGE_ENVELOPE_SKIP_KEYS.has(key)) continue;
+        const spec = parseImageParameterSpec(rawProp);
         if (spec) nativeParameters[key] = spec;
       }
     }
@@ -693,9 +829,12 @@ export function normalizeMediaModel(
         if (parsed) nativeParameters[key] = parsed;
       }
     }
-    // Preserve GPT Image 2.6 transparent background fallback if all sources omitted `parameters`
-    if (/^gpt-image-2\.6-/.test(patchedRaw.model) && !nativeParameters.background) {
-      nativeParameters.background = { type: 'enum', values: ['transparent'] };
+    if (registryOverride?.imageParameters) {
+      for (const [key, spec] of Object.entries(registryOverride.imageParameters)) {
+        if (!Object.hasOwn(nativeParameters, key)) {
+          nativeParameters[key] = spec;
+        }
+      }
     }
 
     const activeProfiles = genProfile ?? editProfile;
@@ -781,7 +920,10 @@ export function normalizeMediaModel(
       defaultAudioEnabled = true;
     }
 
-    const firstFrameFollowsInputRatio = registry.isFirstFrameRatioModel(patchedRaw.model);
+    const firstFrameFollowsInputRatio =
+      typeof caps.first_frame_follows_input_ratio === 'boolean'
+        ? caps.first_frame_follows_input_ratio
+        : registry.isFirstFrameRatioModel(patchedRaw.model);
 
     const outFormatsRaw = Array.isArray(caps.supported_output_formats)
       ? caps.supported_output_formats.filter((v): v is string => typeof v === 'string')
@@ -904,17 +1046,46 @@ export function normalizeMediaModel(
 
     let durationBounds: NormalizedAudioCapabilities['durationBounds'];
     if (audioKind === 'music') {
-      const isElevenLabsMusic = /^elevenlabs-music/i.test(patchedRaw.model);
+      const liveParamProps =
+        isRecord(livePublicProps?.parameters) && isRecord(livePublicProps.parameters.properties)
+          ? livePublicProps.parameters.properties
+          : undefined;
+      const liveMsSpec = isRecord(liveParamProps?.music_length_ms)
+        ? liveParamProps.music_length_ms
+        : isRecord(livePublicProps?.music_length_ms)
+          ? livePublicProps.music_length_ms
+          : undefined;
       const paramProps = isRecord(publicProps?.parameters) && isRecord(publicProps.parameters.properties)
         ? publicProps.parameters.properties
         : undefined;
-      const msSpec = isRecord(paramProps?.music_length_ms) ? paramProps.music_length_ms : undefined;
-      const maxMs = typeof msSpec?.maximum === 'number' ? msSpec.maximum : 300_000;
-      const minSeconds = isElevenLabsMusic
-        ? 3
-        : typeof msSpec?.minimum === 'number'
-          ? Math.max(1, Math.round(msSpec.minimum / 1000))
-          : 1;
+      const msSpec = isRecord(paramProps?.music_length_ms)
+        ? paramProps.music_length_ms
+        : isRecord(publicProps?.music_length_ms)
+          ? publicProps.music_length_ms
+          : undefined;
+      const capDurationBounds = isRecord(caps.duration_bounds) ? caps.duration_bounds : undefined;
+      const capMsSpec = isRecord(caps.music_length_ms) ? caps.music_length_ms : undefined;
+
+      const maxMs =
+        typeof capMsSpec?.maximum === 'number'
+          ? capMsSpec.maximum
+          : typeof capDurationBounds?.max_seconds === 'number'
+            ? capDurationBounds.max_seconds * 1000
+            : typeof msSpec?.maximum === 'number'
+              ? msSpec.maximum
+              : 300_000;
+      const minSeconds =
+        typeof capDurationBounds?.min_seconds === 'number'
+          ? Math.max(1, Math.round(capDurationBounds.min_seconds))
+          : typeof capMsSpec?.minimum === 'number'
+            ? Math.max(1, Math.round(capMsSpec.minimum / 1000))
+            : typeof liveMsSpec?.minimum === 'number'
+              ? Math.max(1, Math.round(liveMsSpec.minimum / 1000))
+              : registryOverride?.musicMinDurationSeconds !== undefined
+                ? registryOverride.musicMinDurationSeconds
+                : typeof msSpec?.minimum === 'number'
+                  ? Math.max(1, Math.round(msSpec.minimum / 1000))
+                  : 1;
       durationBounds = {
         minSeconds,
         maxSeconds: Math.round(maxMs / 1000),
@@ -922,11 +1093,44 @@ export function normalizeMediaModel(
         step: 1,
       };
     } else if (audioKind === 'sfx') {
+      const paramProps = isRecord(publicProps?.parameters) && isRecord(publicProps.parameters.properties)
+        ? publicProps.parameters.properties
+        : undefined;
+      const durSpec = isRecord(paramProps?.duration_seconds)
+        ? paramProps.duration_seconds
+        : isRecord(publicProps?.duration_seconds)
+          ? publicProps.duration_seconds
+          : undefined;
+      const capDurSpec = isRecord(caps.duration_seconds) ? caps.duration_seconds : undefined;
+      const capDurationBounds = isRecord(caps.duration_bounds) ? caps.duration_bounds : undefined;
+
+      const minSeconds =
+        typeof capDurationBounds?.min_seconds === 'number' && Number.isFinite(capDurationBounds.min_seconds)
+          ? capDurationBounds.min_seconds
+          : typeof capDurSpec?.minimum === 'number' && Number.isFinite(capDurSpec.minimum)
+            ? capDurSpec.minimum
+            : typeof durSpec?.minimum === 'number' && Number.isFinite(durSpec.minimum)
+              ? durSpec.minimum
+              : 0.5;
+      const maxSeconds =
+        typeof capDurationBounds?.max_seconds === 'number' && Number.isFinite(capDurationBounds.max_seconds)
+          ? capDurationBounds.max_seconds
+          : typeof capDurSpec?.maximum === 'number' && Number.isFinite(capDurSpec.maximum)
+            ? capDurSpec.maximum
+            : typeof durSpec?.maximum === 'number' && Number.isFinite(durSpec.maximum)
+              ? durSpec.maximum
+              : 30;
+      const step =
+        typeof capDurSpec?.multipleOf === 'number' && capDurSpec.multipleOf > 0
+          ? capDurSpec.multipleOf
+          : typeof durSpec?.multipleOf === 'number' && durSpec.multipleOf > 0
+            ? durSpec.multipleOf
+            : 0.5;
       durationBounds = {
-        minSeconds: 0.5,
-        maxSeconds: 30,
+        minSeconds,
+        maxSeconds,
         unit: 'seconds',
-        step: 0.5,
+        step,
       };
     }
 
@@ -950,46 +1154,107 @@ export function normalizeMediaModel(
     // 3d_generations or world_generations
     const domain = kind === '3d_generations' ? '3d' : 'world';
     const fallback = registry.getSpatialFallback(patchedRaw.model);
+    const pubOperations = Array.isArray(pubEntry?.operations)
+      ? (pubEntry.operations as unknown[]).filter((op): op is string => typeof op === 'string')
+      : isRecord(publicProps?.operation) && Array.isArray(publicProps.operation.enum)
+        ? publicProps.operation.enum.filter((op): op is string => typeof op === 'string')
+        : undefined;
     const operations = Array.isArray(patchedRaw.operations)
       ? patchedRaw.operations.filter((op): op is string => typeof op === 'string')
       : Array.isArray(caps.operations)
         ? caps.operations.filter((op): op is string => typeof op === 'string')
-        : snapEntry?.operations
-          ? [...snapEntry.operations]
-          : fallback?.operations
-            ? [...fallback.operations]
-            : [];
+        : pubOperations?.length
+          ? pubOperations
+          : snapEntry?.operations
+            ? [...snapEntry.operations]
+            : fallback?.operations
+              ? [...fallback.operations]
+              : [];
 
+    const liveParamSchema =
+      (isRecord(caps.parameters_schema) ? caps.parameters_schema : undefined) ??
+      (isRecord(patchedRaw.parameters_schema) ? patchedRaw.parameters_schema : undefined) ??
+      (isRecord(pubEntry?.parameters_schema) ? (pubEntry.parameters_schema as Record<string, unknown>) : undefined) ??
+      (isRecord(livePublicProps?.parameters) ? livePublicProps.parameters : undefined);
     const paramSchema =
+      liveParamSchema ??
       (isRecord(snapEntry?.parametersSchema) ? snapEntry.parametersSchema : undefined) ??
       (isRecord(publicProps?.parameters) ? publicProps.parameters : undefined);
+    resolvedSpatialParamSchema = paramSchema;
     const paramProps = isRecord(paramSchema?.properties) ? paramSchema.properties : undefined;
 
-    let meshFaceParam = fallback?.meshFaceParam
-      ? {
-          ...fallback.meshFaceParam,
-          operations: patchedRaw.model === 'hy-3d-3.6' ? [...HY_3D_BASE_OPS] : [...TRIPO_BASE_OPS],
-        }
-      : undefined;
-    if (!meshFaceParam && paramProps) {
-      if (isRecord(paramProps.face_count)) {
-        meshFaceParam = {
-          key: 'face_count',
-          min: typeof paramProps.face_count.minimum === 'number' ? paramProps.face_count.minimum : 1000,
-          max: typeof paramProps.face_count.maximum === 'number' ? paramProps.face_count.maximum : 2_000_000,
-          ...(typeof paramProps.face_count.default === 'number'
-            ? { defaultValue: paramProps.face_count.default }
-            : {}),
-          operations: [...HY_3D_BASE_OPS],
-        };
-      } else if (isRecord(paramProps.face_limit)) {
-        meshFaceParam = {
-          key: 'face_limit',
-          min: typeof paramProps.face_limit.minimum === 'number' ? paramProps.face_limit.minimum : 1,
-          max: typeof paramProps.face_limit.maximum === 'number' ? paramProps.face_limit.maximum : 1_000_000,
-          operations: [...TRIPO_BASE_OPS],
-        };
+    const operationSchemas =
+      (isRecord(caps.operation_schemas) ? (caps.operation_schemas as Record<string, Record<string, unknown>>) : undefined) ??
+      (isRecord(patchedRaw.operation_schemas)
+        ? (patchedRaw.operation_schemas as Record<string, Record<string, unknown>>)
+        : undefined) ??
+      (isRecord(pubEntry?.operation_schemas)
+        ? (pubEntry.operation_schemas as Record<string, Record<string, unknown>>)
+        : undefined) ??
+      (isRecord(snapEntry?.operationSchemas)
+        ? (snapEntry.operationSchemas as Record<string, Record<string, unknown>>)
+        : undefined);
+
+    const derivedScopes = deriveSpatialParamOperationScopes(
+      paramProps,
+      operationSchemas,
+      registryOverride?.spatialParamOperationScopes,
+    );
+
+    const deriveMeshFaceOps = (faceKey: 'face_count' | 'face_limit'): string[] => {
+      if (derivedScopes && Object.hasOwn(derivedScopes, faceKey) && derivedScopes[faceKey].length > 0) {
+        return [...derivedScopes[faceKey]];
       }
+      if (operations.length > 0) {
+        const standardMatches = operations.filter(op => STANDARD_3D_BASE_OPS.includes(op));
+        if (standardMatches.length > 0) return standardMatches;
+      }
+      return [...STANDARD_3D_BASE_OPS];
+    };
+
+    // Schema-first `meshFaceParam`: read `face_count`/`face_limit` from schema before falling back to registry.
+    let meshFaceParam: NormalizedSpatialCapabilities['meshFaceParam'];
+    if (paramProps && isRecord(paramProps.face_count)) {
+      const fb = fallback?.meshFaceParam?.key === 'face_count' ? fallback.meshFaceParam : undefined;
+      meshFaceParam = {
+        key: 'face_count',
+        min: typeof paramProps.face_count.minimum === 'number' ? paramProps.face_count.minimum : (fb?.min ?? 1000),
+        max: typeof paramProps.face_count.maximum === 'number' ? paramProps.face_count.maximum : (fb?.max ?? 2_000_000),
+        ...(typeof paramProps.face_count.default === 'number'
+          ? { defaultValue: paramProps.face_count.default }
+          : fb?.defaultValue !== undefined
+            ? { defaultValue: fb.defaultValue }
+            : {}),
+        operations: deriveMeshFaceOps('face_count'),
+      };
+    } else if (paramProps && isRecord(paramProps.face_limit)) {
+      const fb = fallback?.meshFaceParam?.key === 'face_limit' ? fallback.meshFaceParam : undefined;
+      meshFaceParam = {
+        key: 'face_limit',
+        min: typeof paramProps.face_limit.minimum === 'number' ? paramProps.face_limit.minimum : (fb?.min ?? 1),
+        max: typeof paramProps.face_limit.maximum === 'number' ? paramProps.face_limit.maximum : (fb?.max ?? 1_000_000),
+        ...(typeof paramProps.face_limit.default === 'number'
+          ? { defaultValue: paramProps.face_limit.default }
+          : fb?.defaultValue !== undefined
+            ? { defaultValue: fb.defaultValue }
+            : {}),
+        operations: deriveMeshFaceOps('face_limit'),
+      };
+    } else if (fallback?.meshFaceParam) {
+      meshFaceParam = {
+        ...fallback.meshFaceParam,
+        operations: deriveMeshFaceOps(fallback.meshFaceParam.key),
+      };
+    }
+
+    if (meshFaceParam) {
+      const nextScopes: Record<string, readonly string[]> = { ...(derivedScopes ?? {}) };
+      if (!Object.hasOwn(nextScopes, meshFaceParam.key)) {
+        nextScopes[meshFaceParam.key] = meshFaceParam.operations;
+      }
+      resolvedSpatialOpScopes = nextScopes;
+    } else {
+      resolvedSpatialOpScopes = derivedScopes;
     }
 
     const resultFmtEnum =
@@ -1000,9 +1265,9 @@ export function normalizeMediaModel(
     const operationSpecs = parseSpatialOperationSpecs(
       patchedRaw.model,
       operations,
-      snapEntry?.operationSchemas as Record<string, Record<string, unknown>> | undefined,
+      operationSchemas,
       registry,
-      meshFaceParam?.key,
+      meshFaceParam?.operations,
     );
 
     spatial = {
@@ -1013,10 +1278,23 @@ export function normalizeMediaModel(
       ...(resultFmtEnum?.length ? { outputFormats: resultFmtEnum } : {}),
     };
 
+    const schemaMaxImages =
+      typeof caps.max_input_images === 'number'
+        ? caps.max_input_images
+        : isRecord(publicProps?.image_asset_ids) && typeof publicProps.image_asset_ids.maxItems === 'number'
+          ? publicProps.image_asset_ids.maxItems
+          : undefined;
     const acceptsImages =
-      Boolean(publicProps?.image_asset_ids) ||
-      operations.some(op => /image|multiview|images2|posed/i.test(op));
-    const maxImages = patchedRaw.model === 'hy-3d-3.6' ? 8 : acceptsImages ? 4 : 0;
+      schemaMaxImages !== undefined
+        ? schemaMaxImages > 0
+        : Boolean(publicProps?.image_asset_ids) ||
+          operations.some(op => /image|multiview|images2|posed/i.test(op));
+    const maxImages =
+      schemaMaxImages !== undefined
+        ? schemaMaxImages
+        : acceptsImages
+          ? (registryOverride?.spatialMaxInputImages ?? 4)
+          : 0;
 
     inputs = {
       acceptsImages,
@@ -1065,16 +1343,26 @@ export function normalizeMediaModel(
       authenticated: options.authenticated ?? false,
       publicCatalog: Boolean(pubEntry),
       snapshot: Boolean(snapEntry),
-      registry: true,
+      registry: registryActive,
     },
     raw: patchedRaw,
   };
 
-  const fields = buildModelFields(partialModel, publicInputSchema, snapEntry, registry, {});
-  return {
+  const fields = buildModelFields(
+    partialModel,
+    publicInputSchema,
+    snapEntry,
+    registry,
+    {},
+    resolvedSpatialParamSchema,
+    resolvedSpatialOpScopes,
+  );
+  const normalized: NormalizedMediaModel = {
     ...partialModel,
     fields,
   };
+  normalizedModelRegistries.set(normalized, registry);
+  return normalized;
 }
 
 function buildModelFields(
@@ -1083,6 +1371,8 @@ function buildModelFields(
   snapEntry: AmrSnapshotModel | undefined,
   registry: MediaRegistry,
   options: GetModelFieldsOptions,
+  resolvedSpatialParamSchema?: Record<string, unknown>,
+  resolvedSpatialOpScopes?: Readonly<Record<string, readonly string[]>>,
 ): MediaParameterField[] {
   const mode = options.mode ?? 'generate';
   const includeAssetFields = options.includeAssetFields ?? true;
@@ -1098,6 +1388,9 @@ function buildModelFields(
         : (img.profiles?.generations ?? img.profiles?.edits);
     const hasMultiRatio = Boolean(
       profileEnv && new Set(profileEnv.profiles.map(p => p.aspect_ratio)).size > 1,
+    );
+    const suppressSize = Boolean(
+      getRegistryModelFallbackOverride(registry, model.model)?.suppressImageSizeWithoutProfiles,
     );
 
     if (profileEnv && hasMultiRatio) {
@@ -1128,7 +1421,7 @@ function buildModelFields(
         choices: resolutions.map(r => ({ value: r, label: formatResolutionLabel(r) })),
         uiOrder: order++,
       });
-    } else if (img.sizes && !/^gpt-image-2\.6-/.test(model.model)) {
+    } else if (img.sizes && !suppressSize) {
       const isResTiers = img.sizes.values.every(v => /^\d+(?:\.\d+)?K$/i.test(v));
       fields.push({
         key: 'size',
@@ -1331,6 +1624,36 @@ function buildModelFields(
         uiOrder: order++,
       });
     }
+    const videoPublicProps = isRecord(publicInputSchema?.properties) ? publicInputSchema.properties : undefined;
+    if (videoPublicProps) {
+      const extraTopLevel = extractSchemaPropertyFields(
+        videoPublicProps,
+        Array.isArray(publicInputSchema?.required)
+          ? publicInputSchema.required.filter((r): r is string => typeof r === 'string')
+          : [],
+        'video',
+        'top_level',
+        VIDEO_HANDLED_PUBLIC_KEYS,
+        order,
+      );
+      fields.push(...extraTopLevel);
+      order += extraTopLevel.length;
+      if (isRecord(videoPublicProps.parameters) && isRecord(videoPublicProps.parameters.properties)) {
+        const paramReq = Array.isArray(videoPublicProps.parameters.required)
+          ? videoPublicProps.parameters.required.filter((r): r is string => typeof r === 'string')
+          : [];
+        const extraNested = extractSchemaPropertyFields(
+          videoPublicProps.parameters.properties,
+          paramReq,
+          'video',
+          'parameters',
+          VIDEO_HANDLED_PUBLIC_KEYS,
+          order,
+        );
+        fields.push(...extraNested);
+        order += extraNested.length;
+      }
+    }
   } else if (model.audio) {
     const aud = model.audio;
     const publicProps = isRecord(publicInputSchema?.properties) ? publicInputSchema.properties : undefined;
@@ -1421,7 +1744,44 @@ function buildModelFields(
         order += extra.length;
       }
     } else {
-      // sound effects
+      // sound effects — schema-first bounds/defaults with safe fallback to 0.5..30s
+      const durSpec = isRecord(paramProps?.duration_seconds)
+        ? paramProps.duration_seconds
+        : isRecord(publicProps?.duration_seconds)
+          ? publicProps.duration_seconds
+          : undefined;
+      const loopSpec = isRecord(paramProps?.loop)
+        ? paramProps.loop
+        : isRecord(publicProps?.loop)
+          ? publicProps.loop
+          : undefined;
+      const influenceSpec = isRecord(paramProps?.prompt_influence)
+        ? paramProps.prompt_influence
+        : isRecord(publicProps?.prompt_influence)
+          ? publicProps.prompt_influence
+          : undefined;
+
+      const sfxMin =
+        typeof durSpec?.minimum === 'number' && Number.isFinite(durSpec.minimum)
+          ? durSpec.minimum
+          : (aud.durationBounds?.minSeconds ?? 0.5);
+      const sfxMax =
+        typeof durSpec?.maximum === 'number' && Number.isFinite(durSpec.maximum)
+          ? durSpec.maximum
+          : (aud.durationBounds?.maxSeconds ?? 30);
+      const sfxStep =
+        typeof durSpec?.multipleOf === 'number' && durSpec.multipleOf > 0
+          ? durSpec.multipleOf
+          : (aud.durationBounds?.step ?? 0.5);
+      const sfxDefault =
+        typeof durSpec?.default === 'number' && Number.isFinite(durSpec.default)
+          ? durSpec.default
+          : undefined;
+      const sfxDescription =
+        typeof durSpec?.description === 'string' && durSpec.description.trim()
+          ? durSpec.description.trim()
+          : undefined;
+
       fields.push({
         key: 'duration_seconds',
         standardKey: 'duration',
@@ -1429,10 +1789,12 @@ function buildModelFields(
         location: 'parameters',
         label: 'Duration (seconds)',
         type: 'number',
-        required: false,
-        min: 0.5,
-        max: 30,
-        step: 0.5,
+        required: paramReq.includes('duration_seconds'),
+        ...(sfxDefault !== undefined ? { default: sfxDefault } : {}),
+        min: sfxMin,
+        max: sfxMax,
+        step: sfxStep,
+        ...(sfxDescription ? { description: sfxDescription } : {}),
         uiOrder: order++,
       });
       fields.push({
@@ -1442,8 +1804,8 @@ function buildModelFields(
         location: 'parameters',
         label: 'Seamless loop',
         type: 'boolean',
-        required: false,
-        default: false,
+        required: paramReq.includes('loop'),
+        default: typeof loopSpec?.default === 'boolean' ? loopSpec.default : false,
         uiOrder: order++,
       });
       fields.push({
@@ -1452,11 +1814,23 @@ function buildModelFields(
         location: 'parameters',
         label: 'Prompt influence',
         type: 'number',
-        required: false,
-        default: 0.3,
-        min: 0,
-        max: 1,
-        step: 0.05,
+        required: paramReq.includes('prompt_influence'),
+        default:
+          typeof influenceSpec?.default === 'number' && Number.isFinite(influenceSpec.default)
+            ? influenceSpec.default
+            : 0.3,
+        min:
+          typeof influenceSpec?.minimum === 'number' && Number.isFinite(influenceSpec.minimum)
+            ? influenceSpec.minimum
+            : 0,
+        max:
+          typeof influenceSpec?.maximum === 'number' && Number.isFinite(influenceSpec.maximum)
+            ? influenceSpec.maximum
+            : 1,
+        step:
+          typeof influenceSpec?.multipleOf === 'number' && influenceSpec.multipleOf > 0
+            ? influenceSpec.multipleOf
+            : 0.05,
         uiOrder: order++,
       });
       if (paramProps) {
@@ -1475,13 +1849,15 @@ function buildModelFields(
   } else if (model.spatial) {
     const publicProps = isRecord(publicInputSchema?.properties) ? publicInputSchema.properties : undefined;
     const paramSchema =
+      resolvedSpatialParamSchema ??
       (isRecord(snapEntry?.parametersSchema) ? snapEntry.parametersSchema : undefined) ??
       (isRecord(publicProps?.parameters) ? publicProps.parameters : undefined);
     const paramProps = isRecord(paramSchema?.properties) ? paramSchema.properties : undefined;
     const paramReq = Array.isArray(paramSchema?.required)
       ? paramSchema.required.filter((r): r is string => typeof r === 'string')
       : [];
-    const opScopes = model.model === 'hy-3d-3.6' ? HY_3D_PARAM_OPERATION_SCOPES : undefined;
+    const opScopes =
+      resolvedSpatialOpScopes ?? getRegistryModelFallbackOverride(registry, model.model)?.spatialParamOperationScopes;
 
     if (paramProps) {
       const extracted = extractSchemaPropertyFields(
@@ -1613,7 +1989,14 @@ export function getModelFields(
   options: GetModelFieldsOptions = {},
 ): MediaParameterField[] {
   if (model.modality === 'image') {
-    const built = buildModelFields(model, undefined, undefined, defaultAmrRegistry, options);
+    const resolvedRegistry =
+      options.registry === false
+        ? emptyMediaRegistry
+        : options.registry !== undefined
+          ? options.registry
+          : normalizedModelRegistries.get(model) ??
+            (model.sources.registry ? defaultAmrRegistry : emptyMediaRegistry);
+    const built = buildModelFields(model, undefined, undefined, resolvedRegistry, options);
     return filterAndRestrictFields(built, model.modality, options);
   }
   return filterAndRestrictFields(model.fields, model.modality, options);
@@ -1627,7 +2010,7 @@ export function normalizeCatalog(
   options: {
     readonly publicByModel?: ReadonlyMap<string, PublicCatalogModel>;
     readonly snapshot?: AmrPublicCatalogSnapshot;
-    readonly registry?: MediaRegistry;
+    readonly registry?: MediaRegistry | false;
     readonly authenticated?: boolean;
   } = {},
 ): NormalizedMediaModel[] {
@@ -1648,10 +2031,10 @@ export function describeKnownModel(
   modelId: string,
   options: {
     readonly snapshot?: AmrPublicCatalogSnapshot;
-    readonly registry?: MediaRegistry;
+    readonly registry?: MediaRegistry | false;
   } = {},
 ): NormalizedMediaModel | undefined {
-  const snapshot = options.snapshot ?? AMR_PUBLIC_CATALOG_SNAPSHOT;
+  const snapshot = options.snapshot ?? getAmrPublicCatalogSnapshot();
   if (!Object.hasOwn(snapshot.models, modelId)) return undefined;
   const entry = snapshot.models[modelId];
   const raw: MediaCatalogModel = {
@@ -1682,10 +2065,10 @@ export function listKnownModels(
     readonly modality?: MediaModality | readonly MediaModality[];
     readonly includeUpcoming?: boolean;
     readonly snapshot?: AmrPublicCatalogSnapshot;
-    readonly registry?: MediaRegistry;
+    readonly registry?: MediaRegistry | false;
   } = {},
 ): NormalizedMediaModel[] {
-  const snapshot = options.snapshot ?? AMR_PUBLIC_CATALOG_SNAPSHOT;
+  const snapshot = options.snapshot ?? getAmrPublicCatalogSnapshot();
   const kindFilter = options.kind
     ? new Set(Array.isArray(options.kind) ? options.kind : [options.kind])
     : undefined;
@@ -2060,6 +2443,159 @@ export function prepareModelParameters(
   };
 }
 
+function validateFieldValue(
+  model: NormalizedMediaModel,
+  field: MediaParameterField,
+  value: unknown,
+  issuePath: string,
+  issues: ParameterValidationIssue[],
+  depth = 0,
+): void {
+  if (depth > 16) return;
+
+  if (field.allowCustom && typeof value === 'string' && value.trim().length > 0) {
+    return;
+  }
+
+  if (field.type === 'enum' && field.choices?.length) {
+    const ok = field.choices.some(c => c.value === value);
+    if (!ok) {
+      issues.push({
+        key: issuePath,
+        code: 'invalid_choice',
+        message: `Invalid ${issuePath}: ${String(value)}. Allowed: ${field.choices.map(c => String(c.value)).join(', ')}.`,
+      });
+    }
+    return;
+  }
+
+  if (field.type === 'boolean') {
+    if (typeof value !== 'boolean') {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be a boolean.` });
+    }
+    return;
+  }
+
+  if (field.type === 'integer') {
+    if (typeof value !== 'number' || !Number.isInteger(value)) {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be an integer.` });
+    } else if (
+      (field.min !== undefined && value < field.min) ||
+      (field.max !== undefined && value > field.max)
+    ) {
+      issues.push({
+        key: issuePath,
+        code: 'out_of_range',
+        message: `${issuePath} must be between ${field.min ?? '-∞'} and ${field.max ?? '∞'}.`,
+      });
+    }
+    return;
+  }
+
+  if (field.type === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be a finite number.` });
+    } else if (
+      (field.min !== undefined && value < field.min) ||
+      (field.max !== undefined && value > field.max)
+    ) {
+      issues.push({
+        key: issuePath,
+        code: 'out_of_range',
+        message: `${issuePath} must be between ${field.min ?? '-∞'} and ${field.max ?? '∞'}.`,
+      });
+    }
+    return;
+  }
+
+  if (field.type === 'string' || field.type === 'asset') {
+    if (typeof value !== 'string' || (field.required && !value.trim())) {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be a non-empty string.` });
+    }
+    return;
+  }
+
+  if (field.type === 'object') {
+    if (!isPlainObject(value)) {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be a plain object.` });
+      return;
+    }
+    if (field.nestedFields?.length) {
+      for (const child of field.nestedFields) {
+        const childPath = `${issuePath}.${child.key}`;
+        const childVal = value[child.key];
+        if (childVal === undefined) {
+          if (child.required) {
+            issues.push({
+              key: childPath,
+              code: 'missing_required',
+              message: `${child.label} (${childPath}) is required for ${model.model}.`,
+            });
+          }
+          continue;
+        }
+        validateFieldValue(model, child, childVal, childPath, issues, depth + 1);
+      }
+    }
+    return;
+  }
+
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) {
+      issues.push({ key: issuePath, code: 'invalid_type', message: `${issuePath} must be an array.` });
+      return;
+    }
+    if (
+      (field.minItems !== undefined && value.length < field.minItems) ||
+      (field.maxItems !== undefined && value.length > field.maxItems)
+    ) {
+      issues.push({
+        key: issuePath,
+        code: 'out_of_range',
+        message: `${issuePath} length must be between ${field.minItems ?? 0} and ${field.maxItems ?? '∞'}.`,
+      });
+    }
+    if (field.itemField) {
+      for (let i = 0; i < value.length; i++) {
+        validateFieldValue(model, field.itemField, value[i], `${issuePath}[${i}]`, issues, depth + 1);
+      }
+    }
+  }
+}
+
+function hasTopLevelKeyValue(
+  key: string,
+  topLevel: Readonly<Record<string, unknown>> | undefined,
+  params: Record<string, unknown>,
+  options: PrepareParametersOptions,
+): boolean {
+  if (key === 'prompt') {
+    if (topLevel && Object.hasOwn(topLevel, 'prompt')) {
+      return hasNonEmptyValue(topLevel.prompt);
+    }
+    if (options.prompt !== undefined) {
+      return hasNonEmptyValue(options.prompt);
+    }
+    return hasNonEmptyValue(params.prompt);
+  }
+
+  if (key === 'image_asset_ids' || key === 'images' || key === 'image') {
+    const imageAliases = ['image_asset_ids', 'images', 'image'] as const;
+    if (topLevel && imageAliases.some(alias => Object.hasOwn(topLevel, alias))) {
+      return imageAliases.some(alias => Object.hasOwn(topLevel, alias) && hasNonEmptyValue(topLevel[alias]));
+    }
+    if (options.hasInputImage !== undefined) {
+      return Boolean(options.hasInputImage);
+    }
+    return imageAliases.some(alias => hasNonEmptyValue(params[alias]));
+  }
+
+  if (topLevel && Object.hasOwn(topLevel, key)) {
+    return hasNonEmptyValue(topLevel[key]);
+  }
+  return hasNonEmptyValue(params[key]);
+}
+
 /**
  * Opt-in structured parameter validator for UI forms, Agent preflight, and dry-run checks.
  * Preserves unknown future AMR server parameters without blocking forward compatibility.
@@ -2078,7 +2614,15 @@ export function validateModelParameters(
     (Array.isArray(params.images) && params.images.length > 0);
 
   // Prompt length guard when prompt is supplied
-  const promptText = options.prompt ?? (typeof params.prompt === 'string' ? params.prompt : typeof params.text === 'string' ? params.text : undefined);
+  const promptText =
+    options.prompt ??
+    (typeof options.topLevel?.prompt === 'string'
+      ? options.topLevel.prompt
+      : typeof params.prompt === 'string'
+        ? params.prompt
+        : typeof params.text === 'string'
+          ? params.text
+          : undefined);
   if (promptText !== undefined) {
     const opLimit = options.operation ? model.spatial?.operationSpecs[options.operation]?.maxPromptLength : undefined;
     const maxLen = opLimit ?? model.limits.max_prompt_length;
@@ -2096,6 +2640,7 @@ export function validateModelParameters(
     mode: isEdit ? 'edit' : 'generate',
     operation: options.operation,
     allowedSpatialFormats: options.allowedSpatialFormats,
+    registry: options.registry,
   });
 
   for (const field of fields) {
@@ -2115,56 +2660,9 @@ export function validateModelParameters(
       continue;
     }
 
-    if (field.allowCustom && typeof value === 'string' && value.trim().length > 0) {
-      continue;
-    }
+    validateFieldValue(model, field, value, field.key, issues);
 
-    if (field.type === 'enum' && field.choices?.length) {
-      const ok = field.choices.some(c => c.value === value);
-      if (!ok) {
-        issues.push({
-          key: field.key,
-          code: 'invalid_choice',
-          message: `Invalid ${field.key}: ${String(value)}. Allowed: ${field.choices.map(c => String(c.value)).join(', ')}.`,
-        });
-      }
-    } else if (field.type === 'boolean') {
-      if (typeof value !== 'boolean') {
-        issues.push({ key: field.key, code: 'invalid_type', message: `${field.key} must be a boolean.` });
-      }
-    } else if (field.type === 'integer') {
-      if (typeof value !== 'number' || !Number.isInteger(value)) {
-        issues.push({ key: field.key, code: 'invalid_type', message: `${field.key} must be an integer.` });
-      } else if (
-        (field.min !== undefined && value < field.min) ||
-        (field.max !== undefined && value > field.max)
-      ) {
-        issues.push({
-          key: field.key,
-          code: 'out_of_range',
-          message: `${field.key} must be between ${field.min ?? '-∞'} and ${field.max ?? '∞'}.`,
-        });
-      }
-    } else if (field.type === 'number') {
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        issues.push({ key: field.key, code: 'invalid_type', message: `${field.key} must be a finite number.` });
-      } else if (
-        (field.min !== undefined && value < field.min) ||
-        (field.max !== undefined && value > field.max)
-      ) {
-        issues.push({
-          key: field.key,
-          code: 'out_of_range',
-          message: `${field.key} must be between ${field.min ?? '-∞'} and ${field.max ?? '∞'}.`,
-        });
-      }
-    } else if (field.type === 'string' || field.type === 'asset') {
-      if (typeof value !== 'string' || (field.required && !value.trim())) {
-        issues.push({ key: field.key, code: 'invalid_type', message: `${field.key} must be a non-empty string.` });
-      }
-    }
-
-    // Cross-field format rules from AMR `capabilities.parameters`
+    // Cross-field format & input MIME rules from AMR `capabilities.parameters`
     const outputFormat = typeof params.output_format === 'string' ? params.output_format.toLowerCase() : undefined;
     if (field.requiresFormat?.length) {
       const effectiveFmt = outputFormat ?? String(model.image?.nativeParameters.output_format?.default ?? 'png').toLowerCase();
@@ -2177,13 +2675,39 @@ export function validateModelParameters(
       }
     }
     if (field.disallowedFormatsWhen && typeof value === 'string' && outputFormat) {
-      const disallowed = field.disallowedFormatsWhen[value];
+      const disallowed = Object.hasOwn(field.disallowedFormatsWhen, value)
+        ? field.disallowedFormatsWhen[value]
+        : undefined;
       if (disallowed?.map(f => f.toLowerCase()).includes(outputFormat)) {
         issues.push({
           key: field.key,
           code: 'invalid_combination',
           message: `${field.key}="${value}" cannot be combined with output_format="${outputFormat}".`,
         });
+      }
+    }
+    if (
+      field.requiredInputMimeTypesWhen &&
+      (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') &&
+      options.inputMimeTypes !== undefined
+    ) {
+      const valueKey = String(value);
+      const requiredMimes = Object.hasOwn(field.requiredInputMimeTypesWhen, valueKey)
+        ? field.requiredInputMimeTypesWhen[valueKey]
+        : undefined;
+      if (requiredMimes?.length) {
+        const allowedSet = new Set(requiredMimes.map(m => m.trim().toLowerCase()));
+        const normalizedInputs = options.inputMimeTypes
+          .map(m => m.split(';')[0].trim().toLowerCase())
+          .filter(Boolean);
+        const invalidMimes = normalizedInputs.filter(m => !allowedSet.has(m));
+        if (normalizedInputs.length === 0 || invalidMimes.length > 0) {
+          issues.push({
+            key: field.key,
+            code: 'invalid_combination',
+            message: `${field.key}="${valueKey}" requires input image MIME type to be one of: ${requiredMimes.join(', ')}${invalidMimes.length ? ` (received: ${invalidMimes.join(', ')})` : ''}.`,
+          });
+        }
       }
     }
   }
@@ -2305,7 +2829,12 @@ export function validateModelParameters(
         issues.push({ key: 'voice', code: 'unsupported_parameter', message: 'voice is only supported for speech models.' });
       }
       if (params.duration !== undefined || params.music_length_ms !== undefined) {
-        issues.push({ key: 'duration_seconds', code: 'unsupported_parameter', message: 'Sound effects models use duration_seconds (0.5–30).' });
+        const bounds = model.audio.durationBounds;
+        issues.push({
+          key: 'duration_seconds',
+          code: 'unsupported_parameter',
+          message: `Sound effects models use duration_seconds (${bounds?.minSeconds ?? 0.5}–${bounds?.maxSeconds ?? 30}).`,
+        });
       }
     }
   } else if (model.spatial) {
@@ -2328,8 +2857,7 @@ export function validateModelParameters(
             });
           }
           for (const reqKey of spec.requiredParams ?? []) {
-            const val = params[reqKey];
-            if (val === undefined || val === null || (typeof val === 'string' && !val.trim())) {
+            if (!hasNonEmptyValue(params[reqKey])) {
               issues.push({
                 key: reqKey,
                 code: 'missing_required',
@@ -2339,10 +2867,7 @@ export function validateModelParameters(
           }
           if (spec.anyOfParams?.length) {
             const satisfied = spec.anyOfParams.some(group =>
-              group.every(key => {
-                const val = params[key];
-                return val !== undefined && val !== null && (typeof val !== 'string' || val.trim().length > 0);
-              }),
+              group.every(key => hasNonEmptyValue(params[key])),
             );
             if (!satisfied) {
               const described = spec.anyOfParams.map(g => g.join(' + ')).join(' OR ');
@@ -2351,6 +2876,37 @@ export function validateModelParameters(
                 code: 'missing_required',
                 message: `Operation "${options.operation}" on ${model.model} requires one of: ${described}.`,
               });
+            }
+          }
+          const enforceTopLevel = options.topLevel !== undefined || options.checkTopLevel === true;
+          if (enforceTopLevel) {
+            for (const topKey of spec.requiredTopLevel ?? []) {
+              if (!hasTopLevelKeyValue(topKey, options.topLevel, params, options)) {
+                issues.push({
+                  key: topKey,
+                  code: 'missing_required',
+                  message: `Operation "${options.operation}" on ${model.model} requires top-level ${topKey}.`,
+                });
+              }
+            }
+            if (spec.anyOfTopLevelOrParams?.length) {
+              const satisfied = spec.anyOfTopLevelOrParams.some(group =>
+                group.every(entry => {
+                  if (entry.startsWith('parameters.')) {
+                    return hasNonEmptyValue(params[entry.slice('parameters.'.length)]);
+                  }
+                  return hasTopLevelKeyValue(entry, options.topLevel, params, options);
+                }),
+              );
+              if (!satisfied) {
+                const described = spec.anyOfTopLevelOrParams.map(g => g.join(' + ')).join(' OR ');
+                const firstKey = spec.anyOfTopLevelOrParams[0][0];
+                issues.push({
+                  key: firstKey.startsWith('parameters.') ? firstKey.slice('parameters.'.length) : firstKey,
+                  code: 'missing_required',
+                  message: `Operation "${options.operation}" on ${model.model} requires one of: ${described}.`,
+                });
+              }
             }
           }
         }

@@ -58,6 +58,28 @@ export type PublicMediaCatalogResponse = {
   readonly models: readonly PublicCatalogModel[];
 };
 
+export type LoadedPublicCatalog = {
+  readonly catalogVersion: string;
+  readonly models: readonly PublicCatalogModel[];
+  readonly byModel: ReadonlyMap<string, PublicCatalogModel>;
+  readonly source: 'live' | 'cache' | 'snapshot';
+  readonly fetchedAt: number;
+  /** `true` when serving an expired last-good live entry or snapshot fallback after a live fetch failure. */
+  readonly stale?: boolean;
+  /** Redacted error summary explaining why a stale or snapshot catalog was served. */
+  readonly staleReason?: string;
+};
+
+export type PublicCatalogCacheEntry = {
+  readonly expiresAt: number;
+  readonly value: LoadedPublicCatalog;
+};
+
+export type InvalidatePublicCatalogCacheOptions = {
+  readonly cache?: Map<string, PublicCatalogCacheEntry>;
+  readonly cacheKey?: string;
+};
+
 export type AmrSnapshotModel = {
   readonly model: string;
   readonly name?: string;
@@ -151,6 +173,12 @@ export type MediaParameterField = {
   readonly requiredInputMimeTypesWhen?: Readonly<Record<string, readonly string[]>>;
   /** Structured child fields when `type === 'object'` (e.g. `audio_params`, `voice_settings`). */
   readonly nestedFields?: readonly MediaParameterField[];
+  /** Minimum number of array items when `type === 'array'`. */
+  readonly minItems?: number;
+  /** Maximum number of array items when `type === 'array'`. */
+  readonly maxItems?: number;
+  /** Item schema when `type === 'array'` (supports primitive, enum, object with `nestedFields`, or nested array). */
+  readonly itemField?: MediaParameterField;
   /** Stable UI/discovery ordering index. */
   readonly uiOrder: number;
 };
@@ -299,6 +327,8 @@ export type GetModelFieldsOptions = {
   readonly includeAssetFields?: boolean;
   /** Restrict advertised 3D output format choices (`result_format`, `format`) to formats the consumer supports (e.g. `['GLB']` for Three.js). */
   readonly allowedSpatialFormats?: readonly string[];
+  /** Optional fallback registry override (`false` disables registry fallbacks without falling back to `defaultAmrRegistry`). */
+  readonly registry?: MediaRegistry | false;
 };
 
 export type CompactImageResolutionGroup = {
@@ -350,6 +380,22 @@ export type PrepareParametersOptions = {
   readonly convertMusicDurationToMs?: boolean;
   /** Restrict 3D output formats during validation (e.g. `['GLB']`). */
   readonly allowedSpatialFormats?: readonly string[];
+  /**
+   * Optional top-level request envelope (e.g. `{ prompt, image_asset_ids, images }`) used to validate
+   * spatial `requiredTopLevel` and `anyOfTopLevelOrParams` rules.
+   */
+  readonly topLevel?: Readonly<Record<string, unknown>>;
+  /**
+   * Enforce spatial `requiredTopLevel` and `anyOfTopLevelOrParams` checks even when `topLevel` is omitted.
+   */
+  readonly checkTopLevel?: boolean;
+  /**
+   * Optional MIME types of supplied input images (e.g. `['image/png']`) used to validate
+   * image `requiredInputMimeTypesWhen` constraints.
+   */
+  readonly inputMimeTypes?: readonly string[];
+  /** Optional fallback registry override (`false` disables registry fallbacks). */
+  readonly registry?: MediaRegistry | false;
 };
 
 export type PreparedParametersResult = {
@@ -393,11 +439,22 @@ export type FetchPublicCatalogOptions = {
   readonly forceRefresh?: boolean;
   /** Fallback to baked-in `AMR_PUBLIC_CATALOG_SNAPSHOT` on network/HTTP error (default `true`). */
   readonly fallbackToSnapshot?: boolean;
+  /**
+   * Optional caller-owned cache Map. When omitted, the bounded module-global LRU cache
+   * (max 64 origins) is used only when neither custom `fetcher` nor custom `headers` is provided
+   * (unless `cacheKey` is explicitly specified).
+   */
+  readonly cache?: Map<string, PublicCatalogCacheEntry>;
+  /**
+   * Explicit cache key override (e.g. tenant-qualified origin). Opts back into caching when
+   * custom `fetcher` or custom `headers` are supplied.
+   */
+  readonly cacheKey?: string;
 };
 
 export type NormalizeModelOptions = {
   readonly publicModel?: PublicCatalogModel;
   readonly snapshot?: AmrPublicCatalogSnapshot;
-  readonly registry?: MediaRegistry;
+  readonly registry?: MediaRegistry | false;
   readonly authenticated?: boolean;
 };

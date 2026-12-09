@@ -6,7 +6,10 @@
  * Runtime-agnostic: zero Node-only types so Cloud, Edge, Browser, and Node callers share one contract.
  */
 
+import type { MediaErrorCategory, MediaErrorSource, MediaSdkErrorSource } from './errors.ts';
 import type { MediaConcurrencyOptions } from './scheduler.ts';
+
+export type { MediaErrorCategory, MediaErrorSource, MediaSdkErrorSource };
 
 export type MediaModality = 'image' | 'video' | 'audio' | '3d' | 'world';
 
@@ -21,10 +24,43 @@ export type MediaModelKind =
 
 export type UploadMediaKind = 'image' | 'audio' | 'video';
 
-export type AuthProvider =
+export type AuthRequestContext = {
+  readonly scopeKey?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly url: string;
+  readonly method: string;
+};
+
+export type AuthCredential =
   | string
+  | { readonly kind: 'bearer'; readonly token: string }
   | { readonly type: 'bearer'; readonly token: string }
-  | (() => string | Promise<string>);
+  | {
+      readonly kind: 'internal';
+      readonly internalToken: string;
+      readonly headers?: Readonly<Record<string, string>>;
+    }
+  | { readonly kind: 'none' };
+
+export type AuthProvider =
+  | AuthCredential
+  | ((ctx: AuthRequestContext) => AuthCredential | Promise<AuthCredential>);
+
+export type MediaAttribution = {
+  readonly sourceProduct: string;
+  readonly jobId?: string;
+};
+
+export type SubmitRetryPolicy = 'conservative' | 'aggressive';
+
+export type SubmitRetryOptions = {
+  readonly policy?: SubmitRetryPolicy;
+  readonly maxAttempts?: number;
+  readonly maxTransportRetries?: number;
+  readonly maxInProgressRetries?: number;
+  readonly maxBusyRetries?: number;
+  readonly baseDelayMs?: number;
+};
 
 export type MediaProgressPhase =
   | 'queued_locally'
@@ -32,8 +68,10 @@ export type MediaProgressPhase =
   | 'submitting'
   | 'queued'
   | 'running'
+  | 'generating'
   | 'reconnecting'
   | 'downloading'
+  | 'delivering'
   | 'succeeded'
   | 'failed';
 
@@ -42,6 +80,8 @@ export type MediaProgressEvent = {
   readonly modality?: MediaModality;
   readonly model?: string;
   readonly taskId?: string;
+  readonly status?: string;
+  readonly unknownStatus?: boolean;
   readonly attempt?: number;
   readonly queuePosition?: number;
   readonly queueDepth?: number;
@@ -64,6 +104,7 @@ export type MediaTelemetryFailurePhase =
   | 'submit'
   | 'poll'
   | 'download'
+  | 'delivery'
   | 'unknown';
 
 /**
@@ -94,6 +135,7 @@ export type MediaTelemetryEvent = {
   readonly failurePhase?: MediaTelemetryFailurePhase;
   readonly errorCode?: string;
   readonly errorSource?: string;
+  readonly errorCategory?: MediaErrorCategory;
   readonly httpStatus?: number;
   readonly invalidParam?: string;
   readonly invalidReason?: string;
@@ -235,6 +277,12 @@ export type PricingEstimateRequest = {
   readonly audioDurationMillis?: number;
   readonly headers?: Record<string, string>;
   readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly deadlineAt?: number;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly scopeKey?: string;
+  readonly maxResponseBytes?: number;
 };
 
 export type PricingEstimateResult = {
@@ -325,15 +373,50 @@ export type BinaryUploadSource =
       readonly filename?: string;
     };
 
-export type MediaAssetInput = { readonly assetId: string } | BinaryUploadSource;
+export type SingleUseStreamUploadSource = {
+  readonly stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
+  readonly byteLength: number;
+  readonly mimeType: string;
+  readonly filename?: string;
+  readonly sha256?: string;
+};
+
+export type ReplayableStreamUploadSource = {
+  readonly createStream: () => ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
+  readonly byteLength: number;
+  readonly mimeType: string;
+  readonly filename?: string;
+  readonly sha256?: string;
+};
+
+export type StreamUploadSource =
+  | SingleUseStreamUploadSource
+  | ReplayableStreamUploadSource
+  | ReadableStream<Uint8Array>;
+
+export type UploadSource = BinaryUploadSource | StreamUploadSource;
+
+export type MediaUploadInput = UploadSource;
+
+export type MediaAssetInput = { readonly assetId: string } | UploadSource;
 
 export type UploadOptions = {
   readonly mimeType?: string;
   readonly filename?: string;
+  /** Required when passing a direct `ReadableStream<Uint8Array>` as the upload source. */
+  readonly byteLength?: number;
+  /** Optional caller-supplied SHA-256 hex digest metadata for streaming uploads. */
+  readonly sha256?: string;
   readonly idempotencyKey?: string;
   /** Optional explicit Idempotency-Key for `/uploads/:id/commit` (defaults to `${idempotencyKey}-c`). */
   readonly commitIdempotencyKey?: string;
   readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly deadlineAt?: number;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly scopeKey?: string;
+  readonly maxResponseBytes?: number;
   readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
 };
 
@@ -342,6 +425,7 @@ export type UploadedAsset = {
   readonly mimeType: string;
   readonly bytes: number;
   readonly kind: UploadMediaKind;
+  readonly sha256?: string;
 };
 
 export type RemoteMediaAsset = {
@@ -361,11 +445,28 @@ export type DownloadedMedia = {
   readonly finalUrl?: string;
 };
 
+export type MediaDownloadOptions = {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly deadlineAt?: number;
+  readonly range?: string;
+  readonly maxBytes?: number;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly scopeKey?: string;
+  readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
+};
+
 // ── Shared Execution Options ─────────────────────────────────────────────────
 
 export type RequestControlOptions = {
   readonly idempotencyKey?: string;
   readonly headers?: Record<string, string>;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly attribution?: MediaAttribution;
+  readonly submitRetry?: SubmitRetryOptions;
+  readonly maxResponseBytes?: number;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   /** Shared absolute epoch ms deadline across multi-step pipelines (e.g. 3D base -> rig -> retarget). */
@@ -433,8 +534,8 @@ export type ImageTaskState = {
 
 export type ImageGenerationResult = ImageTaskState & {
   readonly idempotencyKey?: string;
-  downloadAsset(index?: number, options?: { signal?: AbortSignal }): Promise<DownloadedMedia>;
-  downloadAll(options?: { signal?: AbortSignal }): Promise<DownloadedMedia[]>;
+  downloadAsset(index?: number, options?: MediaDownloadOptions): Promise<DownloadedMedia>;
+  downloadAll(options?: MediaDownloadOptions): Promise<DownloadedMedia[]>;
 };
 
 // ── Video Modality ───────────────────────────────────────────────────────────
@@ -474,12 +575,7 @@ export type VideoTaskState = {
   readonly raw: Record<string, unknown>;
 };
 
-export type VideoDownloadOptions = {
-  readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
-  readonly range?: string;
-  readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
-};
+export type VideoDownloadOptions = MediaDownloadOptions;
 
 export type VideoGenerationResult = VideoTaskState & {
   readonly idempotencyKey?: string;
@@ -528,7 +624,7 @@ export type AudioTaskState = {
 
 export type AudioGenerationResult = AudioTaskState & {
   readonly idempotencyKey?: string;
-  downloadAsset(index?: number, options?: { signal?: AbortSignal }): Promise<DownloadedMedia>;
+  downloadAsset(index?: number, options?: MediaDownloadOptions): Promise<DownloadedMedia>;
 };
 
 // ── Spatial (3D & World) Modalities ──────────────────────────────────────────
@@ -565,11 +661,8 @@ export type SpatialTaskState = {
   readonly raw: Record<string, unknown>;
 };
 
-export type SpatialDownloadOptions = {
+export type SpatialDownloadOptions = MediaDownloadOptions & {
   readonly artifact?: string;
-  readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
-  readonly onProgress?: (event: MediaProgressEvent) => void | Promise<void>;
 };
 
 export type SpatialGenerationResult = SpatialTaskState & {
@@ -577,6 +670,83 @@ export type SpatialGenerationResult = SpatialTaskState & {
   downloadArtifact(artifact?: string, options?: Omit<SpatialDownloadOptions, 'artifact'>): Promise<DownloadedMedia>;
   downloadAllArtifacts(options?: Omit<SpatialDownloadOptions, 'artifact'>): Promise<Array<{ readonly artifact: SpatialArtifact; readonly media: DownloadedMedia }>>;
 };
+
+export type MediaTaskResult =
+  | ImageGenerationResult
+  | VideoGenerationResult
+  | AudioGenerationResult
+  | SpatialGenerationResult
+  | ImageTaskState
+  | VideoTaskState
+  | AudioTaskState
+  | SpatialTaskState;
+
+// ── Durable Delivery Contracts ───────────────────────────────────────────────
+
+export type DeliveryArtifactKind =
+  | 'image'
+  | 'video'
+  | 'video_last_frame'
+  | 'audio'
+  | '3d_artifact'
+  | 'world_artifact';
+
+export type DeliveryArtifactDescriptor = {
+  readonly name: string;
+  readonly kind: DeliveryArtifactKind;
+  readonly url?: string;
+  readonly authenticated: boolean;
+  readonly assetId?: string;
+  readonly artifactName?: string;
+  readonly index?: number;
+  readonly mimeType?: string;
+  readonly format?: string;
+  readonly sizeBytes?: number;
+  readonly expiresAt?: string;
+};
+
+export type RemoteTaskOutput = {
+  readonly taskId: string;
+  readonly modality: MediaModality;
+  readonly model?: string;
+  readonly status: string;
+  readonly requestId?: string;
+  readonly idempotencyKey?: string;
+  readonly artifacts: readonly DeliveryArtifactDescriptor[];
+  readonly metadata?: Record<string, unknown>;
+  readonly capturedAt: number;
+};
+
+export type DeliveryState = 'remote_succeeded' | 'delivered' | 'delivery_failed';
+
+export type DeliveryErrorSummary = {
+  readonly code: string;
+  readonly category: MediaErrorCategory;
+  readonly message: string;
+  readonly retryable: boolean;
+  readonly status?: number;
+};
+
+export type DeliveryRecord<TReceipt = unknown> = {
+  readonly state: DeliveryState;
+  readonly taskId: string;
+  readonly modality: MediaModality;
+  readonly model?: string;
+  readonly remoteOutput: RemoteTaskOutput;
+  readonly receipts?: readonly TReceipt[];
+  readonly attempts: number;
+  readonly lastError?: DeliveryErrorSummary;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly deliveredAt?: number;
+};
+
+export interface StagingStore<TReceipt = unknown> {
+  get(taskId: string): DeliveryRecord<TReceipt> | undefined | Promise<DeliveryRecord<TReceipt> | undefined>;
+  set(record: DeliveryRecord<TReceipt>): void | Promise<void>;
+  delete?(taskId: string): void | Promise<void>;
+  list?(): readonly DeliveryRecord<TReceipt>[] | Promise<readonly DeliveryRecord<TReceipt>[]>;
+}
 
 // ── Client Options & Interface ───────────────────────────────────────────────
 
@@ -588,11 +758,21 @@ export type MediaClientOptions = {
   readonly fetcher?: typeof fetch;
   /** Default headers attached to AMR API requests (never forwarded to external presigned storage/CDN hosts). */
   readonly headers?: Readonly<Record<string, string>>;
+  /** Optional AMR workspace ID sent via `X-Vela-Workspace-Id` on API requests (overridable per request). */
+  readonly workspaceId?: string;
+  /** First-class AMR attribution pair (`X-Source-Product` + `X-OpenMotion-Job-Id`) injected on write/submit requests. */
+  readonly attribution?: MediaAttribution;
   readonly timeouts?: MediaTimeouts;
   readonly pollIntervalMs?: number;
   readonly maxUploadBytes?: UploadByteLimits;
-  /** Enables safe idempotent retries on 409 `request_in_progress`, 429, 5xx, and transient network drops. Defaults to `true` on official origin and `false` on custom origins unless explicitly set. */
+  /** Maximum JSON response size in bytes enforced by `apiJson` (default 16 MiB). */
+  readonly maxResponseBytes?: number;
+  /** Enables safe idempotent retries on official AMR (defaults to `true` on official origin and `false` on custom origins unless explicitly set). */
   readonly idempotentRetries?: boolean;
+  /** Submit retry policy (`'conservative'` default only retries transport errors & 409 in-progress; `'aggressive'` opts into bounded 5xx/busy retries). */
+  readonly submitRetryPolicy?: SubmitRetryPolicy;
+  /** Fine-grained submit retry controls (overridable per request). */
+  readonly submitRetry?: SubmitRetryOptions;
   /** Allow private/loopback download redirect targets (defaults to `false` for SSRF safety; set `true` for local test servers). */
   readonly allowPrivateUrls?: boolean;
   /** Optional thin fallback registry (`createMediaRegistry()` from `@opendesignai/media-sdk/registry`). */

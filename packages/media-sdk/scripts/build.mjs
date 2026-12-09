@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Multi-format builder for `@opendesignai/media-sdk`:
- * - Runtime-agnostic core (`dist/index.{mjs,cjs}`) & registry (`dist/registry.{mjs,cjs}`): platform=neutral, ZERO node:* imports
+ * - Runtime-agnostic core (`dist/index.{mjs,cjs}`), capabilities (`dist/capabilities.{mjs,cjs}`), registry (`dist/registry.{mjs,cjs}`) & agent-tools (`dist/agent-tools.{mjs,cjs}`): platform=neutral, ZERO node:* imports
  * - Node / Desktop / Backend helpers (`dist/node.{mjs,cjs}`): platform=node, external node:* built-ins
  * - TypeScript declarations (`dist/**\/*.d.ts`) via `tsc -p tsconfig.build.json`
  */
@@ -20,6 +20,7 @@ const NEUTRAL_ENTRIES = {
   index: path.join(pkgDir, 'src/index.ts'),
   capabilities: path.join(pkgDir, 'src/capabilities/index.ts'),
   registry: path.join(pkgDir, 'src/registry/index.ts'),
+  'agent-tools': path.join(pkgDir, 'src/agent-tools/index.ts'),
 };
 
 const NODE_ENTRIES = {
@@ -113,7 +114,16 @@ async function rewriteDeclarationExtensions(dir) {
 await rewriteDeclarationExtensions(distDir);
 
 // 4. Verify neutral bundles contain zero node:* specifiers
-for (const file of ['index.mjs', 'index.cjs', 'capabilities.mjs', 'capabilities.cjs', 'registry.mjs', 'registry.cjs']) {
+for (const file of [
+  'index.mjs',
+  'index.cjs',
+  'capabilities.mjs',
+  'capabilities.cjs',
+  'registry.mjs',
+  'registry.cjs',
+  'agent-tools.mjs',
+  'agent-tools.cjs',
+]) {
   const code = await fs.readFile(path.join(distDir, file), 'utf8');
   if (/from\s+["']node:|require\(["']node:/.test(code)) {
     throw new Error(`Neutral bundle ${file} must not import node:* built-ins`);
@@ -121,7 +131,7 @@ for (const file of ['index.mjs', 'index.cjs', 'capabilities.mjs', 'capabilities.
 }
 
 // 5. Measure minified gzip sizes
-const [coreProbe, capProbe, registryProbe] = await Promise.all([
+const [coreProbe, capProbe, registryProbe, agentToolsProbe] = await Promise.all([
   build({
     entryPoints: [NEUTRAL_ENTRIES.index],
     bundle: true,
@@ -152,12 +162,24 @@ const [coreProbe, capProbe, registryProbe] = await Promise.all([
     minify: true,
     treeShaking: true,
   }),
+  build({
+    entryPoints: [NEUTRAL_ENTRIES['agent-tools']],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
 ]);
 
 const coreGzipKb = (gzipSync(coreProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const capGzipKb = (gzipSync(capProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const registryGzipKb = (gzipSync(registryProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const agentToolsGzipKb = (gzipSync(agentToolsProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 console.log('[@opendesignai/media-sdk build] Done.');
 console.log(`  - Core (neutral, minified + gzip):         ${coreGzipKb} KB`);
 console.log(`  - Capabilities (neutral, minified + gzip): ${capGzipKb} KB`);
 console.log(`  - Registry (neutral, minified + gzip):     ${registryGzipKb} KB`);
+console.log(`  - Agent-tools (neutral, minified + gzip):  ${agentToolsGzipKb} KB`);

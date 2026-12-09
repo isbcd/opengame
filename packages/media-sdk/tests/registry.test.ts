@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
   createMediaRegistry,
+  DEFAULT_AMR_MODEL_FALLBACK_OVERRIDES,
   DEFAULT_AMR_REGISTRY_DATA,
   defaultAmrRegistry,
+  EMPTY_MEDIA_REGISTRY_DATA,
+  emptyMediaRegistry,
+  getRegistryModelFallbackOverride,
   loadRemoteMediaRegistry,
   parseMediaRegistryPatch,
 } from '../src/registry/index.ts';
@@ -120,4 +124,52 @@ test('hot-patch overrides and loadRemoteMediaRegistry onboard new 3D models and 
   assert.throws(() => parseMediaRegistryPatch('not-an-object'), /must be a JSON object/);
   const localOverride = createMediaRegistry({ overrides: { imageReferenceCaps: { 'future-img': 8 } } });
   assert.equal(localOverride.getImageReferenceCap('future-img'), 8);
+});
+
+test('emptyMediaRegistry is deeply frozen, performs zero fallback patching, and isolates modelFallbacks', () => {
+  assert.equal(Object.isFrozen(EMPTY_MEDIA_REGISTRY_DATA), true);
+  assert.equal(Object.isFrozen(emptyMediaRegistry), true);
+  assert.equal(Object.isFrozen(DEFAULT_AMR_MODEL_FALLBACK_OVERRIDES), true);
+  assert.equal(Object.isFrozen(DEFAULT_AMR_MODEL_FALLBACK_OVERRIDES['hy-3d-3.6'].spatialParamOperationScopes), true);
+
+  // Empty no-op registry returns no curated metadata for any known AMR model
+  assert.equal(emptyMediaRegistry.getSpeechVoices('byteplus-tts-2'), undefined);
+  assert.equal(emptyMediaRegistry.getImageReferenceCap('gpt-image-2.6-flare'), undefined);
+  assert.equal(emptyMediaRegistry.getVideoAudioFallback('wan-2.7'), undefined);
+  assert.equal(emptyMediaRegistry.isFirstFrameRatioModel('wan-2.7'), false);
+  assert.equal(emptyMediaRegistry.getSpatialFallback('hy-3d-3.6'), undefined);
+  assert.equal(getRegistryModelFallbackOverride(emptyMediaRegistry, 'hy-3d-3.6'), undefined);
+  assert.equal(getRegistryModelFallbackOverride(emptyMediaRegistry, 'gpt-image-2.6-flare'), undefined);
+  assert.equal(getRegistryModelFallbackOverride(emptyMediaRegistry, 'elevenlabs-music-v2'), undefined);
+
+  // patchCatalogModel is a strict no-op on emptyMediaRegistry
+  const rawSpatial = { model: 'hy-3d-3.6', kind: '3d_generations' as const, capabilities: {} };
+  assert.equal(emptyMediaRegistry.patchCatalogModel(rawSpatial), rawSpatial);
+  const rawImage = { model: 'gpt-image-2.6-flare', kind: 'image' as const, capabilities: { edits: true } };
+  assert.equal(emptyMediaRegistry.patchCatalogModel(rawImage), rawImage);
+
+  // Default registry exposes data-driven fallback overrides for legacy models only, never future models
+  assert.equal(getRegistryModelFallbackOverride(defaultAmrRegistry, 'gpt-image-2.6-flare')?.suppressImageSizeWithoutProfiles, true);
+  assert.equal(getRegistryModelFallbackOverride(defaultAmrRegistry, 'elevenlabs-music-v2')?.musicMinDurationSeconds, 3);
+  assert.equal(getRegistryModelFallbackOverride(defaultAmrRegistry, 'hy-3d-3.6')?.spatialMaxInputImages, 8);
+  assert.equal(getRegistryModelFallbackOverride(defaultAmrRegistry, 'hy-3d-4.0'), undefined);
+  assert.equal(getRegistryModelFallbackOverride(defaultAmrRegistry, 'gpt-image-2.7-pro'), undefined);
+
+  // Extending defaultAmrRegistry preserves attached model fallbacks; extending emptyMediaRegistry does not leak them
+  const extendedDefault = defaultAmrRegistry.extend({ imageReferenceCaps: { 'future-img': 12 } });
+  assert.equal(getRegistryModelFallbackOverride(extendedDefault, 'hy-3d-3.6')?.spatialMaxInputImages, 8);
+  const extendedEmpty = emptyMediaRegistry.extend({ imageReferenceCaps: { 'future-img': 12 } });
+  assert.equal(extendedEmpty.getImageReferenceCap('future-img'), 12);
+  assert.equal(extendedEmpty.getImageReferenceCap('gpt-image-2.6-flare'), undefined);
+  assert.equal(getRegistryModelFallbackOverride(extendedEmpty, 'hy-3d-3.6'), undefined);
+
+  // Custom modelFallbacks override works on both empty and default bases
+  const customOnly = createMediaRegistry({
+    base: EMPTY_MEDIA_REGISTRY_DATA,
+    modelFallbacks: {
+      'custom-3d-x': { spatialMaxInputImages: 6 },
+    },
+  });
+  assert.equal(getRegistryModelFallbackOverride(customOnly, 'custom-3d-x')?.spatialMaxInputImages, 6);
+  assert.equal(getRegistryModelFallbackOverride(customOnly, 'hy-3d-3.6'), undefined);
 });

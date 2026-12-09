@@ -10,16 +10,21 @@ export const AMR_UPLOAD_MEDIA_KINDS: Readonly<Record<string, UploadMediaKind>> =
   'image/webp': 'image',
   'image/jpeg': 'image',
   'image/png': 'image',
-  'image/bmp': 'image',
-  'image/gif': 'image',
-  'image/tiff': 'image',
-  'image/heic': 'image',
-  'image/heif': 'image',
   'audio/wav': 'audio',
   'audio/mpeg': 'audio',
   'video/mp4': 'video',
   'video/quicktime': 'video',
 });
+
+export const SUPPORTED_UPLOAD_MIME_TYPES = Object.freeze([
+  'image/webp',
+  'image/jpeg',
+  'image/png',
+  'audio/wav',
+  'audio/mpeg',
+  'video/mp4',
+  'video/quicktime',
+] as const);
 
 const MiB = 1024 * 1024;
 

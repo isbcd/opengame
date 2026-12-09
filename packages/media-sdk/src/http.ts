@@ -6,24 +6,35 @@
 
 import {
   MediaSdkError,
+  SAFE_TASK_ID_PATTERN,
   isMediaSdkError,
   isRetryableHttpStatus,
   parseUpstreamError,
 } from './errors.ts';
 import { detectMediaType, extensionForContentType } from './media-type.ts';
 import type {
+  AuthCredential,
   AuthProvider,
+  AuthRequestContext,
   DownloadedMedia,
+  MediaAttribution,
   MediaClientOptions,
   MediaModality,
   MediaProgressEvent,
   MediaTimeouts,
   RequestControlOptions,
+  SubmitRetryPolicy,
 } from './types.ts';
+
+export { SAFE_TASK_ID_PATTERN };
 
 export const OFFICIAL_AMR_ORIGIN = 'https://amr-api.open-design.ai';
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
-export const SAFE_TASK_ID_PATTERN = /^[a-zA-Z0-9_~.:-]{1,180}$/;
+export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+const SOURCE_PRODUCT_PATTERN = /^[a-z][a-z0-9_-]{1,31}$/;
+const CANONICAL_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ATTRIBUTION_UUID_NAMESPACE = 'opendesignai:media-sdk:attribution:v1\0';
 
 export const DEFAULT_TIMEOUTS: Readonly<Required<MediaTimeouts>> = Object.freeze({
   request: 90_000,
@@ -41,28 +52,36 @@ const TRANSIENT_NETWORK_CODE =
 const TRANSIENT_TLS_CODE = /^ERR_TLS_(?!CERT_)/;
 const PERMANENT_TRANSPORT_CODE =
   /^(?:CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_|ERR_SSL_|UND_ERR_)/;
-const RETRYABLE_SUBMIT_CODES = new Set([
+const IN_PROGRESS_SUBMIT_CODES = new Set([
   'request_in_progress',
   'output_recovery_pending',
+]);
+const RETRYABLE_SUBMIT_BUSY_CODES = new Set([
   'server_busy',
   'provider_concurrency_exceeded',
   'upstream_capacity_unavailable',
   'upstream_rate_limited',
   'service_unavailable',
+  'rate_limit_exceeded',
+  'tier_limit_exceeded',
+  'video_concurrency_limit_exceeded',
+  'concurrency_limit_exceeded',
 ]);
 
 export type ResolvedClientContext = {
+  readonly origin: string;
   readonly originBase: string;
   readonly mediaApiBase: string;
   readonly isOfficialOrigin: boolean;
   readonly idempotentRetries: boolean;
+  readonly submitRetryPolicy: SubmitRetryPolicy;
+  readonly maxResponseBytes: number;
   readonly allowPrivateUrls: boolean;
   readonly pollIntervalMs: number;
   readonly timeouts: Readonly<Required<MediaTimeouts>>;
   readonly defaultHeaders: Readonly<Record<string, string>>;
   readonly fetcher: typeof fetch;
   readonly options: MediaClientOptions;
-  getAuthToken(): Promise<string>;
   emitProgress(event: MediaProgressEvent, override?: RequestControlOptions['onProgress']): Promise<void>;
   apiJson<T = Record<string, unknown>>(
     path: string,
@@ -73,7 +92,12 @@ export type ResolvedClientContext = {
       signal?: AbortSignal;
       timeoutMs?: number;
       deadlineAt?: number;
+      auth?: AuthProvider;
+      workspaceId?: string;
+      scopeKey?: string;
       maxErrorBytes?: number;
+      maxResponseBytes?: number;
+      allowEmptyBody?: boolean;
     },
   ): Promise<{ status: number; data: T; headers: Headers }>;
   openDownloadStream(
@@ -84,6 +108,9 @@ export type ResolvedClientContext = {
       signal?: AbortSignal;
       timeoutMs?: number;
       deadlineAt?: number;
+      auth?: AuthProvider;
+      workspaceId?: string;
+      scopeKey?: string;
       taskId?: string;
     },
   ): Promise<{
@@ -103,6 +130,9 @@ export type ResolvedClientContext = {
       timeoutMs?: number;
       deadlineAt?: number;
       maxBytes?: number;
+      auth?: AuthProvider;
+      workspaceId?: string;
+      scopeKey?: string;
       modality?: MediaModality;
       taskId?: string;
       onProgress?: RequestControlOptions['onProgress'];
@@ -173,22 +203,239 @@ export function validateTaskId(taskId: string, label = 'taskId'): string {
   return trimmed;
 }
 
-export async function resolveAuthToken(auth: AuthProvider): Promise<string> {
-  const raw =
-    typeof auth === 'string'
-      ? auth
-      : typeof auth === 'function'
-        ? await auth()
-        : auth?.token;
-  const token = typeof raw === 'string' ? raw.trim() : '';
-  if (!token) {
-    throw new MediaSdkError('Auth provider returned an empty bearer token', {
-      code: 'unauthorized',
-      source: 'local',
-      status: 401,
-    });
+export function deriveChildIdempotencyKey(parentKey: string, suffix: string): string {
+  const maxBase = Math.max(1, MAX_IDEMPOTENCY_KEY_LENGTH - suffix.length);
+  return `${parentKey.slice(0, maxBase)}${suffix}`.slice(0, MAX_IDEMPOTENCY_KEY_LENGTH);
+}
+
+/** Pure-JS SHA-1 (FIPS 180-4) with zero Node built-ins for RFC-4122 UUIDv5 derivation. */
+function sha1Bytes(input: Uint8Array): Uint8Array {
+  const origLen = input.byteLength;
+  const bitLenHi = Math.floor((origLen * 8) / 0x100000000);
+  const bitLenLo = (origLen * 8) >>> 0;
+  const paddedLen = Math.ceil((origLen + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(input, 0);
+  padded[origLen] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, bitLenHi, false);
+  view.setUint32(paddedLen - 4, bitLenLo, false);
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Uint32Array(80);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 80; i++) {
+      const n = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
+      w[i] = ((n << 1) | (n >>> 31)) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+
+    for (let i = 0; i < 80; i++) {
+      let f: number;
+      let k: number;
+      if (i < 20) {
+        f = (b & c) | (~b & d);
+        k = 0x5a827999;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ed9eba1;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8f1bbcdc;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xca62c1d6;
+      }
+      const temp = ((((a << 5) | (a >>> 27)) + f + e + k + w[i]) | 0) >>> 0;
+      e = d;
+      d = c;
+      c = ((b << 30) | (b >>> 2)) >>> 0;
+      b = a;
+      a = temp;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
   }
-  return token;
+
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  return out;
+}
+
+/**
+ * Derive a deterministic canonical lowercase RFC-4122 UUIDv5 (`8-4-4-4-12` hex,
+ * version 5 / RFC-4122 variant 8..b bits) from any seed string. Pure JS, zero `node:*` imports.
+ */
+export function deterministicAttributionUuid(seed: string): string {
+  const bytes = new TextEncoder().encode(`${ATTRIBUTION_UUID_NAMESPACE}${seed}`);
+  const hash = sha1Bytes(bytes);
+  hash[6] = (hash[6] & 0x0f) | 0x50; // version 5
+  hash[8] = (hash[8] & 0x3f) | 0x80; // RFC 4122 variant (8, 9, a, b)
+  let hex = '';
+  for (let i = 0; i < 16; i++) {
+    hex += hash[i].toString(16).padStart(2, '0');
+  }
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function validateAttribution(attribution: MediaAttribution): string {
+  const sourceProduct = typeof attribution?.sourceProduct === 'string' ? attribution.sourceProduct.trim() : '';
+  if (!SOURCE_PRODUCT_PATTERN.test(sourceProduct)) {
+    throw new MediaSdkError(
+      `Invalid attribution.sourceProduct "${sourceProduct}"; must match /^[a-z][a-z0-9_-]{1,31}$/`,
+      {
+        code: 'invalid_request',
+        source: 'local',
+        invalidParam: 'attribution',
+      },
+    );
+  }
+  return sourceProduct;
+}
+
+export function resolveAttributionHeaders(
+  attribution: MediaAttribution | undefined,
+  idempotencyKey?: string,
+): Record<string, string> {
+  if (!attribution) return {};
+  const sourceProduct = validateAttribution(attribution);
+  const rawJobId = typeof attribution.jobId === 'string' ? attribution.jobId.trim() : '';
+  const jobId =
+    rawJobId && CANONICAL_UUID_PATTERN.test(rawJobId)
+      ? rawJobId.toLowerCase()
+      : deterministicAttributionUuid(rawJobId || idempotencyKey?.trim() || createIdempotencyKey('attr'));
+  return {
+    'X-Source-Product': sourceProduct,
+    'X-OpenMotion-Job-Id': jobId,
+  };
+}
+
+function deleteHeaderCaseInsensitive(headers: Record<string, string>, lowerName: string): void {
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lowerName) {
+      delete headers[key];
+    }
+  }
+}
+
+function setHeaderCaseInsensitive(headers: Record<string, string>, name: string, value: string): void {
+  deleteHeaderCaseInsensitive(headers, name.toLowerCase());
+  headers[name] = value;
+}
+
+function mergeHeadersCaseInsensitive(
+  target: Record<string, string>,
+  source?: Readonly<Record<string, string>>,
+): void {
+  if (!source) return;
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    setHeaderCaseInsensitive(target, key, value);
+  }
+}
+
+export async function applyAuthCredential(
+  headers: Record<string, string>,
+  auth: AuthProvider,
+  authCtx: AuthRequestContext,
+): Promise<void> {
+  const cred: AuthCredential = typeof auth === 'function' ? await auth(authCtx) : auth;
+
+  if (typeof cred === 'string') {
+    const token = cred.trim();
+    if (!token) {
+      throw new MediaSdkError('Auth provider returned an empty bearer token', {
+        code: 'unauthorized',
+        source: 'local',
+        status: 401,
+      });
+    }
+    deleteHeaderCaseInsensitive(headers, 'x-internal-token');
+    setHeaderCaseInsensitive(headers, 'Authorization', `Bearer ${token}`);
+    return;
+  }
+
+  if (cred && typeof cred === 'object') {
+    if ('kind' in cred && cred.kind === 'none') {
+      deleteHeaderCaseInsensitive(headers, 'authorization');
+      deleteHeaderCaseInsensitive(headers, 'x-internal-token');
+      return;
+    }
+    if ('kind' in cred && cred.kind === 'internal') {
+      const internalToken = typeof cred.internalToken === 'string' ? cred.internalToken.trim() : '';
+      if (!internalToken) {
+        throw new MediaSdkError('Auth provider returned an empty internal token', {
+          code: 'unauthorized',
+          source: 'local',
+          status: 401,
+        });
+      }
+      // AMR resources/auth.ts only enters the trust-upstream branch when Authorization: Bearer is absent.
+      deleteHeaderCaseInsensitive(headers, 'authorization');
+      if (cred.headers) {
+        for (const [key, value] of Object.entries(cred.headers)) {
+          if (value === undefined) continue;
+          if (key.toLowerCase() === 'authorization') continue;
+          setHeaderCaseInsensitive(headers, key, value);
+        }
+      }
+      setHeaderCaseInsensitive(headers, 'x-internal-token', internalToken);
+      return;
+    }
+    if (('kind' in cred && cred.kind === 'bearer') || ('type' in cred && cred.type === 'bearer')) {
+      const token = typeof cred.token === 'string' ? cred.token.trim() : '';
+      if (!token) {
+        throw new MediaSdkError('Auth provider returned an empty bearer token', {
+          code: 'unauthorized',
+          source: 'local',
+          status: 401,
+        });
+      }
+      deleteHeaderCaseInsensitive(headers, 'x-internal-token');
+      setHeaderCaseInsensitive(headers, 'Authorization', `Bearer ${token}`);
+      return;
+    }
+  }
+
+  throw new MediaSdkError('Auth provider returned an empty bearer token', {
+    code: 'unauthorized',
+    source: 'local',
+    status: 401,
+  });
+}
+
+export function resolveDeadlineAt(
+  timeoutMs: number | undefined,
+  deadlineAt: number | undefined,
+  defaultTimeoutMs: number,
+): number {
+  const fromTimeout = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+  if (deadlineAt !== undefined && fromTimeout !== undefined) return Math.min(deadlineAt, fromTimeout);
+  if (deadlineAt !== undefined) return deadlineAt;
+  if (fromTimeout !== undefined) return fromTimeout;
+  return Date.now() + defaultTimeoutMs;
 }
 
 export function computeRemainingMs(timeoutMs: number | undefined, deadlineAt: number | undefined): number | undefined {
@@ -294,6 +541,9 @@ export function isTransientTransportError(error: unknown): boolean {
     if (PERMANENT_TRANSPORT_CODE.test(code)) return false;
   }
   if (error instanceof TypeError && /fetch failed|network|socket|terminated/i.test(error.message)) {
+    return true;
+  }
+  if (error instanceof Error && /socket hang up|premature close|other side closed/i.test(error.message)) {
     return true;
   }
   return false;
@@ -411,7 +661,12 @@ export async function retryIdempotentSubmit<T>(
   operation: (attempt: number) => Promise<T>,
   options: {
     enabled: boolean;
+    policy?: SubmitRetryPolicy;
     maxAttempts?: number;
+    maxTransportRetries?: number;
+    maxInProgressRetries?: number;
+    maxBusyRetries?: number;
+    schedulerActive?: boolean;
     baseDelayMs?: number;
     signal?: AbortSignal;
     deadlineAt?: number;
@@ -419,26 +674,84 @@ export async function retryIdempotentSubmit<T>(
     onRetry?: (attempt: number, error: unknown) => void | Promise<void>;
   },
 ): Promise<T> {
-  const maxAttempts = options.enabled ? Math.max(1, options.maxAttempts ?? 5) : 1;
-  const baseDelayMs = options.baseDelayMs ?? 1_000;
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  if (!options.enabled) {
+    return operation(1);
+  }
+  const policy: SubmitRetryPolicy = options.policy ?? 'conservative';
+  const maxAttempts = options.maxAttempts !== undefined ? Math.max(1, Math.floor(options.maxAttempts)) : undefined;
+  const maxTransportRetries = Math.max(0, Math.floor(options.maxTransportRetries ?? 3));
+  const maxInProgressRetries = Math.max(0, Math.floor(options.maxInProgressRetries ?? 6));
+  const maxBusyRetries = options.schedulerActive
+    ? 0
+    : Math.max(0, Math.floor(options.maxBusyRetries ?? (policy === 'aggressive' ? 3 : 0)));
+  const baseDelayMs = Math.max(10, options.baseDelayMs ?? 1_000);
+
+  let transportRetries = 0;
+  let inProgressRetries = 0;
+  let busyRetries = 0;
+  let aggressiveServerRetries = 0;
+
+  for (let attempt = 1; ; attempt++) {
     try {
       return await operation(attempt);
     } catch (error) {
-      lastError = error;
-      const shouldRetry =
-        options.enabled
-        && attempt < maxAttempts
-        && !options.signal?.aborted
-        && (
-          (isMediaSdkError(error) && (error.retryable || RETRYABLE_SUBMIT_CODES.has(error.code)))
-          || (!isMediaSdkError(error) && isTransientTransportError(error))
-        );
-      if (!shouldRetry) throw error;
+      if (options.signal?.aborted) throw error;
+      if (maxAttempts !== undefined && attempt >= maxAttempts) throw error;
       if (options.deadlineAt !== undefined && Date.now() >= options.deadlineAt) throw error;
+      if (
+        isMediaSdkError(error)
+        && error.code === 'timeout'
+        && options.deadlineAt !== undefined
+        && options.deadlineAt - Date.now() <= 50
+      ) {
+        throw error;
+      }
+
+      let retryIndex: number | undefined;
+      if (
+        isMediaSdkError(error)
+        && error.status === 409
+        && IN_PROGRESS_SUBMIT_CODES.has(error.code)
+      ) {
+        if (inProgressRetries >= maxInProgressRetries) throw error;
+        inProgressRetries += 1;
+        retryIndex = inProgressRetries;
+      } else if (
+        (isMediaSdkError(error)
+          && error.status === undefined
+          && !error.remoteTerminal
+          && error.code !== 'aborted'
+          && error.retryable
+          && (error.code === 'network_error' || error.code === 'timeout'))
+        || (!isMediaSdkError(error) && isTransientTransportError(error))
+      ) {
+        if (transportRetries >= maxTransportRetries) throw error;
+        transportRetries += 1;
+        retryIndex = transportRetries;
+      } else if (
+        isMediaSdkError(error)
+        && (error.status === 429
+          || error.status === 503
+          || (error.status !== undefined && RETRYABLE_SUBMIT_BUSY_CODES.has(error.code)))
+      ) {
+        if (busyRetries >= maxBusyRetries) throw error;
+        busyRetries += 1;
+        retryIndex = busyRetries;
+      } else if (
+        policy === 'aggressive'
+        && isMediaSdkError(error)
+        && (error.status === 500 || error.status === 502 || error.status === 504)
+      ) {
+        if (aggressiveServerRetries >= maxTransportRetries) throw error;
+        aggressiveServerRetries += 1;
+        retryIndex = aggressiveServerRetries;
+      } else {
+        throw error;
+      }
+
       const retryAfter = isMediaSdkError(error) ? error.retryAfterMs : undefined;
-      const backoff = retryAfter ?? Math.min(baseDelayMs * Math.pow(2, attempt - 1), 15_000);
+      const computedBackoff = Math.min(baseDelayMs * Math.pow(2, retryIndex - 1), 15_000);
+      const backoff = retryAfter !== undefined ? Math.min(retryAfter, 15_000) : computedBackoff;
       await options.onRetry?.(attempt, error);
       const remaining = computeRemainingMs(backoff, options.deadlineAt);
       if (remaining !== undefined && remaining <= 0) throw error;
@@ -446,7 +759,83 @@ export async function retryIdempotentSubmit<T>(
       await options.verifyBeforeRetry?.();
     }
   }
-  throw lastError;
+}
+
+function resolveMaxResponseBytes(override?: number, clientDefault?: number): number {
+  if (typeof override === 'number' && Number.isFinite(override) && override > 0) {
+    return Math.floor(override);
+  }
+  if (typeof clientDefault === 'number' && Number.isFinite(clientDefault) && clientDefault > 0) {
+    return Math.floor(clientDefault);
+  }
+  return DEFAULT_MAX_RESPONSE_BYTES;
+}
+
+async function readBoundedResponseBytes(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new MediaSdkError(
+      `OpenDesign Media API JSON response exceeded maxResponseBytes (${maxBytes} bytes)`,
+      {
+        code: 'response_too_large',
+        source: 'api',
+        status: response.status,
+        retryable: false,
+      },
+    );
+  }
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new MediaSdkError(
+        `OpenDesign Media API JSON response exceeded maxResponseBytes (${maxBytes} bytes)`,
+        {
+          code: 'response_too_large',
+          source: 'api',
+          status: response.status,
+          retryable: false,
+        },
+      );
+    }
+    return buf;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new MediaSdkError(
+          `OpenDesign Media API JSON response exceeded maxResponseBytes (${maxBytes} bytes)`,
+          {
+            code: 'response_too_large',
+            source: 'api',
+            status: response.status,
+            retryable: false,
+          },
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 export function createClientContext(options: MediaClientOptions): ResolvedClientContext {
@@ -459,6 +848,9 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
       source: 'local',
     });
   }
+  if (options.attribution) {
+    validateAttribution(options.attribution);
+  }
   const timeouts: Readonly<Required<MediaTimeouts>> = Object.freeze({
     ...DEFAULT_TIMEOUTS,
     ...options.timeouts,
@@ -466,21 +858,55 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
   const defaultHeaders: Readonly<Record<string, string>> = Object.freeze({
     ...(options.headers ?? {}),
   });
-  const idempotentRetries = options.idempotentRetries ?? isOfficialOrigin;
+  const submitRetryPolicy: SubmitRetryPolicy =
+    options.submitRetry?.policy ?? options.submitRetryPolicy ?? 'conservative';
+  const hasExplicitClientRetry =
+    options.submitRetry !== undefined || options.submitRetryPolicy !== undefined;
+  const idempotentRetries = options.idempotentRetries ?? (isOfficialOrigin || hasExplicitClientRetry);
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   const allowPrivateUrls = options.allowPrivateUrls ?? false;
   const pollIntervalMs = Math.max(50, options.pollIntervalMs ?? 2_000);
-
-  const getAuthToken = () => resolveAuthToken(options.auth);
 
   const emitProgress = async (
     event: MediaProgressEvent,
     override?: RequestControlOptions['onProgress'],
   ): Promise<void> => {
     await options.onProgress?.(event);
-    await override?.(event);
+    if (override && override !== options.onProgress) {
+      await override(event);
+    }
   };
 
-  const apiJson = async <T = Record<string, unknown>>(
+  const buildAuthenticatedHeaders = async (params: {
+    readonly url: string;
+    readonly method: string;
+    readonly initHeaders?: Readonly<Record<string, string>>;
+    readonly auth?: AuthProvider;
+    readonly workspaceId?: string;
+    readonly scopeKey?: string;
+  }): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    mergeHeadersCaseInsensitive(headers, defaultHeaders);
+    const clientWs = options.workspaceId?.trim();
+    if (clientWs) {
+      setHeaderCaseInsensitive(headers, 'X-Vela-Workspace-Id', clientWs);
+    }
+    mergeHeadersCaseInsensitive(headers, params.initHeaders);
+    const reqWs = params.workspaceId?.trim();
+    if (reqWs) {
+      setHeaderCaseInsensitive(headers, 'X-Vela-Workspace-Id', reqWs);
+    }
+    const authCtx: AuthRequestContext = {
+      ...(params.scopeKey ? { scopeKey: params.scopeKey } : {}),
+      headers: Object.freeze({ ...headers }),
+      url: params.url,
+      method: params.method,
+    };
+    await applyAuthCredential(headers, params.auth ?? options.auth, authCtx);
+    return headers;
+  };
+
+  const apiJson: ResolvedClientContext['apiJson'] = async <T = Record<string, unknown>>(
     path: string,
     init: {
       method?: string;
@@ -489,21 +915,30 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
       signal?: AbortSignal;
       timeoutMs?: number;
       deadlineAt?: number;
+      auth?: AuthProvider;
+      workspaceId?: string;
+      scopeKey?: string;
       maxErrorBytes?: number;
+      maxResponseBytes?: number;
+      allowEmptyBody?: boolean;
     } = {},
   ): Promise<{ status: number; data: T; headers: Headers }> => {
-    const token = await getAuthToken();
+    const method = (init.method ?? 'GET').toUpperCase();
     const url = path.startsWith('http://') || path.startsWith('https://')
       ? path
       : `${mediaApiBase}${path.startsWith('/') ? path : `/${path}`}`;
-    const headers: Record<string, string> = {
-      ...defaultHeaders,
-      ...(init.headers ?? {}),
-      Authorization: `Bearer ${token}`,
-    };
+    const headers = await buildAuthenticatedHeaders({
+      url,
+      method,
+      initHeaders: init.headers,
+      auth: init.auth,
+      workspaceId: init.workspaceId,
+      scopeKey: init.scopeKey,
+    });
     if (init.body !== undefined && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
     }
+    const effectiveMaxResponseBytes = resolveMaxResponseBytes(init.maxResponseBytes, maxResponseBytes);
     const composed = composeRequestSignal(
       init.signal,
       init.timeoutMs ?? timeouts.request,
@@ -511,9 +946,10 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
     );
     try {
       const response = await fetcher(url, {
-        method: init.method ?? 'GET',
+        method,
         headers,
         body: init.body,
+        redirect: 'error',
         signal: composed.signal,
       });
       if (!response.ok) {
@@ -537,9 +973,21 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
           requestId: parsed.requestId,
         });
       }
+      if (init.allowEmptyBody && response.status === 204) {
+        await response.body?.cancel().catch(() => {});
+        return { status: response.status, data: undefined as T, headers: response.headers };
+      }
+      const rawBytes = await readBoundedResponseBytes(response, effectiveMaxResponseBytes);
+      if (init.allowEmptyBody && rawBytes.byteLength === 0) {
+        return { status: response.status, data: undefined as T, headers: response.headers };
+      }
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(rawBytes);
+      if (init.allowEmptyBody && !text.trim()) {
+        return { status: response.status, data: undefined as T, headers: response.headers };
+      }
       let data: T;
       try {
-        data = (await response.json()) as T;
+        data = JSON.parse(text) as T;
       } catch (parseErr) {
         throw new MediaSdkError('OpenDesign Media API returned an invalid JSON response', {
           code: 'invalid_json_response',
@@ -592,12 +1040,19 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
     try {
       let response: Response | undefined;
       for (let hop = 0; hop <= 5; hop++) {
-        const headers: Record<string, string> = {};
-        if (dlOptions.range) headers.Range = dlOptions.range;
-        // Send Authorization ONLY to the API origin when explicitly requested; strip on every cross-origin CDN hop.
+        let headers: Record<string, string> = {};
+        // Send API auth / workspace headers ONLY to the API origin when explicitly requested; strip on every cross-origin CDN hop.
         if (dlOptions.authenticated && currentUrl.origin === origin) {
-          Object.assign(headers, defaultHeaders);
-          headers.Authorization = `Bearer ${await getAuthToken()}`;
+          headers = await buildAuthenticatedHeaders({
+            url: currentUrl.href,
+            method: 'GET',
+            auth: dlOptions.auth,
+            workspaceId: dlOptions.workspaceId,
+            scopeKey: dlOptions.scopeKey,
+          });
+        }
+        if (dlOptions.range) {
+          setHeaderCaseInsensitive(headers, 'Range', dlOptions.range);
         }
         response = await fetcher(currentUrl.href, {
           method: 'GET',
@@ -708,6 +1163,9 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
           signal: dlOptions.signal,
           timeoutMs: dlOptions.timeoutMs,
           deadlineAt: dlOptions.deadlineAt,
+          auth: dlOptions.auth,
+          workspaceId: dlOptions.workspaceId,
+          scopeKey: dlOptions.scopeKey,
           taskId: dlOptions.taskId,
         });
         try {
@@ -825,17 +1283,19 @@ export function createClientContext(options: MediaClientOptions): ResolvedClient
   };
 
   return {
+    origin,
     originBase,
     mediaApiBase,
     isOfficialOrigin,
     idempotentRetries,
+    submitRetryPolicy,
+    maxResponseBytes,
     allowPrivateUrls,
     pollIntervalMs,
     timeouts,
     defaultHeaders,
     fetcher,
     options,
-    getAuthToken,
     emitProgress,
     apiJson,
     openDownloadStream,

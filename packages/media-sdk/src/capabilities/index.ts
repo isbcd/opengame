@@ -5,14 +5,18 @@
  * Runtime-agnostic (zero `node:*` imports): safe for Cloud, Edge/Workers, Browser, Studio UI, MCP, and Node.
  */
 
-export { AMR_PUBLIC_CATALOG_SNAPSHOT } from './snapshot.generated.ts';
+export { AMR_PUBLIC_CATALOG_SNAPSHOT, getAmrPublicCatalogSnapshot } from './snapshot.generated.ts';
 
 export {
   fetchPublicMediaCatalog,
   getSnapshotPublicCatalog,
   snapshotModelToPublicModel,
   clearPublicCatalogCache,
+  invalidatePublicCatalogCache,
+  PUBLIC_CATALOG_CACHE_MAX_ENTRIES,
+  type InvalidatePublicCatalogCacheOptions,
   type LoadedPublicCatalog,
+  type PublicCatalogCacheEntry,
 } from './public-catalog.ts';
 
 export {

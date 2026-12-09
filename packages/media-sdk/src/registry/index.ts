@@ -14,6 +14,7 @@
 
 import { MediaSdkError } from '../errors.ts';
 import type {
+  ImageParameterSpec,
   MediaCatalogModel,
   MediaRegistry,
   MediaRegistryData,
@@ -22,6 +23,23 @@ import type {
   MediaSpeechVoice,
   MediaVideoAudioFallback,
 } from '../types.ts';
+
+/**
+ * Pure-data model-specific fallback overrides consulted ONLY when live capabilities
+ * and public catalog schemas omit those properties (and skipped entirely when `registry: false`).
+ */
+export type MediaModelFallbackOverride = {
+  /** Fallback native image parameters if all live/snapshot/public sources omitted `parameters`. */
+  readonly imageParameters?: Readonly<Record<string, ImageParameterSpec>>;
+  /** Suppress legacy `size` fallback field when multi-ratio output profiles are absent. */
+  readonly suppressImageSizeWithoutProfiles?: boolean;
+  /** Fallback music minimum duration in seconds when live capabilities/public catalog do not specify one. */
+  readonly musicMinDurationSeconds?: number;
+  /** Fallback max reference images for spatial (3D/World) models when schema omits `max_input_images`/`maxItems`. */
+  readonly spatialMaxInputImages?: number;
+  /** Fallback per-parameter operation scopes for spatial models whose flat schema omits per-op scoping. */
+  readonly spatialParamOperationScopes?: Readonly<Record<string, readonly string[]>>;
+};
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object') {
@@ -168,6 +186,151 @@ export const DEFAULT_AMR_REGISTRY_DATA: MediaRegistryData = deepFreeze({
   },
 });
 
+export const EMPTY_MEDIA_REGISTRY_DATA: MediaRegistryData = deepFreeze({
+  speechVoices: {},
+  imageReferenceCaps: {},
+  videoAudioFallbacks: {},
+  firstFrameRatioModels: [],
+  spatialFallbacks: {},
+});
+
+const HY_3D_FALLBACK_BASE_OPS = Object.freeze(['text_to_model', 'image_to_model', 'multiview_to_model'] as const);
+const HY_3D_FALLBACK_POST_OPS = Object.freeze(['retopology', 'component', 'texture', 'uv', 'rig', 'format'] as const);
+
+export const DEFAULT_AMR_MODEL_FALLBACK_OVERRIDES: Readonly<Record<string, MediaModelFallbackOverride>> = deepFreeze({
+  'gpt-image-2.6-flare': {
+    imageParameters: {
+      background: { type: 'enum', values: ['transparent'] },
+    },
+    suppressImageSizeWithoutProfiles: true,
+  },
+  'gpt-image-2.6-sunburst': {
+    imageParameters: {
+      background: { type: 'enum', values: ['transparent'] },
+    },
+    suppressImageSizeWithoutProfiles: true,
+  },
+  'elevenlabs-music-v2': {
+    musicMinDurationSeconds: 3,
+  },
+  'hy-3d-3.6': {
+    spatialMaxInputImages: 8,
+    spatialParamOperationScopes: {
+      generate_type: HY_3D_FALLBACK_BASE_OPS,
+      face_count: HY_3D_FALLBACK_BASE_OPS,
+      face_strict_mode: HY_3D_FALLBACK_BASE_OPS,
+      style: ['text_to_model'],
+      enable_pbr: HY_3D_FALLBACK_BASE_OPS,
+      seam_less: HY_3D_FALLBACK_BASE_OPS,
+      tex_res: HY_3D_FALLBACK_BASE_OPS,
+      tex_fmt: HY_3D_FALLBACK_BASE_OPS,
+      bake_lighting: HY_3D_FALLBACK_BASE_OPS,
+      ao_strength: ['multiview_to_model'],
+      result_format: HY_3D_FALLBACK_BASE_OPS,
+      image_url: ['image_to_model'],
+      image_base64: ['image_to_model'],
+      view_types: ['multiview_to_model'],
+      multi_view_images: ['multiview_to_model'],
+      file: ['uv', 'component', 'format'],
+      file_3d: ['retopology', 'texture', 'rig'],
+      polygon_type: ['retopology'],
+      face_level: ['retopology'],
+      motion_type: ['rig'],
+      image: ['texture'],
+      texture_size: ['texture'],
+      duration: ['motion'],
+      enable_mesh: ['motion'],
+      original_model_task_id: HY_3D_FALLBACK_POST_OPS,
+      original_model_artifact: HY_3D_FALLBACK_POST_OPS,
+      format: ['format'],
+    },
+  },
+});
+
+const EMPTY_MODEL_FALLBACK_OVERRIDES: Readonly<Record<string, MediaModelFallbackOverride>> = Object.freeze({});
+const registryModelFallbacks = new WeakMap<MediaRegistry, Readonly<Record<string, MediaModelFallbackOverride>>>();
+
+function cloneModelFallbackOverride(entry: MediaModelFallbackOverride): MediaModelFallbackOverride {
+  const imageParameters = entry.imageParameters
+    ? Object.fromEntries(
+        Object.entries(entry.imageParameters).map(([k, spec]) => [
+          k,
+          {
+            ...spec,
+            ...(spec.values ? { values: [...spec.values] } : {}),
+            ...(spec.operations ? { operations: [...spec.operations] } : {}),
+            ...(spec.requires_format ? { requires_format: [...spec.requires_format] } : {}),
+            ...(spec.disallowed_formats_when
+              ? {
+                  disallowed_formats_when: Object.fromEntries(
+                    Object.entries(spec.disallowed_formats_when).map(([vk, arr]) => [vk, [...arr]]),
+                  ),
+                }
+              : {}),
+            ...(spec.required_input_mime_types_when
+              ? {
+                  required_input_mime_types_when: Object.fromEntries(
+                    Object.entries(spec.required_input_mime_types_when).map(([vk, arr]) => [vk, [...arr]]),
+                  ),
+                }
+              : {}),
+          },
+        ]),
+      )
+    : undefined;
+  const spatialParamOperationScopes = entry.spatialParamOperationScopes
+    ? Object.fromEntries(
+        Object.entries(entry.spatialParamOperationScopes).map(([k, ops]) => [k, [...ops]]),
+      )
+    : undefined;
+  return {
+    ...(imageParameters ? { imageParameters } : {}),
+    ...(entry.suppressImageSizeWithoutProfiles !== undefined
+      ? { suppressImageSizeWithoutProfiles: entry.suppressImageSizeWithoutProfiles }
+      : {}),
+    ...(entry.musicMinDurationSeconds !== undefined
+      ? { musicMinDurationSeconds: entry.musicMinDurationSeconds }
+      : {}),
+    ...(entry.spatialMaxInputImages !== undefined
+      ? { spatialMaxInputImages: entry.spatialMaxInputImages }
+      : {}),
+    ...(spatialParamOperationScopes ? { spatialParamOperationScopes } : {}),
+  };
+}
+
+function mergeModelFallbacks(
+  base: Readonly<Record<string, MediaModelFallbackOverride>>,
+  patch?: Readonly<Record<string, MediaModelFallbackOverride>>,
+): Readonly<Record<string, MediaModelFallbackOverride>> {
+  if (!patch) return base;
+  const out: Record<string, MediaModelFallbackOverride> = {};
+  for (const [modelId, entry] of Object.entries(base)) {
+    out[modelId] = cloneModelFallbackOverride(entry);
+  }
+  for (const [modelId, entry] of Object.entries(patch)) {
+    const existing = out[modelId];
+    const cloned = cloneModelFallbackOverride(entry);
+    out[modelId] = existing
+      ? {
+          ...existing,
+          ...cloned,
+          ...(existing.imageParameters || cloned.imageParameters
+            ? { imageParameters: { ...(existing.imageParameters ?? {}), ...(cloned.imageParameters ?? {}) } }
+            : {}),
+          ...(existing.spatialParamOperationScopes || cloned.spatialParamOperationScopes
+            ? {
+                spatialParamOperationScopes: {
+                  ...(existing.spatialParamOperationScopes ?? {}),
+                  ...(cloned.spatialParamOperationScopes ?? {}),
+                },
+              }
+            : {}),
+        }
+      : cloned;
+  }
+  return deepFreeze(out);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -219,7 +382,10 @@ function serverDeclaredSpatialOperations(model: MediaCatalogModel): boolean {
   return false;
 }
 
-function buildRegistry(data: MediaRegistryData): MediaRegistry {
+function buildRegistry(
+  data: MediaRegistryData,
+  modelFallbacks: Readonly<Record<string, MediaModelFallbackOverride>> = EMPTY_MODEL_FALLBACK_OVERRIDES,
+): MediaRegistry {
   const firstFrameSet = new Set(data.firstFrameRatioModels);
 
   const registry: MediaRegistry = {
@@ -302,21 +468,42 @@ function buildRegistry(data: MediaRegistryData): MediaRegistry {
       return model;
     },
     extend(patch: MediaRegistryPatch): MediaRegistry {
-      return buildRegistry(mergeRegistryData(data, patch));
+      return buildRegistry(mergeRegistryData(data, patch), modelFallbacks);
     },
   };
 
-  return Object.freeze(registry);
+  const frozen = Object.freeze(registry);
+  registryModelFallbacks.set(frozen, modelFallbacks);
+  return frozen;
+}
+
+/** Look up data-driven fallback-only model overrides attached to a `MediaRegistry` instance. */
+export function getRegistryModelFallbackOverride(
+  registry: MediaRegistry,
+  modelId: string,
+): MediaModelFallbackOverride | undefined {
+  const map = registryModelFallbacks.get(registry);
+  if (!map || !Object.hasOwn(map, modelId)) return undefined;
+  return map[modelId];
 }
 
 /** Create a frozen AMR fallback registry with optional caller/remote overrides. */
 export function createMediaRegistry(options?: {
   readonly base?: MediaRegistryData;
   readonly overrides?: MediaRegistryPatch;
+  readonly modelFallbacks?: Readonly<Record<string, MediaModelFallbackOverride>>;
 }): MediaRegistry {
+  const usesDefaultBase = options?.base === undefined || options.base === DEFAULT_AMR_REGISTRY_DATA;
   const base = options?.base ?? DEFAULT_AMR_REGISTRY_DATA;
-  return buildRegistry(mergeRegistryData(base, options?.overrides));
+  const baseFallbacks = usesDefaultBase ? DEFAULT_AMR_MODEL_FALLBACK_OVERRIDES : EMPTY_MODEL_FALLBACK_OVERRIDES;
+  return buildRegistry(
+    mergeRegistryData(base, options?.overrides),
+    mergeModelFallbacks(baseFallbacks, options?.modelFallbacks),
+  );
 }
+
+/** Frozen empty no-op registry used when callers explicitly disable registry fallbacks (`registry: false`). */
+export const emptyMediaRegistry: MediaRegistry = createMediaRegistry({ base: EMPTY_MEDIA_REGISTRY_DATA });
 
 export const defaultAmrRegistry: MediaRegistry = createMediaRegistry();
 

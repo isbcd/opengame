@@ -361,19 +361,60 @@ function renderSnapshotModule(snapshot, syncedAt) {
 
 import type { AmrPublicCatalogSnapshot } from './types.ts';
 
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object') {
-    Object.freeze(value);
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      deepFreeze((value as Record<string, unknown>)[key]);
+function deepFreeze<T>(root: T): T {
+  if (!root || typeof root !== 'object') return root;
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object' || Object.isFrozen(current)) continue;
+    Object.freeze(current);
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i++) {
+        const item = current[i];
+        if (item && typeof item === 'object') stack.push(item);
+      }
+    } else {
+      for (const value of Object.values(current as Record<string, unknown>)) {
+        if (value && typeof value === 'object') stack.push(value);
+      }
     }
   }
-  return value;
+  return root;
 }
 
-export const AMR_PUBLIC_CATALOG_SNAPSHOT: AmrPublicCatalogSnapshot = deepFreeze(
-  ${JSON.stringify(full, null, 2)} as AmrPublicCatalogSnapshot,
-);
+function createRawSnapshot(): AmrPublicCatalogSnapshot {
+  return (
+    ${JSON.stringify(full, null, 2)}
+  ) as AmrPublicCatalogSnapshot;
+}
+
+let cachedSnapshot: AmrPublicCatalogSnapshot | undefined;
+
+/**
+ * Lazily instantiate and deeply freeze the baked-in AMR public catalog snapshot on first access.
+ * Avoids eager cold-start allocation and recursive freezing during module evaluation.
+ */
+export function getAmrPublicCatalogSnapshot(): AmrPublicCatalogSnapshot {
+  if (!cachedSnapshot) {
+    cachedSnapshot = deepFreeze(createRawSnapshot());
+  }
+  return cachedSnapshot;
+}
+
+export const AMR_PUBLIC_CATALOG_SNAPSHOT: AmrPublicCatalogSnapshot = Object.freeze({
+  get catalogVersion() {
+    return getAmrPublicCatalogSnapshot().catalogVersion;
+  },
+  get syncedAt() {
+    return getAmrPublicCatalogSnapshot().syncedAt;
+  },
+  get origin() {
+    return getAmrPublicCatalogSnapshot().origin;
+  },
+  get models() {
+    return getAmrPublicCatalogSnapshot().models;
+  },
+});
 `;
 }
 

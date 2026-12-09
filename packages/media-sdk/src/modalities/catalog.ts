@@ -8,17 +8,21 @@
 import {
   describeKnownModel,
   fetchPublicMediaCatalog,
+  invalidatePublicCatalogCache,
   normalizeCatalog,
   normalizeMediaModel,
   type FetchPublicCatalogOptions,
   type LoadedPublicCatalog,
   type NormalizedMediaModel,
+  type PublicCatalogCacheEntry,
 } from '../capabilities/index.ts';
-import { MediaSdkError } from '../errors.ts';
+import { isMediaSdkError, MediaSdkError } from '../errors.ts';
 import { retryRead, validateTaskId, type ResolvedClientContext } from '../http.ts';
 import type {
+  AuthProvider,
   DownloadedMedia,
   MediaCatalogModel,
+  MediaDownloadOptions,
   MediaModality,
   MediaModelKind,
   MediaRegistry,
@@ -34,8 +38,13 @@ export type ListModelsOptions = {
   /** Override client-level registry when patching missing audio/3D/World metadata (`false` disables patching). */
   readonly registry?: MediaRegistry | false;
   readonly headers?: Record<string, string>;
+  readonly auth?: AuthProvider;
+  readonly workspaceId?: string;
+  readonly scopeKey?: string;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly deadlineAt?: number;
+  readonly maxResponseBytes?: number;
   readonly maxAttempts?: number;
 };
 
@@ -59,24 +68,72 @@ export type DescribeModelOptions = Omit<ListNormalizedModelsOptions, 'kind' | 'm
   readonly allowSnapshotFallback?: boolean;
 };
 
+const MODEL_CATALOG_STALE_ERROR_CODES = new Set(['model_not_found', 'model_unavailable']);
+
+function isModelCatalogInvalidationError(err: unknown): boolean {
+  if (!isMediaSdkError(err)) return false;
+  return (
+    MODEL_CATALOG_STALE_ERROR_CODES.has(err.code)
+    || err.invalidReason === 'model_unavailable'
+    || err.invalidReason === 'model_not_found'
+  );
+}
+
 export function createCatalogNamespaces(ctx: ResolvedClientContext) {
+  const clientPublicCatalogCache = new Map<string, PublicCatalogCacheEntry>();
+
+  const invalidateCache = (options?: { readonly cacheKey?: string }): boolean => {
+    if (options?.cacheKey) {
+      const removedClient = invalidatePublicCatalogCache(undefined, {
+        cache: clientPublicCatalogCache,
+        cacheKey: options.cacheKey,
+      });
+      const removedGlobal = invalidatePublicCatalogCache(undefined, {
+        cacheKey: options.cacheKey,
+      });
+      return removedClient || removedGlobal;
+    }
+    const removedClient = invalidatePublicCatalogCache(ctx.originBase, {
+      cache: clientPublicCatalogCache,
+    });
+    const removedGlobalBase = invalidatePublicCatalogCache(ctx.originBase);
+    const removedGlobalOrigin =
+      ctx.origin !== ctx.originBase ? invalidatePublicCatalogCache(ctx.origin) : false;
+    return removedClient || removedGlobalBase || removedGlobalOrigin;
+  };
+
   const listModels = async (options: ListModelsOptions = {}): Promise<MediaCatalogModel[]> => {
     const includeAudio = options.includeAudio ?? true;
     const path = includeAudio ? '/models?include_audio=true' : '/models';
-    const { data } = await retryRead(
-      () =>
-        ctx.apiJson<{ models?: unknown }>(path, {
-          method: 'GET',
-          headers: options.headers,
+    let data: { models?: unknown };
+    try {
+      const response = await retryRead(
+        () =>
+          ctx.apiJson<{ models?: unknown }>(path, {
+            method: 'GET',
+            headers: options.headers,
+            signal: options.signal,
+            timeoutMs: options.timeoutMs ?? 20_000,
+            deadlineAt: options.deadlineAt,
+            auth: options.auth,
+            workspaceId: options.workspaceId,
+            scopeKey: options.scopeKey,
+            maxResponseBytes: options.maxResponseBytes,
+          }),
+        {
+          maxAttempts: Math.max(1, options.maxAttempts ?? 3),
           signal: options.signal,
-          timeoutMs: options.timeoutMs ?? 20_000,
-        }),
-      {
-        maxAttempts: Math.max(1, options.maxAttempts ?? 3),
-        signal: options.signal,
-        verifyBeforeRetry: ctx.options.verifyBeforeRetry,
-      },
-    );
+          deadlineAt: options.deadlineAt,
+          verifyBeforeRetry: ctx.options.verifyBeforeRetry,
+        },
+      );
+      data = response.data;
+    } catch (err) {
+      if (isModelCatalogInvalidationError(err)) {
+        invalidateCache();
+      }
+      throw err;
+    }
     if (!Array.isArray(data?.models)) {
       throw new MediaSdkError('OpenDesign Media API /models response did not contain a models array', {
         code: 'invalid_catalog_response',
@@ -118,29 +175,44 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
 
   const getPublicCatalog = (
     options: Omit<FetchPublicCatalogOptions, 'origin' | 'fetcher'> = {},
-  ): Promise<LoadedPublicCatalog> =>
-    fetchPublicMediaCatalog({
+  ): Promise<LoadedPublicCatalog> => {
+    const hasCustomHeaders = options.headers !== undefined && Object.keys(options.headers).length > 0;
+    const useClientCache = !options.cache && !options.cacheKey && !hasCustomHeaders;
+    return fetchPublicMediaCatalog({
       ...options,
       origin: ctx.originBase,
       fetcher: ctx.fetcher,
+      ...(useClientCache ? { cache: clientPublicCatalogCache } : {}),
     });
+  };
 
   const listNormalized = async (
     options: ListNormalizedModelsOptions = {},
   ): Promise<NormalizedMediaModel[]> => {
-    const [rawModels, loadedPublic] = await Promise.all([
-      listModels(options),
-      options.livePublicCatalog
-        ? getPublicCatalog({
-            signal: options.signal,
-            ...(options.publicCatalogOptions ?? {}),
-          })
-        : Promise.resolve(undefined),
-    ]);
-    const activeRegistry = options.registry === false ? undefined : (options.registry ?? ctx.options.registry);
+    let rawModels: MediaCatalogModel[];
+    let loadedPublic: LoadedPublicCatalog | undefined;
+    try {
+      [rawModels, loadedPublic] = await Promise.all([
+        listModels(options),
+        options.livePublicCatalog
+          ? getPublicCatalog({
+              signal: options.signal,
+              ...(options.publicCatalogOptions ?? {}),
+            })
+          : Promise.resolve(undefined),
+      ]);
+    } catch (err) {
+      if (isModelCatalogInvalidationError(err)) {
+        invalidateCache(
+          options.publicCatalogOptions?.cacheKey ? { cacheKey: options.publicCatalogOptions.cacheKey } : undefined,
+        );
+      }
+      throw err;
+    }
+    const normalizeRegistry = options.registry === false ? false : (options.registry ?? ctx.options.registry);
     const normalized = normalizeCatalog(rawModels, {
       publicByModel: loadedPublic?.byModel,
-      registry: activeRegistry,
+      registry: normalizeRegistry,
       authenticated: true,
     });
     if (!options.modality) return normalized;
@@ -152,20 +224,31 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
     modelId: string,
     options: DescribeModelOptions = {},
   ): Promise<NormalizedMediaModel | undefined> => {
-    const [rawModel, loadedPublic] = await Promise.all([
-      getModel(modelId, options),
-      options.livePublicCatalog
-        ? getPublicCatalog({
-            signal: options.signal,
-            ...(options.publicCatalogOptions ?? {}),
-          })
-        : Promise.resolve(undefined),
-    ]);
-    const activeRegistry = options.registry === false ? undefined : (options.registry ?? ctx.options.registry);
+    let rawModel: MediaCatalogModel | undefined;
+    let loadedPublic: LoadedPublicCatalog | undefined;
+    try {
+      [rawModel, loadedPublic] = await Promise.all([
+        getModel(modelId, options),
+        options.livePublicCatalog
+          ? getPublicCatalog({
+              signal: options.signal,
+              ...(options.publicCatalogOptions ?? {}),
+            })
+          : Promise.resolve(undefined),
+      ]);
+    } catch (err) {
+      if (isModelCatalogInvalidationError(err)) {
+        invalidateCache(
+          options.publicCatalogOptions?.cacheKey ? { cacheKey: options.publicCatalogOptions.cacheKey } : undefined,
+        );
+      }
+      throw err;
+    }
+    const normalizeRegistry = options.registry === false ? false : (options.registry ?? ctx.options.registry);
     if (rawModel) {
       return normalizeMediaModel(rawModel, {
         publicModel: loadedPublic?.byModel.get(modelId),
-        registry: activeRegistry,
+        registry: normalizeRegistry,
         authenticated: true,
       });
     }
@@ -180,12 +263,12 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
           },
           {
             publicModel: pubModel,
-            registry: activeRegistry,
+            registry: normalizeRegistry,
             authenticated: false,
           },
         );
       }
-      return describeKnownModel(modelId, { registry: activeRegistry });
+      return describeKnownModel(modelId, { registry: normalizeRegistry });
     }
     return undefined;
   };
@@ -216,25 +299,46 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
       ...(request.inputCharacters !== undefined ? { input_characters: request.inputCharacters } : {}),
       ...(request.audioDurationMillis !== undefined ? { audio_duration_millis: request.audioDurationMillis } : {}),
     };
-    const { data } = await retryRead(
-      () =>
-        ctx.apiJson<{
-          credits?: unknown;
-          exact?: unknown;
-          is_estimate?: unknown;
-          range?: unknown;
-        }>('/pricing/estimate', {
-          method: 'POST',
-          headers: request.headers,
-          body: JSON.stringify(payload),
+    let data: {
+      credits?: unknown;
+      exact?: unknown;
+      is_estimate?: unknown;
+      range?: unknown;
+    };
+    try {
+      const response = await retryRead(
+        () =>
+          ctx.apiJson<{
+            credits?: unknown;
+            exact?: unknown;
+            is_estimate?: unknown;
+            range?: unknown;
+          }>('/pricing/estimate', {
+            method: 'POST',
+            headers: request.headers,
+            body: JSON.stringify(payload),
+            signal: request.signal,
+            timeoutMs: request.timeoutMs ?? 15_000,
+            deadlineAt: request.deadlineAt,
+            auth: request.auth,
+            workspaceId: request.workspaceId,
+            scopeKey: request.scopeKey,
+            maxResponseBytes: request.maxResponseBytes,
+          }),
+        {
+          maxAttempts: 2,
           signal: request.signal,
-          timeoutMs: 15_000,
-        }),
-      {
-        maxAttempts: 2,
-        signal: request.signal,
-      },
-    );
+          deadlineAt: request.deadlineAt,
+          verifyBeforeRetry: ctx.options.verifyBeforeRetry,
+        },
+      );
+      data = response.data;
+    } catch (err) {
+      if (isModelCatalogInvalidationError(err)) {
+        invalidateCache();
+      }
+      throw err;
+    }
     if (typeof data.credits !== 'number' || !Number.isFinite(data.credits)) {
       throw new MediaSdkError('OpenDesign Media API /pricing/estimate returned an invalid credits value', {
         code: 'invalid_pricing_response',
@@ -251,24 +355,44 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
 
   const getAsset = async (
     assetId: string,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+    options: {
+      readonly signal?: AbortSignal;
+      readonly timeoutMs?: number;
+      readonly deadlineAt?: number;
+      readonly auth?: AuthProvider;
+      readonly workspaceId?: string;
+      readonly scopeKey?: string;
+      readonly headers?: Record<string, string>;
+      readonly maxResponseBytes?: number;
+    } = {},
   ): Promise<RemoteMediaAsset> => {
     const id = validateTaskId(assetId, 'assetId');
     const { data } = await retryRead(
       () =>
         ctx.apiJson<RemoteMediaAsset>(`/assets/${encodeURIComponent(id)}`, {
           method: 'GET',
+          headers: options.headers,
           signal: options.signal,
           timeoutMs: options.timeoutMs,
+          deadlineAt: options.deadlineAt,
+          auth: options.auth,
+          workspaceId: options.workspaceId,
+          scopeKey: options.scopeKey,
+          maxResponseBytes: options.maxResponseBytes,
         }),
-      { maxAttempts: 3, signal: options.signal },
+      {
+        maxAttempts: 3,
+        signal: options.signal,
+        deadlineAt: options.deadlineAt,
+        verifyBeforeRetry: ctx.options.verifyBeforeRetry,
+      },
     );
     return data;
   };
 
   const downloadAsset = async (
     assetId: string,
-    options: { signal?: AbortSignal; timeoutMs?: number; range?: string } = {},
+    options: MediaDownloadOptions = {},
   ): Promise<DownloadedMedia> => {
     const id = validateTaskId(assetId, 'assetId');
     return ctx.downloadBytes(`${ctx.mediaApiBase}/assets/${encodeURIComponent(id)}/content`, {
@@ -276,7 +400,48 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
       range: options.range,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
+      deadlineAt: options.deadlineAt,
+      maxBytes: options.maxBytes,
+      auth: options.auth,
+      workspaceId: options.workspaceId,
+      scopeKey: options.scopeKey,
+      onProgress: options.onProgress,
     });
+  };
+
+  const deleteAsset = async (
+    assetId: string,
+    options: {
+      readonly signal?: AbortSignal;
+      readonly timeoutMs?: number;
+      readonly deadlineAt?: number;
+      readonly auth?: AuthProvider;
+      readonly workspaceId?: string;
+      readonly scopeKey?: string;
+      readonly headers?: Record<string, string>;
+    } = {},
+  ): Promise<void> => {
+    const id = validateTaskId(assetId, 'assetId');
+    await retryRead(
+      () =>
+        ctx.apiJson<undefined>(`/assets/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: options.headers,
+          signal: options.signal,
+          timeoutMs: options.timeoutMs,
+          deadlineAt: options.deadlineAt,
+          auth: options.auth,
+          workspaceId: options.workspaceId,
+          scopeKey: options.scopeKey,
+          allowEmptyBody: true,
+        }),
+      {
+        maxAttempts: 3,
+        signal: options.signal,
+        deadlineAt: options.deadlineAt,
+        verifyBeforeRetry: ctx.options.verifyBeforeRetry,
+      },
+    );
   };
 
   return {
@@ -286,6 +451,7 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
       getPublicCatalog,
       listNormalized,
       describe,
+      invalidateCache,
     },
     pricing: {
       estimate: estimatePricing,
@@ -293,6 +459,7 @@ export function createCatalogNamespaces(ctx: ResolvedClientContext) {
     assets: {
       get: getAsset,
       download: downloadAsset,
+      delete: deleteAsset,
     },
   };
 }

@@ -5,32 +5,31 @@
  * to the baked-in frozen `AMR_PUBLIC_CATALOG_SNAPSHOT` when offline or unreachable.
  */
 
-import { MediaSdkError } from '../errors.ts';
+import { MediaSdkError, redactSecrets } from '../errors.ts';
 import { OFFICIAL_AMR_ORIGIN } from '../http.ts';
-import { AMR_PUBLIC_CATALOG_SNAPSHOT } from './snapshot.generated.ts';
+import { getAmrPublicCatalogSnapshot } from './snapshot.generated.ts';
 import { canonicalModelKind } from './taxonomy.ts';
 import type {
   AmrPublicCatalogSnapshot,
   AmrSnapshotModel,
   FetchPublicCatalogOptions,
+  InvalidatePublicCatalogCacheOptions,
+  LoadedPublicCatalog,
+  PublicCatalogCacheEntry,
   PublicCatalogModel,
   PublicMediaCatalogResponse,
 } from './types.ts';
 
-export type LoadedPublicCatalog = {
-  readonly catalogVersion: string;
-  readonly models: readonly PublicCatalogModel[];
-  readonly byModel: ReadonlyMap<string, PublicCatalogModel>;
-  readonly source: 'live' | 'cache' | 'snapshot';
-  readonly fetchedAt: number;
-};
+export type { InvalidatePublicCatalogCacheOptions, LoadedPublicCatalog, PublicCatalogCacheEntry };
 
-type CacheEntry = {
-  readonly expiresAt: number;
-  readonly value: LoadedPublicCatalog;
-};
+/** Maximum number of origins/keys retained in the default module-global LRU catalog cache. */
+export const PUBLIC_CATALOG_CACHE_MAX_ENTRIES = 64;
 
-const publicCatalogCache = new Map<string, CacheEntry>();
+const publicCatalogCache = new Map<string, PublicCatalogCacheEntry>();
+
+function normalizeCatalogOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '');
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -55,7 +54,7 @@ export function snapshotModelToPublicModel(entry: AmrSnapshotModel): PublicCatal
 
 /** Build a `LoadedPublicCatalog` purely from the baked-in snapshot (zero network). */
 export function getSnapshotPublicCatalog(
-  snapshot: AmrPublicCatalogSnapshot = AMR_PUBLIC_CATALOG_SNAPSHOT,
+  snapshot: AmrPublicCatalogSnapshot = getAmrPublicCatalogSnapshot(),
 ): LoadedPublicCatalog {
   const models: PublicCatalogModel[] = [];
   const byModel = new Map<string, PublicCatalogModel>();
@@ -73,13 +72,49 @@ export function getSnapshotPublicCatalog(
   };
 }
 
+/**
+ * Invalidate a single origin (or explicit `cacheKey`) from the public catalog cache,
+ * or clear the entire target cache when neither `origin` nor `options.cacheKey` is supplied.
+ *
+ * Returns `true` if at least one cached entry was removed, `false` otherwise.
+ */
+export function invalidatePublicCatalogCache(
+  origin?: string,
+  options?: InvalidatePublicCatalogCacheOptions,
+): boolean {
+  const targetCache = options?.cache ?? publicCatalogCache;
+  const explicitKey =
+    typeof options?.cacheKey === 'string' && options.cacheKey.length > 0 ? options.cacheKey : undefined;
+
+  if (explicitKey !== undefined) {
+    return targetCache.delete(explicitKey);
+  }
+
+  if (origin !== undefined) {
+    const normalized = normalizeCatalogOrigin(origin);
+    if (normalized.length === 0) {
+      return targetCache.delete(origin);
+    }
+    let removed = targetCache.delete(normalized);
+    if (origin !== normalized && targetCache.delete(origin)) {
+      removed = true;
+    }
+    return removed;
+  }
+
+  const hadEntries = targetCache.size > 0;
+  targetCache.clear();
+  return hadEntries;
+}
+
 /** Clear the in-memory public catalog cache (useful in tests or forced refresh flows). */
 export function clearPublicCatalogCache(origin?: string): void {
   if (!origin) {
     publicCatalogCache.clear();
     return;
   }
-  publicCatalogCache.delete(origin.replace(/\/+$/, ''));
+  publicCatalogCache.delete(origin);
+  publicCatalogCache.delete(normalizeCatalogOrigin(origin));
 }
 
 function normalizePublicCatalogResponse(raw: unknown): PublicMediaCatalogResponse {
@@ -106,20 +141,51 @@ function normalizePublicCatalogResponse(raw: unknown): PublicMediaCatalogRespons
 
 /**
  * Fetch the public AMR media catalog (`GET /api/v1/public/media/catalog`) with zero auth.
- * Uses an in-memory TTL cache (default 5 min) and falls back gracefully to `AMR_PUBLIC_CATALOG_SNAPSHOT`
- * unless `fallbackToSnapshot: false` is specified.
+ * Uses an in-memory TTL cache (default 5 min) with Stale-While-Revalidate fallback:
+ * expired entries are retained until revalidation succeeds so transient upstream failures
+ * serve the last-good live catalog (`source: 'live', stale: true`) rather than regressing
+ * to the bundled snapshot. Falls back to `AMR_PUBLIC_CATALOG_SNAPSHOT` only when no prior
+ * live entry exists in cache (unless `fallbackToSnapshot: false` is specified).
  */
 export async function fetchPublicMediaCatalog(
   options: FetchPublicCatalogOptions = {},
 ): Promise<LoadedPublicCatalog> {
-  const origin = (options.origin ?? OFFICIAL_AMR_ORIGIN).replace(/\/+$/, '');
+  const origin = normalizeCatalogOrigin(options.origin ?? OFFICIAL_AMR_ORIGIN);
   const cacheTtlMs = options.cacheTtlMs ?? 300_000;
   const now = Date.now();
 
-  if (!options.forceRefresh && cacheTtlMs > 0) {
-    const cached = publicCatalogCache.get(origin);
+  const hasCustomFetcher = options.fetcher !== undefined;
+  const hasCustomHeaders = options.headers !== undefined && Object.keys(options.headers).length > 0;
+  const explicitCacheKey =
+    typeof options.cacheKey === 'string' && options.cacheKey.length > 0 ? options.cacheKey : undefined;
+
+  // Bypass the module-global cache whenever a custom fetcher or custom headers are supplied,
+  // unless the caller explicitly provides a dedicated `cache` Map or explicit `cacheKey`.
+  const targetCache: Map<string, PublicCatalogCacheEntry> | undefined =
+    cacheTtlMs <= 0
+      ? undefined
+      : options.cache
+        ? options.cache
+        : (!hasCustomFetcher && !hasCustomHeaders) || explicitCacheKey !== undefined
+          ? publicCatalogCache
+          : undefined;
+  const cacheKey = explicitCacheKey ?? origin;
+
+  // Serve fresh entries immediately; retain expired entries for SWR fallback if revalidation fails.
+  if (!options.forceRefresh && targetCache) {
+    const cached = targetCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
-      return { ...cached.value, source: 'cache' };
+      // Refresh LRU recency order
+      targetCache.delete(cacheKey);
+      targetCache.set(cacheKey, cached);
+      return {
+        catalogVersion: cached.value.catalogVersion,
+        models: cached.value.models,
+        byModel: cached.value.byModel,
+        source: 'cache',
+        fetchedAt: cached.value.fetchedAt,
+        stale: false,
+      };
     }
   }
 
@@ -167,13 +233,24 @@ export async function fetchPublicMediaCatalog(
       byModel,
       source: 'live',
       fetchedAt: Date.now(),
+      stale: false,
     };
-    if (cacheTtlMs > 0) {
-      publicCatalogCache.set(origin, { expiresAt: loaded.fetchedAt + cacheTtlMs, value: loaded });
+    if (targetCache) {
+      if (targetCache.has(cacheKey)) {
+        targetCache.delete(cacheKey);
+      }
+      targetCache.set(cacheKey, { expiresAt: loaded.fetchedAt + cacheTtlMs, value: loaded });
+      if (targetCache === publicCatalogCache) {
+        while (publicCatalogCache.size > PUBLIC_CATALOG_CACHE_MAX_ENTRIES) {
+          const oldestKey = publicCatalogCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          publicCatalogCache.delete(oldestKey);
+        }
+      }
     }
     return loaded;
   } catch (err) {
-    if (options.signal?.aborted || options.fallbackToSnapshot === false) {
+    if (options.signal?.aborted) {
       if (err instanceof MediaSdkError) throw err;
       throw new MediaSdkError(
         `Failed to fetch public media catalog: ${err instanceof Error ? err.message : String(err)}`,
@@ -185,7 +262,46 @@ export async function fetchPublicMediaCatalog(
         },
       );
     }
-    return getSnapshotPublicCatalog();
+
+    const staleReason = redactSecrets(err instanceof Error ? err.message : String(err));
+
+    // Stale-While-Revalidate: re-read cache so explicit invalidation during an in-flight
+    // fetch is honored; otherwise prefer the retained last-good live entry over bundled snapshot.
+    const staleEntry = targetCache?.get(cacheKey);
+    if (staleEntry && staleEntry.value.source !== 'snapshot') {
+      // Refresh LRU recency without extending expiresAt so future calls still attempt revalidation.
+      targetCache!.delete(cacheKey);
+      targetCache!.set(cacheKey, staleEntry);
+      return {
+        catalogVersion: staleEntry.value.catalogVersion,
+        models: staleEntry.value.models,
+        byModel: staleEntry.value.byModel,
+        source: 'live',
+        fetchedAt: staleEntry.value.fetchedAt,
+        stale: true,
+        staleReason,
+      };
+    }
+
+    if (options.fallbackToSnapshot === false) {
+      if (err instanceof MediaSdkError) throw err;
+      throw new MediaSdkError(
+        `Failed to fetch public media catalog: ${err instanceof Error ? err.message : String(err)}`,
+        {
+          code: 'public_catalog_fetch_failed',
+          source: 'api',
+          retryable: true,
+          cause: err,
+        },
+      );
+    }
+
+    return {
+      ...getSnapshotPublicCatalog(),
+      source: 'snapshot',
+      stale: true,
+      staleReason,
+    };
   } finally {
     clearTimeout(timer);
     if (options.signal) {

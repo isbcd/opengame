@@ -21,6 +21,11 @@ import {
   videoAudioAlwaysOn as ogVideoAudioAlwaysOn,
 } from '../../../shared/generation-options.ts';
 import {
+  createMediaClient,
+  deterministicAttributionUuid,
+  SUPPORTED_UPLOAD_MIME_TYPES,
+} from '../src/index.ts';
+import {
   compactImageProfileConstraints as sdkCompactConstraints,
   compatibleImageResolutions as sdkCompatibleResolutions,
   describeKnownModel,
@@ -140,5 +145,17 @@ describe('OpenGame Local <-> @opendesignai/media-sdk capability parity', () => {
       capabilities: {},
     });
     assert.deepEqual(minimalRow.spatial?.operations, AMR_SPATIAL_FALLBACKS['hy-3d-3.6'].operations);
+  });
+
+  it('matches AMR upload MIME contract, default config contract, and attribution UUID format', () => {
+    assert.deepEqual(
+      [...SUPPORTED_UPLOAD_MIME_TYPES],
+      ['image/webp', 'image/jpeg', 'image/png', 'audio/wav', 'audio/mpeg', 'video/mp4', 'video/quicktime'],
+    );
+    const client = createMediaClient({ auth: 'tok' });
+    assert.equal(client.config.origin, 'https://amr-api.open-design.ai');
+    assert.equal(client.config.submitRetryPolicy, 'conservative');
+    const derived = deterministicAttributionUuid('openmotion-job-parity');
+    assert.match(derived, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
