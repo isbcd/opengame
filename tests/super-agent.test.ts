@@ -2356,7 +2356,7 @@ test('SuperAgentConversations redacts signed preview tokens from queued and upda
   assert.equal(persisted.queuedMessages?.[0]?.text, 'Updated queued annotation follow-up');
 }));
 
-test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', () => fixture(async store => {
+test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', context => fixture(async store => {
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin: () => 'http://127.0.0.1:4173',
     nativeUrl: () => undefined,
@@ -2407,14 +2407,16 @@ test('SuperAgentConversations marks interrupted shutdown runs failed and resets 
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    if (observedPhases.length > 0) break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+  try {
+    // Agent setup can take more than a second under the runtime regression workload.
+    await context.waitFor(() => {
+      assert.deepEqual(observedPhases, ['thinking']);
+    }, { timeout: 10_000 });
+  } finally {
+    // Even an assertion failure must release the in-flight turn and its heartbeat.
+    await service.close();
+    releaseTurn();
   }
-  assert.deepEqual(observedPhases, ['thinking']);
-
-  await service.close();
-  releaseTurn();
 
   const reloaded = new SuperAgentConversations(store);
   const afterClose = await reloaded.get(chat.id);
