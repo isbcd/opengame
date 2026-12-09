@@ -641,6 +641,108 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(untrustedRes.headers.get('location'), null);
   });
 
+  it('binds subscription tickets to the selected AMR workspace in each configured cloud environment', async () => {
+    for (const environment of [
+      { api: 'https://opengame-full-cloud-apps.amr-api.powerformer.net', console: 'https://opengame-full-cloud-apps.open-design.powerformer.net' },
+      { api: 'https://amr-api.powerformer.net', console: 'https://open-design.powerformer.net/cloud' },
+      { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
+    ]) {
+      const config = makeConfig({
+        OPENDESIGN_API_URL: environment.api,
+        OPENDESIGN_CONSOLE_URL: environment.console,
+        OPENDESIGN_PRICING_URL: undefined,
+      });
+      const store = new InMemoryAuthStore();
+      const cache = new InMemoryAuthCache();
+      const profile = {
+        oidcSub: 'ba_selected',
+        appUserId: 'usr_selected',
+        email: 'selected@example.com',
+        displayName: 'Selected User',
+        avatarUrl: null,
+        role: 'owner' as const,
+      };
+      const personal = await store.projectAmrUserAndWorkspace({
+        ...profile, externalWorkspaceId: 'ws_personal', workspaceName: 'Personal',
+      });
+      const team = await store.projectAmrUserAndWorkspace({
+        ...profile, externalWorkspaceId: 'ws_selected', workspaceName: 'Team', workspaceType: 'team',
+      });
+      const session = await createBrowserSession(store, { userId: personal.user.id, workspaceId: personal.workspace.id });
+      await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
+      await cache.set(oneTapSessionProofCacheKey(session.tokenHash), 'test-proof', 3600);
+      const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
+      const destination = `${environment.api}/api/auth/one-tap/handoff?ticket=test-ticket`;
+      const targets: string[] = [];
+      const amrIdentity = new AmrIdentityClient({
+        apiUrl: environment.api,
+        internalToken: INTERNAL_TOKEN,
+        oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL,
+        oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
+        cache,
+        fetcher: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/api/internal/identity/ba_selected') {
+            const workspaceId = url.searchParams.get('workspaceId');
+            assert.equal(workspaceId, 'ws_selected');
+            return Response.json({
+              active: true, status: 'active', authUserId: 'ba_selected', appUserId: 'usr_selected',
+              workspace: {
+                workspaceId, workspaceName: 'Team', workspaceType: 'team', workspaceMemberId: 'wm_selected',
+                role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
+              },
+            });
+          }
+          if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
+            targets.push(JSON.parse(String(init?.body)).targetPath);
+            return Response.json({ ticket: 'test-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
+          }
+          return new Response(null, { status: 404 });
+        },
+      });
+      const app = createAuthRoutes({ config, store, cache, amrIdentity });
+      const request = '/auth/upgrade-handoff?' + new URLSearchParams({
+        targetPath: '/dashboard?workspaceId=ws_personal',
+        billing: 'plan',
+        expectedExternalWorkspaceId: 'ws_selected',
+        workspaceId: 'ws_personal',
+        return_to: 'https://example.com/other',
+      });
+      const accepted = await app.request(request, { headers });
+      assert.equal(accepted.status, 302);
+      assert.equal(accepted.headers.get('location'), destination);
+      const target = new URL(targets[0]!, environment.console);
+      assert.equal(target.pathname, '/dashboard');
+      assert.equal(target.searchParams.get('workspaceId'), 'ws_selected');
+      assert.equal(target.searchParams.get('billing'), 'plan');
+      assert.equal(target.searchParams.has('return_to'), false);
+      assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
+
+      const mismatched = await app.request(request.replace('expectedExternalWorkspaceId=ws_selected', 'expectedExternalWorkspaceId=ws_personal'), { headers });
+      assert.equal(mismatched.status, 409);
+      assert.equal((await mismatched.json() as { code: string }).code, 'WORKSPACE_MISMATCH');
+      const unauthenticated = await app.request(request);
+      assert.equal(unauthenticated.status, 401);
+      assert.equal(targets.length, 1);
+
+      const fallback = createAuthRoutes({ config, store, cache });
+      const guestPricing = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fpricing');
+      assert.equal(guestPricing.status, 302);
+      assert.equal(guestPricing.headers.get('location'), new URL('/pricing', environment.console).href);
+      for (const path of [request, '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', '/auth/upgrade-handoff?targetPath=%2Fpricing']) {
+        const unavailable = await fallback.request(path, { headers });
+        assert.equal(unavailable.status, 503);
+        assert.equal(unavailable.headers.get('location'), null);
+      }
+      const unauthenticatedBilling = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fdashboard&requireAuth=1', {
+        headers: { Accept: 'text/html' },
+      });
+      assert.equal(unauthenticatedBilling.status, 503);
+      assert.equal(unauthenticatedBilling.headers.get('location'), null);
+      assert.match(await unauthenticatedBilling.text(), /Unable to verify billing handoff/);
+    }
+  });
+
   it('forwards od_placement_id through /auth/upgrade-handoff like the rest of the upgrade attribution', async () => {
     const config = makeConfig();
     const store = new InMemoryAuthStore();
@@ -2489,11 +2591,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const fallbackDashboard = await noAmrApp.request(
         '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan&od_origin=openmotion',
       );
-      assert.equal(fallbackDashboard.status, 302);
-      assert.equal(
-        fallbackDashboard.headers.get('location'),
-        'https://open-design.ai/cloud/dashboard?billing=plan&od_origin=openmotion',
-      );
+      assert.equal(fallbackDashboard.status, 503);
+      assert.equal(fallbackDashboard.headers.get('location'), null);
       const fallbackCancelled = await noAmrApp.request(
         '/auth/upgrade-handoff?targetPath=%2Fdashboard&requireAuth=1&prompt=login&auth_cancelled=1',
       );
@@ -2501,8 +2600,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(fallbackCancelled.headers.get('location'), '/?auth_cancelled=1');
 
       // 4. OIDC deployment WITH OPENDESIGN_INTERNAL_API_TOKEN (AMR client present) but WITHOUT
-      //    One Tap S2S env vars MUST also report upgradeHandoffEnabled: false and use the safe fallback redirect
-      //    instead of entering the One Tap handoff branch and failing with 503 ONE_TAP_UNAVAILABLE.
+      //    One Tap S2S env vars MUST also report upgradeHandoffEnabled: false and refuse bound billing.
       const amrNoOneTapClient = new AmrIdentityClient({
         apiUrl: AMR_API_URL,
         internalToken: INTERNAL_TOKEN,
@@ -2558,11 +2656,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
         '/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1&od_origin=openmotion&od_entry_id=amr-no-onetap',
         { headers: { Cookie: `${SESSION_COOKIE_NAME}=${legacySession.token}` } },
       );
-      assert.equal(amrNoOneTapPricing.status, 302);
-      assert.equal(
-        amrNoOneTapPricing.headers.get('location'),
-        'https://open-design.ai/pricing?od_origin=openmotion&od_entry_id=amr-no-onetap',
-      );
+      assert.equal(amrNoOneTapPricing.status, 503);
+      assert.equal(amrNoOneTapPricing.headers.get('location'), null);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

@@ -35,11 +35,16 @@ it('asks the cloud upgrade handoff to sign a guest in when the caller requires a
   expect(guest.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
   // Nothing to bind to yet: the handoff binds whatever session the sign-in ends with.
   expect(guest.searchParams.get('expectedAppUserId')).toBeNull();
+  expect(guest.searchParams.get('expectedExternalWorkspaceId')).toBeNull();
 
   // A known account binds the landing to that account, so an upgrade never lands on someone else's console session.
-  const known = new URL(buildCloudSubscriptionUrl(attribution, { state: 'signed-in', appUserId: 'usr_1', authMode: 'oidc' }, { requireAuth: true }));
+  const known = new URL(buildCloudSubscriptionUrl(attribution, {
+    state: 'signed-in', appUserId: 'usr_1', authMode: 'oidc',
+    activeWorkspace: { externalWorkspaceId: 'ws_selected' },
+  }, { requireAuth: true }));
   expect(known.searchParams.get('requireAuth')).toBe('1');
   expect(known.searchParams.get('expectedAppUserId')).toBe('usr_1');
+  expect(known.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
 });
 
 it('requests fresh sign-in for an authenticated upgrade landing after Studio sign-out', () => {

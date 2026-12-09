@@ -83,6 +83,7 @@ export interface HostedSubscriptionAccount {
   authMode?: 'oidc' | 'dev';
   appUserId?: string | null;
   consoleUrl?: string | null;
+  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;
@@ -144,6 +145,9 @@ export function buildCloudSubscriptionUrl(
       handoff.searchParams.set('requireAuth', '1');
       if (account?.appUserId && !freshSignIn) {
         handoff.searchParams.set('expectedAppUserId', account.appUserId);
+      }
+      if (account?.state === 'signed-in' && account.activeWorkspace?.externalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', account.activeWorkspace.externalWorkspaceId);
       }
     }
     for (const [key, value] of params.entries()) {
