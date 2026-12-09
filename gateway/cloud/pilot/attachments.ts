@@ -8,9 +8,9 @@
  * - images the turn's model can see are also passed as `shelf://` attachment references (Pilot SDK 0.3.0),
  *   within Pilot's limits; the others stay readable as files;
  * - a file or folder of the game's project gives its path in the project the sandbox already mounts;
- * - a Motion project, and a Motion editor annotation, name the project by its ID, because Motion projects live in the
- *   cloud workspace, not in the sandbox: the Agent opens them with the `studio="motion"` tools, which only reach
- *   projects of the turn's workspace (OPEND-6673);
+ * - a Motion project, and a Motion editor annotation, name the project by its ID, checked against the workspace's
+ *   Motion projects, because they live in the cloud workspace, not in the sandbox: the Agent opens them with the
+ *   `studio="motion"` tools (OPEND-6673);
  * - a preview annotation or runtime errors are written out, because they are text;
  * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
  *   read, so the Agent opens it with `openmotion_get_skill` or `openmotion_get_template` (OPEND-6350).
@@ -51,6 +51,8 @@ export const PILOT_ATTACHMENT_MESSAGES = {
   brandKitNotFound: 'The attached Brand Kit no longer exists. Remove it and send again.',
   ownBrandKit: 'Your own Brand Kits cannot be used in the cloud yet. Attach a Brand Kit from the catalog, or remove it and send again.',
   designProjectNotFound: 'The attached design project is not in this workspace. Remove it and send again.',
+  motionProjectNotFound: 'The attached Motion project is not in this workspace, or it is in the trash. Remove it and send again.',
+  motionProjectsUnavailable: 'Motion projects cannot be checked right now. Try again in a moment.',
   catalogUnavailable: 'Skills and templates cannot be checked right now. Try again in a moment.',
 } as const;
 
@@ -90,6 +92,11 @@ export type PilotAttachmentSources = {
   catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
   /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
   hasDesign?(projectId: string): Promise<boolean>;
+  /**
+   * A Motion project of this workspace that is not in the trash, by its ID; null when there is none (OPEND-6673).
+   * Absent when the deployment keeps no cloud Motion projects.
+   */
+  motionProject?(projectId: string): Promise<{ title: string } | null>;
   /** Copies files into a game's project at `gameAttachmentPath(<path, or their own path>)`. */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
 };
@@ -137,6 +144,19 @@ function projectGameId(attachment: SuperAgentResourceAttachment): string | undef
 function motionProjectId(value: string | undefined): string {
   if (!isUuid(value)) throw unsupported();
   return value;
+}
+
+/** The workspace's title of a Motion project, or undefined when the deployment cannot check; throws when it is not there. */
+async function checkMotionProject(sources: PilotAttachmentSources, projectId: string): Promise<string | undefined> {
+  if (!sources.motionProject) return undefined;
+  let found: { title: string } | null;
+  try {
+    found = await sources.motionProject(projectId);
+  } catch {
+    throw new CloudTurnError(503, 'motion_projects_unavailable', PILOT_ATTACHMENT_MESSAGES.motionProjectsUnavailable);
+  }
+  if (!found) throw new CloudTurnError(400, 'motion_project_not_found', PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound);
+  return found.title;
 }
 
 type Entry = Record<string, unknown>;
@@ -235,7 +255,9 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       continue;
     }
     if (attachment.kind === 'motion-project') {
-      resolved.push({ kind: 'motion-project', projectId: motionProjectId(attachment.id), ...(attachment.title ? { title: attachment.title } : {}) });
+      const projectId = motionProjectId(attachment.id);
+      const title = (await checkMotionProject(sources, projectId)) ?? attachment.title;
+      resolved.push({ kind: 'motion-project', projectId, ...(title ? { title } : {}) });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
@@ -247,6 +269,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (gameId && !(await sources.hasGame(gameId))) {
         throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
       }
+      if (motion) await checkMotionProject(sources, motion);
       const shot = annotation.screenshotUrl ? SCREENSHOT_URL_RE.exec(annotation.screenshotUrl) : null;
       let screenshot: Stored | null = null;
       if (shot) {
@@ -432,6 +455,18 @@ export async function preparePilotAttachments(
       return { text, attachments: references };
     },
   };
+}
+
+/**
+ * The Motion projects the turn's attachments name: attached Motion projects and the projects of Motion editor
+ * annotations, in order and without repeats. IDs that are not Motion project IDs are left out.
+ */
+export function attachedMotionProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
+  const ids = (attachments ?? []).flatMap(attachment =>
+    attachment.kind === 'motion-project' ? [attachment.id]
+      : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
+        : []);
+  return [...new Set(ids.filter(isUuid))];
 }
 
 /** The game an attachment of the turn points at: an attached game, or the game of a preview annotation. */

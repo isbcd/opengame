@@ -625,6 +625,28 @@ test('a Motion project and a Motion editor annotation name the project by ID for
   assert.equal(legacyEntry.projectId, undefined);
 });
 
+test('a Motion project the workspace does not have, or keeps in the trash, stops the send; its title is the workspace\'s (OPEND-6673)', async () => {
+  const LIVE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const GONE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const asked: string[] = [];
+  const withMotion = sources({
+    motionProject: async projectId => { asked.push(projectId); return projectId === LIVE ? { title: 'Promo cut' } : null; },
+  });
+  const { text } = await handOver([{ id: LIVE, kind: 'motion-project', title: 'Stale title' }], { sources: withMotion });
+  assert.deepEqual(parse(text), [{ type: 'motion-project', studio: 'motion', projectId: LIVE, title: 'Promo cut' }]);
+  const notFound = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], withMotion),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'motion_project_not_found'
+      && error.message === PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound,
+  );
+  await notFound({ id: GONE, kind: 'motion-project', title: 'Deleted' });
+  await notFound(annotation({ artifactKind: 'motion-project', projectId: GONE, screenshotUrl: undefined }));
+  assert.deepEqual(asked, [LIVE, GONE, GONE]);
+  const failing = sources({ motionProject: async () => { throw new Error('database down'); } });
+  await assert.rejects(preparePilotAttachments([{ id: LIVE, kind: 'motion-project', title: 'x' }], failing),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 503 && error.code === 'motion_projects_unavailable');
+});
+
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
   const lookups: string[] = [];
   const withCatalog = sources({
