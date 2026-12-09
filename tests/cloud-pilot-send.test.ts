@@ -467,7 +467,7 @@ test('pilot turn: a fresh session carries the summary; a chat without a game nam
   const { pilot, turn, deps } = setup({ session: { fresh: true, game: undefined } });
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/);
   assert.match(send.text, /<opendesign_compacted_history>[^]*space runner/);
 });
 
@@ -480,7 +480,7 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-1';
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 
@@ -1128,7 +1128,7 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   await runPilotTurn(docRun.turn, { requestId: 'req-doc-1', text: 'Q3 review' }, docRun.deps);
   assert.equal(
     docRun.pilot.sends[0].text,
-    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><requested_options><option>Document</option></requested_options></opendesign_turn_context>',
+    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><requested_options><option>Document</option></requested_options></opendesign_turn_context>',
   );
 
   // Brief prompt in Slides mode ("two pages A and B") sends <entry_mode>slides</entry_mode>.
@@ -1149,7 +1149,7 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   await runPilotTurn(slidesRun.turn, { requestId: 'req-slides-1', text: 'two pages A and B' }, slidesRun.deps);
   assert.equal(
     slidesRun.pilot.sends[0].text,
-    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><requested_options><option>16:9 Slides</option></requested_options></opendesign_turn_context>',
+    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><requested_options><option>16:9 Slides</option></requested_options></opendesign_turn_context>',
   );
 
   // Active document design project renders category="document" instead of falling back to prototype.

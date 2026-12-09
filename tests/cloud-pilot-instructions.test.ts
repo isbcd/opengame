@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 20);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 21);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -53,10 +53,12 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l1, /posters and store covers/);
     assert.match(l1, /editable Motion videos/);
     assert.match(l1, /multimodal assets \(images, video, audio, 3D\)/);
-    assert.match(l1, /Act immediately on any category cue/);
-    assert.match(l1, /consultation\/inspection questions and explicit requests to ask questions first are exempt/);
-    assert.match(l1, /without asking clarifying questions/);
+    assert.match(l1, /Skills & default-first build/);
+    assert.match(l1, /Default to building immediately/);
+    assert.match(l1, /Honor `<clarification>` in `<opendesign_turn_context>`/);
+    assert.match(l1, /consultation\/inspection and ask-first stay exempt/);
     assert.match(l1, /Bounded clarification \(max 1 turn\)/);
+    assert.match(l1, /1 recommended default pre-selected/);
     assert.match(l1, /Never ask a second clarifying round/);
 
     // Routing delegates strictly to L3 <available_skills> without a static skill-name routing table in L1
@@ -115,6 +117,12 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(remixRef, /remix\.themeAi\.parts/);
     assert.match(remixRef, /remix-state\.json/);
 
+    assert.match(l2, /Choice Card \(when clarifying & allowed\)/);
+    assert.match(l2, /opendesign-choice-card/);
+    assert.match(l2, /no `conceptArtOption`/);
+    assert.match(l2, /<clarification>no_card<\/clarification>/);
+    assert.match(l2, /<clarification>forbid<\/clarification>/);
+
     // Zero legacy tool names, zero retired skill names, zero outdated 3D/video prohibition
     assert.doesNotMatch(full, /\bopenmotion_[a-z0-9_]+\b/i);
     assert.doesNotMatch(full, /\bopenmotion-(?:game|design|video|media)\b/i);
@@ -127,15 +135,14 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l1 = buildBusinessInstructions();
     const l2 = buildCloudHostEnvironment();
 
-    // Ambiguous/brief prompt inherits any selected non-super-agent entry mode immediately without asking
-    assert.match(l1, /when `<entry_mode>` is not `super-agent`.*without asking clarifying questions/i);
+    // Brief/ambiguous prompt inherits any selected non-super-agent entry mode as default prior
+    assert.match(l1, /inherit any non-`super-agent` `<entry_mode>` as the default prior/i);
     assert.match(l1, /Treat `<entry_mode>` and UI selections.*default prior for brief\/ambiguous prompts/i);
     // Explicit cross-mode request in user prompt takes precedence over <entry_mode> (never a hard lock)
     assert.match(l1, /explicit category in the prompt wins immediately—even over `<entry_mode>`/i);
     assert.match(l1, /never a hard lock over an explicit request for another category/i);
     // Documents and design scenarios are first-class across L1 and Cloud L2
     assert.match(l1, /documents, interactive prototypes/);
-    assert.match(l1, /slides\/document\/poster\/web -> design/);
     assert.match(l2, /slide decks, documents, prototypes, and HTML posters/);
     assert.match(l2, /`deck`, `document`, `poster`, `prototype`/);
   });
