@@ -598,6 +598,33 @@ function ProjectPreviewCodeView({
   const lineCount = useMemo(() => (fileContent ? fileContent.split('\n').length : 0), [fileContent]);
   const activeMeta = useMemo(() => codeFileMeta(selectedFile), [selectedFile]);
 
+  const preset = designViewports.find(item => item.id === viewport) ?? designViewports[0];
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
+  const hasFixedPreset = Boolean(preset.width && preset.height);
+
+  useEffect(() => {
+    if (mode !== 'preview' || !hasFixedPreset) {
+      setStageSize(null);
+      return;
+    }
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cs = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+      const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+      const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+      const width = Math.max(0, el.clientWidth - padX);
+      const height = Math.max(0, el.clientHeight - padY);
+      setStageSize(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mode, hasFixedPreset, viewport]);
+
   if (mode === 'code') {
     const handleCopyCode = async () => {
       if (!fileContent) return;
@@ -762,14 +789,47 @@ function ProjectPreviewCodeView({
     );
   }
 
-  const preset = designViewports.find(item => item.id === viewport) ?? designViewports[0];
+  const presetScale = preset.width && preset.height && stageSize && stageSize.width > 0 && stageSize.height > 0
+    ? Math.min(stageSize.width / preset.width, stageSize.height / preset.height, 1)
+    : 1;
+  const isScaledPreset = Boolean(preset.width && preset.height && presetScale < 1);
   const frameStyle = preset.width && preset.height
-    ? { width: preset.width, height: preset.height, maxWidth: '100%', maxHeight: '100%' }
+    ? isScaledPreset
+      ? {
+          width: Math.max(1, Math.round(preset.width * presetScale)),
+          height: Math.max(1, Math.round(preset.height * presetScale)),
+          maxWidth: '100%',
+          maxHeight: '100%',
+          minHeight: 0,
+        }
+      : { width: preset.width, height: preset.height, maxWidth: '100%', maxHeight: '100%' }
     : undefined;
+  const iframeElement = (
+    <iframe
+      ref={effectiveIframeRef}
+      key={iframeKey}
+      title={title}
+      {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
+      sandbox={sandbox}
+      {...(allow ? { allow } : {})}
+      onLoad={() => {
+        if (!sourceReady) return;
+        setLoadedFrameIdentity(frameIdentity);
+        onIframeLoad?.();
+      }}
+    />
+  );
 
   return (
-    <div className="om-sa-iframe-stage" data-viewport={viewport}>
-      <div className="om-sa-iframe-frame" ref={frameRef} style={frameStyle}>
+    <div className="om-sa-iframe-stage" ref={stageRef} data-viewport={viewport}>
+      <div
+        className="om-sa-iframe-frame"
+        ref={frameRef}
+        style={frameStyle}
+        data-scaled={isScaledPreset ? 'true' : undefined}
+        data-viewport-width={isScaledPreset && preset.width ? preset.width : undefined}
+        data-viewport-height={isScaledPreset && preset.height ? preset.height : undefined}
+      >
         {!frameLoaded && !frameRevealTimedOut && (previewUrl || srcDoc || awaitingSource) && (
           <div
             className="om-sa-frame-skeleton"
@@ -804,19 +864,19 @@ function ProjectPreviewCodeView({
             )}
           </div>
         )}
-        <iframe
-          ref={effectiveIframeRef}
-          key={iframeKey}
-          title={title}
-          {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
-          sandbox={sandbox}
-          {...(allow ? { allow } : {})}
-          onLoad={() => {
-            if (!sourceReady) return;
-            setLoadedFrameIdentity(frameIdentity);
-            onIframeLoad?.();
-          }}
-        />
+        <div
+          className="om-sa-iframe-scale-box"
+          style={isScaledPreset && preset.width && preset.height
+            ? {
+                width: preset.width,
+                height: preset.height,
+                transform: `scale(${presetScale})`,
+                transformOrigin: 'top left',
+              }
+            : undefined}
+        >
+          {iframeElement}
+        </div>
         {overlay}
       </div>
     </div>
@@ -1154,8 +1214,10 @@ function useIframePreviewBridge({
           return sanitizedPath.split('?')[0];
         }
       })();
-      const w = Math.max(240, Math.round(frameRef.current?.clientWidth ?? 1280));
-      const h = Math.max(240, Math.round(frameRef.current?.clientHeight ?? 800));
+      const logicalWidth = Number(frameRef.current?.dataset.viewportWidth) || frameRef.current?.clientWidth || 1280;
+      const logicalHeight = Number(frameRef.current?.dataset.viewportHeight) || frameRef.current?.clientHeight || 800;
+      const w = Math.max(240, Math.round(logicalWidth));
+      const h = Math.max(240, Math.round(logicalHeight));
       try {
         const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h);
         return shot.dataUrl || null;
@@ -1182,13 +1244,15 @@ function useIframePreviewBridge({
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
+    const logicalWidth = Number(el.dataset.viewportWidth) || Math.round(rect.width);
+    const logicalHeight = Number(el.dataset.viewportHeight) || Math.round(rect.height);
     return {
       left: rect.left,
       top: rect.top,
       width: rect.width,
       height: rect.height,
-      vpWidth: pickedElement?.viewport.width || Math.round(rect.width),
-      vpHeight: pickedElement?.viewport.height || Math.round(rect.height),
+      vpWidth: pickedElement?.viewport.width || logicalWidth,
+      vpHeight: pickedElement?.viewport.height || logicalHeight,
     };
   }, [pickedElement?.viewport.width, pickedElement?.viewport.height]);
 
@@ -1935,7 +1999,16 @@ function GameProjectArtifactView({
   }
 
   if (isolatedPreview?.original === defaultPreviewUrl && isolatedPreview.error && effectiveMode === 'preview') {
-    return <p className="om-gp-error" role="alert">{t('Could not load game files')} · {isolatedPreview.error}</p>;
+    return (
+      <div className="om-sa-iframe-stage" data-viewport={viewport}>
+        <div className="om-sa-iframe-frame">
+          <div className="om-sa-frame-skeleton" data-game-loading="true" data-game-failed="true" role="alert">
+            <span className="om-gp-error">{t('Could not load game files')} · {isolatedPreview.error}</span>
+            <Button variant="secondary" onClick={onReloadPreview}>{t('Retry')}</Button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const frameKey = `${projectId || artifact.id}:${effectiveRevision}:${previewPublication ?? ''}:${reloadKey}`;
@@ -2696,7 +2769,11 @@ export function ArtifactBrowserPane({
   onOpenAccountSettings?: () => void;
   /** Opens the settings a Super Agent account card points at (account or Model providers). */
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
-  onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
+  onAttachBrowserAnnotation?: (
+    attachment: SuperAgentResourceAttachment,
+    sendImmediately?: boolean,
+    sourceChatId?: string | null,
+  ) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInDesignStudio: (projectId: string) => void;
   onOpenInMotionStudio: (projectId: string) => void;
@@ -2761,6 +2838,21 @@ export function ArtifactBrowserPane({
   const [pendingWebUrl, setPendingWebUrl] = useState<string | null>(null);
   const [annotateActive, setAnnotateActive] = useState(false);
   const [annotTool, setAnnotTool] = useState<AnnotationOverlayTool>('select');
+  const mountedRef = useRef(true);
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
+  const annotationSessionRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    annotationSessionRef.current += 1;
+    setAnnotateActive(false);
+    setCapturingScreenshot(false);
+  }, [chatId]);
   const [viewModeMenuOpen, setViewModeMenuOpen] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [webDevicePreset, setWebDevicePreset] = useState<WebDevicePresetId>('responsive');
@@ -3107,22 +3199,29 @@ export function ArtifactBrowserPane({
     sendImmediately: boolean,
   ) => {
     if (!onAttachBrowserAnnotation) return;
+    const sourceChatId = chatId;
+    const session = annotationSessionRef.current;
+    const isStale = () => !mountedRef.current || annotationSessionRef.current !== session || chatIdRef.current !== sourceChatId;
     let screenshotUrl: string | undefined;
     let screenshotPath: string | undefined;
     if (payload.compositedDataUrl) {
       try {
         const uploadDataUrl = await compressAnnotationPngDataUrl(payload.compositedDataUrl);
+        if (isStale()) return;
         const uploaded = await uploadSuperAgentAnnotationImage(
-          chatId,
+          sourceChatId,
           uploadDataUrl,
           effectivePreviewBrowserSessionId,
         );
+        if (isStale()) return;
         screenshotUrl = uploaded.screenshotUrl;
         screenshotPath = uploaded.screenshotPath;
       } catch {
+        if (isStale()) return;
         // Proceed with DOM/element/comment metadata even if screenshot upload fails.
       }
     }
+    if (isStale()) return;
     if (!screenshotUrl) {
       // Some games cannot be captured (the cloud has no browser to take the picture): say what is sent instead.
       onNotify?.(t('The screenshot could not be taken, so only your selection and note are sent.'), 'info');
@@ -3168,7 +3267,7 @@ export function ArtifactBrowserPane({
         ...(resolvedRevision ? { revision: resolvedRevision } : {}),
       },
     };
-    onAttachBrowserAnnotation(attachment, sendImmediately);
+    onAttachBrowserAnnotation(attachment, sendImmediately, sourceChatId);
     setAnnotateActive(false);
   }, [
     onAttachBrowserAnnotation,
@@ -3185,6 +3284,9 @@ export function ArtifactBrowserPane({
 
   const handleCaptureScreenshot = async () => {
     if (!activeArtifact || capturingScreenshot || !onAttachBrowserAnnotation) return;
+    const sourceChatId = chatId;
+    const session = annotationSessionRef.current;
+    const isStale = () => !mountedRef.current || annotationSessionRef.current !== session || chatIdRef.current !== sourceChatId;
     setCapturingScreenshot(true);
     try {
       let dataUrl: string | null = null;
@@ -3201,12 +3303,15 @@ export function ArtifactBrowserPane({
       } else if (previewCaptureRef.current) {
         dataUrl = await previewCaptureRef.current();
       }
+      if (isStale()) return;
       if (!dataUrl) {
         throw new Error(t('Could not capture screenshot'));
       }
 
       const uploadDataUrl = await compressAnnotationPngDataUrl(dataUrl);
-      const uploaded = await uploadSuperAgentAnnotationImage(chatId, uploadDataUrl, effectivePreviewBrowserSessionId);
+      if (isStale()) return;
+      const uploaded = await uploadSuperAgentAnnotationImage(sourceChatId, uploadDataUrl, effectivePreviewBrowserSessionId);
+      if (isStale()) return;
       const screenshotUrl = uploaded.screenshotUrl;
       const screenshotPath = uploaded.screenshotPath;
       const safePageUrl = sanitizeGamePreviewPageUrl(pageUrl);
@@ -3237,11 +3342,15 @@ export function ArtifactBrowserPane({
           ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
           ...(resolvedRevision ? { revision: resolvedRevision } : {}),
         },
-      }, false);
+      }, false, sourceChatId);
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : t('Could not capture screenshot'), 'error');
+      if (!isStale()) {
+        onNotify?.(err instanceof Error ? err.message : t('Could not capture screenshot'), 'error');
+      }
     } finally {
-      setCapturingScreenshot(false);
+      if (!isStale()) {
+        setCapturingScreenshot(false);
+      }
     }
   };
 
@@ -3278,7 +3387,7 @@ export function ArtifactBrowserPane({
         ...(activeArtifact.projectId ? { projectId: activeArtifact.projectId } : {}),
         ...(resolvedRevision ? { revision: resolvedRevision } : {}),
       },
-    }, sendImmediately);
+    }, sendImmediately, chatId);
   };
 
   const handleClearConsole = () => {
@@ -5248,7 +5357,9 @@ export function ArtifactBrowserPane({
               }}
               captureRef={previewCaptureRef}
               onConsoleEntry={pushActivePreviewConsoleEntry}
-              onAttachToChat={onAttachBrowserAnnotation}
+              onAttachToChat={onAttachBrowserAnnotation
+                ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
+                : undefined}
               onAttachFile={filePath => {
                 const base = filePath.split('/').pop() || filePath;
                 onAttachBrowserAnnotation?.({
@@ -5258,7 +5369,7 @@ export function ArtifactBrowserPane({
                   subtitle: `${activeArtifact.title} · ${filePath}`,
                   filePath,
                   artifactId: activeArtifact.id,
-                }, false);
+                }, false, chatId);
               }}
               onNotify={onNotify}
             />
@@ -5278,7 +5389,9 @@ export function ArtifactBrowserPane({
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
             onSnapshotChange={setMotionSnapshot}
-            onAttachAnnotation={onAttachBrowserAnnotation}
+            onAttachAnnotation={onAttachBrowserAnnotation
+              ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
+              : undefined}
             onNotify={onNotify}
           />
         ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
