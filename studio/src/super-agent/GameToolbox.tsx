@@ -110,10 +110,10 @@ function ToolboxCard({ service, hasTarget, attachmentsFull, onTry }: { service: 
         </div>
       </dl>
       <Button
-        variant={ready ? 'primary' : 'secondary'}
+        variant={ready ? 'primary' : 'plain'}
         size="sm"
         type="button"
-        className="om-sa-toolbox-try"
+        className={ready ? 'om-sa-toolbox-try' : 'om-sa-toolbox-try om-sa-toolbox-try-blocked'}
         disabled={!ready}
         data-composer-source
         onClick={onTry}
