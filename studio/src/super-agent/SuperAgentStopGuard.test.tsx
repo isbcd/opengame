@@ -201,6 +201,10 @@ describe('Super Agent Stop deduplication and stale snapshot guard (OPEND-6423)',
     expect(isStaleSuperAgentSnapshot(current, makeChatSnapshot({ id: 'chat-a', state: 'cancelled', updatedAt: 5000 }))).toBe(true);
     // Same millisecond with equal message count is a valid state transition (e.g. running -> cancelled).
     expect(isStaleSuperAgentSnapshot(current, { ...current, state: 'cancelled' })).toBe(false);
+    // Same millisecond and same turn must NOT regress a settled terminal state back to running/waiting (OPEND-6617).
+    const settled = { ...current, state: 'cancelled' as const };
+    expect(isStaleSuperAgentSnapshot(settled, { ...current, state: 'running' })).toBe(true);
+    expect(isStaleSuperAgentSnapshot(settled, { ...current, state: 'waiting' })).toBe(true);
     // Different conversation IDs are never treated as stale relative to each other.
     expect(isStaleSuperAgentSnapshot(current, makeChatSnapshot({ id: 'chat-b', state: 'cancelled', updatedAt: 1000 }))).toBe(false);
   });
@@ -776,5 +780,162 @@ describe('Super Agent Stop deduplication and stale snapshot guard (OPEND-6423)',
       expect(document.body.textContent).toContain('无法停止 Agent');
       expect(document.body.textContent).not.toContain('Could not stop Agent');
     });
+  });
+
+  it('ignores a same-millisecond HTTP fast-ack snapshot arriving after SSE already delivered terminal cancelled (OPEND-6617)', async () => {
+    const chatId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const inputRecord = { requestId: `og-turn:${chatId}:req-1`, sessionId: 's-1', startedAt: 1000 };
+    const runningR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const cancelledR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'cancelled',
+      updatedAt: 2500,
+      remote: {},
+    });
+    const sameMsFastAckR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const stopDeferred = deferred<Response>();
+    installWorkspaceFetch({
+      initialChat: runningR1,
+      onStop: () => stopDeferred.promise,
+    });
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={chatId}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    await act(async () => { container!.querySelector<HTMLButtonElement>('[data-stop]')!.click(); });
+    await flush();
+
+    // SSE delivers terminal cancelled at updatedAt=2500 BEFORE the HTTP fast-ack resolves.
+    const sse = FakeEventSource.instances.at(-1)!;
+    await act(async () => { sse.emit('chat', cancelledR1, '2'); });
+    await flush();
+    expect(container!.querySelector('[data-stop]')).toBeNull();
+
+    // Delayed HTTP fast-ack arrives with the same updatedAt=2500 and same 2 messages:
+    // it must NOT regress the UI or cache back to running/stopping.
+    await act(async () => {
+      stopDeferred.resolve(jsonResponse({ conversation: sameMsFastAckR1 }));
+    });
+    await flush();
+    expect(container!.querySelector('[data-stop]')).toBeNull();
+    expect(peekCachedSuperAgentChat(chatId)?.state).toBe('cancelled');
+  });
+
+  it('does not emit a duplicate rollback toast when SSE reverts stopRequested right after an HTTP 503 Stop failure (OPEND-6617)', async () => {
+    const chatId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const inputRecord = { requestId: `og-turn:${chatId}:req-1`, sessionId: 's-1', startedAt: 1000 };
+    const runningR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const stoppingR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 2500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const revertedR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 3000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const stoppingRetryR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 3500,
+      remote: { activeInput: { ...inputRecord, stopRequested: true } },
+    });
+    const revertedRetryR1 = makeChatSnapshot({
+      id: chatId,
+      state: 'running',
+      updatedAt: 4000,
+      remote: { activeInput: { ...inputRecord } },
+    });
+    const firstStopDeferred = deferred<Response>();
+    let attempt = 0;
+    installWorkspaceFetch({
+      initialChat: runningR1,
+      onStop: async () => {
+        attempt += 1;
+        if (attempt === 1) return firstStopDeferred.promise;
+        return jsonResponse({ conversation: stoppingRetryR1 });
+      },
+    });
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={chatId}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    await act(async () => { container!.querySelector<HTMLButtonElement>('[data-stop]')!.click(); });
+    await flush();
+
+    // SSE delivers stopRequested=true while POST /stop is still in flight, then POST /stop rejects with 503.
+    const sse = FakeEventSource.instances.at(-1)!;
+    await act(async () => { sse.emit('chat', stoppingR1, '2'); });
+    await flush();
+    await act(async () => {
+      firstStopDeferred.resolve(jsonResponse({ error: 'Connection lost.' }, 503));
+    });
+    await flush();
+    expect(document.body.textContent).toContain('Connection lost.');
+
+    // Trailing SSE rollback clears stopRequested for the same input: Stop unlocks without overwriting the 503 toast.
+    await act(async () => { sse.emit('chat', revertedR1, '3'); });
+    await flush();
+    const unlockedBtn = container!.querySelector<HTMLButtonElement>('[data-stop]')!;
+    expect(unlockedBtn.disabled).toBe(false);
+    expect(document.body.textContent).toContain('Connection lost.');
+    expect(document.body.textContent).not.toContain('Could not stop Agent');
+
+    // A later successful fast-ack followed by a genuine async blackhole revert still shows the fallback toast once.
+    await act(async () => { unlockedBtn.click(); });
+    await flush();
+    await act(async () => { sse.emit('chat', revertedRetryR1, '4'); });
+    await flush();
+    expect(document.body.textContent).toContain('Could not stop Agent');
   });
 });

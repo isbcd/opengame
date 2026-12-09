@@ -118,10 +118,20 @@ export function peekCachedSuperAgentChat(id: string): SuperAgentChat | undefined
   return chatCache.get(id)?.value;
 }
 
+const ACTIVE_CHAT_STATES = new Set<SuperAgentChat['state']>(['running', 'waiting']);
+
+function lastUserMessageId(chat: SuperAgentChat): string | null {
+  for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+    if (chat.messages[i]?.role === 'user') return chat.messages[i].id;
+  }
+  return null;
+}
+
 /**
  * Returns true when an incoming snapshot for the same conversation is older than the
  * currently held snapshot (e.g. a delayed Stop HTTP receipt resolving after a newer turn
- * has already started).
+ * has already started, or a same-millisecond fast-ack running snapshot arriving after SSE
+ * already delivered the terminal state for that turn).
  */
 export function isStaleSuperAgentSnapshot(
   current: SuperAgentChat | null | undefined,
@@ -129,7 +139,17 @@ export function isStaleSuperAgentSnapshot(
 ): boolean {
   if (!current || current.id !== incoming.id) return false;
   if (incoming.updatedAt < current.updatedAt) return true;
-  if (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length) return true;
+  if (incoming.updatedAt === current.updatedAt) {
+    if (incoming.messages.length < current.messages.length) return true;
+    if (
+      incoming.messages.length === current.messages.length
+      && !ACTIVE_CHAT_STATES.has(current.state)
+      && ACTIVE_CHAT_STATES.has(incoming.state)
+      && lastUserMessageId(current) === lastUserMessageId(incoming)
+    ) {
+      return true;
+    }
+  }
   return false;
 }
 

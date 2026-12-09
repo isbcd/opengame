@@ -1293,6 +1293,9 @@ export function SuperAgentWorkspace({
   const upsertGlobalConversation = agentTasks?.upsertConversation;
   const translateRef = useRef(t);
   translateRef.current = t;
+  // Tracks activeInput.requestId whose HTTP POST /stop already failed and toasted so a trailing SSE
+  // stopRequested rollback for the same input does not emit a duplicate fallback toast (OPEND-6617).
+  const stopToastSuppressedInputRef = useRef<Map<string, string>>(new Map());
 
   const isChatServerStopping = (chat: SuperAgentChat | null | undefined): boolean => Boolean(
     chat
@@ -1348,8 +1351,19 @@ export function SuperAgentWorkspace({
       setConversations(prev => upsertChatSummary(prev, next));
     }
     setPermissionMode(next.permissionMode);
+    const nextActiveInputId = next.remote?.activeInput?.requestId;
+    const suppressedInputId = stopToastSuppressedInputRef.current.get(next.id);
     if (revertedAsyncStop) {
-      showToast(translateRef.current('Could not stop Agent'));
+      if (suppressedInputId && suppressedInputId === nextActiveInputId) {
+        stopToastSuppressedInputRef.current.delete(next.id);
+      } else {
+        showToast(translateRef.current('Could not stop Agent'));
+      }
+    } else if (
+      suppressedInputId
+      && ((next.state !== 'running' && next.state !== 'waiting') || nextActiveInputId !== suppressedInputId)
+    ) {
+      stopToastSuppressedInputRef.current.delete(next.id);
     }
 
     if (isInitialLoad && next.messages.length > 0) {
@@ -1970,8 +1984,14 @@ export function SuperAgentWorkspace({
     });
     try {
       const result = await stopSuperAgentChat(targetId);
+      stopToastSuppressedInputRef.current.delete(targetId);
       applyChatSnapshot(result.conversation, false);
     } catch (error) {
+      const latestForChat = latestSnapshot.current?.id === targetId ? latestSnapshot.current : currentSnapshot;
+      const failedInputId = latestForChat.remote?.activeInput?.requestId;
+      if (failedInputId) {
+        stopToastSuppressedInputRef.current.set(targetId, failedInputId);
+      }
       showToast(error instanceof Error ? error.message : t('Could not stop Agent'));
     } finally {
       if (stoppingChatMapRef.current.get(targetId) === stopEntry) {

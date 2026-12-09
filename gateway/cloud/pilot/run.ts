@@ -165,6 +165,8 @@ export type PilotTurnDeps = {
   streamSettleMs?: number;
   streamResubscribeMs?: number;
   stopConfirmMs?: number;
+  /** When true, `resumePilotTurn` skips its own initial `cancelPilotInput` call because the caller already armed `stopPilot`. */
+  skipInitialCancel?: boolean;
   log?: (message: string, detail?: Record<string, unknown>) => void;
 };
 
@@ -1067,7 +1069,7 @@ export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Pro
     } catch {
       return { state: 'unreachable' };
     }
-    if (record.stopRequested && await cancelPilotInput(client, record, deps.signal) === 'unreachable') {
+    if (record.stopRequested && !deps.skipInitialCancel && await cancelPilotInput(client, record, deps.signal) === 'unreachable') {
       checkStopped();
       return { state: 'unreachable' };
     }
