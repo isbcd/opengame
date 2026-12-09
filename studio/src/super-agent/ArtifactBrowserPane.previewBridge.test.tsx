@@ -641,6 +641,7 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
           return new Response(
             JSON.stringify({
               url: `${PREVIEW_ORIGIN}/motion-api/games/proj-slow-shot/play/~t/om_gpt_slow.sig/index.html?rev=rev-slow`,
+              revision: 'rev-slow',
               expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
