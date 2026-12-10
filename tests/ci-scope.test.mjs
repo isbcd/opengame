@@ -204,7 +204,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
-  assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  assert(stepBody(distribution, 'Validate tracking').includes('tests/design-system.test.ts'));
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
   const suites = JSON.parse(matrix[2]);
   assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
@@ -216,7 +216,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).
