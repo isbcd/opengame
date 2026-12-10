@@ -213,10 +213,28 @@ it('reports the Hot Games rail view once and leaves arrow browsing unreported', 
 });
 
 it('reports each perk channel once while it is on screen, after the screen is revealed', async () => {
+  // The hero reports channels only once its own visibility observer has seen it in view.
+  const observers: { callback: IntersectionObserverCallback; target?: Element }[] = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    record: { callback: IntersectionObserverCallback; target?: Element };
+    constructor(callback: IntersectionObserverCallback) { this.record = { callback }; observers.push(this.record); }
+    observe(target: Element) { this.record.target = target; }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  });
+  const seeHero = (isIntersecting: boolean) => act(() => {
+    for (const { callback, target } of observers) if (target) callback([{ target, isIntersecting, intersectionRatio: isIntersecting ? 1 : 0 } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+  });
   const { hero } = renderHero();
+  const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
+  act(() => crt.click());
+  await flush();
+  // Revealed but not yet confirmed in view (e.g. a restored scroll position below the hero): nothing yet.
+  expect(calls().filter(call => call.element === 'slide')).toEqual([]);
+  seeHero(true);
   await flush();
   const entryId = calls().find(call => call.event === 'surface_view')?.entry_id;
-  const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
   for (let i = 0; i < 6; i++) act(() => crt.click());
   await flush();
   const slides = calls().filter(call => call.event === 'surface_view' && call.element === 'slide');

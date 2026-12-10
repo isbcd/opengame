@@ -139,7 +139,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     else onUse();
   };
 
-  const launchShowcaseRemix = (item: HubShowcaseCase, promptText: string) => {
+  const launchShowcaseRemix = (item: HubShowcaseCase, promptText: string, position?: number) => {
     const prompt = promptText.trim();
     const aspect = aspectRatioLabel(item.aspectRatio);
     const modality = item.destination.scene.modality;
@@ -158,9 +158,8 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       },
       references: [],
     };
-    // A case's Remix is the same open_in_studio as the hero CTA; hub_video_id and its 1-based position tell the two apart.
-    const position = (hub.cases ?? []).findIndex(entry => entry.id === item.id);
-    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id, video: item.id, ...(position >= 0 ? { position: position + 1 } : {}) });
+    // A case's Remix is the same open_in_studio as the hero CTA; hub_video_id and its 1-based position in the shown list tell the two apart.
+    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id, video: item.id, ...(position ? { position } : {}) });
     openDestination(item.destination, draft);
   };
 

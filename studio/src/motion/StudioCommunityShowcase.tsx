@@ -322,9 +322,8 @@ export function StudioCommunityShowcase({
         autoPlayFirstFold={modality === 'video'}
         active={visible}
         onToast={onToast}
-        onRemix={(item, promptText) => {
-          const index = cases.findIndex(entry => entry.id === item.id);
-          onRemix(item, promptText, resolveItemHub(item), aspectRatioLabel(item.aspectRatio), index >= 0 ? index + 1 : undefined);
+        onRemix={(item, promptText, position) => {
+          onRemix(item, promptText, resolveItemHub(item), aspectRatioLabel(item.aspectRatio), position);
         }}
       />
     </div>

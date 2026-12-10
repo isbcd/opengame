@@ -39,7 +39,8 @@ export interface ModelShowcaseGalleryProps {
   autoPlayFirstFold?: boolean;
   /** Pauses ambient video playback when the parent view is hidden or inactive. */
   active?: boolean;
-  onRemix: (item: ShowcaseCaseEntry, promptText: string) => void;
+  /** `position` is the case's 1-based place in the list as shown (after the tag filter and search). */
+  onRemix: (item: ShowcaseCaseEntry, promptText: string, position?: number) => void;
   onToast?: (message: string, tone: 'info' | 'error') => void;
 }
 
@@ -326,7 +327,8 @@ export function ModelShowcaseGallery({
   const triggerRemix = (item: ShowcaseCaseEntry, promptOverride?: string) => {
     const prompt = (promptOverride ?? t(item.prompt)).trim();
     setActiveCaseId(null);
-    onRemix(item, prompt);
+    const index = filteredCases.findIndex(entry => entry.id === item.id);
+    onRemix(item, prompt, index >= 0 ? index + 1 : undefined);
   };
 
   return (
