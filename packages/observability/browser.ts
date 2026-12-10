@@ -22,7 +22,8 @@ const storageRoutes = [
   /templates\/[^/?#]+\/(?:source|poster|preview)/,
   /template-source/,
 ].map(route => route.source).join('|');
-const apiPrefix = '/(?:api|motion-api)/';
+// `/cloud-api/` carries Super Agent and other migrated API groups (OPEND-6849).
+const apiPrefix = '/(?:api|motion-api|cloud-api)/';
 const storagePath = `${apiPrefix}(?:${storageRoutes})(?=[/?#]|$)`;
 /** Shared RegExp matching API paths that redirect to presigned object storage (must not receive custom trace/session headers). */
 export const PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN = new RegExp(
@@ -70,6 +71,10 @@ export interface CaptureExceptionContext {
   readonly area?: string;
   readonly tags?: Record<string, string>;
   readonly extra?: Record<string, unknown>;
+  /** Event severity; Sentry defaults to `error`. */
+  readonly level?: 'error' | 'warning';
+  /** Groups events by a stable key instead of the stack trace of the reporting call. */
+  readonly fingerprint?: readonly string[];
 }
 
 export interface PerformanceMetricOptions {
@@ -91,6 +96,7 @@ type QueuedOperation =
       readonly error: Error;
       readonly componentStack?: string;
       readonly boundaryName: string;
+      readonly context?: CaptureExceptionContext;
     }
   | { readonly kind: 'metric'; readonly name: string; readonly value: number; readonly options: PerformanceMetricOptions }
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
@@ -223,17 +229,9 @@ function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
           ...(op.options.attributes ? { attributes: op.options.attributes } : {}),
         });
       } else if (op.kind === 'react_boundary') {
-        sdk.setTag('error_boundary', op.boundaryName);
-        sdk.captureReactException(op.error, {
-          componentStack: op.componentStack,
-        });
+        captureBoundaryWithSdk(sdk, op.error, op.componentStack, op.boundaryName, op.context);
       } else if (op.kind === 'exception') {
-        const tags: Record<string, string> = { ...(op.context.tags ?? {}) };
-        if (op.context.area) tags.area = op.context.area;
-        sdk.captureException(op.error, {
-          ...(Object.keys(tags).length > 0 ? { tags } : {}),
-          ...(op.context.extra ? { extra: op.context.extra } : {}),
-        });
+        sdk.captureException(op.error, toCaptureContext(op.context));
       }
     } catch {
       // Never allow buffered telemetry replay to throw.
@@ -396,6 +394,37 @@ export async function waitForBrowserObservabilityReady(): Promise<boolean> {
   return loadPromise;
 }
 
+function toCaptureContext(context: CaptureExceptionContext): {
+  tags?: Record<string, string>;
+  extra?: Record<string, unknown>;
+  level?: 'error' | 'warning';
+  fingerprint?: string[];
+} {
+  const tags: Record<string, string> = { ...(context.tags ?? {}) };
+  if (context.area) tags.area = context.area;
+  return {
+    ...(Object.keys(tags).length > 0 ? { tags } : {}),
+    ...(context.extra ? { extra: context.extra } : {}),
+    ...(context.level ? { level: context.level } : {}),
+    ...(context.fingerprint?.length ? { fingerprint: [...context.fingerprint] } : {}),
+  };
+}
+
+function captureBoundaryWithSdk(
+  sdk: SentryBrowserSdkLike,
+  error: Error,
+  componentStack: string | undefined,
+  boundaryName: string,
+  context?: CaptureExceptionContext,
+): string {
+  sdk.setTag('error_boundary', boundaryName);
+  const hint = context ? toCaptureContext(context) : null;
+  // Keep the two-argument call when there is no per-event context.
+  return hint && Object.keys(hint).length > 0
+    ? sdk.captureReactException(error, { componentStack }, hint)
+    : sdk.captureReactException(error, { componentStack });
+}
+
 export function captureBrowserException(
   error: unknown,
   context: CaptureExceptionContext = {},
@@ -406,21 +435,21 @@ export function captureBrowserException(
     return undefined;
   }
   try {
-    const tags: Record<string, string> = { ...(context.tags ?? {}) };
-    if (context.area) tags.area = context.area;
-    return activeSdk.captureException(error, {
-      ...(Object.keys(tags).length > 0 ? { tags } : {}),
-      ...(context.extra ? { extra: context.extra } : {}),
-    });
+    return activeSdk.captureException(error, toCaptureContext(context));
   } catch {
     return undefined;
   }
 }
 
+/**
+ * Reports an error caught by a React error boundary. `context` adds per-event tags or extras
+ * (for example the route that failed) without changing the scope of later events.
+ */
 export function captureReactBoundaryError(
   error: Error,
   info: Pick<ErrorInfo, 'componentStack'>,
   boundaryName = 'StudioErrorBoundary',
+  context?: CaptureExceptionContext,
 ): string | undefined {
   if (!enabled) return undefined;
   if (!activeSdk) {
@@ -429,17 +458,42 @@ export function captureReactBoundaryError(
       error,
       componentStack: info.componentStack ?? undefined,
       boundaryName,
+      ...(context ? { context } : {}),
     });
     return undefined;
   }
   try {
-    activeSdk.setTag('error_boundary', boundaryName);
-    return activeSdk.captureReactException(error, {
-      componentStack: info.componentStack ?? undefined,
-    });
+    return captureBoundaryWithSdk(activeSdk, error, info.componentStack ?? undefined, boundaryName, context);
   } catch {
     return undefined;
   }
+}
+
+const ROUTE_ROOT_SEGMENT = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const ROUTE_WORD_SEGMENT = /^[a-z][a-z-]{0,31}$/;
+const MAX_ROUTE_SEGMENTS = 4;
+
+/**
+ * Describes a Studio pathname for error grouping without identifiers: the first segment is kept,
+ * later lowercase words are kept and any other segment (IDs, slugs with digits, encoded text)
+ * becomes `:id`. Query strings and fragments are never included.
+ */
+export function describeBrowserRoute(pathname?: string): string {
+  let raw = pathname;
+  if (raw === undefined) {
+    try {
+      raw = typeof window === 'undefined' ? '' : window.location.pathname;
+    } catch {
+      raw = '';
+    }
+  }
+  const path = String(raw ?? '').split(/[?#]/, 1)[0] ?? '';
+  const segments = path.split('/').filter(Boolean);
+  if (segments.length === 0) return '/';
+  const described = segments.slice(0, MAX_ROUTE_SEGMENTS).map((segment, index) =>
+    (index === 0 ? ROUTE_ROOT_SEGMENT : ROUTE_WORD_SEGMENT).test(segment) ? segment : ':id');
+  if (segments.length > MAX_ROUTE_SEGMENTS) described.push('…');
+  return `/${described.join('/')}`;
 }
 
 /**

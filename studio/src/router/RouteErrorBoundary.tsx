@@ -1,3 +1,4 @@
+import { captureReactBoundaryError, describeBrowserRoute } from '@openmotion/observability/browser';
 import { Button } from 'open-design-ui/button';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RecoveryScreen } from '../components/RecoveryScreen';
@@ -17,6 +18,8 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, { err
   static getDerivedStateFromError(error: Error) { return { error }; }
   componentDidCatch(error: Error, info: ErrorInfo) {
     recordBrowserDiagnostic('route_error', error.message, info.componentStack ?? error.stack);
+    // React stops a caught error here, so the root handlers never see it (OPEND-6849).
+    captureReactBoundaryError(error, info, 'RouteErrorBoundary', { tags: { route: describeBrowserRoute() } });
   }
   render() {
     if (!this.state.error) return this.props.children;
