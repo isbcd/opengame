@@ -11,18 +11,14 @@ import { modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
 import { modelFields, send } from './reporting';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
   YEAR_END_CAMPAIGN,
-  blackFridayHeroActive,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
-  readBlackFridayCountdown,
   readYearEndCountdown,
   yearEndHeroActive,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
-import { resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
@@ -63,13 +59,12 @@ function resolveYearEndGridCopy(t: Translate) {
   };
 }
 
-/** Compact campaign card beside the model tiles: mirrors the active Explore hero (Black Friday or Year-End), with its own entry id. */
-function CampaignCard({ active, yearEnd = false, onExpire, onMarkCheckoutReturn }: { active: boolean; yearEnd?: boolean; onExpire: () => void; onMarkCheckoutReturn?: (entryId: string) => void }) {
+/** Compact Year-End campaign card beside the model tiles, with its own entry id. */
+function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: boolean; onExpire: () => void; onMarkCheckoutReturn?: (entryId: string) => void }) {
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
-  const blackFridayCopy = resolveExploreHeroCopy(t);
   const yearEndCopy = resolveYearEndGridCopy(t);
-  const [time, setTime] = useState(() => (yearEnd ? readYearEndCountdown() : readBlackFridayCountdown()));
+  const [time, setTime] = useState(() => readYearEndCountdown());
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const viewReportedRef = useRef(false);
   // The route viewport owns the listener so it outlives Explore; the local one is only a fallback when rendered alone.
@@ -89,19 +84,14 @@ function CampaignCard({ active, yearEnd = false, onExpire, onMarkCheckoutReturn 
   useEffect(() => {
     if (!active) return;
     const tick = () => {
-      if (yearEnd) {
-        if (!yearEndHeroActive()) { onExpire(); return; }
-        setTime(readYearEndCountdown());
-        return;
-      }
-      if (!blackFridayHeroActive()) { onExpire(); return; }
-      setTime(readBlackFridayCountdown());
+      if (!yearEndHeroActive()) { onExpire(); return; }
+      setTime(readYearEndCountdown());
     };
     const timer = window.setInterval(tick, 1000);
     tick();
     return () => window.clearInterval(timer);
-  }, [active, yearEnd, onExpire]);
-  const campaignId = yearEnd ? YEAR_END_CAMPAIGN : BLACK_FRIDAY_CAMPAIGN;
+  }, [active, onExpire]);
+  const pricingContext = { campaignId: YEAR_END_CAMPAIGN };
   const claim = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
@@ -114,35 +104,28 @@ function CampaignCard({ active, yearEnd = false, onExpire, onMarkCheckoutReturn 
       entry_id: clickedId,
     });
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, {
-      campaignId,
+      campaignId: YEAR_END_CAMPAIGN,
       persistAuthContext: true,
     });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
-      campaign_id: campaignId, entry_id: clickedId, destination, interaction_method: interactionMethod,
+      campaign_id: YEAR_END_CAMPAIGN, entry_id: clickedId, destination, interaction_method: interactionMethod,
     });
     if (cloud) report('landing_pricing');
     else routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
-  const sectionLabel = yearEnd ? yearEndCopy.sectionLabel : blackFridayCopy.sectionLabel;
-  const headline = yearEnd ? yearEndCopy.headline : blackFridayCopy.cnHeadline;
-  const primaryCta = yearEnd ? yearEndCopy.primaryCta : blackFridayCopy.primaryCta;
   return (
-    <div className="om-home-card om-home-grid-campaign" data-campaign-theme={yearEnd ? 'year-end' : 'black-friday'} role="group" aria-label={sectionLabel}>
+    <div className="om-home-card om-home-grid-campaign" data-campaign-theme="year-end" role="group" aria-label={yearEndCopy.sectionLabel}>
       <time className="om-home-grid-countdown" dateTime={time.datetime}>
         <span><b>{time.hours}</b>h</span><span><b>{time.minutes}</b>m</span><span><b>{time.seconds}</b>s</span>
       </time>
       <strong className="om-home-grid-campaign-title" lang="en">
-        {yearEnd ? (
-          <><span>{yearEndCopy.titleLead}</span><span className="om-home-grid-campaign-title-accent">{yearEndCopy.titleHighlight}</span></>
-        ) : (
-          <><span>BLACK FRIDAY</span><span>50% OFF</span></>
-        )}
+        <span>{yearEndCopy.titleLead}</span><span className="om-home-grid-campaign-title-accent">{yearEndCopy.titleHighlight}</span>
       </strong>
-      <p>{headline}</p>
-      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId, { campaignId })} {...pricingLinkTargetProps()}
-        onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{primaryCta}</a>
+      <p>{yearEndCopy.headline}</p>
+      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId, pricingContext)} {...pricingLinkTargetProps()}
+        onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{yearEndCopy.primaryCta}</a>
     </div>
   );
 }
@@ -172,10 +155,11 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireC
     if (!model) return [];
     try { return [{ entry, model, target: modelDestination(model) }]; } catch { return []; }
   });
-  // In cloud mode beside the Black Friday campaign card, wait for runnable models instead of flashing
+  // In cloud mode beside the campaign card, wait for runnable models instead of flashing
   // 6 empty grey skeleton tiles that collapse when the account has no runnable cloud models.
-  const hideTiles = failed || (catalog ? !tiles.length : (cloud && showCampaign));
-  if (hideTiles && !showCampaign) return null;
+  const showYearEndCard = showCampaign && yearEnd;
+  const hideTiles = failed || (catalog ? !tiles.length : (cloud && showYearEndCard));
+  if (hideTiles && !showYearEndCard) return null;
   const open = (model: Model, target: StudioDestination, position: number) => {
     trackV2ElementClicked({
       page: 'explore',
@@ -190,9 +174,9 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireC
     onNavigate(target);
   };
   return (
-    <section className="om-home-model-grid" data-campaign={showCampaign || undefined} data-tiles={hideTiles ? undefined : true}
+    <section className="om-home-model-grid" data-campaign={showYearEndCard || undefined} data-tiles={hideTiles ? undefined : true}
       aria-label={t('Generate with a model')} aria-busy={!catalog && !failed}>
-      {showCampaign && <CampaignCard active={active} yearEnd={yearEnd} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
+      {showYearEndCard && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       {!hideTiles && <div className="om-home-model-grid-tiles">
         {!catalog ? GRID_MODELS.map(entry => <Skeleton key={entry.modelId} className="om-home-model-tile-skeleton" />)
           : tiles.map(({ entry, model, target }, index) => (

@@ -209,7 +209,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "做一条网一促销，或提醒用户活动何时结束。",
     "Black Friday Skills": "黑五 Skill",
     "View collection": "查看专题",
-    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。"
+    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。",
+    "Sale promo Skills": "促销 Skill"
   },
   "ja": {
     "Editable project": "編集可能なプロジェクト",
@@ -341,7 +342,8 @@
     "Generate with AI": "AI で生成",
     "Make it ready to publish:": "公開に向けて仕上げる：",
     "AI voiceover / BGM": "AI ナレーション / BGM",
-    "AI cover / clips": "AI カバー / クリップ"
+    "AI cover / clips": "AI カバー / クリップ",
+    "Sale promo Skills": "セール販促スキル"
   },
   "ko": {
     "Editable project": "편집 가능한 프로젝트",
@@ -473,7 +475,8 @@
     "Generate with AI": "AI로 생성",
     "Make it ready to publish:": "게시할 수 있게 완성하기:",
     "AI voiceover / BGM": "AI 내레이션 / BGM",
-    "AI cover / clips": "AI 커버 / 클립"
+    "AI cover / clips": "AI 커버 / 클립",
+    "Sale promo Skills": "세일 프로모션 스킬"
   },
   "de": {
     "Editable project": "Bearbeitbares Projekt",
@@ -605,7 +608,8 @@
     "Generate with AI": "Mit KI generieren",
     "Make it ready to publish:": "Bereit zur Veröffentlichung machen:",
     "AI voiceover / BGM": "KI-Voiceover / BGM",
-    "AI cover / clips": "KI-Cover / Clips"
+    "AI cover / clips": "KI-Cover / Clips",
+    "Sale promo Skills": "Aktions-Skills"
   },
   "fr": {
     "Editable project": "Projet modifiable",
@@ -737,7 +741,8 @@
     "Generate with AI": "Générer avec l’IA",
     "Make it ready to publish:": "Finaliser pour la publication :",
     "AI voiceover / BGM": "Voix off / BGM IA",
-    "AI cover / clips": "Couverture / clips IA"
+    "AI cover / clips": "Couverture / clips IA",
+    "Sale promo Skills": "Skills promo"
   },
   "ru": {
     "Editable project": "Редактируемый проект",
@@ -869,7 +874,8 @@
     "Generate with AI": "Создать с ИИ",
     "Make it ready to publish:": "Подготовьте видео к публикации:",
     "AI voiceover / BGM": "ИИ-озвучка / BGM",
-    "AI cover / clips": "ИИ-обложка / клипы"
+    "AI cover / clips": "ИИ-обложка / клипы",
+    "Sale promo Skills": "Промо-скиллы"
   },
   "es": {
     "Editable project": "Proyecto editable",
@@ -1001,7 +1007,8 @@
     "Generate with AI": "Generar con IA",
     "Make it ready to publish:": "Déjalo listo para publicar:",
     "AI voiceover / BGM": "Locución / BGM con IA",
-    "AI cover / clips": "Portada / clips con IA"
+    "AI cover / clips": "Portada / clips con IA",
+    "Sale promo Skills": "Skills promocionales"
   },
   "pt-BR": {
     "Editable project": "Projeto editável",
@@ -1133,7 +1140,8 @@
     "Generate with AI": "Gerar com IA",
     "Make it ready to publish:": "Deixe pronto para publicar:",
     "AI voiceover / BGM": "Narração / BGM com IA",
-    "AI cover / clips": "Capa / clipes com IA"
+    "AI cover / clips": "Capa / clipes com IA",
+    "Sale promo Skills": "Skills promocionais"
   },
   "it": {
     "Editable project": "Progetto modificabile",
@@ -1265,7 +1273,8 @@
     "Generate with AI": "Genera con IA",
     "Make it ready to publish:": "Rendilo pronto per la pubblicazione:",
     "AI voiceover / BGM": "Voce / BGM IA",
-    "AI cover / clips": "Copertina / clip IA"
+    "AI cover / clips": "Copertina / clip IA",
+    "Sale promo Skills": "Skill promozionali"
   },
   "tr": {
     "Editable project": "Düzenlenebilir proje",
@@ -1397,6 +1406,7 @@
     "Generate with AI": "Yapay zeka ile üret",
     "Make it ready to publish:": "Yayınlamaya hazır hale getirin:",
     "AI voiceover / BGM": "YZ seslendirme / BGM",
-    "AI cover / clips": "YZ kapak / klipler"
+    "AI cover / clips": "YZ kapak / klipler",
+    "Sale promo Skills": "Promosyon Skill’leri"
   }
 }

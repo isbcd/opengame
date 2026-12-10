@@ -360,6 +360,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Review instruction',
   'Revoking…',
   'Run the Black Friday campaign workflow',
+  'Run the promo campaign workflow',
   'Saved {size}',
   'Scroll left',
   'Scroll right',

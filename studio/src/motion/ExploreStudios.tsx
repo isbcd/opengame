@@ -30,7 +30,6 @@ import { ExploreFableGames, ExploreGameTemplates, ExploreSeedanceBanner, ModelCo
 import { StoryCard } from './ModelStoryGallery';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { ExploreSpotlight, featuredSceneIds } from './ExploreSpotlight';
-import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { ExploreYearEndArcadeHero } from './ExploreYearEndArcadeHero';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { HomeGameShelf } from './HomeGameShelf';
@@ -845,13 +844,6 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
       onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}
-    {showBlackFridayHero && !showYearEndHero && !isExploreHome && (
-      <ExploreBlackFridayHero
-        active={props.active}
-        onExpire={expireHeroCampaign}
-        onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
-      />
-    )}
     {isExploreHome ? <div className="om-discovery-page om-home-templates" ref={homeTemplatesRoot}>
       {gamesEnabled && <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />}
       {gamesEnabled && <HomeGameShelf active={props.active} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />}

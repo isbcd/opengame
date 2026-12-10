@@ -268,7 +268,7 @@ describe("Studio entry shell dependency boundary", () => {
   it("keeps ExploreStudios, HomeLanding, and BriefStep decoupled from heavy ModelHub showcase catalogs", () => {
     const explore = path.resolve(studioSrcDir, "motion/ExploreStudios.tsx");
     const exploreGraph = collectStaticImportGraph(explore);
-    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreYearEndArcadeHero.tsx"))).toBe(true);
     expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
     for (const heavyModule of [
       "motion/modelHubs.ts",
