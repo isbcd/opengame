@@ -74,6 +74,8 @@ function renderForSubmit(options: {
   onSendResult: boolean;
   chat?: SuperAgentChat;
   requestedMode?: SuperAgentCreationModeId | null;
+  requestedModeExplicit?: boolean;
+  onUpdateQueued?: React.ComponentProps<typeof ConversationStream>['onUpdateQueued'];
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
@@ -102,6 +104,8 @@ function renderForSubmit(options: {
           chat={options.chat ?? null}
           requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
           requestedDesignModule={options.requestedDesignModule ?? null}
+          requestedModeExplicit={options.requestedModeExplicit}
+          onUpdateQueued={options.onUpdateQueued}
           loading={false}
           loadFailed={false}
           sending={false}
@@ -957,4 +961,73 @@ it('unlocks the new composer scope when it switches away from a pending game sca
   expect(sendBtn().hasAttribute('data-sending')).toBe(false);
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('Make a second neon remix');
+});
+
+it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a 10-second opening animation.';
+  for (const confirmDuration of [false, true]) {
+    const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'motion', promptText: query, onSendResult: true });
+    if (confirmDuration) {
+      act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+      const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill'))
+        .find(button => button.textContent === '15s');
+      expect(duration?.getAttribute('aria-pressed')).toBe('true');
+      act(() => duration!.click());
+    }
+    await clickSend();
+    expect(sends[0].text).toBe(query);
+    expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionDuration', source: confirmDuration ? 'explicit' : 'default', label: '15s' }),
+      expect.objectContaining({ optionKey: 'motionFps', source: 'default', label: '30fps' }),
+    ]));
+  }
+});
+
+it('sends a chosen game genre independently of the query, default orientation and business model', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a kitten stacking puzzle.';
+  const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'game', requestedModeExplicit: true, promptText: query, onSendResult: true });
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-game-genre-card[data-genre="shooter"]')!.click());
+  await clickSend();
+  expect(sends[0].text).toBe(query);
+  expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'mode', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameGenre', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameOrientation', source: 'default' }),
+    expect.objectContaining({ optionKey: 'gamePlayableAd', source: 'default' }),
+  ]));
+});
+
+it('retains original option sources and only replaces a manually edited field on a queued turn', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const saved = [
+    { kind: 'mode' as const, label: 'Motion', source: 'explicit' as const, optionKey: 'mode' },
+    { kind: 'param' as const, label: '20s', source: 'explicit' as const, optionKey: 'motionDuration' },
+    { kind: 'param' as const, label: '9:16', source: 'default' as const, optionKey: 'motionAspect' },
+  ];
+  const update = vi.fn(async () => true);
+  renderForSubmit({
+    agents, engine: 'codex', onSendResult: true, requestedMode: null, onUpdateQueued: update,
+    chat: {
+      id: 'queue', title: 'Queued turn', engine: 'codex', permissionMode: 'auto', state: 'idle',
+      createdAt: 1, updatedAt: 1, artifacts: [], approvals: [], messages: [],
+      queuedMessages: [{ id: 'q', requestId: 'q', text: 'Animate this.', mode: 'motion', createdAt: 1, updatedAt: 1, contextTags: saved }],
+    },
+  });
+  const edit = () => act(() => container!.querySelector<HTMLButtonElement>('.om-sa-queue-row [aria-label="Edit"]')!.click());
+  edit();
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: saved }));
+  edit();
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+  const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')).find(button => button.textContent === '30s');
+  act(() => duration!.click());
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
+    saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
+  ] }));
 });

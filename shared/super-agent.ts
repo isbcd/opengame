@@ -675,6 +675,9 @@ export type SuperAgentToolEvent = {
 export type SuperAgentContextTag = {
   kind: 'mode' | 'param' | 'skill';
   label: string;
+  /** Absence on legacy turns means no selection was recorded. */
+  source?: 'explicit' | 'default';
+  optionKey?: string;
   icon?: string;
   designScenario?: DesignScenarioId;
   tone?: 'coding' | 'agent' | 'image' | 'video' | 'audio';

@@ -8,9 +8,11 @@ import {
   projectMountPath,
 } from '../shared/agent-projects.ts';
 import {
+  composerTurnOptions,
   renderTurnContext,
   resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_BYTES,
+  TURN_CONTEXT_MAX_OPTIONS,
   type TurnContextProject,
 } from '../shared/agent-turn-context.ts';
 import { GAMEPLAY_SCREENSHOTS_MAX, normalizeGameplayScreenshots, parseGameplayScreenshotPath } from '../shared/game-contract.ts';
@@ -35,16 +37,33 @@ test('a turn without projects renders only the entry mode', () => {
     '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>');
 });
 
+test('selecting a studio does not also select the engine named on its display chip', () => {
+  const chip = { kind: 'mode', label: 'AI video', source: 'explicit' } as const;
+  assert.deepEqual(composerTurnOptions({ mode: 'motion', contextTags: [chip] }), [{ ...chip, label: 'motion' }]);
+  assert.deepEqual(composerTurnOptions({ contextTags: [chip] }), [{ ...chip, source: 'default' }]);
+});
+
 test('the options sent with the turn follow the entry mode, escaped, trimmed and capped', () => {
-  assert.equal(renderTurnContext({ entryMode: 'game', options: ['Platformer', ' Pixel <art> ', ''] }),
+  const option = (label: string) => ({ kind: 'param', label, source: 'explicit' } as const);
+  assert.equal(renderTurnContext({ entryMode: 'game', options: [option('Platformer'), option(' Pixel <art> '), option('')] }),
     '<opendesign_turn_context><entry_mode>game</entry_mode><requested_options><option>Platformer</option>'
     + '<option>Pixel &lt;art&gt;</option></requested_options></opendesign_turn_context>');
-  const many = renderTurnContext({ entryMode: 'game', options: Array.from({ length: 20 }, (_, index) => `o${index}`) });
-  assert.equal(many.match(/<option>/g)?.length, 16);
-  const long = renderTurnContext({ entryMode: 'game', options: ['界'.repeat(100)] });
-  assert.equal(long.match(/界/g)?.length, 26);
-  const withProject = renderTurnContext({ entryMode: 'game', options: ['9:16'], active: game('game_1') });
+  const many = renderTurnContext({ entryMode: 'game', options: Array.from({ length: 100 }, (_, index) => option(`o${index}`)) });
+  assert.equal(many.match(/<option>/g)?.length, TURN_CONTEXT_MAX_OPTIONS);
+  const withProject = renderTurnContext({ entryMode: 'game', options: [option('9:16')], active: game('game_1') });
   assert.match(withProject, /^<opendesign_turn_context>\n  <entry_mode>game<\/entry_mode>\n  <requested_options><option>9:16<\/option><\/requested_options>\n  <active_project /);
+});
+
+test('long fallback options leave room for explicit selections and the rest of the turn context', () => {
+  const options = [
+    ...Array.from({ length: 20 }, () => ({ kind: 'param' as const, label: '&'.repeat(600) })),
+    { kind: 'param' as const, label: 'https://example.test/' + 'page/'.repeat(100), source: 'explicit' as const, optionKey: 'webReferenceUrl' },
+  ];
+  for (const active of [undefined, game('g', { description: 'long description '.repeat(400) })]) {
+    const block = renderTurnContext({ entryMode: 'website', options, active });
+    assert.ok(bytes(block) <= TURN_CONTEXT_MAX_BYTES);
+    assert.ok(block.includes(options.at(-1)!.label));
+  }
 });
 
 test('the active project and references render in the agreed shape', () => {
@@ -173,7 +192,7 @@ test('fine-grained entry modes and document project category render cleanly into
 
   const docBlock = renderTurnContext({
     entryMode: 'document',
-    options: ['Document'],
+    options: [{ kind: 'param', label: 'Document', source: 'explicit' }],
     active: {
       studio: 'design',
       category: 'document',

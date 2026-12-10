@@ -252,6 +252,7 @@ export function GameStudio({
   // Portrait games default to a playable ad.
   const [playableAd, setPlayableAd] = useState(true);
   const adBuild = orientation === 'portrait' && playableAd;
+  const explicitGameOptions = useRef(new Set<string>());
   const [prompt, setPrompt] = useState('');
   const [menu, setMenu] = useState<Menu>('genre');
   const [submitting, setSubmitting] = useState(false);
@@ -629,7 +630,7 @@ export function GameStudio({
   };
   const started = (
     created: GameCreated,
-    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean },
+    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] },
   ): 'super_agent' | 'detail' => {
     rememberInstruction(created.game.id, created.agentInstruction);
     statuses.current.set(created.game.id, created.game.status);
@@ -643,7 +644,7 @@ export function GameStudio({
       const ready = created.game.status === 'ready' || created.game.status === 'published';
       setOpenIdState(null);
       const handoff = buildSuperAgentHandoff(toGameCapabilityRef(created.game, displayTitle), {
-        prompt: buildGameUserPrompt(created.game, locale),
+        prompt: options?.userPrompt ?? buildGameUserPrompt(created.game, locale),
         hiddenInstructions: buildGameHiddenInstructions(
           created.game,
           created.agentInstruction,
@@ -652,7 +653,7 @@ export function GameStudio({
             ? { builtInTemplateRemix: true, hasUserPromptText: false, locale }
             : undefined,
         ),
-        contextTags: buildGameContextTags(created.game, t),
+        contextTags: buildGameContextTags(created.game, t, options?.explicitOptionKeys),
         locale,
         newChat: true,
         autoSend: true,
@@ -666,10 +667,10 @@ export function GameStudio({
   };
   const createError = (error: unknown) => error instanceof TypeError || offline ? 'service_unavailable' as const : 'rejected' as const;
   /** The cloud Agent creates new games itself: send it the brief and the chosen options instead of a game. */
-  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0]) => {
+  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0], explicitOptionKeys?: string[]) => {
     if (!cloud || !chrome?.openInSuperAgent) return false;
     setOpenIdState(null);
-    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t), mode: 'game', newChat: true, autoSend: true });
+    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t, explicitOptionKeys), mode: 'game', newChat: true, autoSend: true });
     return true;
   };
   const continueInSuperAgent = (game: GameCard, instruction: string) => {
@@ -776,11 +777,12 @@ export function GameStudio({
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
     try {
       const input = { prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild };
-      // The composed brief carries the chosen options in the text, which a handoff waiting for the Agent keeps.
-      if (briefCloudAgent(brief, input)) { setPrompt(''); return; }
+      const userPrompt = prompt.trim() || t('Create a game');
+      const explicitOptionKeys = [...explicitGameOptions.current];
+      if (briefCloudAgent(userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
       const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify(input)) });
       createRequest.current = null;
-      reportGameCreate('brief', { game: created.game, handoff: started(created) }, tracked); setPrompt('');
+      reportGameCreate('brief', { game: created.game, handoff: started(created, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
       reportGameCreate('brief', { error: createError(error) }, tracked);
@@ -952,10 +954,19 @@ export function GameStudio({
     }]),
   ];
 
+  const pickOrientation = (id: 'landscape' | 'portrait') => {
+    explicitGameOptions.current.add('gameOrientation');
+    if (id === orientation) return;
+    reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) });
+    explicitGameOptions.current.delete('gamePlayableAd');
+    if (id === 'portrait') setPlayableAd(true);
+    setOrientation(id);
+  };
+
   const options: { id: string; label: string; cover?: string | null; selected: boolean; pick: () => void }[] = menu === 'genre'
-    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => setGenre(genre === id ? null : id) }))
-    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { setStyle(style === id ? null : id); setMenu('genre'); } }))
-    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { setSetting(setting === id ? null : id); setMenu('genre'); } }));
+    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => { explicitGameOptions.current.add('gameGenre'); setGenre(genre === id ? null : id); } }))
+    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { explicitGameOptions.current.add('gameStyle'); setStyle(style === id ? null : id); setMenu('genre'); } }))
+    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { explicitGameOptions.current.add('gameSetting'); setSetting(setting === id ? null : id); setMenu('genre'); } }));
 
   const openGameRef = useRef(open);
   openGameRef.current = open;
@@ -998,10 +1009,10 @@ export function GameStudio({
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
               <RemixIcon name="landscape-line" size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
             <span className="om-game-ratio" role="radiogroup" aria-label={t('Aspect ratio')}>
-              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => { if (orientation !== id) reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) }); if (id === 'portrait' && orientation !== 'portrait') setPlayableAd(true); setOrientation(id); }}>
+              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
                 <RemixIcon name={id === 'portrait' ? 'smartphone-line' : 'computer-line'} size={15} />{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
-            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
+            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
             <IconButton variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
               icon={<RemixIcon name={submitting ? 'loader-4-line' : 'arrow-up-line'} size={18} />} />
           </div>

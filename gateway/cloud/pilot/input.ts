@@ -25,6 +25,7 @@ import {
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
 import {
+  composerTurnOptions,
   renderTurnContext,
   resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_REFERENCES,
@@ -200,9 +201,9 @@ export function conversationEntryMode(chat: EntryModeChat): EntryMode {
 }
 
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */
-export function turnOptions(turn: PilotTurn): string[] {
+export function turnOptions(turn: PilotTurn): SuperAgentContextTag[] {
   const message = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
-  return (message?.contextTags ?? []).filter(tag => tag.kind === 'param').map(tag => tag.label);
+  return composerTurnOptions(message);
 }
 
 /** One conversation project as the turn context lists it; `game` is its card, when it could be read. */
@@ -350,7 +351,7 @@ export function formatTurnContext(
   entryMode: EntryMode,
   active: PilotContextProject | undefined,
   others: readonly PilotContextProject[],
-  options: readonly string[] = [],
+  options: readonly SuperAgentContextTag[] = [],
   clarification?: TurnContextClarification,
   /** The sandbox folder of the conversation's outputs project and how it is mounted (OPEND-6755). */
   outputs?: TurnContext['outputs'],

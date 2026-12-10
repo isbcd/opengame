@@ -200,12 +200,15 @@ describe('Super Agent SSOT modelParams', () => {
 
   it('migrates compatible SSOT parameters across models and drops incompatible values', () => {
     // Seedance (`ratio`) -> Wan 2.2 (`aspect_ratio`) via standardKey='aspectRatio' + shared `seed`
+    const transfers: Record<string, string> = {};
     const migratedVideo = migrateModelParameters(
       seedance,
       wan22,
       { ratio: '16:9', resolution: '1080p', bitrate_mode: 'high', seed: 42 },
-      'video',
+      'video', false, undefined,
+      (from, to) => { transfers[from] = to; },
     );
+    expect(transfers).toEqual({ ratio: 'aspect_ratio', seed: 'seed' });
     expect(migratedVideo).toEqual({
       aspect_ratio: '16:9',
       seed: 42,

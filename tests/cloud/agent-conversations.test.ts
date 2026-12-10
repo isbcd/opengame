@@ -38,7 +38,14 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       const turnsB = createPgPilotTurnStores(handle.db, devConfig, { holder: 'replica-b' }).forOwner(owner);
 
       // Creating, reading and listing.
-      const created = chatWith('chat-1', 'First', [message('m-1', 'hello'), message('m-2', 'there')]);
+      const userTurn = {
+        ...message('m-1', 'Make a 10-second animation'), role: 'user',
+        contextTags: [
+          { kind: 'param', optionKey: 'motionDuration', source: 'default', label: '15s' },
+          { kind: 'param', optionKey: 'motionFps', source: 'explicit', label: '30fps' },
+        ],
+      };
+      const created = chatWith('chat-1', 'First', [userTurn, message('m-2', 'there')]);
       const v1 = await a.chats.save(created, { version: null });
       assert.equal(v1, 1);
       await assert.rejects(b.chats.save(created, { version: null }), { message: CHAT_SAVE_CONFLICT }, 'a conversation is created once');
@@ -52,7 +59,7 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       assert.equal(await turnsA.hold('chat-1'), true);
       const [first] = await messageRows('chat-1');
       await new Promise(resolve => setTimeout(resolve, 20));
-      const streaming = chatWith('chat-1', 'First', [message('m-1', 'hello'), message('m-2', 'there, more')]);
+      const streaming = chatWith('chat-1', 'First', [userTurn, message('m-2', 'there, more')]);
       const v2 = await a.chats.save(streaming, { version: v1, turn: true });
       assert.equal(v2, 2);
       const afterStream = await messageRows('chat-1');

@@ -315,7 +315,7 @@ describe('editing a playable remix copy', () => {
       [],
     );
     expect(prefix).toContain('Players: Single player');
-    expect(prefix).toContain('Format hint: Playable ad (UI default, non-binding)');
+    expect(prefix).toContain('Game type: Ad-revenue game (UI default, non-binding)');
 
     const directive = buildModeHiddenDirective(
       { id: 'game', label: 'Game', placeholder: '', icon: 'gamepad-line', tone: 'agent' } as any,
