@@ -2304,8 +2304,8 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 });
 
 it.each([
-  ['2026-12-15T12:00:00+08:00', false],
-  ['2026-12-10T12:00:00+08:00', true],
+  ['2027-01-01T12:00:00+08:00', false],
+  ['2026-12-10T18:00:00+08:00', true],
 ] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));

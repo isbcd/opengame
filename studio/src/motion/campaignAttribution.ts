@@ -18,12 +18,12 @@ export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
 
 /**
  * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
- * and events. Scheduled to launch 2026-12-10 00:00 Beijing time (tonight at midnight) and end right after 2027-01-01
+ * and events. Scheduled to launch 2026-12-10 17:00 Beijing time and end right after 2027-01-01
  * 23:59:59 Beijing time (2027-01-02 00:00:00+08:00); the end is also the countdown's end.
  * Before launch, teammates/QA can preview all touchpoints via `?preview=yearend` or
  * `localStorage.setItem('opengame.preview.yearend', '1')`.
  */
-export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T00:00:00+08:00');
+export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
 export const BLACK_FRIDAY_ENDS_AT = Date.parse('2027-01-02T00:00:00+08:00');
 export const YEAR_END_CAMPAIGN_PREVIEW_PARAM = 'yearend';
 export const YEAR_END_CAMPAIGN_PREVIEW_KEY = 'opengame.preview.yearend';
@@ -61,11 +61,11 @@ export function blackFridayHeroActive(now = Date.now()) {
 }
 
 /**
- * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 00:00 Beijing time and ends right at
+ * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 17:00 Beijing time and ends right at
  * 2027-01-01 00:00 Beijing time. Before launch, teammates can preview it via `?preview=yearend-hero` or
  * `localStorage.setItem('opengame.preview.yearend-hero', '1')`.
  */
-export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T00:00:00+08:00');
+export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
 export const YEAR_END_HERO_ENDS_AT = Date.parse('2027-01-01T00:00:00+08:00');
 export const YEAR_END_HERO_PREVIEW_PARAM = 'yearend-hero';
 export const YEAR_END_HERO_PREVIEW_KEY = 'opengame.preview.yearend-hero';
@@ -91,7 +91,7 @@ export function yearEndHeroActive(now = Date.now()): boolean {
   return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
 }
 
-export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 00:00 +08:00
+export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
 
 function readRollingCountdown(endsAt: number, now = Date.now()) {
   const remainingMs = Math.max(0, endsAt - now);
@@ -119,6 +119,10 @@ function readRollingCountdown(endsAt: number, now = Date.now()) {
 
 export function readBlackFridayCountdown(now = Date.now()) {
   return readRollingCountdown(BLACK_FRIDAY_ENDS_AT, now);
+}
+
+export function readBlackFridayHeroCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_HERO_ENDS_AT, now);
 }
 
 export function readYearEndCountdown(now = Date.now()) {
