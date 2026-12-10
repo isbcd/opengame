@@ -5,12 +5,12 @@ import {
   type SuperAgentPermissionMode,
 } from '../../../shared/super-agent';
 import { getSuperAgentPreferences, updateSuperAgentPreferences } from '../super-agent/superAgentClient';
-import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from './cloudRuntime';
+import { isKnownCloudGuest } from './cloudRuntime';
 import { readStudioUiPreferences, writeStudioUiPreferences } from './studioUiPreferences';
 
 const FOLLOW_UP_EVENT = 'motion:super-agent-follow-up-change';
 const AUTO_MULTIMODAL_EVENT = 'motion:super-agent-auto-multimodal-change';
-const DEFAULT_FOLLOW_UP_BEHAVIOR: SuperAgentFollowUpMode = 'steer';
+const DEFAULT_FOLLOW_UP_BEHAVIOR: SuperAgentFollowUpMode = 'queue';
 const DEFAULT_PERMISSION_MODE: SuperAgentPermissionMode = 'auto';
 const DEFAULT_AUTO_MULTIMODAL_GENERATION = DEFAULT_SUPER_AGENT_PREFERENCES.autoMultimodalGeneration;
 let autoMultimodalMutationVersion = 0;
@@ -63,15 +63,11 @@ export function saveLastCloudModel(value: string): void {
   void updateSuperAgentPreferences({ cloudModel: value }).catch(() => {});
 }
 
-function defaultFollowUpBehavior(): SuperAgentFollowUpMode {
-  return getCachedCloudDisklessMode() ? 'queue' : DEFAULT_FOLLOW_UP_BEHAVIOR;
-}
-
-/** Reads the persisted default follow-up behavior (`queue` by default in cloud mode, `steer` locally). */
+/** Reads the persisted default follow-up behavior (`queue` by default, or an explicit `steer` override). */
 export function savedFollowUpBehavior(): SuperAgentFollowUpMode {
   const value = readStudioUiPreferences().superAgentFollowUpBehavior;
   if (value === 'queue' || value === 'steer') return value;
-  return defaultFollowUpBehavior();
+  return DEFAULT_FOLLOW_UP_BEHAVIOR;
 }
 
 /** Updates the persisted default follow-up behavior and notifies active listeners. */
@@ -90,11 +86,9 @@ function subscribe(listener: () => void): () => void {
   };
   window.addEventListener(FOLLOW_UP_EVENT, listener);
   window.addEventListener('storage', onStorage);
-  const unsubscribeCloud = subscribeCloudDisklessMode(() => listener());
   return () => {
     window.removeEventListener(FOLLOW_UP_EVENT, listener);
     window.removeEventListener('storage', onStorage);
-    unsubscribeCloud();
   };
 }
 
