@@ -1272,7 +1272,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(cancelTracked[0]?.failure_code, 'upstream_error');
       assert.equal(cancelTracked[0]?.failure_category, 'upstream');
       assert.equal(cancelTracked[0]?.upstream_error_code, 'user_cancelled');
-      assert.equal(cancelTracked[0]?.remote_task_id, 'remote_cancel_1');
 
       // 2. Upstream failed -> exactly ONE failed SSE event carrying upstream errorCode (never duplicate STORAGE_ERROR).
       const failEvents: Array<Record<string, unknown>> = [];
@@ -1419,9 +1418,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(tracked502[0]?.failure_code, 'upstream_error');
       assert.equal(tracked502[0]?.failure_category, 'upstream');
       assert.equal(tracked502[0]?.upstream_error_code, 'http_502');
-      assert.equal(tracked502[0]?.remote_task_id, undefined);
 
-      // 2. Download stage failure -> failure_stage='download', failure_code='download_failed', failure_category='infra', remote_task_id preserved, no internal code leak
+      // 2. Download stage failure -> failure_stage='download', failure_code='download_failed', failure_category='infra', no internal code leak
       const trackedDl: Array<Record<string, unknown>> = [];
       await assert.rejects(() =>
         processMediaGenerateJob(
@@ -1466,9 +1464,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedDl[0]?.failure_code, 'download_failed');
       assert.equal(trackedDl[0]?.failure_category, 'infra');
       assert.equal(trackedDl[0]?.upstream_error_code, undefined);
-      assert.equal(trackedDl[0]?.remote_task_id, 'mit_dl_fail_1');
 
-      // 3. Poll timeout -> failure_code='upstream_timeout', failure_category='upstream', remote_task_id preserved, no SERVICE_UNAVAILABLE leak
+      // 3. Poll timeout -> failure_code='upstream_timeout', failure_category='upstream', no SERVICE_UNAVAILABLE leak
       const trackedTimeout: Array<Record<string, unknown>> = [];
       const timeoutJobId = randomUUID();
       await assert.rejects(() =>
@@ -1509,7 +1506,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedTimeout[0]?.failure_code, 'upstream_timeout');
       assert.equal(trackedTimeout[0]?.failure_category, 'upstream');
       assert.equal(trackedTimeout[0]?.upstream_error_code, undefined);
-      assert.equal(trackedTimeout[0]?.remote_task_id, 'mit_timeout_1');
 
       // 4. retry_save_generation remote failure with synthesized gateway code -> stays upstream (not forced to save) and never emits synthesized code
       const trackedRetryFail: Array<Record<string, unknown>> = [];
@@ -1555,7 +1551,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedRetryFail[0]?.failure_code, 'upstream_error');
       assert.equal(trackedRetryFail[0]?.failure_category, 'upstream');
       assert.equal(trackedRetryFail[0]?.upstream_error_code, undefined);
-      assert.equal(trackedRetryFail[0]?.remote_task_id, 'mit_retry_fail_1');
 
       // 5. retry_save_generation poll timeout -> upstream_timeout / upstream (not save / timeout / infra)
       const trackedRetryTimeout: Array<Record<string, unknown>> = [];
@@ -1703,7 +1698,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedSynthCancel[0]?.failure_code, 'upstream_error');
       assert.equal(trackedSynthCancel[0]?.failure_category, 'upstream');
       assert.equal(trackedSynthCancel[0]?.upstream_error_code, undefined);
-      assert.equal(trackedSynthCancel[0]?.remote_task_id, 'mit_synth_cancel_1');
 
       // 8. Local cancel already recorded as 'cancelling' in PG before Redis abort arrives -> outcome='cancelled'
       const trackedPgCancelling: Array<Record<string, unknown>> = [];

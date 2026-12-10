@@ -3874,7 +3874,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...(event.failureCode ? { failure_code: event.failureCode } : {}),
           ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
           ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
-          ...(event.remoteTaskId ? { remote_task_id: event.remoteTaskId } : {}),
           duration_ms: event.durationMs,
           ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
           ...(event.workId ? { work_id: event.workId } : {}),

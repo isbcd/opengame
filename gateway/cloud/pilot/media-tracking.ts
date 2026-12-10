@@ -609,12 +609,6 @@ function buildGenerationFinishedEvent(
     params.outcomeInfo.outcome !== 'success'
       ? extractPilotUpstreamErrorCode(params.record)
       : undefined;
-  const remoteTaskId =
-    params.outcomeInfo.outcome !== 'success'
-      ? sanitizeV2EntityId(
-          readString(params.record, 'remoteTaskId') ?? readString(params.record, 'taskId'),
-        )
-      : undefined;
 
   return {
     generationId,
@@ -630,7 +624,6 @@ function buildGenerationFinishedEvent(
     ...(params.outcomeInfo.failureCode ? { failureCode: params.outcomeInfo.failureCode } : {}),
     ...(params.outcomeInfo.failureCategory ? { failureCategory: params.outcomeInfo.failureCategory } : {}),
     ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
-    ...(remoteTaskId ? { remoteTaskId } : {}),
     durationMs,
     ...(safeWorkId ? { workId: safeWorkId } : {}),
     workType: safeWorkId ? workCtx.workType : 'none',

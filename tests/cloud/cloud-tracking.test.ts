@@ -7285,7 +7285,7 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(normalizeToolName('generate_media'), 'media_generate');
   });
 
-  it('validates generation_finished upstream_error_code and remote_task_id contract constraints', async () => {
+  it('validates generation_finished upstream_error_code contract constraints', async () => {
     const capture = createPosthogCapture();
     const tracking = createCloudTracking('1.0.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
     const ok = tracking.trackGenerationFinished(
@@ -7311,7 +7311,6 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
         failure_code: 'upstream_error',
         failure_category: 'upstream',
         upstream_error_code: 'http_502',
-        remote_task_id: 'mit_abc123456789',
         duration_ms: 1200,
       },
     );
@@ -7348,7 +7347,6 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     await tracking.shutdown({ timeoutMs: 2000 });
     assert.equal(capture.events.length, 1);
     assert.equal(capture.events[0]!.properties.upstream_error_code, 'http_502');
-    assert.equal(capture.events[0]!.properties.remote_task_id, 'mit_abc123456789');
   });
 
   it('tracks Motion archive export (HTTP + MCP) and archive import with work_created and export_finished', async () => {

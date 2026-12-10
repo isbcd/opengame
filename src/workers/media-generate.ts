@@ -515,7 +515,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let savePending = retrySave;
   let currentStage: V2GenerationFailureStage = 'upstream';
   let pollTimedOut = false;
-  let trackedRemoteId: string | null = null;
   let parsedModality: AssetModality | null = null;
   let parsedSpec: ParsedGenerationInput | null = null;
   let actorUserId: string | undefined;
@@ -546,8 +545,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       jobState === 'completed' ? 'success' : jobState === 'cancelled' ? 'cancelled' : 'failure';
     const safeUpstreamCode =
       outcome !== 'success' ? sanitizeV2UpstreamErrorCode(failure?.upstreamErrorCode) : undefined;
-    const safeRemoteTaskId =
-      outcome !== 'success' ? sanitizeV2EntityId(trackedRemoteId) : undefined;
     const failInfo =
       outcome === 'failure'
         ? classifyGenerationFailure(failure?.errorCode, failure?.stage, safeUpstreamCode)
@@ -595,7 +592,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             }
           : {}),
         ...(safeUpstreamCode ? { upstream_error_code: safeUpstreamCode } : {}),
-        ...(safeRemoteTaskId ? { remote_task_id: safeRemoteTaskId } : {}),
         duration_ms: durationMs,
         queue_ms: queueMs,
         ...(workId ? { work_id: workId } : {}),
@@ -705,7 +701,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       (name === 'resume_generation'
         ? (payload as MediaGeneratePayloadMap['resume_generation']).remoteId
         : null);
-    trackedRemoteId = remoteId;
 
     if (!remoteId) {
       await publishProgress('running', 'uploading', 10);
@@ -741,7 +736,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
 
       remoteId = submitted.remoteTaskId;
-      trackedRemoteId = remoteId;
 
       // CRITICAL INVARIANT: Persist remote_id to PG BEFORE entering the poll loop!
       const persisted = await deps.db

@@ -143,7 +143,6 @@ export interface CloudBridgeGenerationFinishedEvent {
   readonly failureCode?: V2GenerationFailureCode;
   readonly failureCategory?: V2FailureCategory;
   readonly upstreamErrorCode?: string;
-  readonly remoteTaskId?: string;
   readonly durationMs: number;
   readonly queueMs?: number;
   readonly workId?: string;

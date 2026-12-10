@@ -685,7 +685,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     );
   });
 
-  it('aligns Pilot media failure classification and forwards upstream_error_code + remote_task_id without leaking internal codes', async () => {
+  it('aligns Pilot media failure classification and forwards upstream_error_code without leaking internal codes', async () => {
     // 1. Numeric "429" inside message/ID must NOT trigger rate_limited/user
     const fake429Text = extractPilotMediaGenerationEvents({
       callId: 'call-k2-fake429',
@@ -733,7 +733,6 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(tierLimit[0]!.failureCode, 'rate_limited');
     assert.equal(tierLimit[0]!.failureCategory, 'user');
     assert.equal(tierLimit[0]!.upstreamErrorCode, 'tier_limit_exceeded');
-    assert.equal(tierLimit[0]!.remoteTaskId, 'mit_tier_001');
 
     const upstream429 = extractPilotMediaGenerationEvents({
       callId: 'call-k2-up429',
@@ -765,7 +764,6 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(downloadFail?.failureStage, 'download');
     assert.equal(downloadFail?.failureCode, 'download_failed');
     assert.equal(downloadFail?.failureCategory, 'infra');
-    assert.equal(downloadFail?.remoteTaskId, 'mit_dl_001');
 
     const disabledFail = extractPilotMediaGenerationEvent({
       callId: 'call-disabled-1',
@@ -797,7 +795,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(upstream502[0]!.failureCategory, 'upstream');
     assert.equal(upstream502[0]!.upstreamErrorCode, 'http_502');
 
-    // 4. Success events omit upstreamErrorCode and remoteTaskId
+    // 4. Success events omit upstreamErrorCode
     const okJob = extractPilotMediaGenerationEvents({
       callId: 'call-ok-1',
       tool: 'opendesign_job_read',
@@ -820,7 +818,6 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     });
     assert.equal(okJob[0]!.outcome, 'success');
     assert.equal(okJob[0]!.upstreamErrorCode, undefined);
-    assert.equal(okJob[0]!.remoteTaskId, undefined);
 
     // 5. Full contract validation through createCloudTracking
     const capture = createPosthogCapture();
@@ -857,7 +854,6 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
         failure_code: ev.failureCode,
         failure_category: ev.failureCategory,
         upstream_error_code: ev.upstreamErrorCode,
-        remote_task_id: ev.remoteTaskId,
         duration_ms: ev.durationMs,
       },
     );
@@ -865,6 +861,5 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     await tracking.shutdown({ timeoutMs: 2000 });
     assert.equal(capture.events.length, 1);
     assert.equal(capture.events[0]!.properties.upstream_error_code, 'tier_limit_exceeded');
-    assert.equal(capture.events[0]!.properties.remote_task_id, 'mit_tier_001');
   });
 });
