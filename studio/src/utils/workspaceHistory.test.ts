@@ -39,7 +39,7 @@ it('remembers a Studio click on the same route and clears it for the next implic
   const sources = { page: null, settings: null };
   writeWorkspaceHistory(target, false, sources);
   const routeIndex = workspaceHistoryIndex();
-  expect(history.state.selectedAgentMode).toBeNull();
+  expect(history.state).not.toHaveProperty('selectedAgentMode');
   writeWorkspaceHistory(target, false, { ...sources, selectedAgentMode: 'game' });
   expect(workspaceHistoryIndex()).toBe(routeIndex);
   expect(history.state.selectedAgentMode).toBe('game');

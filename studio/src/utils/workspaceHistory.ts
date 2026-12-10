@@ -97,7 +97,7 @@ export function workspaceHistorySource(): WorkspaceSource | null {
 }
 
 export function workspaceSelectedAgentMode(): string | null {
-  const state = (activeBridge?.getLocationState() ?? history.state?.usr ?? history.state) as WorkspaceLocationState | null;
+  const state = (activeBridge ? activeBridge.getLocationState() : history.state?.usr ?? history.state) as WorkspaceLocationState | null;
   return state?.selectedAgentMode ?? null;
 }
 
@@ -127,11 +127,17 @@ export function navigateWorkspaceHistory(
   if (url.origin !== location.origin) throw new Error('Workspace navigation must stay on this origin');
   const relativeTarget = `${url.pathname}${url.search}${url.hash}`;
 
+  const sourceState: WorkspaceLocationState = sources ? {
+    [sourceKey]: sources.page,
+    [settingsSourceKey]: sources.settings,
+    ...(sources.selectedAgentMode || workspaceSelectedAgentMode()
+      ? { selectedAgentMode: sources.selectedAgentMode ?? null }
+      : {}),
+  } : {};
+
   if (activeBridge) {
     const existing = (activeBridge.getLocationState() as WorkspaceLocationState | null | undefined) ?? {};
-    const nextState: WorkspaceLocationState = sources
-      ? { ...existing, [sourceKey]: sources.page, [settingsSourceKey]: sources.settings, selectedAgentMode: sources.selectedAgentMode ?? null }
-      : existing;
+    const nextState = sources ? { ...existing, ...sourceState } : existing;
     const shouldReplace = replace || url.href === location.href;
     const stateChanged = Boolean(
       sources && (
@@ -153,7 +159,6 @@ export function navigateWorkspaceHistory(
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex()!;
   const session = workspaceHistorySession()!;
-  const sourceState = sources ? { [sourceKey]: sources.page, [settingsSourceKey]: sources.settings, selectedAgentMode: sources.selectedAgentMode ?? null } : {};
   if (url.href === location.href || replace) {
     if (url.href !== location.href || Object.entries(sourceState).some(([key, value]) => history.state?.[key] !== value)) {
       history.replaceState({ ...history.state, ...sourceState }, '', url);
