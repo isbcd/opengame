@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { assetVersions } from '../db/schema/blobs-assets.ts';
+import { assets, assetVersions } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import { deterministicUuid } from './shelf-asset-store.ts';
@@ -65,8 +65,8 @@ const archiveColumns = {
 };
 
 /**
- * Which save of the export this is. Each save after the saved version was deleted gets new library asset and version
- * IDs, because the deleted ones remain bound to their earlier Shelf commits.
+ * Which save of the export this is. Each save after the saved version was deleted or trashed gets new library asset
+ * and version IDs, because the earlier ones remain bound to their Shelf commits (and a trashed asset can be restored).
  */
 export function exportArchiveGeneration(inputPayload: unknown): number {
   const generation = (inputPayload as { saveGeneration?: unknown } | null)?.saveGeneration;
@@ -90,7 +90,8 @@ export async function loadExportArchives(
   for (const row of rows) {
     const exportJobId = byArchiveId.get(row.id);
     if (!exportJobId) continue;
-    // A completed save whose asset version was deleted no longer counts as saved, so it can be saved again.
+    // A completed save whose asset version was deleted or moved to the Trash no longer counts as saved, so it can be
+    // saved again.
     if (row.state === 'completed' && !present.has(savedVersionId(row) ?? '')) continue;
     statuses.set(exportJobId, toStatus(row));
   }
@@ -102,20 +103,24 @@ function savedVersionId(row: ArchiveJobRow): string | undefined {
   return typeof result.versionId === 'string' ? result.versionId : undefined;
 }
 
-/** The saved asset versions of completed archive rows that still exist in the library. */
+/**
+ * The saved asset versions of completed archive rows that are still in the library. A version whose asset is in the
+ * Trash does not count: the library list hides it, so the export offers saving again rather than a link to nothing.
+ */
 async function presentVersionIds(db: Database, workspaceId: string, rows: readonly ArchiveJobRow[]): Promise<Set<string>> {
   const ids = rows.filter((row) => row.state === 'completed').map(savedVersionId).filter((id): id is string => Boolean(id));
   if (ids.length === 0) return new Set();
   const found = await db
     .select({ id: assetVersions.id })
     .from(assetVersions)
-    .where(and(eq(assetVersions.workspaceId, workspaceId), inArray(assetVersions.id, ids)));
+    .innerJoin(assets, and(eq(assets.id, assetVersions.assetId), eq(assets.workspaceId, workspaceId)))
+    .where(and(eq(assetVersions.workspaceId, workspaceId), inArray(assetVersions.id, ids), eq(assets.trashed, false)));
   return new Set(found.map((row) => row.id));
 }
 
 /**
  * Starts saving a completed export to the library, or reports the save already done. A failed save, or one whose
- * saved asset version was since deleted, starts again;
+ * saved asset version was since deleted or moved to the Trash, starts again;
  * a queued or running one is queued again under the same queue job ID, which the queue keeps to one run. The caller
  * checks that the export is completed and that the user may write.
  */
@@ -156,7 +161,8 @@ export async function requestExportArchive(
   if (saved) return toStatus(row);
 
   let current: ArchiveJobRow = row;
-  // A failed save starts again under the same IDs; a completed one whose asset version was deleted starts a new save.
+  // A failed save starts again under the same IDs; a completed one whose asset version was deleted or trashed starts a
+  // new save.
   // An existing queued or running save is queued again in case its queue job was lost, and its timestamp marks the
   // new request.
   if (created.length === 0) {

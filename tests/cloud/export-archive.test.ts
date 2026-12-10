@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type { Database } from '../../src/db/client.ts';
 import { buildExportArchiveJobId } from '../../src/infra/queues.ts';
@@ -19,6 +21,7 @@ const EXPORT_V2 = '55555555-5555-4555-8555-555555555555';
 /** A queue-driven stand-in for the Drizzle calls the archive service makes. */
 function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], created = false) {
   const queue = [...selectQueue];
+  const selectConditions: SQL[] = [];
   const inserts: unknown[] = [];
   const updates: unknown[] = [];
   const thenable = (rows: unknown[]) => {
@@ -36,7 +39,14 @@ function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], creat
     select: () => {
       const chain: Record<string, unknown> = {
         from: () => chain,
-        where: () => chain,
+        innerJoin: (_table: unknown, on: SQL) => {
+          selectConditions.push(on);
+          return chain;
+        },
+        where: (condition: SQL) => {
+          selectConditions.push(condition);
+          return chain;
+        },
         limit: () => chain,
         then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
           Promise.resolve(queue.shift() ?? []).then(ok, err),
@@ -56,7 +66,7 @@ function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], creat
       },
     }),
   };
-  return { db: db as unknown as Database, inserts, updates };
+  return { db: db as unknown as Database, inserts, updates, selectConditions };
 }
 
 function archiveRow(state: string, extra: Record<string, unknown> = {}) {
@@ -187,6 +197,21 @@ describe('export archive: requestExportArchive', () => {
     const statuses = await loadExportArchives(db, WID, [EXPORT_V1, EXPORT_V2]);
     assert.equal(statuses.get(EXPORT_V1)?.versionId, 'kept');
     assert.equal(statuses.has(EXPORT_V2), false);
+  });
+
+  it('counts a saved version only while its asset is out of the Trash', async () => {
+    const savedRow = { ...archiveRow('completed', { resultJson: { assetId: 'a', versionId: 'trashed' } }), id: exportArchiveJobId(EXPORT_V1) };
+    const { db, selectConditions } = fakeDb([[savedRow], []]);
+    const statuses = await loadExportArchives(db, WID, [EXPORT_V1]);
+    assert.equal(statuses.has(EXPORT_V1), false);
+
+    // The version lookup joins its asset and requires it not to be trashed.
+    const dialect = new PgDialect();
+    const [, joinOn, versionWhere] = selectConditions.map((condition) => dialect.sqlToQuery(condition));
+    assert.match(joinOn.sql, /"assets"\."id" = "asset_versions"\."asset_id"/);
+    assert.match(versionWhere.sql, /"assets"\."trashed" = \$(\d+)/);
+    const index = Number(/"assets"\."trashed" = \$(\d+)/.exec(versionWhere.sql)?.[1]) - 1;
+    assert.equal(versionWhere.params[index], false);
   });
 
   it('maps archive rows back to their exports and omits exports never saved', async () => {
