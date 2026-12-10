@@ -11,9 +11,9 @@ import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { isStudioSaveErrorAlreadyToasted } from '../utils/studioSaveDiagnostics';
 import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/timelineMediaActionError';
-import { detectMonetizationGateFromError, failureCardHookId, handleMonetizationGateError, openMonetizationGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError } from './monetization/monetizationGateBus';
+import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
-import { newTrackingId, reportEntitlementGateClick } from './pageTracking';
 import { send } from './reporting';
 import { requestedProject } from './workspaceRouting';
 
@@ -60,6 +60,11 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const popover = useMediaPopoverPosition(request.anchor, 640, active);
   const delivered = useRef(new Set<string>());
   const submission = useRef<{ hash: string; id: string } | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const mediaKind: Modality = kind === 'music' || kind === 'voice' ? 'audio' : kind;
   const activeProjectId = usePlayerStore(s => s.timelineProjectId);
   const activeSession = usePlayerStore(s => s.timelineSessionEpoch);
@@ -119,7 +124,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       : !choices.some(available) && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
-  async function submit() {
+  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
+  async function submit(autoRetry = false) {
     if (!model) return;
     setBusy(true); setError('');
     try {
@@ -128,18 +134,49 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
       const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
-      if (submission.current?.hash !== hash) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
+      if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
         const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
-        setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
+        if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      handleMonetizationGateError(e, { pageName: 'studio', studioId: 'motion', modality: mediaKind, provider: model.provider });
+      if (mountedRef.current) setError(msg);
+      if (autoRetry) throw e;
+      handleMonetizationGateError(
+        e,
+        {
+          pageName: 'studio',
+          studioId: 'motion',
+          modality: mediaKind,
+          provider: model.provider,
+          onRecovered: () => {
+            if (!mountedRef.current) return;
+            return submitRef.current(true);
+          },
+        },
+        { openModal: mountedRef.current },
+      );
     }
-    finally { setBusy(false); }
+    finally { if (mountedRef.current) setBusy(false); }
+  }
+  submitRef.current = submit;
+  async function retryFailedJob(failedJob: GenerationJob) {
+    const { job } = await generateAsset({
+      modality: failedJob.modality,
+      model: failedJob.model.id,
+      mode: failedJob.model.mode,
+      prompt: failedJob.prompt,
+      projectId: failedJob.projectId ?? (projectId || undefined),
+      parameters: failedJob.parameters,
+      ...(failedJob.reference?.path ? { referenceAsset: failedJob.reference.path } : {}),
+      ...(failedJob.usage ? { usage: failedJob.usage } : {}),
+      idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
+    });
+    if (mountedRef.current) {
+      setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
+    }
   }
   async function runTimelineAction(action: 'place' | 'replace', job: GenerationJob, asset: string) {
     const target = request.target;
@@ -220,34 +257,19 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     )}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
       <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
-      {job.error && (() => {
-        const jobModality: Modality = job.modality === 'image' || job.modality === 'video' || job.modality === 'audio' ? job.modality : mediaKind;
-        const failedGate = detectMonetizationGateFromError(
-          { code: job.errorCode, message: job.error },
-          { pageName: 'studio', studioId: 'motion', modality: jobModality, provider: job.model.provider },
-        );
-        const failureHookId = failedGate ? failureCardHookId(failedGate) : 'failure_card_topup';
-        return <>
+      {job.error && (
+        <>
           <p className="motion-media-error">{t(job.error)}</p>
-          {failedGate && (
-            <Button
-              variant="plain"
-              className="motion-media-connect"
-              onClick={() => {
-                const entryId = newTrackingId();
-                reportEntitlementGateClick('studio', 'open_pricing', failureHookId, {
-                  entry_id: entryId,
-                  studio_id: 'motion',
-                  modality: jobModality,
-                });
-                openMonetizationGate({ ...failedGate, entryId, hookId: failureHookId });
-              }}
-            >
-              {t(failedGate.kind === 'balance' ? 'Top up or upgrade' : 'Upgrade plan')}
-            </Button>
-          )}
-        </>;
-      })()}
+          <FailureCardGateButton
+            job={job}
+            pageName="studio"
+            studioId="motion"
+            fallbackModality={mediaKind}
+            className="motion-media-connect"
+            onRetryJob={retryFailedJob}
+          />
+        </>
+      )}
       {job.assets.map(asset => <div className="motion-generated-asset" key={asset.path}>
         {asset.available !== false && nativeProjectId && asset.mimeType.startsWith('image/') && <img alt={job.prompt} src={`/api/projects/${encodeURIComponent(nativeProjectId)}/preview/${asset.path}`} />}
         <span><strong>{asset.path.split('/').pop()}</strong><small>{t(asset.available === false ? 'File moved or removed · check the media library' : 'Saved to project assets')}</small></span>

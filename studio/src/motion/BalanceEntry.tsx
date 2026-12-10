@@ -32,9 +32,10 @@ const OUTLINE = 'M15 1.5 A13.5 13.5 0 1 1 14.99 1.5';
 /** Remaining plan credits as a ring round the avatar; laid over it, the ring adds no size of its own. */
 export function BalanceRing({ share }: { share: number }) {
   const percent = Math.round(share * 100);
-  return <svg className={styles.ring} viewBox="0 0 30 30" aria-hidden="true" data-share={percent}>
+  const low = share <= 0.25;
+  return <svg className={styles.ring} viewBox="0 0 30 30" aria-hidden="true" data-share={percent} data-low={low || undefined}>
     <path className={styles.ringTrack} d={OUTLINE} pathLength={100} />
-    {percent > 0 && <path className={styles.ringFill} d={OUTLINE} pathLength={100} strokeDasharray={`${percent} 100`} />}
+    {percent > 0 && <path className={styles.ringFill} data-low={low || undefined} d={OUTLINE} pathLength={100} strokeDasharray={`${percent} 100`} />}
   </svg>;
 }
 

@@ -401,6 +401,21 @@ it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-
   vi.unstubAllGlobals();
 });
 
+it('falls back to neutral Pricing for signed-in Free–Max accounts outside the campaign window', async () => {
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'plus', user: { email: 'ada@example.com' } })));
+  try {
+    await act(async () => { root.render(<I18nProvider key="off-season" initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const link = container.querySelector('a')!;
+    expect(link.getAttribute('data-campaign')).toBe('standard');
+    expect(link.textContent).toBe('定价');
+    expect(link.getAttribute('aria-label')).toBe('定价');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('navigates Pricing links in the same tab in a top-level browser and uses _blank in the desktop app', () => {
   render(<PricingEntry trackingPage="studio" />);
   expect(container.querySelector('a')?.getAttribute('target')).toBeNull();

@@ -3248,6 +3248,11 @@ function TurnTimeoutCard({
   );
 }
 
+// Keys of monetization gate cards that already recovered and triggered auto-resume (survives remounts).
+const recoveredGateKeys = new Set<string>();
+/** Test-only: clear recovered gate action card state. */
+export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
+
 export function GateActionCard({
   card,
   handoffKey,
@@ -3268,28 +3273,64 @@ export function GateActionCard({
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
+  const gateKey = handoffKey ?? card.id;
+  const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
   useEffect(() => {
-    if (!hookId || reportedRef.current) return;
+    setRecovered(recoveredGateKeys.has(gateKey));
+  }, [gateKey]);
+
+  useEffect(() => {
+    if (!hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
       ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
     });
-  }, [hookId, entryId, campaign]);
+  }, [hookId, entryId, campaign, recovered]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp });
+  const { account } = useAccountSummary({ eager: isTopUp && !recovered });
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
   const quotaPercent = isTopUp && account?.state === 'signed-in'
     ? quotaShare(account.quota)
     : null;
+
+  const handleRecovered = onResume
+    ? async () => {
+        await onResume(card, { key: gateKey });
+        recoveredGateKeys.add(gateKey);
+        setRecovered(true);
+      }
+    : undefined;
+
+  if (recovered) {
+    const recoveredTitle = t(
+      isTopUp
+        ? 'Balance topped up — continuing your request'
+        : isBillingAttention
+          ? 'Billing updated — continuing your request'
+          : 'Plan upgraded — continuing your request',
+    );
+    return (
+      <div className="om-sa-action-card" data-kind={card.kind} data-recovered="true" role="status" aria-label={recoveredTitle}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name="checkbox-circle-line" size={15} />
+            </span>
+            <strong>{recoveredTitle}</strong>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   function handleTrigger() {
     if (hookId) {
@@ -3308,7 +3349,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3323,7 +3364,7 @@ export function GateActionCard({
         hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
         ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3335,7 +3376,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3348,7 +3389,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3391,7 +3432,7 @@ export function GateActionCard({
       studioId: 'game',
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
-      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
     });
   }
 

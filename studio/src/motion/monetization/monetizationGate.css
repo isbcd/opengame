@@ -115,7 +115,15 @@
   color: var(--motion-yearend-arcade-extrude-1);
 }
 
+.om-mg-popup:focus {
+  outline: none;
+}
+
 .om-mg-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -123,11 +131,22 @@
   border-radius: var(--motion-radius-md);
   background: transparent;
   color: var(--motion-muted);
+  cursor: pointer;
 }
 
 .om-mg-close:hover {
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
   color: var(--motion-strong);
+}
+
+.om-mg-close:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.om-mg-close:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
 }
 
 /* Band 2: Body (muted copy + horizontal KV rows + lightweight borderless perks) */
@@ -210,12 +229,13 @@
 
 .om-mg-perks-list li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--motion-space-8);
 }
 
 .om-mg-perks-list li svg {
   flex: none;
+  margin-top: 3px;
   color: var(--motion-success);
 }
 
@@ -238,23 +258,23 @@
 
 .om-mg-promo-copy {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--motion-space-6);
   min-width: 0;
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .om-mg-promo-copy span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .om-mg-promo-icon {
   flex: none;
+  margin-top: 2px;
   color: var(--motion-creation-home-accent);
 }
 
