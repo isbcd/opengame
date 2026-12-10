@@ -1122,22 +1122,25 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const currentPinned = studio.destination.model
       ? studio.catalog.catalog?.models.find(model => model.id === studio.destination.model)
       : undefined;
-    const carriedModelId = isCloudNb3Hub
+    const concreteDraftModel = draft.model && !draft.model.startsWith('hub:') ? draft.model : undefined;
+    const nextModelId = isCloudNb3Hub
       ? undefined
       : matchedModelId ?? (
         sameScene
-          ? (draft.model ?? draft.preferredModel)
+          ? concreteDraftModel
           : currentPinned && supportsScene(currentPinned, targetScene)
             ? currentPinned.id
             : undefined
       );
-    const nextPreferredModel = isCloudNb3Hub ? `hub:${sourceHubId}` : carriedModelId;
+    const nextPreferredModel = isCloudNb3Hub
+      ? `hub:${sourceHubId}`
+      : nextModelId ?? (sameScene ? draft.preferredModel : undefined);
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     const nextDraft: AssetDraft = {
       modality: nextModality,
       prompt: trimmedPrompt,
       preferredModel: nextPreferredModel,
-      model: isCloudNb3Hub ? undefined : carriedModelId,
+      model: nextModelId,
       shotPreferences: { aspect: aspectLabel, duration },
       references: [],
       source: {
@@ -1148,7 +1151,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       },
     };
     if (!sameScene && studio.reuseInScene) {
-      studio.reuseInScene(targetScene.id, nextDraft, isCloudNb3Hub ? null : carriedModelId ?? null);
+      studio.reuseInScene(targetScene.id, nextDraft, nextModelId ?? null);
       setMobileView('create');
     } else {
       startDraft(nextDraft);

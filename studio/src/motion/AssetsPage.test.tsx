@@ -2841,3 +2841,34 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
     setCachedCloudDisklessMode(null);
   }
 });
+
+it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community remix has no catalog match', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const chooseModel = vi.fn();
+  const remember = vi.fn();
+  await act(async () => root.render(<AssetsPage key="community-unmatched-hub-pref" active studio={{
+    destination: mediaEditorDestination('text-to-image'),
+    initialTab: 'community',
+    communityHub: 'gpt-image-2-6',
+    initialDraft: { modality: 'image', prompt: 'Old prompt', preferredModel: 'hub:nano-banana-3', references: [] },
+    catalog: {
+      catalog: undefined,
+      failed: false,
+      retry: vi.fn(),
+    },
+    remember,
+    chooseModel,
+  }} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
+
+  const remixBtn = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!;
+  expect(remixBtn).not.toBeNull();
+  await act(async () => remixBtn.click());
+  await flush();
+
+  const remixed = remember.mock.lastCall?.[0];
+  expect(remixed?.model).toBeUndefined();
+  expect(remixed?.preferredModel).toBe('hub:nano-banana-3');
+  expect(chooseModel).not.toHaveBeenCalled();
+});
