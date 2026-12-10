@@ -13,14 +13,15 @@ import { OpenDesignModelGateway } from '../src/services/opendesign-adapter.ts';
 const build = new URL('../studio/build/', import.meta.url);
 const designSystem = new URL('../packages/design-system/', import.meta.url);
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json' };
+const preview = buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite');
 const lite = {
-  ...buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite'),
+  ...preview,
   source: 'live', supportsImageReference: true, maxInputImages: 5,
 };
 const grant = { status: 'active', remainingUsd: '0.08', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), allowedModels: [lite.modelId] };
 const prompt = 'A glass orchid on a neutral background';
 
-test('NB3 Lite submits with missing or unavailable billing but never advertises an unknown gift', { timeout: 120_000 }, async () => {
+test('NB3 Lite submits with missing or unavailable billing only when live, without advertising an unknown gift', { timeout: 120_000 }, async () => {
   const html = await readFile(new URL('index.html', build), 'utf8');
   const browser = await chromium.launch({
     executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
@@ -31,19 +32,21 @@ test('NB3 Lite submits with missing or unavailable billing but never advertises 
     for (const [scenario, theme, viewport] of [
       ['missing', 'light', { width: 1440, height: 900 }],
       ['failed', 'dark', { width: 430, height: 900 }],
+      ['missing-no-live', 'dark', { width: 430, height: 900 }],
       ['none', 'light', { width: 1440, height: 900 }],
       ['active', 'dark', { width: 1440, height: 900 }],
     ]) {
+      const noLive = scenario === 'missing-no-live';
       const gateway = new OpenDesignModelGateway({
         apiUrl: 'https://amr.example.test', linkUrl: 'https://link.example.test', internalToken: 'fixture-token',
         billingSyncEnabled: true,
         fetcher: async () => scenario === 'failed' ? Response.json({}, { status: 503 }) : Response.json({
           membershipTier: 'free', totalAvailableCreditsUsd: '0',
-          ...(scenario !== 'missing' ? { signupGrant: scenario === 'none' ? null : grant } : {}),
+          ...(scenario !== 'missing' && !noLive ? { signupGrant: scenario === 'none' ? null : grant } : {}),
         }),
       });
       const billing = await gateway.getBillingSummary({ workspaceId: 'fixture-workspace' });
-      const status = buildGatewayStatus([lite], {}, billing);
+      const status = buildGatewayStatus(noLive ? [] : [lite], {}, billing);
       const submissions = [];
       let origin;
       const server = createServer((req, res) => {
@@ -70,7 +73,7 @@ test('NB3 Lite submits with missing or unavailable billing but never advertises 
             });
           }
           if (pathname.endsWith('/models/status')) return send(status);
-          if (pathname.endsWith('/models/catalog')) return send({ provider: 'opendesign', mode: 'opendesign', models: [lite], defaults: {} });
+          if (pathname.endsWith('/models/catalog')) return send({ provider: 'opendesign', mode: 'opendesign', models: [noLive ? preview : lite], defaults: {} });
           if (pathname.endsWith('/phase1/call')) {
             let raw = '';
             for await (const chunk of req) raw += chunk;
@@ -94,14 +97,20 @@ test('NB3 Lite submits with missing or unavailable billing but never advertises 
       const context = await browser.newContext({ viewport, colorScheme: theme, locale: 'en-US', serviceWorkers: 'block' });
       try {
         await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        await context.addCookies([{ name: 'od_bf_magi2_modal_seen', value: '1', url: origin }]);
         await context.addInitScript(theme => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme })), theme);
         const page = await context.newPage();
         const pageErrors = [];
         page.on('pageerror', error => pageErrors.push(error.message));
         const accountResponse = page.waitForResponse(response => response.url().includes('/account/summary'));
+        const gatewayResponse = page.waitForResponse(response => response.url().includes('/models/status'));
         await page.goto(origin + '/model-hub/nano-banana-3');
         await page.locator('.om-hub-editorial-cta').waitFor();
-        await accountResponse;
+        await Promise.all([accountResponse, gatewayResponse].map(async response => (await response).finished()));
+        // Allow account and catalog hydration, including the follow-up billing read,
+        // to commit before checking that a gift notice is absent.
+        await page.waitForLoadState('networkidle');
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const hero = page.locator('.om-hub-editorial-title-block');
         if (scenario === 'active') await hero.getByText(/Shared signup gift remaining:/).waitFor();
         else if (scenario === 'none') await hero.getByText('No active signup gift remains.').waitFor();
@@ -111,14 +120,17 @@ test('NB3 Lite submits with missing or unavailable billing but never advertises 
         }
         // Exercise the reported pinned-model route independently of hub model selection.
         await page.goto(origin + '/create/text-to-image?model=opendesign:nano-banana-3-lite');
-        const close = page.getByRole('button', { name: 'Close Black Friday popup' });
-        if (await close.isVisible()) await close.click();
         await page.waitForFunction(() => document.querySelector('button[aria-label="Generation model"]')?.textContent?.includes('Nano Banana 3 Lite'));
         await page.locator('textarea').first().fill(prompt);
         const submit = page.locator('.om-creation-submit-button');
         if (scenario === 'none') {
           await page.getByText('No active signup gift remains.', { exact: true }).waitFor();
           assert.equal(await submit.isDisabled(), true);
+        } else if (noLive) {
+          await page.getByText('Nano Banana 3 Lite is not currently available for this workspace.', { exact: true }).waitFor();
+          assert.equal(await submit.isDisabled(), true);
+          assert.equal(await page.getByText(/Signup gift status is unavailable/).count(), 0);
+          assert.equal(await page.getByRole('button', { name: 'Sync models', exact: true }).count(), 0);
         } else {
           await page.waitForFunction(() => !document.querySelector('.om-creation-submit-button')?.disabled);
           assert.equal(await page.getByText(/Signup gift status is unavailable/).count(), 0);
@@ -131,7 +143,7 @@ test('NB3 Lite submits with missing or unavailable billing but never advertises 
           assert.equal(submissions[0].prompt, prompt);
           assert.equal(Object.hasOwn(submissions[0], 'signupGrant'), false);
         }
-        assert.equal(submissions.length, scenario === 'none' ? 0 : 1, scenario);
+        assert.equal(submissions.length, scenario === 'none' || noLive ? 0 : 1, scenario);
         assert.deepEqual(pageErrors, []);
       } finally {
         await context.close();

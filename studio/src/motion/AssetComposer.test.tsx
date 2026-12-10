@@ -3212,6 +3212,30 @@ it.each([
   } else expect(generate).not.toHaveBeenCalled();
 });
 
+it('explains unavailable NB3 Lite without a gift warning or sync action when the authenticated catalog contains only a preview', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantState: 'unknown', entitledModelIds: [],
+  };
+  await act(async () => root.render(<AssetComposer {...props}
+    draft={{ modality: 'image', model: preview.id, prompt: 'A glass orchid', references: [] }}
+    studio={{
+      catalog: { catalog: { models: [preview], mode: 'opendesign', status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
+    }}
+  />));
+  expect(container.textContent).toContain('Nano Banana 3 Lite is not currently available for this workspace.');
+  expect(container.textContent).not.toContain('Signup gift status is unavailable.');
+  expect(container.textContent).not.toContain('Sync models');
+  const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(submit.disabled).toBe(true);
+  await act(async () => submit.click());
+  expect(generate).not.toHaveBeenCalled();
+});
+
 it.each(['active', 'unknown', 'billing-unavailable', 'billing-unavailable-pinned-flagship'] as const)('handles a restored NB3 hub auto-submit when the live gift is %s', async grantState => {
   const { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit } = await import('./authRecoveryStore');
   const { mediaEditorDestination } = await import('./creativeStudios');

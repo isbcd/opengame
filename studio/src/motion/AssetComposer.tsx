@@ -178,15 +178,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const giftDoesNotCoverLite = grantState === 'active' && nb3Provider?.signupGrantCoversLite === false;
   const refreshGift = nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted');
   const nb3WithoutGiftStatus = Boolean(selected && (nb3Hub || nb3Model) && grantState === 'unknown');
+  const nb3LiteCatalogUnavailable = nb3Blocked && grantState === 'unknown'
+    && (modelId ?? preferred?.id) !== `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3GrantMessage = nb3Blocked && !nb3FlagshipLocked
-    ? nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
-      ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
-      : grantState === 'expired'
-        ? 'Your signup gift has expired.'
-        : grantState === 'exhausted' || grantState === 'none'
-          ? 'No active signup gift remains.'
-          : giftDoesNotCoverLite ? 'This signup gift does not cover Nano Banana 3 Lite.'
-          : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
+    ? nb3LiteCatalogUnavailable
+      ? 'Nano Banana 3 Lite is not currently available for this workspace.'
+      : nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
+        ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
+        : grantState === 'expired'
+          ? 'Your signup gift has expired.'
+          : grantState === 'exhausted' || grantState === 'none'
+            ? 'No active signup gift remains.'
+            : giftDoesNotCoverLite ? 'This signup gift does not cover Nano Banana 3 Lite.'
+            : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
   const cloudMediaLocked = !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -753,14 +757,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Notice = nb3FlagshipLocked ? subscriptionNotice : nb3GrantMessage
     ? <div role="status">
       <p className="om-muted">{t(nb3GrantMessage)}</p>
-      <div className="om-control-row">
+      {!nb3LiteCatalogUnavailable && <div className="om-control-row">
         {!giftDoesNotCoverLite && <Button variant="plain" className="om-nav-item" disabled={syncing} onClick={() => {
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
         }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
         {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
           <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
-      </div>
+      </div>}
     </div> : undefined;
   let providerNotice;
   let setup;
