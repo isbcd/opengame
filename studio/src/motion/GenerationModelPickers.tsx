@@ -129,9 +129,10 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
+  /** Called each time the model list opens (reporting only). */ onOpenModels?: () => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
@@ -225,7 +226,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const providerModels = models.filter(model => model.provider === currentProvider);
   const needle = query.trim();
   const close = () => { setOpen(null); setQuery(''); };
-  const openChange = (which: 'model' | 'provider') => (next: boolean) => { setOpen(next ? which : null); if (!next) setQuery(''); };
+  const openChange = (which: 'model' | 'provider') => (next: boolean) => { if (next && which === 'model' && open !== 'model') onOpenModels?.(); setOpen(next ? which : null); if (!next) setQuery(''); };
   const providerName = (id: string) => providerDisplayName(id, providers);
   const search = (placeholder: string, label: string) => <label className="om-field om-picker-search">
     <RemixIcon name="search-line" size={14} />
