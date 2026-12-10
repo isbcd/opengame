@@ -181,6 +181,7 @@ type GuestSendDraft = {
   gameTemplate: GameCard | null;
   modeId?: SuperAgentCreationModeId | null;
   modeOptions?: ModeComposerOptions;
+  appliedMoneyDefaultPortrait?: boolean;
   returnTo?: string;
   savedAt?: number;
 };
@@ -807,7 +808,7 @@ export function ConversationStream({
   );
   const modeOptionsRef = useRef<ModeComposerOptions>(modeOptions);
   modeOptionsRef.current = modeOptions;
-  const layoutBeforeMoneyModeRef = useRef<ModeComposerOptions['gameOrientation']>(null);
+  const appliedMoneyDefaultPortraitRef = useRef(false);
   const gameExampleDraftRef = useRef<string | null>(null);
   const selectedRemix = useRef<ReturnType<typeof gameRemixIntent> | null>(null);
   const [templateRevision, setTemplateRevision] = useState(0);
@@ -848,17 +849,26 @@ export function ConversationStream({
   }, []);
   const resetModeOptions = useCallback(() => {
     editedOptionKeys.current.clear();
-    layoutBeforeMoneyModeRef.current = null;
+    appliedMoneyDefaultPortraitRef.current = false;
     replaceModeOptions(DEFAULT_MODE_COMPOSER_OPTIONS);
   }, [replaceModeOptions]);
   const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = [], editing = true) => {
     const current = modeOptionsRef.current;
+    if ('gameOrientation' in patch) {
+      appliedMoneyDefaultPortraitRef.current = false;
+    }
     if (patch.gamePlayableAd === true && !current.gamePlayableAd) {
-      layoutBeforeMoneyModeRef.current = current.gameOrientation;
-      patch = { gameOrientation: 'portrait', ...patch };
+      // Preserve an explicit screen layout (e.g., Landscape picked in Viral mode) when
+      // switching to Money-making mode; only apply the portrait default when unset (OPEND-6656).
+      if (!('gameOrientation' in patch) && current.gameOrientation === null) {
+        appliedMoneyDefaultPortraitRef.current = true;
+        patch = { gameOrientation: 'portrait', ...patch };
+      }
     } else if (patch.gamePlayableAd === false && current.gamePlayableAd) {
-      patch = { gameOrientation: layoutBeforeMoneyModeRef.current, ...patch };
-      layoutBeforeMoneyModeRef.current = null;
+      if (!('gameOrientation' in patch) && appliedMoneyDefaultPortraitRef.current) {
+        patch = { gameOrientation: null, ...patch };
+      }
+      appliedMoneyDefaultPortraitRef.current = false;
     }
     if (editing) {
       for (const key of explicitKeys) editedOptionKeys.current.add(key);
@@ -1335,6 +1345,7 @@ export function ConversationStream({
       gameTemplate: activeMode?.id === 'game' ? modeOptions.gameTemplate : null,
       modeId: activeMode?.id ?? null,
       ...(activeMode ? { modeOptions } : {}),
+      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
@@ -1584,7 +1595,10 @@ export function ConversationStream({
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
-    if (saved.modeOptions) replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
+    if (saved.modeOptions) {
+      replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
+      appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
+    }
     const picked = saved.gameTemplate && !saved.gameTemplate.multiplayer ? saved.gameTemplate : null;
     if (picked) {
       setActiveModeId('game');
@@ -1941,6 +1955,7 @@ export function ConversationStream({
     contextTags?: SuperAgentContextTag[];
     modeId: SuperAgentCreationModeId | null;
     modeOptions: ModeComposerOptions;
+    appliedMoneyDefaultPortrait: boolean;
     editedKeys: string[];
     editingQueuedId?: string | null;
   }) => {
@@ -1968,6 +1983,7 @@ export function ConversationStream({
     pendingContextTagsRef.current = snapshot.contextTags;
     setActiveModeId(snapshot.modeId);
     replaceModeOptions(snapshot.modeOptions);
+    appliedMoneyDefaultPortraitRef.current = snapshot.appliedMoneyDefaultPortrait;
     editedOptionKeys.current = new Set(snapshot.editedKeys);
   };
 
@@ -2012,6 +2028,7 @@ export function ConversationStream({
         contextTags: pendingContextTagsRef.current,
         modeId: activeModeId,
         modeOptions: activeModeOptions,
+        appliedMoneyDefaultPortrait: appliedMoneyDefaultPortraitRef.current,
         editedKeys: [...editedOptionKeys.current],
       };
 
