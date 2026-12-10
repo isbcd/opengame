@@ -71,9 +71,16 @@ function toolOutput(text: string): unknown {
   return text;
 }
 
+const PILOT_MEDIA_TOOLS = new Set([
+  'generate_media',
+  'opendesign_capability_run',
+  'opendesign_job_read',
+  'opendesign_job_write',
+]);
+
 /** Pilot's v1 timeline exposes error text, not the tool's internal result details. */
 function mediaPolicyBlock(event: SettledOf<'tool'>, output: unknown): string | undefined {
-  if (event.name !== 'generate_media' || event.outcome === 'ok') return undefined;
+  if (!PILOT_MEDIA_TOOLS.has(event.name) || event.outcome === 'ok') return undefined;
   const code = output && typeof output === 'object' && 'code' in output
     ? output.code
     : /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable)\b/i.exec(event.text.trim())?.[1];
@@ -92,13 +99,6 @@ const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
 const AUDIO_FILE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
 const VIDEO_FILE = /\.(?:mp4|webm|mov)$/i;
 const MODEL_3D_FILE = /\.(?:glb|gltf|ply|spz)$/i;
-
-const PILOT_MEDIA_TOOLS = new Set([
-  'generate_media',
-  'opendesign_capability_run',
-  'opendesign_job_read',
-  'opendesign_job_write',
-]);
 
 function isSafeMediaAssetPath(path: unknown): path is string {
   return typeof path === 'string'
