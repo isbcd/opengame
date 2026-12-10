@@ -159,11 +159,16 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
+  assert(regressionBuild.includes("matrix.suite != 'packaging'"));
+  const packagingBuild = stepBody(distribution, 'Build packaging inputs');
+  assert(packagingBuild.includes("steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'"));
+  assert(packagingBuild.includes('npm run build:studio'));
+  assert(!packagingBuild.includes('npm run build:tracking'));
   assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
   const packagingStep = stepBody(distribution, 'Validate application package and desktop staging');
   assert(packagingStep.includes("steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'"));
   assert(packagingStep.includes('node --test --test-concurrency=1 tests/package.test.ts desktop/tests/desktop.test.mjs'));
-  assert(distribution.indexOf('name: Build regression inputs') < distribution.indexOf('name: Validate application package and desktop staging'));
+  assert(distribution.indexOf('name: Build packaging inputs') < distribution.indexOf('name: Validate application package and desktop staging'));
   for (const name of ['Select rendering package cache version', 'Restore rendering package downloads', 'Install rendering test tools']) {
     assert(stepBody(distribution, name).includes("matrix.suite != 'packaging'"), name);
   }
@@ -179,7 +184,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
   assert(studioStep.includes("steps.scope.outputs.full == 'true'"));
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the 600s budget so ci-timing can report the overrun).
