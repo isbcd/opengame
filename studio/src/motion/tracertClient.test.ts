@@ -708,4 +708,53 @@ describe('tracertClient adapter', () => {
       resetMotionTrackingForTests();
     }
   });
+
+  it('activates @powerformer/tracert@0.10.0 Option B webPerformance.resources by default via @powerformer/lens@0.1.5', async () => {
+    const { calls, mod } = createFakeTracertModule();
+    const webPerformanceSpy = vi.fn((opts: unknown) => ({ name: 'web-performance', opts }));
+    setTracertSdkLoaderForTests(async () => ({
+      ...mod,
+      webPerformance: webPerformanceSpy,
+    }) as unknown as TracertModuleLike);
+
+    configureTracert(
+      {
+        spmA: 42,
+        endpoint: 'http://127.0.0.1:4173/t/events',
+        environment: 'test',
+        appVersion: '0.2.0',
+      },
+      true,
+    );
+    await flushTracert();
+
+    expect(webPerformanceSpy).toHaveBeenCalledTimes(1);
+    expect(webPerformanceSpy).toHaveBeenCalledWith({
+      resources: {
+        enabled: true,
+        mode: 'entries',
+        slowThresholdMs: 1000,
+        maxEntries: 150,
+        sampleRate: 1,
+      },
+    });
+    expect(calls.init).toHaveLength(1);
+    const initCfg = calls.init[0] as { plugins?: Array<{ name?: string; opts?: unknown }> };
+    expect(initCfg.plugins).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'web-performance',
+          opts: {
+            resources: {
+              enabled: true,
+              mode: 'entries',
+              slowThresholdMs: 1000,
+              maxEntries: 150,
+              sampleRate: 1,
+            },
+          },
+        }),
+      ]),
+    );
+  });
 });
