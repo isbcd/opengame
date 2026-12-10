@@ -418,6 +418,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
   const openEditor = useCallback(() => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); }, [navigatePage, narrow]);
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
+  const openAsset = useCallback((assetId: string, assetVersion: string | null) => { navigatePage({ assets: true, assetId, assetVersion, templates: false }); }, [navigatePage]);
   const openSkills = useCallback((skillCategory: SkillCategory | null = null, trigger?: HTMLElement) => {
     skillsTrigger.current = trigger ?? null;
     navigatePage({ skills: true, skill: null, skillCategory, templates: false });
@@ -827,6 +828,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     openSubscriptionSettings,
     openHome,
     openAssets,
+    openAsset,
     openInSuperAgent,
     openSuperAgentChat,
     preloadSurface: preloadWorkspaceSurface,
@@ -854,6 +856,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     openSubscriptionSettings,
     openHome,
     openAssets,
+    openAsset,
     openInSuperAgent,
     openSuperAgentChat,
     chromeAssetsOpen,
@@ -1236,7 +1239,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onOpenScenario: workflowsEnabled ? (id, runId) => openScenario(id, runId) : undefined,
     onOpenScenarioHub: workflowsEnabled ? () => openScenarioHub() : undefined,
     openSettings,
-    openAsset: (assetId, assetVersion) => navigatePage({ assets: true, assetId, assetVersion, templates: false }),
+    openAsset,
     onCommunity: feed => navigatePage({ explore: true, community: feed.id, medium: null, templates: false }),
     onSkill: openSkill,
     onOpenDesignScene: designScene => navigatePage({ designScene, designProject: null, templates: false, ...lastExplore.current }),
