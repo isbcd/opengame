@@ -1592,7 +1592,7 @@
 }
 
 .om-assets-page[data-scene="text-to-video"] {
-  --create-video-card-fill: color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
+  --create-video-card-fill: color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent);
 }
 .om-assets-page[data-scene="text-to-video"] :is(.om-creator-pane, .om-assets-main, .om-video-sidebar-composer) {
   background-color: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
