@@ -3,10 +3,13 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
-import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive, type CampaignEntrySource } from './campaignAttribution';
+import { campaignPlansAttribution, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive, type CampaignEntrySource } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { gatewayRequest } from './gatewayClient';
 import { send } from './reporting';
+import { signInFreeQuotaParams } from './signInFreeQuota';
 import { routeUpgradeClick } from './upgradeRouting';
+import { notifyProvidersChanged } from './useProviderDirectory';
 import { normalizePlanTier, resolveBillingInterval } from './yearEndFlagships';
 import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './HappyWanOffer.module.css';
@@ -94,7 +97,7 @@ function audienceForTier(tier: NonNullable<ReturnType<typeof normalizePlanTier>>
   return 'unknown';
 }
 
-export type HappyWanTouchpoint = 'hw_02' | 'hw_04' | 'hw_05' | 'hw_07';
+export type HappyWanTouchpoint = 'hw_02' | 'hw_04' | 'hw_05' | 'hw_07' | 'hw_08';
 export type HappyWanVariant = 'sign_in_first' | 'needs_plus' | 'go_annual' | 'high_speed_queue';
 
 const SOURCE: Record<HappyWanTouchpoint, CampaignEntrySource> = {
@@ -102,10 +105,11 @@ const SOURCE: Record<HappyWanTouchpoint, CampaignEntrySource> = {
   hw_04: 'opengame_happywan_generating',
   hw_05: 'opengame_happywan_result',
   hw_07: 'opengame_happywan_params',
+  hw_08: 'opengame_happywan_signin',
 };
-const HOOK = { hw_02: 'happywan_hub', hw_04: 'happywan_generating', hw_05: 'happywan_result', hw_07: 'happywan_params' } as const;
+const HOOK = { hw_02: 'happywan_hub', hw_04: 'happywan_generating', hw_05: 'happywan_result', hw_07: 'happywan_params', hw_08: 'happywan_signin' } as const;
 const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'month' | 'year' }> = {
-  sign_in_first: { tier: 'plus' },
+  sign_in_first: {},
   needs_plus: { tier: 'plus' },
   go_annual: { interval: 'year' },
   high_speed_queue: { tier: 'pro' },
@@ -118,6 +122,25 @@ export function happyWanOfferFields(touchpoint: 'hw_06' | HappyWanTouchpoint, va
   return {
     ...yearEndFields(touchpoint, { account, campaign, ...(target.tier ? { targetTier: target.tier } : {}), ...(target.interval ? { targetInterval: target.interval } : {}) }),
     offer_variant: variant,
+  };
+}
+
+/**
+ * A guest's click on a HappyWan touchpoint: start the OpenDesign sign-in (the browser sign-in the header uses) with the
+ * touchpoint's attribution. Guests are offered the sign-in perk only, so nothing opens after the sign-in.
+ */
+export async function startHappyWanSignIn(source: CampaignEntrySource, entryId: string, studioId: string) {
+  await gatewayRequest('settings/account/login', 'POST', campaignPlansAttribution(source, entryId, { studioId, modality: 'video' }));
+  notifyProvidersChanged();
+  window.dispatchEvent(new Event('motion:account-changed'));
+}
+
+/** The guest sign-in perk on a HappyWan touchpoint, from `signInFreeQuota.ts`. */
+export function useHappyWanSignInPerk() {
+  const { t } = useI18n();
+  return {
+    videos: t('Sign in to generate {videos} HappyWan videos free', signInFreeQuotaParams()),
+    either: t('Sign in to generate {videos} HappyWan videos or {images} Nano images free', signInFreeQuotaParams()),
   };
 }
 
@@ -164,19 +187,29 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
     const clickedId = entryId;
     const method = interactionMethod(event);
     event.currentTarget.href = campaignPricingUrl(locale, source, clickedId, context);
+    const report = (element: 'open_upgrade' | 'sign_in', destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => send('ui_click', {
+      page_name: page, area: 'model_offer', element, ...fields, ...common, entry_id: clickedId, destination, interaction_method: method,
+    });
+    if (variant === 'sign_in_first') {
+      // Guests are offered the sign-in perk: the click signs in, and Pricing stays the fallback when that cannot start.
+      event.preventDefault();
+      report('sign_in', 'sign_in');
+      void startHappyWanSignIn(source, clickedId, studioId).catch(() => window.open(event.currentTarget.href, '_blank', 'noopener'));
+      onUpgrade?.();
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+      return;
+    }
     markCheckoutReturn(clickedId);
     routeUpgradeClick(event, source, clickedId, {
       context,
-      report: destination => send('ui_click', {
-        page_name: page, area: 'model_offer', element: 'open_upgrade', ...fields, ...common, entry_id: clickedId, destination, interaction_method: method,
-      }),
+      report: destination => report('open_upgrade', destination),
     });
     onUpgrade?.();
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
   return <div className={styles.offer} data-layout={layout} data-variant={variant} data-campaign={campaign ? 'year-end' : undefined} role="note" data-testid={testId}>
     <span className={styles.icon} aria-hidden="true">
-      <RemixIcon name={variant === 'needs_plus' || variant === 'sign_in_first' ? 'lock-line' : variant === 'high_speed_queue' ? 'flashlight-fill' : 'sparkling-line'} size={13} />
+      <RemixIcon name={variant === 'sign_in_first' ? 'login-box-line' : variant === 'needs_plus' ? 'lock-line' : variant === 'high_speed_queue' ? 'flashlight-fill' : 'sparkling-line'} size={13} />
     </span>
     <span className={styles.copy}>{copy}</span>
     <a className={styles.cta} href={campaignPricingUrl(locale, source, entryId, context)} {...pricingLinkTargetProps()}
@@ -193,23 +226,27 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
  */
 export function HappyWanParamsOffer({ studioId, checkoutReturn }: { studioId: string; checkoutReturn?: (entryId: string) => void }) {
   const { t } = useI18n();
+  const perk = useHappyWanSignInPerk();
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const { audience } = happyWanAudience(account);
   if (audience !== 'guest' && audience !== 'needs_plus') return null;
   const variant = audience === 'guest' ? 'sign_in_first' as const : 'needs_plus' as const;
   return <HappyWanOffer touchpoint="hw_07" variant={variant} page="creative_studio" studioId={studioId} account={account} campaign={campaign}
-    testId="happywan-params-offer" checkoutReturn={checkoutReturn} copy={t('Plus and above unlock HappyWan 1080p, 30s and 7 aspect ratios')} cta={audience === 'guest' ? t('View plans') : t('Upgrade')} />;
+    testId="happywan-params-offer" checkoutReturn={checkoutReturn}
+    copy={audience === 'guest' ? perk.videos : t('Plus and above unlock HappyWan 1080p, 30s and 7 aspect ratios')}
+    cta={audience === 'guest' ? t('Sign in now') : t('Upgrade')} />;
 }
 
 export function HappyWanHubOffer() {
   const { t } = useI18n();
+  const perk = useHappyWanSignInPerk();
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const viewer = happyWanAudience(account);
   const { audience } = viewer;
   const offer = audience === 'guest'
-    ? { variant: 'sign_in_first' as const, copy: t('HappyWan runs on Plus and above'), cta: t('View plans') }
+    ? { variant: 'sign_in_first' as const, copy: perk.videos, cta: t('Sign in now') }
     : audience === 'needs_plus'
       ? { variant: 'needs_plus' as const, copy: campaign ? t('HappyWan needs Plus or above · Year-End annual up to 60% off') : t('HappyWan needs Plus or above'), cta: t('Upgrade') }
       : campaign && canSwitchToAnnual(viewer)
@@ -242,4 +279,18 @@ export function HappyWanResultOffer({ studioId, checkoutReturn }: { studioId: st
   return <HappyWanOffer touchpoint="hw_05" variant="go_annual" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
     layout="footer" testId="happywan-result-offer" checkoutReturn={checkoutReturn}
     copy={t('Year-End annual: HappyWan up to 365 days unlimited · up to 60% off')} cta={t('Switch to annual')} />;
+}
+
+/**
+ * hw_08 · the video page's own sign-in entry, under the guide's try-preset bar (happywan4.live puts "Sign in with
+ * OpenDesign" in the empty preview). Guests only; it names both sign-in perks, of which a new account gets one.
+ */
+export function HappyWanGuestSignIn({ studioId }: { studioId: string }) {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const perk = useHappyWanSignInPerk();
+  if (happyWanAudience(account).audience !== 'guest') return null;
+  return <HappyWanOffer touchpoint="hw_08" variant="sign_in_first" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
+    layout="bar" testId="happywan-guest-sign-in" copy={perk.either} cta={t('Sign in with OpenDesign')} />;
 }

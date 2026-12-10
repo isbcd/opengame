@@ -6,6 +6,7 @@ import { useRef, type ReactNode } from 'react';
 import { MultimodalOfferCard, MultimodalUpgradeCard } from './MultimodalOfferCard';
 import { useI18n } from '../i18n/I18n';
 import { isHappyWanModel } from './happyWanModel';
+import { useHappyWanSignInPerk } from './HappyWanOffer';
 import type { StudioDestination } from './creativeStudios';
 import { captureCurrentPlan, refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -41,7 +42,7 @@ function generationOfferCopy({ scene, model }: StudioDestination, kind: OfferKin
 }
 
 /**
- * hw_03 · HappyWan options beyond HappyWan Lite (for example 1080p or 30 s) chosen by a guest or a plan without video:
+ * hw_03 · HappyWan options beyond HappyWan Lite (for example 1080p or 30 s) chosen by a plan without video:
  * the card names them in its title and reports itself as touchpoint hw_03.
  */
 function happyWanOptionsCopy(options: readonly string[] | undefined, t: ReturnType<typeof useI18n>['t']) {
@@ -83,13 +84,18 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
   />;
 }
 
-export function GenerationSignInNotice({ destination, onSignIn, visit, happyWanOptions }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; happyWanOptions?: readonly string[] }) {
+export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void }) {
   const { t } = useI18n(), toast = useToast();
   const { state, busy, action, trackBrowserSignIn } = useAccountSignIn(destination, toast.showToast);
   const retry = !state.account && state.error;
   const { title, details } = generationOfferCopy(destination, 'sign_in');
-  const options = happyWanOptionsCopy(happyWanOptions, t);
-  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? visit : undefined} touchpoint={options?.touchpoint} title={options?.title ?? t(title)} details={t(details)}>
+  const perk = useHappyWanSignInPerk();
+  // hw_03 for a guest on HappyWan: the card offers the sign-in perk, whatever options are chosen; no plan or discount yet.
+  const happyWanGuest = destination.scene.modality === 'video' && isHappyWanModel(destination.model);
+  const options = happyWanGuest
+    ? { title: perk.videos, details: t('Up to 1080p and 30s per clip'), touchpoint: { touchpoint_id: 'hw_03' as const, offer_variant: 'sign_in_first' as const } }
+    : undefined;
+  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? visit : undefined} touchpoint={options?.touchpoint} title={options?.title ?? t(title)} details={options?.details ?? t(details)}>
     <Button variant="plain" className={styles.signInButton} disabled={state.account ? busy : !state.error} onClick={onClick}>
       {t(retry ? 'Retry' : 'Sign in now')}
       <RemixIcon name={retry ? 'refresh-line' : 'arrow-right-up-line'} size={12} />

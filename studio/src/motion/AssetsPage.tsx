@@ -35,6 +35,7 @@ import { ResizablePane } from './ResizablePane';
 import type { StudioCreation } from './CreativeWorkspace';
 import { sceneLayout } from './sceneShowcase';
 import { StudioIdeas } from './StudioIdeas';
+import { HappyWanGuestSignIn } from './HappyWanOffer';
 import { AudioStudioLanding } from './AudioStudioLanding';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import { resolveAudioModelLabel, resolveSavedVoiceName } from './soundPresets';
@@ -1182,7 +1183,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}
           />
         </Suspense>
-      ) : guide && studio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt} featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample} /> : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
+      ) : guide && studio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt} featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
+        videoSignIn={isVideoStudio ? <HappyWanGuestSignIn studioId={studio.destination.studio.id} /> : undefined} /> : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <MediaGenerationHistory
           modality={studio.destination.scene.modality}
           browser={browser}

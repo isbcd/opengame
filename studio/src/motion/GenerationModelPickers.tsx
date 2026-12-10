@@ -23,6 +23,7 @@ import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndVi
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { isHappyWanModel } from './happyWanModel';
+import { useHappyWanSignInPerk } from './HappyWanOffer';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
@@ -305,9 +306,13 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   </Popover>;
 
   const label = (model: Model) => modelFamilyLabel(model);
-  // hw_06: a HappyWan row the account cannot run names what Plus gives; it shares the locked rows' entry. Lite is left
-  // without a note: whether it opens to Free is not decided.
-  const happyWanFields = yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign, targetTier: 'plus' });
+  // hw_06: a HappyWan row the account cannot run says what to do next: a guest gets the sign-in perk, a plan without video
+  // what Plus gives. It shares the locked rows' entry. Lite is left without a note: whether it opens to Free is not decided.
+  const happyWanGuest = accountPrompt === 'sign-in';
+  const happyWanFields = happyWanGuest
+    ? { ...yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign }), offer_variant: 'sign_in_first' as const }
+    : { ...yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign, targetTier: 'plus' }), offer_variant: 'needs_plus' as const };
+  const happyWanPerk = useHappyWanSignInPerk();
   const happyWanNote = (model: Model, state: TierBadgeState) => model.modality === 'video' && (state.locked || Boolean(accountPrompt))
     && isHappyWanModel(model.id, model.modelId, label(model)) && !/lite/i.test(`${model.modelId} ${label(model)}`);
   const pickerModality = selected?.modality === 'image' || selected?.modality === 'video' || selected?.modality === 'audio' ? selected.modality : 'all';
@@ -409,7 +414,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
             <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span className="om-picker-option-copy">
               <strong>{label(model)}</strong>
-              {happyWanNote(model, tierState) && <small data-testid="happywan-picker-note">{t('Up to 1080p and 30s · Plus and above')}</small>}
+              {happyWanNote(model, tierState) && <small data-testid="happywan-picker-note">{happyWanGuest ? happyWanPerk.videos : t('Up to 1080p and 30s · Plus and above')}</small>}
             </span>
             {rowBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
             {chosen && <RemixIcon name="check-line" size={15} />}

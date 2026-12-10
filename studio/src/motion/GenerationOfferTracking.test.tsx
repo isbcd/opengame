@@ -149,6 +149,42 @@ it('attributes settings impressions and handoffs to the section and counts each 
   }
 });
 
+it('hw_03: a guest on HappyWan gets the sign-in perk card, reported as hw_03 sign_in_first', async () => {
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  let intersect: (ratio: number) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) { intersect = ratio => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]); }
+    disconnect() {}
+  });
+  vi.useFakeTimers();
+  vi.mocked(gatewayRequest).mockImplementation(async () => ({ state: 'signed-out' }));
+  await loadReportingTransport();
+  try {
+    const base = mediaEditorDestination('video-camera-control');
+    const destination = { ...base, model: 'account:happywan' };
+    const visit = createOfferVisit({ studio: destination.studio.id, scene: 'video-camera-control' });
+    vi.mocked(trackMotion).mockClear();
+    await act(async () => root.render(<GenerationSignInNotice destination={destination} visit={visit} onSignIn={() => {}} />));
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector('h3')?.textContent).toBe('Sign in to generate {videos} HappyWan videos free');
+    expect(container.textContent).not.toContain('60%');
+    intersect!(1); act(() => { vi.advanceTimersByTime(1000); });
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-generation-offer] button')!.click());
+    const packets = vi.mocked(trackMotion).mock.calls;
+    expect(packets.map(([event]) => event)).toEqual(['surface_view', 'ui_click']);
+    for (const [event, props] of packets) {
+      expect(props).toMatchObject({ touchpoint_id: 'hw_03', offer_variant: 'sign_in_first', offer_kind: 'sign_in' });
+      expect(validProperties(studioEvents, event, props)).toBe(true);
+    }
+    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ entryId: (packets[0][1] as { entry_id: string }).entry_id }));
+  } finally {
+    await act(async () => root.unmount()); container.remove();
+    vi.unstubAllGlobals(); vi.useRealTimers();
+  }
+});
+
 it('hw_03: a HappyWan card naming options beyond Lite reports itself as hw_03 on exposure and click', async () => {
   const container = document.body.appendChild(document.createElement('div'));
   const root = createRoot(container);

@@ -3206,3 +3206,34 @@ it('hw_06: a locked HappyWan row (not Lite) names what Plus gives, and choosing 
   expect(validProperties(studioEvents, 'surface_view', view!)).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', click!)).toBe(true);
 });
+
+it('hw_06: for a guest the HappyWan row names the sign-in perk instead of Plus', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const destination = mediaEditorDestination('text-to-video');
+  const happyWan: Model = { provider: 'account', modelId: 'happywan', id: 'account:happywan', label: 'HappyWan', source: 'live', modality: 'video', mode: 'text-to-video', maxInputImages: 1 };
+  const lite: Model = { ...happyWan, modelId: 'happywan-lite', id: 'account:happywan-lite', label: 'HappyWan Lite' };
+  const draft: AssetDraft = { modality: 'video', prompt: 'A neon city', references: [] };
+  gatewayRequest.mockResolvedValue({ state: 'signed-out' });
+  vi.mocked(trackMotion).mockClear();
+  await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+    catalog: { catalog: { models: [happyWan, lite], status: { routes: {}, providers: [
+      { id: 'account', label: 'OpenDesign', available: false, configured: false },
+      { id: 'opendesign', label: 'OpenDesign Cloud', available: false, configured: false },
+    ] } }, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(), destination: { ...destination, model: lite.id },
+  }} />));
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')];
+  const row = (name: string) => rows.find(node => node.querySelector('strong')?.textContent === name)!;
+  const note = row('HappyWan').querySelector('[data-testid="happywan-picker-note"]')?.textContent ?? '';
+  expect(note).toContain('HappyWan videos free');
+  expect(note).not.toContain('Plus');
+  expect(row('HappyWan Lite').querySelector('[data-testid="happywan-picker-note"]')).toBeNull();
+  await act(async () => row('HappyWan').click());
+  const calls = vi.mocked(trackMotion).mock.calls as Array<[string, Record<string, unknown>]>;
+  const view = calls.find(([name, fields]) => name === 'surface_view' && fields.touchpoint_id === 'hw_06')?.[1];
+  const click = calls.find(([name, fields]) => name === 'ui_click' && fields.touchpoint_id === 'hw_06')?.[1];
+  expect(view).toBeDefined();
+  expect(click).toMatchObject({ element: 'select_model', entry_id: view?.entry_id, offer_variant: 'sign_in_first' });
+  expect(validProperties(studioEvents, 'surface_view', view!)).toBe(true);
+  expect(validProperties(studioEvents, 'ui_click', click!)).toBe(true);
+});

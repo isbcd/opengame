@@ -8,13 +8,21 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
-  HappyWanGeneratingOffer, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer, happyWanBeyondLite,
+  HappyWanGeneratingOffer, HappyWanGuestSignIn, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer, happyWanBeyondLite,
   canSwitchToAnnual, happyWanAudience, happyWanUpgradeOptions, isHappyWanModel,
 } from './HappyWanOffer';
+import { gatewayRequest } from './gatewayClient';
+import { SIGN_IN_FREE_QUOTA } from './signInFreeQuota';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('./gatewayClient', async original => {
+  const actual = await original<typeof import('./gatewayClient')>();
+  // The sign-in a guest touchpoint starts; every other request (the account summary) goes through the stubbed fetch.
+  return { ...actual, gatewayRequest: vi.fn((path: string, ...rest: unknown[]) => path === 'settings/account/login'
+    ? Promise.resolve({ state: 'authorizing' }) : (actual.gatewayRequest as (...args: unknown[]) => Promise<unknown>)(path, ...rest)) };
+});
 vi.mock('./upgradeRouting', () => ({
   routeUpgradeClick: vi.fn((event: Event, _source: string, _entryId: string, options: { report: (destination: string) => void }) => {
     event.preventDefault();
@@ -108,10 +116,11 @@ it('hw_02: the hub shows capabilities and a plan offer per account, with exposur
   expect(vi.mocked(routeUpgradeClick).mock.calls[0][1]).toBe('opengame_happywan_hub');
 });
 
-it('hw_02: guests are asked to view plans, monthly Plus to switch to annual, and annual Pro sees capabilities only', async () => {
+it('hw_02: guests get the sign-in perk, monthly Plus is asked to switch to annual, and annual Pro sees capabilities only', async () => {
   account(GUEST);
   await render(<HappyWanHubOffer key="guest" />);
-  expect(container.textContent).toContain('HappyWan runs on Plus and above');
+  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos free`);
+  expect(container.textContent).not.toContain('60%');
   expect(container.querySelector('[data-variant="sign_in_first"]')).toBeTruthy();
 
   account(PLUS_MONTHLY);
@@ -196,10 +205,37 @@ it('hw_07: the parameter line speaks to guests and plans without video, and its 
   expect(follower).toHaveBeenCalledWith(click?.entry_id);
 
   account(GUEST);
+  vi.mocked(trackMotion).mockClear();
+  vi.mocked(routeUpgradeClick).mockClear();
   await render(<HappyWanParamsOffer key="guest" studioId="cinema" />);
-  expect(container.textContent).toContain('View plans');
+  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos free`);
+  await clickCta();
+  // A guest's click signs in with the touchpoint's entry; it never opens the plans dialog.
+  expect(routeUpgradeClick).not.toHaveBeenCalled();
+  const guestView = calls().find(([name]) => name === 'surface_view')?.[1];
+  const guestClick = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(guestClick).toMatchObject({ element: 'sign_in', destination: 'sign_in', offer_variant: 'sign_in_first', entry_id: guestView?.entry_id });
+  expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'happywan_params', entryId: guestView?.entry_id }));
+  expectValid();
 
   account(PLUS_MONTHLY);
   await render(<HappyWanParamsOffer key="plus" studioId="cinema" />);
   expect(container.textContent).not.toContain('Plus and above unlock');
+});
+
+it('hw_08: the video guide names both sign-in perks to guests only, and its click signs in', async () => {
+  account(GUEST);
+  await render(<HappyWanGuestSignIn key="guest" studioId="cinema" />);
+  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos or ${SIGN_IN_FREE_QUOTA.nanoImages} Nano images free`);
+  await clickCta();
+  expectValid();
+  const view = calls().find(([name]) => name === 'surface_view')?.[1];
+  const click = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(view).toMatchObject({ touchpoint_id: 'hw_08', hook_id: 'happywan_signin', offer_variant: 'sign_in_first' });
+  expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', entry_id: view?.entry_id });
+  expect(routeUpgradeClick).not.toHaveBeenCalled();
+
+  account(FREE);
+  await render(<HappyWanGuestSignIn key="free" studioId="cinema" />);
+  expect(container.querySelector('[data-testid="happywan-guest-sign-in"]')).toBeNull();
 });

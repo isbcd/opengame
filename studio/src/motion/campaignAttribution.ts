@@ -204,7 +204,8 @@ export type CampaignEntrySource =
   | 'opengame_happywan_hub'
   | 'opengame_happywan_generating'
   | 'opengame_happywan_result'
-  | 'opengame_happywan_params';
+  | 'opengame_happywan_params'
+  | 'opengame_happywan_signin';
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   openmotion_bf_banner: 'bf_banner',
@@ -224,6 +225,7 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_happywan_generating: 'happywan_generating',
   opengame_happywan_result: 'happywan_result',
   opengame_happywan_params: 'happywan_params',
+  opengame_happywan_signin: 'happywan_signin',
 };
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
@@ -244,6 +246,7 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_happywan_generating: 'cinema',
   opengame_happywan_result: 'cinema',
   opengame_happywan_params: 'cinema',
+  opengame_happywan_signin: 'cinema',
 };
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
