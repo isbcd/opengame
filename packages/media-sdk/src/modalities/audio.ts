@@ -247,12 +247,17 @@ export function createAudioNamespace(ctx: ResolvedClientContext) {
         invalidParam: 'music_length_ms',
       });
     }
+    const useDurationSecondsWire = request.durationWireKey === 'duration';
     const musicLengthMs =
       request.musicLengthMs !== undefined
         ? request.musicLengthMs
-        : request.durationSeconds !== undefined
+        : !useDurationSecondsWire && request.durationSeconds !== undefined
           ? Math.round(request.durationSeconds * 1000)
           : undefined;
+    const durationSec =
+      useDurationSecondsWire && request.durationSeconds !== undefined
+        ? Math.round(request.durationSeconds)
+        : undefined;
     return submitAudio(
       'music',
       '/audio/music',
@@ -263,6 +268,7 @@ export function createAudioNamespace(ctx: ResolvedClientContext) {
           ...(request.parameters ?? {}),
           prompt: request.prompt,
           ...(musicLengthMs !== undefined ? { music_length_ms: musicLengthMs } : {}),
+          ...(durationSec !== undefined ? { duration: durationSec } : {}),
         },
       },
       request,

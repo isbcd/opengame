@@ -8,9 +8,12 @@ Unified, zero-dependency multimodal Media SDK for **OpenDesign / AMR** (`https:/
 | --- | --- | --- |
 | `@opendesignai/media-sdk` | Neutral (Cloud, Edge/Workers, Browser, Deno, Bun, Node 20+) | Full client (`images`, `videos`, `audio`, `threeD`, `worlds`, `uploads`, `models`, `pricing`, `assets`), streaming uploads, 7-category error taxonomy, Durable Delivery primitives (`StagingStore`, `DeliverySink`, `deliverRemoteOutput`, `recoverDelivery`), and unified capability/schema engine. Zero `node:*` imports. |
 | `@opendesignai/media-sdk/agent-tools` | Neutral (zero `node:*`) | Light Agent / Pilot / Super Agent toolset (`createMediaAgentTools`): structured `listModels` (`ok` / `filter_empty` / `no_entitlement`), unified 5-modality `generate` with optional Durable Delivery, and idempotent `recoverDelivery`. |
+| `@opendesignai/media-sdk/server` | Neutral (Node 20+, Edge/Workers, Next.js, Hono) | Paired Web Fetch BFF handler (`createMediaServerHandler`): exposes `/models`, `/voices`, `/estimate`, streaming `/uploads`, validated idempotent `/tasks`, `/tasks/:modality/:taskId` (with tenant access & Asset Library delivery hooks), and Range-safe `/content` streaming proxy with unified `uiAction` errors. Zero `node:*` imports. |
+| `@opendesignai/media-sdk/browser` | Browser / Neutral (zero `node:*`, zero React) | Framework-agnostic frontend SDK (`createMediaFrontendClient`, `createMediaFormController`, `createMediaTaskController`): automatic cross-field parameter linkage (`aspect_ratio` ↔ `resolution`, video duration/roles, music seconds/ms, 3D ops), anti-double-click deduplication, file upload orchestration, polling, page-refresh recovery, and unified `uiAction` error taxonomy. |
+| `@opendesignai/media-sdk/react` | React 18 / 19 (optional peer `react`, zero `node:*`) | Idiomatic React hooks (`useMediaGenerator`, `useMediaCatalog`, `useMediaForm`, `useMediaTask`, `useMediaFrontendClient`) built on `useSyncExternalStore` for zero-hardcode frontend pages. |
 | `@opendesignai/media-sdk/capabilities` | Neutral (zero `node:*`) | Standalone AMR capability normalizer, UI & Agent/MCP parameter discovery, baked-in synced AMR snapshot (all 24 models), live `/api/v1/public/media/catalog` client with TTL cache & offline fallback, and opt-in `prepareModelParameters` / `validateModelParameters`. |
 | `@opendesignai/media-sdk/registry` | Neutral (zero `node:*`) | Pure-data, deeply frozen AMR fallback registry (`createMediaRegistry`, `loadRemoteMediaRegistry`) with strict `server-wins` semantics. |
-| `@opendesignai/media-sdk/node` | Node.js 20+ | `createNodeHttpFetch` (native `node:http`/`node:https`, headers-only 17-min `headersTimeoutMs` cleared upon response headers, zero-buffer streaming request body writes with `drain` backpressure when `Content-Length` is provided, preserving 3xx bodies under `redirect: 'manual'`), `createNodeMediaClient`, `uploadFile`, atomic resumable `downloadToFile` (HTTP `206 Range` resume + structured targets & same-origin auto-auth). |
+| `@opendesignai/media-sdk/node` | Node.js 20+ | `createNodeHttpFetch`, `createNodeMediaClient`, `toNodeMediaHandler` (bridges `./server` onto `node:http` / Express / Fastify), `uploadFile`, atomic resumable `downloadToFile` (HTTP `206 Range` resume + structured targets & same-origin auto-auth). |
 | `@opendesignai/media-sdk/types` | Types-only | Pure TypeScript contracts. |
 
 ## Core Capabilities
@@ -264,7 +267,50 @@ if (gen.status === 'delivery_failed' && gen.recoverable && gen.taskId) {
 }
 ```
 
-### 5. Syncing AMR Snapshot (`sync:amr`)
+### 5. Full-Stack Paired Integration (`./server` + `./browser` + `./react`)
+
+Mount ONE backend handler and drop ONE React hook (or framework-agnostic browser controller) into any web product (Banana, HappyWan, OpenGame, new studio sites) — frontend developers never hardcode per-model schemas, parameter linkages, polling loops, or error-code switches:
+
+```ts
+// Backend (Node.js / Express / Next.js / Cloudflare Workers)
+import http from 'node:http';
+import { createNodeMediaClient, toNodeMediaHandler } from '@opendesignai/media-sdk/node';
+import { createMediaServerHandler } from '@opendesignai/media-sdk/server';
+
+const amr = createNodeMediaClient({ auth: process.env.OPENDESIGN_API_KEY! });
+const mediaHandler = createMediaServerHandler({
+  client: amr,
+  basePath: '/api/media',
+  resolveRequestContext: async req => ({ userId: getSessionUserId(req) }),
+  assertTaskAccess: async (ctx, { taskId }) => verifyTaskOwner(ctx.userId, taskId),
+  onTaskSucceeded: async (ctx, snap) => saveToAssetLibrary(ctx.userId, snap),
+});
+
+http.createServer(toNodeMediaHandler(mediaHandler)).listen(3000);
+```
+
+```tsx
+// Frontend (React 18 / 19 — zero hardcoded model rules)
+import { useMediaGenerator } from '@opendesignai/media-sdk/react';
+
+export function ImageStudioPage() {
+  const gen = useMediaGenerator({ endpoint: '/api/media', modality: 'image' });
+
+  return (
+    <div>
+      {/* Models, fields, and cross-field linkages (e.g. 16:9 auto-resetting 2K -> 1K) stay live */}
+      <button disabled={!gen.canSubmit || gen.isBusy} onClick={() => void gen.submit()}>
+        {gen.phase === 'idle' ? 'Generate' : gen.phase}
+      </button>
+      {gen.uiAction === 'topup' && <TopUpBanner />}
+      {gen.uiAction === 'upgrade' && <UpgradePlanBanner />}
+      {gen.outputs[0] && <img src={gen.outputs[0].contentUrl} alt="Generated" />}
+    </div>
+  );
+}
+```
+
+### 6. Syncing AMR Snapshot (`sync:amr`)
 
 Keep the baked-in snapshot synced with live AMR production (and optional local `amr` repo for upcoming models) with one command:
 

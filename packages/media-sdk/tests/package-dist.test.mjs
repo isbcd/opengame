@@ -29,6 +29,16 @@ test('package.json enforces private guardrail with no publishConfig', async () =
   assert.equal(pkg.exports?.['./agent-tools']?.import, './dist/agent-tools.mjs');
   assert.equal(pkg.exports?.['./agent-tools']?.require, './dist/agent-tools.cjs');
   assert.equal(pkg.exports?.['./agent-tools']?.types, './dist/agent-tools/index.d.ts');
+  assert.equal(pkg.exports?.['./server']?.import, './dist/server.mjs');
+  assert.equal(pkg.exports?.['./server']?.require, './dist/server.cjs');
+  assert.equal(pkg.exports?.['./server']?.types, './dist/server/index.d.ts');
+  assert.equal(pkg.exports?.['./browser']?.import, './dist/browser.mjs');
+  assert.equal(pkg.exports?.['./browser']?.require, './dist/browser.cjs');
+  assert.equal(pkg.exports?.['./browser']?.types, './dist/browser/index.d.ts');
+  assert.equal(pkg.exports?.['./react']?.import, './dist/react.mjs');
+  assert.equal(pkg.exports?.['./react']?.require, './dist/react.cjs');
+  assert.equal(pkg.exports?.['./react']?.types, './dist/react/index.d.ts');
+  assert.equal(pkg.peerDependenciesMeta?.react?.optional, true);
 });
 
 test('built dist artifacts work in both ESM and CJS with zero node:* imports in neutral bundles and cross-bundle error branding', async () => {
@@ -50,11 +60,20 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
     'agent-tools.mjs',
     'agent-tools.cjs',
     'agent-tools/index.d.ts',
+    'server.mjs',
+    'server.cjs',
+    'server/index.d.ts',
+    'browser.mjs',
+    'browser.cjs',
+    'browser/index.d.ts',
+    'react.mjs',
+    'react.cjs',
+    'react/index.d.ts',
   ]) {
     await access(path.join(distDir, rel));
   }
 
-  // 2. Neutral bundles must NEVER reference node:* built-ins (Cloud/Edge/Browser safe)
+  // 2. Neutral & React bundles must NEVER reference node:* built-ins (Cloud/Edge/Browser safe)
   for (const neutralFile of [
     'index.mjs',
     'index.cjs',
@@ -64,6 +83,12 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
     'registry.cjs',
     'agent-tools.mjs',
     'agent-tools.cjs',
+    'server.mjs',
+    'server.cjs',
+    'browser.mjs',
+    'browser.cjs',
+    'react.mjs',
+    'react.cjs',
   ]) {
     const src = await readFile(path.join(distDir, neutralFile), 'utf8');
     assert.equal(/from\s+["']node:|require\(["']node:/.test(src), false, `${neutralFile} must not import node:*`);
@@ -83,11 +108,17 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
   const esmNode = await import(pathToFileURL(path.join(distDir, 'node.mjs')).href);
   const esmReg = await import(pathToFileURL(path.join(distDir, 'registry.mjs')).href);
   const esmAgentTools = await import(pathToFileURL(path.join(distDir, 'agent-tools.mjs')).href);
+  const esmServer = await import(pathToFileURL(path.join(distDir, 'server.mjs')).href);
+  const esmBrowser = await import(pathToFileURL(path.join(distDir, 'browser.mjs')).href);
+  const esmReact = await import(pathToFileURL(path.join(distDir, 'react.mjs')).href);
   const cjsCore = require(path.join(distDir, 'index.cjs'));
   const cjsCap = require(path.join(distDir, 'capabilities.cjs'));
   const cjsNode = require(path.join(distDir, 'node.cjs'));
   const cjsReg = require(path.join(distDir, 'registry.cjs'));
   const cjsAgentTools = require(path.join(distDir, 'agent-tools.cjs'));
+  const cjsServer = require(path.join(distDir, 'server.cjs'));
+  const cjsBrowser = require(path.join(distDir, 'browser.cjs'));
+  const cjsReact = require(path.join(distDir, 'react.cjs'));
 
   assert.equal(typeof esmCore.createMediaClient, 'function');
   assert.equal(typeof cjsCore.createMediaClient, 'function');
@@ -111,10 +142,28 @@ test('built dist artifacts work in both ESM and CJS with zero node:* imports in 
   assert.equal(typeof cjsNode.downloadToFile, 'function');
   assert.equal(typeof esmNode.waitForWritableDrain, 'function');
   assert.equal(typeof cjsNode.waitForWritableDrain, 'function');
+  assert.equal(typeof esmNode.toNodeMediaHandler, 'function');
+  assert.equal(typeof cjsNode.toNodeMediaHandler, 'function');
   assert.equal(typeof esmReg.createMediaRegistry, 'function');
   assert.equal(typeof cjsReg.createMediaRegistry, 'function');
   assert.equal(typeof esmAgentTools.createMediaAgentTools, 'function');
   assert.equal(typeof cjsAgentTools.createMediaAgentTools, 'function');
+  assert.equal(typeof esmServer.createMediaServerHandler, 'function');
+  assert.equal(typeof cjsServer.createMediaServerHandler, 'function');
+  assert.equal(typeof esmBrowser.createMediaFrontendClient, 'function');
+  assert.equal(typeof cjsBrowser.createMediaFrontendClient, 'function');
+  assert.equal(typeof esmBrowser.createMediaFormController, 'function');
+  assert.equal(typeof cjsBrowser.createMediaFormController, 'function');
+  assert.equal(typeof esmBrowser.createMediaTaskController, 'function');
+  assert.equal(typeof cjsBrowser.createMediaTaskController, 'function');
+  assert.equal(typeof esmReact.useMediaGenerator, 'function');
+  assert.equal(typeof cjsReact.useMediaGenerator, 'function');
+  assert.equal(typeof esmReact.useMediaForm, 'function');
+  assert.equal(typeof cjsReact.useMediaForm, 'function');
+  assert.equal(typeof esmReact.useMediaTask, 'function');
+  assert.equal(typeof cjsReact.useMediaTask, 'function');
+  assert.equal(typeof esmReact.useMediaCatalog, 'function');
+  assert.equal(typeof cjsReact.useMediaCatalog, 'function');
 
   // 5. Cross-bundle MediaSdkError recognition via Symbol.for brand
   const nodeClient = esmNode.createNodeMediaClient({ auth: 'tok' });
@@ -167,20 +216,21 @@ test('external npm-pack consumer compiles strictly under NodeNext and Bundler wi
       `  validateModelParameters,`,
       `  type NormalizedMediaModel,`,
       `} from '@opendesignai/media-sdk/capabilities';`,
-      `import {`,
-      `  createNodeHttpFetch,`,
-      `  createNodeMediaClient,`,
-      `  downloadToFile,`,
-      `  uploadFile,`,
-      `  waitForWritableDrain,`,
-      `  type DownloadFileTarget,`,
-      `  type DownloadToFileOptions,`,
-      `} from '@opendesignai/media-sdk/node';`,
+      `import { createNodeHttpFetch, createNodeMediaClient, downloadToFile, toNodeMediaHandler, uploadFile, waitForWritableDrain, type DownloadFileTarget, type DownloadToFileOptions } from '@opendesignai/media-sdk/node';`,
+      `import { createMediaServerHandler, type MediaFrontendTaskSnapshot } from '@opendesignai/media-sdk/server';`,
+      `import { createMediaFormController, createMediaFrontendClient, createMediaTaskController, type MediaUiAction } from '@opendesignai/media-sdk/browser';`,
+      `import { useMediaCatalog, useMediaForm, useMediaGenerator, useMediaTask } from '@opendesignai/media-sdk/react';`,
       `import { createMediaRegistry, defaultAmrRegistry } from '@opendesignai/media-sdk/registry';`,
       `import type { MediaCatalogModel, VideoGenerateRequest } from '@opendesignai/media-sdk/types';`,
       `export const cloud = createMediaClient({ auth: 'k', registry: defaultAmrRegistry });`,
       `export const desktop = createNodeMediaClient({ auth: async () => 'k', registry: createMediaRegistry() });`,
       `export const agentTools = createMediaAgentTools(cloud, { stagingStore: createMemoryStagingStore() });`,
+      `export const bffHandler = createMediaServerHandler({ client: cloud, basePath: '/api/media' });`,
+      `export const nodeBff = toNodeMediaHandler(bffHandler);`,
+      `export const feClient = createMediaFrontendClient({ endpoint: '/api/media' });`,
+      `export const feForm = createMediaFormController({ modality: 'image' });`,
+      `export const feTask = createMediaTaskController({ client: feClient, storage: false });`,
+      `export const reactHooks = { useMediaCatalog, useMediaForm, useMediaTask, useMediaGenerator };`,
       `export const errCat: MediaErrorCategory = classifyMediaErrorCategory({ code: 'rate_limited', status: 429 });`,
       `export const hyModel: NormalizedMediaModel | undefined = describeKnownModel('hy-3d-3.6');`,
       `export const hyFields = hyModel ? getModelFields(hyModel, { operation: 'text_to_model' }) : [];`,
@@ -189,7 +239,7 @@ test('external npm-pack consumer compiles strictly under NodeNext and Bundler wi
       `export const downloadStructured = () => downloadToFile(desktop, downloadTarget, './clip.mp4');`,
       `export const downloadByUrl = () => downloadToFile(desktop, \`\${desktop.config.mediaApiBase}/videos/tasks/vid_1/content\`, './clip.mp4', downloadOpts);`,
       `export const helpers = { createNodeHttpFetch, downloadToFile, uploadFile, waitForWritableDrain, isMediaSdkError, prepareModelParameters, validateModelParameters, AMR_PUBLIC_CATALOG_SNAPSHOT, deliverRemoteOutput, recoverDelivery, extractRemoteTaskOutput };`,
-      `export type Check = [MediaCatalogModel, VideoGenerateRequest, AgentListModelsResult];`,
+      `export type Check = [MediaCatalogModel, VideoGenerateRequest, AgentListModelsResult, MediaFrontendTaskSnapshot, MediaUiAction];`,
     ].join('\n') + '\n',
   );
 
@@ -209,7 +259,7 @@ test('external npm-pack consumer compiles strictly under NodeNext and Bundler wi
           strict: true,
           noEmit: true,
           skipLibCheck: false,
-          types: ['node'],
+          types: ['node', 'react'],
           typeRoots: [path.join(repoRoot, 'node_modules', '@types')],
         },
         include: ['consumer.ts'],
