@@ -87,7 +87,8 @@ test('G-01: game template catalog merges community showcase games in list, searc
     assert.equal(detail.template.source, 'community');
     assert.equal(detail.template.i18n?.['zh-CN']?.title, '小王子：星辰之旅');
     assert.ok(detail.template.remixBrief && typeof detail.template.remixBrief === 'object');
-    assert.match(detail.template.readOnlyNote, /openmotion_game_create/);
+    assert.match(detail.template.readOnlyNote, /read-only reference/i);
+    assert.doesNotMatch(detail.template.readOnlyNote, /\bopenmotion_\w+/);
 
     const autoDetail = await dispatchCatalogQuery(
       store,
