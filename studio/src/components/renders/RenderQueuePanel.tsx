@@ -14,7 +14,8 @@ import { usePreviewVariablesStore } from "../../hooks/previewVariablesStore";
  * that context, so routing them through the panel only made the panel longer
  * without giving anything a second reader.
  */
-export const RenderQueuePanel = memo(function RenderQueuePanel() {
+/** `onClose` closes the surrounding Export dialog when a row takes the user to another page. */
+export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { onClose?: () => void } = {}) {
   const { projectId, activeCompPath, compositionDimensions, waitForPendingDomEditSaves, renderQueue } =
     useStudioShellContext();
   const [chosen, setChosen] = useState<{ projectId: string; path: string } | null>(null);
@@ -36,6 +37,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
       <ExportCompositionSelect value={composition} onChange={path => setChosen({ projectId, path })} disabled={renderQueue.exportBusy} />
       <div className="min-h-0 flex-1">
         <RenderQueue
+          onClose={onClose}
           jobs={renderQueue.jobs as RenderJob[]}
           projectId={projectId}
           onDelete={renderQueue.deleteRender}

@@ -91,6 +91,8 @@ export interface RenderQueueProps {
   ffmpeg: FfmpegStatus | null;
   ffmpegChecking: boolean;
   onRecheckFfmpeg: () => void;
+  /** Closes the surrounding Export dialog when a row takes the user to another page. */
+  onClose?: () => void;
 }
 
 // Orientation is derived from the composition's authored aspect ratio,
@@ -445,6 +447,7 @@ export const RenderQueue = memo(function RenderQueue({
   ffmpeg,
   ffmpegChecking,
   onRecheckFfmpeg,
+  onClose,
 }: RenderQueueProps) {
   const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
@@ -521,6 +524,7 @@ export const RenderQueue = memo(function RenderQueue({
                 onCancel={() => onCancel?.(job.id)}
                 onRecheck={onRecheck ? () => onRecheck(job.id) : undefined}
                 checking={checking}
+                onClose={onClose}
               />
             ))}
           </div>
