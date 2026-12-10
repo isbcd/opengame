@@ -1492,5 +1492,5 @@ test('the turn context names the outputs folder of a conversation without a writ
   assert.doesNotMatch(formatTurnContext('super-agent', undefined, []), /<outputs/);
   // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
   const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
-  assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only/);
+  assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
 });

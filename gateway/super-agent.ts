@@ -270,7 +270,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -7904,8 +7904,8 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
-    await this.indexPilotOutputs(active, outcome);
-    if (outcome.state === 'stopped' || active.stopped) return;
+    // The library listing of the conversation outputs comes after the turn's end, so a Stop is not held up by it.
+    if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
       if (selection?.publishTarget !== 'taptap' && selection?.publishAction !== 'guide') {
@@ -7915,10 +7915,11 @@ export class SuperAgentConversations {
       }
       await this.deliverPilotDesigns(active, outcome);
     }
-    if (active.stopped) return;
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     await this.stop(active.chat.id, error, outcome.state, { ...stop?.options, pilotAnswered: true });
+    await this.indexPilotOutputs(active, outcome);
   }
 
   /**
@@ -7935,6 +7936,9 @@ export class SuperAgentConversations {
     if (!projectId || !index || !shelf) return;
     const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
     if (outcome.state === 'idle' && !committed) return;
+    // A turn that did not complete lists the project only when the Agent could write it.
+    const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
+    if (outcome.state !== 'idle' && !writable) return;
     try {
       const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
       const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));

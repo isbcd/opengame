@@ -160,7 +160,7 @@ export function renderTurnContext(context: TurnContext): string {
     ...(context.outputs?.access === 'rw'
       ? [`<outputs path="${escape(context.outputs.path)}">Save the images, audio, video and other files you make for the user in this folder, not in another sandbox directory: the user sees them in the conversation and in Assets.</outputs>`]
       : context.outputs
-        ? [`<outputs path="${escape(context.outputs.path)}" access="ro">Files you made for the user earlier in this conversation, read-only. Save new files in the project you are working on.</outputs>`]
+        ? [`<outputs path="${escape(context.outputs.path)}" access="ro">Files you made for the user earlier in this conversation, read-only.</outputs>`]
         : []),
   ];
   const references = (context.references ?? []).slice(0, TURN_CONTEXT_MAX_REFERENCES)
