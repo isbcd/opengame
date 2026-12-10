@@ -3408,7 +3408,8 @@ export function GateActionCard({
   }
 
   function handleTrigger() {
-    if (hookId) {
+    // The concurrency entry reports its click once the route settles, with where it landed.
+    if (hookId && !isConcurrency) {
       const isSignIn = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
       reportEntitlementGateClick(
         'creative_studio',
@@ -3444,7 +3445,16 @@ export function GateActionCard({
         }
       }
       // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
-      routeGateUpgradeClick('opengame_failure_card_concurrency', entryId, { locale, context: { studioId: 'game', modality: 'all' } });
+      const clickedId = entryId;
+      routeGateUpgradeClick('opengame_failure_card_concurrency', clickedId, {
+        locale,
+        context: { studioId: 'game', modality: 'all' },
+        ...(hookId ? {
+          report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, {
+            studio_id: 'game', entry_id: clickedId, ...yearEnd, destination,
+          }),
+        } : {}),
+      });
       setEntryId(newCampaignEntryId());
       return;
     }

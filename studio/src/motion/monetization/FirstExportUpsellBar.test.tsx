@@ -34,7 +34,7 @@ describe('FirstExportUpsellBar', () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     resetFirstExportUpsellDismissal();
-    mocks.account = { state: 'signed-in', appUserId: 'user-a', plan: 'free', billingUnavailable: false };
+    mocks.account = { state: 'signed-in', user: { email: 'a@example.com' }, plan: 'free', billingUnavailable: false };
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -141,7 +141,7 @@ describe('FirstExportUpsellBar', () => {
     expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(0);
 
     // Switching to another Free account in the same browser shows the upsell bar again
-    mocks.account = { state: 'signed-in', appUserId: 'user-b', plan: 'free', billingUnavailable: false };
+    mocks.account = { state: 'signed-in', user: { email: 'b@example.com' }, plan: 'free', billingUnavailable: false };
     await act(async () => {
       root.render(
         <I18nProvider>

@@ -895,6 +895,10 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       'POST',
       expect.objectContaining({ hookId: 'failure_card_concurrency', studioId: 'game', modality: 'all' }),
     );
+    // One click report, sent once the route settles, carrying where it landed.
+    const clicks = tracked().filter(e => e.event === 'ui_click' && e.properties.hook_id === 'failure_card_concurrency');
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].properties).toMatchObject({ element: 'open_pricing', destination: 'amr_plans', studio_id: 'game' });
     setMotionSignedIn(undefined);
     resetPendingUpgradeSignIn();
   });

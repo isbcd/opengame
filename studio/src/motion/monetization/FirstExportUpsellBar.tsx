@@ -16,15 +16,18 @@ const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
 const dismissalListeners = new Set<() => void>();
 
+// Only the account's own email or name identifies it: the local account summary carries no account id.
+const UNIDENTIFIED_KEYS = new Set(['anonymous', 'signed-in']);
+
 function accountDismissalKey(account?: AccountSummary | null): string {
   if (!account || account.state !== 'signed-in') return 'anonymous';
-  const appUserId = (account as AccountSummary & { appUserId?: string | null }).appUserId?.trim();
-  const raw = appUserId || account.user?.email?.trim().toLowerCase() || account.user?.name?.trim().toLowerCase();
+  const raw = account.user?.email?.trim().toLowerCase() || account.user?.name?.trim().toLowerCase();
   return raw || 'signed-in';
 }
 
 function readDismissed(accountKey: string): boolean {
   if (dismissedAccountsInMemory.has(accountKey)) return true;
+  if (UNIDENTIFIED_KEYS.has(accountKey)) return false;
   try {
     return typeof window !== 'undefined' && window.localStorage.getItem(`${DISMISSED_KEY_PREFIX}${accountKey}`) === '1';
   } catch {
@@ -35,7 +38,9 @@ function readDismissed(accountKey: string): boolean {
 function writeDismissed(accountKey: string): void {
   dismissedAccountsInMemory.add(accountKey);
   try {
-    if (typeof window !== 'undefined') window.localStorage.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
+    // An account without an email or name keeps the dismissal for this session only, so it never hides the bar
+    // from another unidentified profile on the same device.
+    if (typeof window !== 'undefined' && !UNIDENTIFIED_KEYS.has(accountKey)) window.localStorage.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
   } catch {
     // Keep in-memory dismissal when storage is unavailable.
   }
