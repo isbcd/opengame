@@ -160,10 +160,17 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
   assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  const packagingStep = stepBody(distribution, 'Validate application package and desktop staging');
+  assert(packagingStep.includes("steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'"));
+  assert(packagingStep.includes('node --test --test-concurrency=1 tests/package.test.ts desktop/tests/desktop.test.mjs'));
+  assert(distribution.indexOf('name: Build regression inputs') < distribution.indexOf('name: Validate application package and desktop staging'));
+  for (const name of ['Select rendering package cache version', 'Restore rendering package downloads', 'Install rendering test tools']) {
+    assert(stepBody(distribution, name).includes("matrix.suite != 'packaging'"), name);
+  }
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
   const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
+  assert.deepEqual(JSON.parse(matrix[1]), ['runtime', 'packaging']);
+  assert.deepEqual(suites, ['runtime', 'packaging', 'rendering', 'transcript', 'export']);
   for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
@@ -245,7 +252,7 @@ const unscheduledSuites = [
   'inline-video-preview.test.ts', 'inline-video-result.test.ts', 'install-guide.test.ts', 'install-public-skill.test.ts', 'integration.test.ts',
   'legacy.test.ts', 'library-skill-catalog.test.ts', 'lint.test.ts', 'mcp-client.test.ts', 'mcp-config.test.ts', 'mcp.test.ts', 'media-save.test.ts',
   'npm-distribution-selection.test.ts', 'npm-installer.test.ts', 'npm-package.test.ts', 'onboarding-recovery.test.ts',
-  'package.test.ts', 'page-metadata.test.ts', 'phase1-runtime.test.ts', 'phase1-shared.test.ts',
+  'page-metadata.test.ts', 'phase1-runtime.test.ts', 'phase1-shared.test.ts',
   'prebuilt-bootstrap.test.ts', 'recreate-rendering.test.ts', 'registry-download.test.mjs', 'registry-material-compat.test.ts', 'registry.test.ts',
   'release-notes.test.mjs', 'release-workflows.test.mjs', 'shared-editor.test.ts', 'slacking-and-fruit-gym.test.ts',
   'source-native-runtime.test.ts',
