@@ -119,7 +119,7 @@
   align-items: baseline;
   gap: clamp(6px, .95cqw, 12px);
   margin: 0;
-  font-size: clamp(16px, 2.02cqw, 24px);
+  font-size: clamp(var(--motion-text-body), 1.78cqw, var(--motion-text-title));
   font-weight: 650;
   line-height: 1.3;
 }
@@ -140,7 +140,7 @@
 .caption p {
   margin: 6px 0 0;
   color: var(--motion-editor-menu-muted);
-  font-size: clamp(12px, 1.45cqw, 16px);
+  font-size: clamp(var(--motion-text-xs), 1.3cqw, var(--motion-text-body));
   line-height: 1.55;
 }
 .guide .remix {
@@ -157,7 +157,7 @@
   border-radius: var(--motion-radius-xl);
   background: var(--ea-card);
   color: var(--motion-button-ink-strong);
-  font-size: clamp(14px, 1.75cqw, 19px);
+  font-size: clamp(var(--motion-text-md), 1.55cqw, var(--motion-text-heading));
   font-weight: 600;
 }
 .guide .remix:hover { background: var(--ea-card-hover); }
