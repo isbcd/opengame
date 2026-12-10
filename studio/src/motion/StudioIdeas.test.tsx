@@ -70,7 +70,10 @@ it('shows one Create Video walkthrough and copies its illustrated prompt into th
   expect(prompt.querySelector('strong')?.textContent).toBe('@Reference image');
   expect(prompt.textContent).toBe('The camera orbits @Reference image as raindrops hang over the city at night.');
   const player = container.querySelector('video')!;
-  expect(player.controls).toBe(true);
+  expect(container.querySelector('h2')?.textContent).toBe('Shoot an AI blockbuster in 3 steps');
+  expect(player.controls).toBe(false);
+  expect(player.muted).toBe(true);
+  expect(player.loop).toBe(true);
   expect(player.getAttribute('src')).toContain('video-vfx-bullet.mp4');
   expect(player.getAttribute('poster')).toContain('create-video-poster.webp');
   const remix = container.querySelector<HTMLButtonElement>('button')!;

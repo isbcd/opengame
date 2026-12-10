@@ -12,11 +12,21 @@
   color: var(--motion-button-ink-strong);
 }
 .guide h2 {
-  margin: 0 0 clamp(20px, 3cqw, 36px);
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto clamp(20px, 3cqw, 36px);
   font-size: clamp(23px, 3.35cqw, 40px);
   line-height: 1.2;
   font-weight: 700;
   text-align: center;
+}
+@media (forced-colors: none) {
+  .guide h2 {
+    background-image: linear-gradient(105deg, var(--motion-button-ink-strong) 10%, var(--motion-accent) 92%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
 }
 .steps {
   display: grid;
@@ -61,7 +71,7 @@
   font-size: clamp(12px, 1.52cqw, 17px);
   overflow-wrap: anywhere;
 }
-.prompt strong { color: var(--motion-creative-image); font-weight: 600; }
+.prompt strong { color: var(--motion-accent); font-weight: 600; }
 .settings {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -95,7 +105,10 @@
 }
 .resolution .cursor {
   position: absolute;
-  width: clamp(17px, 2.1cqw, 23px);
+  width: clamp(17px, 2.2cqw, 25px);
+  fill: var(--motion-neutral-n0);
+  stroke: var(--motion-neutral-n11);
+  pointer-events: none;
   height: auto;
   bottom: 0;
   right: 28%;
@@ -110,7 +123,6 @@
   background: var(--motion-neutral-n11);
   border-radius: var(--motion-radius-lg);
 }
-.player:fullscreen { object-fit: contain; }
 .caption {
   padding: clamp(8px, 1.15cqw, 16px) clamp(6px, 1.1cqw, 16px);
 }

@@ -487,7 +487,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "描述镜头运动与画面内容，并设置时长、比例与清晰度。",
     "Preview your video, download it or keep refining it.": "预览成片，一键下载或继续迭代优化。",
     "Recreate this shot": "试拍同款",
-    "Video preview": "视频预览"
+    "Video preview": "视频预览",
+    "Shoot an AI blockbuster in 3 steps": "三步拍出 AI 大片"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -646,7 +647,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "カメラの動きと映像の内容を記述し、長さ、縦横比、解像度を設定します。",
     "Preview your video, download it or keep refining it.": "動画をプレビューしてダウンロードするか、さらに調整します。",
     "Recreate this shot": "同じショットを試す",
-    "Video preview": "動画プレビュー"
+    "Video preview": "動画プレビュー",
+    "Shoot an AI blockbuster in 3 steps": "3ステップでAI大作を撮ろう"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -805,7 +807,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "카메라 움직임과 장면을 설명하고 길이, 화면비, 해상도를 설정하세요.",
     "Preview your video, download it or keep refining it.": "영상을 미리 보고 다운로드하거나 계속 다듬으세요.",
     "Recreate this shot": "같은 장면 만들기",
-    "Video preview": "동영상 미리보기"
+    "Video preview": "동영상 미리보기",
+    "Shoot an AI blockbuster in 3 steps": "세 단계로 만드는 AI 블록버스터"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -964,7 +967,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Beschreibe Kamerafahrt und Handlung. Wähle dann Dauer, Seitenverhältnis und Auflösung.",
     "Preview your video, download it or keep refining it.": "Sieh dir dein Video an, lade es herunter oder verfeinere es weiter.",
     "Recreate this shot": "Diese Aufnahme nachstellen",
-    "Video preview": "Videovorschau"
+    "Video preview": "Videovorschau",
+    "Shoot an AI blockbuster in 3 steps": "Dreh deinen KI-Blockbuster in 3 Schritten"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1123,7 +1127,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Décrivez le mouvement de caméra et l’action, puis réglez la durée, le format et la résolution.",
     "Preview your video, download it or keep refining it.": "Visionnez la vidéo, téléchargez-la ou continuez à la retoucher.",
     "Recreate this shot": "Recréer ce plan",
-    "Video preview": "Aperçu vidéo"
+    "Video preview": "Aperçu vidéo",
+    "Shoot an AI blockbuster in 3 steps": "Créez votre blockbuster IA en 3 étapes"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1282,7 +1287,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Опишите движение камеры и действие, задайте длительность, формат и разрешение.",
     "Preview your video, download it or keep refining it.": "Посмотрите видео, скачайте его или продолжите доработку.",
     "Recreate this shot": "Повторить этот кадр",
-    "Video preview": "Предпросмотр видео"
+    "Video preview": "Предпросмотр видео",
+    "Shoot an AI blockbuster in 3 steps": "Снимите ИИ-блокбастер за 3 шага"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1441,7 +1447,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Describe el movimiento de la cámara y la acción, y ajusta la duración, el formato y la resolución.",
     "Preview your video, download it or keep refining it.": "Previsualiza el vídeo, descárgalo o sigue ajustándolo.",
     "Recreate this shot": "Recrear esta toma",
-    "Video preview": "Vista previa del vídeo"
+    "Video preview": "Vista previa del vídeo",
+    "Shoot an AI blockbuster in 3 steps": "Crea tu superproducción con IA en 3 pasos"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1612,7 +1619,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Descreva o movimento da câmera e a ação. Depois, ajuste a duração, a proporção e a resolução.",
     "Preview your video, download it or keep refining it.": "Veja a prévia, baixe o vídeo ou continue fazendo ajustes.",
     "Recreate this shot": "Recriar esta cena",
-    "Video preview": "Pré-visualização do vídeo"
+    "Video preview": "Pré-visualização do vídeo",
+    "Shoot an AI blockbuster in 3 steps": "Crie seu superfilme com IA em 3 passos"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1771,7 +1779,8 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Descrivi il movimento della camera e l’azione, poi imposta durata, formato e risoluzione.",
     "Preview your video, download it or keep refining it.": "Guarda l’anteprima, scarica il video o continua a perfezionarlo.",
     "Recreate this shot": "Ricrea questa scena",
-    "Video preview": "Anteprima video"
+    "Video preview": "Anteprima video",
+    "Shoot an AI blockbuster in 3 steps": "Gira il tuo kolossal con l’IA in 3 passi"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -1930,6 +1939,7 @@
     "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Kamera hareketini ve sahnedeki eylemi tarif edin, ardından süreyi, en boy oranını ve çözünürlüğü ayarlayın.",
     "Preview your video, download it or keep refining it.": "Videonuzu önizleyin, indirin veya düzenlemeye devam edin.",
     "Recreate this shot": "Bu çekimi yeniden oluştur",
-    "Video preview": "Video önizlemesi"
+    "Video preview": "Video önizlemesi",
+    "Shoot an AI blockbuster in 3 steps": "3 adımda yapay zekâyla gişe filmi çekin"
   }
 }
