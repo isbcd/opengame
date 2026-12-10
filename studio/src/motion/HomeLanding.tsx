@@ -240,9 +240,24 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   const happyWanChipReported = useRef(false);
   useEffect(() => {
     const entryId = cardEntryIds.current.get('happywan');
-    if (!active || !happyWanOffer.fields || !entryId || happyWanChipReported.current) return;
-    happyWanChipReported.current = true;
-    send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: entryId, ...happyWanOffer.fields });
+    const card = modelsRef.current?.querySelector<HTMLElement>('[data-hub="happywan"]');
+    if (!active || !happyWanOffer.fields || !entryId || happyWanChipReported.current || !card || typeof IntersectionObserver !== 'function') return;
+    // Same rule as the card exposure: the chip counts once the card has stayed at least half visible for a second.
+    let timer: number | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      const seen = entry.isIntersecting && entry.intersectionRatio >= 0.5;
+      if (!seen) { window.clearTimeout(timer); timer = undefined; return; }
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        const fields = happyWanOfferRef.current.fields;
+        if (happyWanChipReported.current || !fields) return;
+        happyWanChipReported.current = true;
+        send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: entryId, ...fields });
+        observer.disconnect();
+      }, 1000);
+    }, { threshold: 0.5 });
+    observer.observe(card);
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [active, happyWanOffer.fields?.touchpoint_id, happyWanOffer.fields?.plan_tier]);
   useEffect(() => {
     const section = modelsRef.current;
