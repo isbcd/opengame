@@ -13,6 +13,7 @@ import sharp from 'sharp';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { computeProjectRevision } from '../../shared/project-validation.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
   type MediaIngestJobName,
@@ -3365,12 +3366,21 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     archiveRow?: Record<string, unknown>;
     exportRow?: Record<string, unknown> | null;
     bytes?: Buffer;
+    streamError?: Error;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
     const bytes = options.bytes ?? Buffer.from('rendered mp4 bytes');
     const s3Key = exportKey(WID_A, EXPORT_JOB, 'launch-film.mp4');
     await storage.putObject(s3Key, bytes, 'video/mp4');
+    if (options.streamError) {
+      const streamError = options.streamError;
+      storage.getObjectStream = async () => ({
+        stream: new Readable({ read() { this.destroy(streamError); } }),
+        contentLength: bytes.byteLength,
+        contentType: 'video/mp4',
+      });
+    }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const exportRow = options.exportRow === null ? undefined : {
       projectId: PID_A,
@@ -3481,6 +3491,21 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
         ctx.updates.map((values) => [values.state, values.errorCode, values.failureStage]),
         [['failed', 'ASSET_TOO_LARGE', 'export_archive']],
       );
+      assert.equal(ctx.inserts.length, 0);
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
+    const ctx = await runArchive({
+      exportRow: { resultJson: { s3Key: exportKey(WID_A, EXPORT_JOB, 'launch-film.mp4'), outputName: 'launch-film.mp4' } },
+      streamError: new CloudError('INVALID_ARGUMENT', 'Object exceeds maximum size', { status: 413 }),
+    });
+    try {
+      await assert.rejects(() => ctx.run(), { code: 'ASSET_TOO_LARGE', status: 413 });
+      const failed = ctx.updates.at(-1);
+      assert.deepEqual([failed?.state, failed?.errorCode, failed?.failureStage], ['failed', 'ASSET_TOO_LARGE', 'export_archive']);
       assert.equal(ctx.inserts.length, 0);
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });

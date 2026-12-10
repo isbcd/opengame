@@ -1991,7 +1991,17 @@ export async function handleExportArchiveJob(
 
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     const filePath = path.join(workDir, 'export.bin');
-    const streamed = await streamS3ObjectToFile(deps.storage, s3Key, filePath, MAX_ASSET_BYTES);
+    const streamed = await streamS3ObjectToFile(deps.storage, s3Key, filePath, MAX_ASSET_BYTES).catch((error: unknown) => {
+      // The streamed check is the limit that holds when the export records no size or an understated one; record it
+      // under the same code as the pre-check so Studio does not offer a retry for a permanent failure.
+      if (isCloudError(error) && error.status === 413) {
+        throw new CloudError('ASSET_TOO_LARGE', `The video exceeds the ${MAX_ASSET_BYTES}-byte asset library limit`, {
+          status: 413,
+          cause: error,
+        });
+      }
+      throw error;
+    });
     if (typeof result.sha256 === 'string' && result.sha256 !== streamed.sha256) {
       throw new CloudError('STORAGE_ERROR', 'The exported file does not match its recorded SHA-256');
     }
