@@ -87,10 +87,17 @@ function readDismissedTokens(): string[] {
 
 function writeDismissedTokens(tokens: string[]): string[] {
   const next = Array.from(new Set([...tokens, ...readDismissedTokens()])).slice(0, MAX_DISMISSED_TOKENS);
-  try {
-    getStorage('localStorage')?.setItem(DISMISSED_COMMIT_SESSION_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore storage errors */
+  const serialized = JSON.stringify(next);
+  for (const kind of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = getStorage(kind);
+      if (storage) {
+        storage.setItem(DISMISSED_COMMIT_SESSION_KEY, serialized);
+        break;
+      }
+    } catch {
+      /* fall back to the next storage */
+    }
   }
   return next;
 }
