@@ -138,6 +138,8 @@ test('overlapping delivery checks record the latest playable listing once across
   const delivered = await games.get(game.id);
   assert.equal(delivered.deliveredShelfRevision, 'final-cut');
   assert.equal(delivered.shelfRevision, '1');
+  // A game that passed validation keeps its last delivered revision when a later listing has no page.
+  await games.status(game.id, 'ready');
   const renamed = await games.rename(game.id, 'New title');
   assert.equal(await check(), 'unchanged');
   assert.equal((await worker.get(game.id)).updatedAt, renamed.updatedAt);
