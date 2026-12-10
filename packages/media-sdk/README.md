@@ -8,9 +8,9 @@ Unified, zero-dependency multimodal Media SDK for **OpenDesign / AMR** (`https:/
 | --- | --- | --- |
 | `@opendesignai/media-sdk` | Neutral (Cloud, Edge/Workers, Browser, Deno, Bun, Node 20+) | Full client (`images`, `videos`, `audio`, `threeD`, `worlds`, `uploads`, `models`, `pricing`, `assets`), streaming uploads, 7-category error taxonomy, Durable Delivery primitives (`StagingStore`, `DeliverySink`, `deliverRemoteOutput`, `recoverDelivery`), and unified capability/schema engine. Zero `node:*` imports. |
 | `@opendesignai/media-sdk/agent-tools` | Neutral (zero `node:*`) | Light Agent / Pilot / Super Agent toolset (`createMediaAgentTools`): structured `listModels` (`ok` / `filter_empty` / `no_entitlement`), unified 5-modality `generate` with optional Durable Delivery, and idempotent `recoverDelivery`. |
-| `@opendesignai/media-sdk/server` | Neutral (Node 20+, Edge/Workers, Next.js, Hono) | Paired Web Fetch BFF handler (`createMediaServerHandler`): exposes `/models`, `/voices`, `/estimate`, streaming `/uploads`, validated idempotent `/tasks`, `/tasks/:modality/:taskId` (with tenant access & Asset Library delivery hooks), and Range-safe `/content` streaming proxy with unified `uiAction` errors. Zero `node:*` imports. |
-| `@opendesignai/media-sdk/browser` | Browser / Neutral (zero `node:*`, zero React) | Framework-agnostic frontend SDK (`createMediaFrontendClient`, `createMediaFormController`, `createMediaTaskController`): automatic cross-field parameter linkage (`aspect_ratio` ↔ `resolution`, video duration/roles, music seconds/ms, 3D ops), anti-double-click deduplication, file upload orchestration, polling, page-refresh recovery, and unified `uiAction` error taxonomy. |
-| `@opendesignai/media-sdk/react` | React 18 / 19 (optional peer `react`, zero `node:*`) | Idiomatic React hooks (`useMediaGenerator`, `useMediaCatalog`, `useMediaForm`, `useMediaTask`, `useMediaFrontendClient`) built on `useSyncExternalStore` for zero-hardcode frontend pages. |
+| `@opendesignai/media-sdk/server` | Neutral (Node 20+, Edge/Workers, Next.js, Hono) | Paired Web Fetch BFF handler (`createMediaServerHandler`): exposes `/models`, `/voices`, `/estimate`, streaming `/uploads`, validated idempotent `/tasks`, `GET`/`DELETE /tasks/:modality/:taskId`, `POST /tasks/:modality/:taskId/recover`, optional `backgroundDelivery` server watcher with single-flight delivery deduplication, and Range-safe `/content` streaming proxy with tenant-scoped TTL cache & expired-URL auto-refresh. Zero `node:*` imports. |
+| `@opendesignai/media-sdk/browser` | Browser / Neutral (zero `node:*`, zero React) | Framework-agnostic frontend SDK (`createMediaFrontendClient`, `createMediaFormController`, `createMediaTaskController`): automatic cross-field parameter linkage (`aspect_ratio` ↔ `resolution`, video duration/roles, music seconds/ms, 3D ops), concurrent multi-task queue (`tasks[]`), anti-double-click deduplication, file upload orchestration, polling, multi-task page-refresh recovery, remote cancel & delivery recovery, and unified `uiAction` error taxonomy (`concurrency_limit` distinct from `wait_and_retry`). |
+| `@opendesignai/media-sdk/react` | React 18 / 19 (optional peer `react`, zero `node:*`) | Idiomatic React hooks (`useMediaGenerator`, `useMediaCatalog`, `useMediaForm`, `useMediaTask`, `useMediaVoices`, `useMediaEstimate`, `useMediaFrontendClient`) built on `useSyncExternalStore` for zero-hardcode frontend pages. |
 | `@opendesignai/media-sdk/capabilities` | Neutral (zero `node:*`) | Standalone AMR capability normalizer, UI & Agent/MCP parameter discovery, baked-in synced AMR snapshot (all 24 models), live `/api/v1/public/media/catalog` client with TTL cache & offline fallback, and opt-in `prepareModelParameters` / `validateModelParameters`. |
 | `@opendesignai/media-sdk/registry` | Neutral (zero `node:*`) | Pure-data, deeply frozen AMR fallback registry (`createMediaRegistry`, `loadRemoteMediaRegistry`) with strict `server-wins` semantics. |
 | `@opendesignai/media-sdk/node` | Node.js 20+ | `createNodeHttpFetch`, `createNodeMediaClient`, `toNodeMediaHandler` (bridges `./server` onto `node:http` / Express / Fastify), `uploadFile`, atomic resumable `downloadToFile` (HTTP `206 Range` resume + structured targets & same-origin auto-auth). |
@@ -269,7 +269,9 @@ if (gen.status === 'delivery_failed' && gen.recoverable && gen.taskId) {
 
 ### 5. Full-Stack Paired Integration (`./server` + `./browser` + `./react`)
 
-Mount ONE backend handler and drop ONE React hook (or framework-agnostic browser controller) into any web product (Banana, HappyWan, OpenGame, new studio sites) — frontend developers never hardcode per-model schemas, parameter linkages, polling loops, or error-code switches:
+Mount ONE backend handler and drop ONE React hook (or framework-agnostic browser controller) into any web product (Banana, HappyWan, OpenGame, new studio sites) — frontend developers never hardcode per-model schemas, parameter linkages, polling loops, or error-code switches.
+
+> **URL Option Naming Note**: `createMediaClient({ baseUrl })` points at the upstream AMR origin; `createMediaServerHandler({ basePath })` sets the site BFF mount prefix (default `'/api/media'`); `createMediaFrontendClient({ endpoint })` / `useMediaGenerator({ endpoint })` points the browser at that BFF prefix.
 
 ```ts
 // Backend (Node.js / Express / Next.js / Cloudflare Workers)
@@ -277,13 +279,15 @@ import http from 'node:http';
 import { createNodeMediaClient, toNodeMediaHandler } from '@opendesignai/media-sdk/node';
 import { createMediaServerHandler } from '@opendesignai/media-sdk/server';
 
-const amr = createNodeMediaClient({ auth: process.env.OPENDESIGN_API_KEY! });
+const amr = createNodeMediaClient({ baseUrl: process.env.AMR_BASE_URL, auth: process.env.OPENDESIGN_API_KEY! });
 const mediaHandler = createMediaServerHandler({
   client: amr,
   basePath: '/api/media',
+  backgroundDelivery: true, // Keep saving paid outputs even if the user closes the browser tab
   resolveRequestContext: async req => ({ userId: getSessionUserId(req) }),
   assertTaskAccess: async (ctx, { taskId }) => verifyTaskOwner(ctx.userId, taskId),
-  onTaskSucceeded: async (ctx, snap) => saveToAssetLibrary(ctx.userId, snap),
+  // 4th arg `helpers` exposes server-only `sources` & `openOutputStream(0)` (zero extra getTask RTT)
+  onTaskSucceeded: async (ctx, snap, _req, helpers) => saveToAssetLibrary(ctx.userId, snap, helpers),
 });
 
 http.createServer(toNodeMediaHandler(mediaHandler)).listen(3000);

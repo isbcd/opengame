@@ -183,19 +183,18 @@ async function deliverSnapshotToAssetLibrary(
 type CachedHandlerEntry = {
   readonly baseUrl: string;
   readonly nodeHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  readonly close: () => void;
 };
 
 const handlerCache = new WeakMap<WorkspaceStore, Map<string, CachedHandlerEntry>>();
 
 export function createOpenGameMediaSdkNodeHandler(
   store: WorkspaceStore,
-  options: OpenGameMediaSdkServerOptions = {},
-): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  options: OpenGameMediaSdkServerOptions & { readonly backgroundDelivery?: boolean } = {},
+): ((req: IncomingMessage, res: ServerResponse) => Promise<void>) & { close(): void } {
   const basePath = options.basePath ?? '/motion-api/media-sdk';
   const resolveAccess = options.resolveAccess ?? (() => gatewayFor(store).resolveOpenDesignAccess());
   const submittedMeta = new Map<string, SubmittedTaskMeta>();
-  const deliveredCache = new Map<string, OpenGameMediaSdkDeliveryResult>();
-  const inflightDelivery = new Map<string, Promise<OpenGameMediaSdkDeliveryResult>>();
 
   const client = options.client ?? createOpenGameMediaSdkClient({
     baseUrl: OFFICIAL_AMR_ORIGIN,
@@ -216,6 +215,7 @@ export function createOpenGameMediaSdkNodeHandler(
     client,
     basePath,
     livePublicCatalog: options.livePublicCatalog ?? true,
+    backgroundDelivery: options.backgroundDelivery ?? false,
     resolveRequestContext: async () => {
       const access = await resolveAccess();
       if (!access?.key) {
@@ -241,29 +241,32 @@ export function createOpenGameMediaSdkNodeHandler(
         ...(payload.parameters ? { parameters: { ...payload.parameters } } : {}),
       });
     },
+    // Single-flight deduplication and bounded delivery caching are enforced natively by `@opendesignai/media-sdk/server`.
     onTaskSucceeded: async (ctx, snapshot, _request, helpers) => {
       const key = `${snapshot.modality}:${snapshot.taskId}`;
-      const cached = deliveredCache.get(key);
-      if (cached) return cached;
-      let pending = inflightDelivery.get(key);
-      if (!pending) {
-        const authToken = typeof ctx.auth === 'string' ? ctx.auth : '';
-        const meta = submittedMeta.get(key);
-        pending = deliverSnapshotToAssetLibrary(store, client, authToken, snapshot, helpers, meta)
-          .then(result => {
-            deliveredCache.set(key, result);
-            return result;
-          })
-          .finally(() => {
-            inflightDelivery.delete(key);
-          });
-        inflightDelivery.set(key, pending);
-      }
-      return pending;
+      const authToken = typeof ctx.auth === 'string' ? ctx.auth : '';
+      return deliverSnapshotToAssetLibrary(store, client, authToken, snapshot, helpers, submittedMeta.get(key));
     },
   });
 
-  return toNodeMediaHandler(webHandler);
+  const nodeHandler = toNodeMediaHandler(webHandler);
+  return Object.assign(nodeHandler, {
+    close(): void {
+      webHandler.close();
+      submittedMeta.clear();
+    },
+  });
+}
+
+/** Abort any active background delivery watchers and release caches for a workspace store on server shutdown. */
+export function closeMediaSdkHandlers(store: WorkspaceStore): void {
+  const byPrefix = handlerCache.get(store);
+  if (!byPrefix) return;
+  for (const entry of byPrefix.values()) {
+    entry.close();
+  }
+  byPrefix.clear();
+  handlerCache.delete(store);
 }
 
 /**
@@ -290,6 +293,7 @@ export async function mediaSdkHttp(
   }
   let entry = byPrefix.get(basePath);
   if (!entry || entry.baseUrl !== baseUrl) {
+    entry?.close();
     const client = createOpenGameMediaSdkClient({
       baseUrl,
       auth: async () => {
@@ -304,9 +308,15 @@ export async function mediaSdkHttp(
       },
       fetcher: createNodeHttpFetch(),
     });
+    const created = createOpenGameMediaSdkNodeHandler(store, {
+      basePath,
+      client,
+      backgroundDelivery: true,
+    });
     entry = {
       baseUrl,
-      nodeHandler: createOpenGameMediaSdkNodeHandler(store, { basePath, client }),
+      nodeHandler: created,
+      close: () => created.close(),
     };
     byPrefix.set(basePath, entry);
   }

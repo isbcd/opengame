@@ -3,18 +3,19 @@
  *
  * Solves frontend lifecycle pain points across web products:
  *   - Built-in anti-double-click guard & locked `idempotencyKey` per logical submission
+ *   - Concurrent multi-task tracking (`tasks[]`) so submitting a new task never kills earlier in-flight polls
  *   - Automatic reference file upload orchestration with progress & uploaded-asset cache
- *   - Resilient polling with transient error tolerance, timeout cap, and `AbortSignal` cancel
- *   - Page-refresh persistence (`sessionStorage` or injected storage) to resume in-flight tasks
- *     without duplicate submission or billing
- *   - Unified actionable `uiAction` (`sign_in`, `topup`, `upgrade`, `edit_input`, `wait_and_retry`,
- *     `retry`, `recover_delivery`)
+ *   - Resilient polling with transient error tolerance, timeout cap, local unmount pause, and optional remote cancel (`DELETE`)
+ *   - Multi-task page-refresh persistence (`sessionStorage` or injected storage) to resume all in-flight tasks without duplicate billing
+ *   - Explicit `recoverDelivery()` (`POST /recover`) for `delivery_failed` tasks without re-running paid generation
+ *   - Unified actionable `uiAction` (`sign_in`, `topup`, `upgrade`, `concurrency_limit`, `edit_input`, `wait_and_retry`, `retry`, `recover_delivery`)
  *
  * Zero `node:*` imports, zero React dependency, `useSyncExternalStore`-compatible.
  */
 
 import {
   toMediaFrontendError,
+  type MediaFrontendCancelResponse,
   type MediaFrontendError,
   type MediaFrontendOutputItem,
   type MediaFrontendReferenceInput,
@@ -56,16 +57,48 @@ export interface MediaTaskStorage {
   removeItem(key: string): void;
 }
 
-export type MediaTaskState = {
+export type MediaTaskEntry = {
+  readonly localId: string;
+  readonly taskId: string | null;
+  readonly modality: MediaModality;
+  readonly model: string;
   readonly phase: MediaTaskPhase;
-  readonly isBusy: boolean;
-  readonly isPolling: boolean;
   readonly uploadProgress: MediaTaskUploadProgress | null;
   readonly task: MediaFrontendTaskSnapshot | null;
   readonly outputs: readonly MediaFrontendOutputItem[];
   readonly error: MediaFrontendError | null;
   readonly uiAction: MediaUiAction;
+  readonly createdAt: number;
   readonly elapsedMs: number;
+};
+
+export type MediaTaskCancelOptions = {
+  /** When `true`, also calls `DELETE /tasks/:modality/:taskId` on the BFF and removes persisted recovery state. Default `false` (local poll abort only, safe for component unmount). */
+  readonly remote?: boolean;
+  /** Optional specific `taskId` or `localId` to cancel; when omitted cancels all active tasks (or active submission). */
+  readonly taskId?: string;
+};
+
+export type MediaTaskState = {
+  /** Phase of the most recent active/primary task. */
+  readonly phase: MediaTaskPhase;
+  /** True while an upload or submit request is in flight. */
+  readonly isBusy: boolean;
+  /** True while any tracked task is `queued` or `running`. */
+  readonly isPolling: boolean;
+  readonly uploadProgress: MediaTaskUploadProgress | null;
+  /** Snapshot of the most recent primary task. */
+  readonly task: MediaFrontendTaskSnapshot | null;
+  /** Outputs of the most recent primary task. */
+  readonly outputs: readonly MediaFrontendOutputItem[];
+  /** Error of the most recent primary task. */
+  readonly error: MediaFrontendError | null;
+  readonly uiAction: MediaUiAction;
+  readonly elapsedMs: number;
+  /** All tracked tasks (newest last), supporting concurrent multi-task generation. */
+  readonly tasks: readonly MediaTaskEntry[];
+  /** Number of tasks currently uploading, submitting, queued, or running. */
+  readonly activeTaskCount: number;
 };
 
 export type MediaTaskSubmitInput = {
@@ -84,6 +117,8 @@ export type MediaTaskControllerOptions = {
   readonly timeoutMs?: number;
   /** Max consecutive transient poll failures before surfacing error (default `4`). */
   readonly maxConsecutivePollErrors?: number;
+  /** Max tracked task entries retained in memory (default `50`). */
+  readonly maxTrackedTasks?: number;
   /** Storage for page-refresh task recovery (defaults to `globalThis.sessionStorage` when available, or `false` to disable). */
   readonly storage?: MediaTaskStorage | false;
   /** Storage key used to persist active in-flight task metadata. */
@@ -100,7 +135,10 @@ export interface MediaTaskController {
   submit(input: MediaTaskSubmitInput): Promise<MediaFrontendTaskSnapshot | null>;
   resume(task: Pick<PersistedMediaTask, 'modality' | 'taskId'> & { readonly model?: string }): Promise<MediaFrontendTaskSnapshot | null>;
   restore(): Promise<MediaFrontendTaskSnapshot | null>;
-  cancel(): void;
+  cancel(options?: MediaTaskCancelOptions): Promise<readonly MediaFrontendCancelResponse[]> | void;
+  cancelTask(idOrTaskId: string, options?: { readonly remote?: boolean }): Promise<MediaFrontendCancelResponse | null>;
+  recoverDelivery(idOrTaskId?: string): Promise<MediaFrontendTaskSnapshot | null>;
+  dismissTask(idOrTaskId: string): void;
   reset(): void;
 }
 
@@ -113,6 +151,12 @@ function defaultStorage(): MediaTaskStorage | undefined {
     // Restricted browser privacy context
   }
   return undefined;
+}
+
+let localEntrySeq = 0;
+function nextLocalEntryId(): string {
+  localEntrySeq += 1;
+  return `mt_${Date.now().toString(36)}_${localEntrySeq}`;
 }
 
 function generateIdempotencyKey(modality: MediaModality): string {
@@ -148,6 +192,10 @@ function extractFrontendError(err: unknown): MediaFrontendError {
   return toMediaFrontendError(err);
 }
 
+function isInFlightPhase(phase: MediaTaskPhase): boolean {
+  return phase === 'uploading' || phase === 'submitting' || phase === 'queued' || phase === 'running';
+}
+
 const INITIAL_STATE: MediaTaskState = {
   phase: 'idle',
   isBusy: false,
@@ -158,6 +206,8 @@ const INITIAL_STATE: MediaTaskState = {
   error: null,
   uiAction: 'none',
   elapsedMs: 0,
+  tasks: [],
+  activeTaskCount: 0,
 };
 
 export function createMediaTaskController(options: MediaTaskControllerOptions): MediaTaskController {
@@ -165,72 +215,169 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
   const pollIntervalMs = Math.max(50, options.pollIntervalMs ?? 1500);
   const timeoutMs = Math.max(1000, options.timeoutMs ?? 15 * 60_000);
   const maxConsecutivePollErrors = Math.max(1, options.maxConsecutivePollErrors ?? 4);
+  const maxTrackedTasks = Math.max(1, options.maxTrackedTasks ?? 50);
   const storage = options.storage === false ? undefined : (options.storage ?? defaultStorage());
   const storageKey = options.storageKey ?? 'opendesign.media_sdk.active_task';
 
   const listeners = new Set<() => void>();
   const uploadedFileCache = new WeakMap<object, string>();
+  const entryAborts = new Map<string, AbortController>();
 
+  let entries: MediaTaskEntry[] = [];
+  let primaryLocalId: string | null = null;
+  let submittingRunPromise: Promise<MediaFrontendTaskSnapshot | null> | null = null;
+  let submittingLocalId: string | null = null;
   let state: MediaTaskState = INITIAL_STATE;
-  let activeAbort: AbortController | null = null;
-  let activeRunPromise: Promise<MediaFrontendTaskSnapshot | null> | null = null;
-  let startedAt = 0;
 
-  const setState = (patch: Partial<MediaTaskState>) => {
-    const next: MediaTaskState = {
-      ...state,
-      ...patch,
-    };
-    const nextError = next.error;
-    state = {
-      ...next,
-      isBusy: next.phase === 'uploading' || next.phase === 'submitting',
-      isPolling: next.phase === 'queued' || next.phase === 'running',
-      outputs: next.task?.outputs ?? [],
-      uiAction: nextError?.uiAction ?? 'none',
-    };
-    for (const listener of listeners) {
-      listener();
-    }
-  };
+  const persistMap = new Map<string, PersistedMediaTask>();
 
-  const persistTask = (record: PersistedMediaTask | null) => {
+  const flushPersistedTasks = () => {
     if (!storage) return;
     try {
-      if (!record) {
+      if (persistMap.size === 0) {
         storage.removeItem(storageKey);
       } else {
-        storage.setItem(storageKey, JSON.stringify(record));
+        const list = [...persistMap.values()];
+        storage.setItem(storageKey, JSON.stringify(list));
       }
     } catch {
       // Ignore storage quota or privacy restrictions
     }
   };
 
-  const readPersistedTask = (): PersistedMediaTask | null => {
-    if (!storage) return null;
-    try {
-      const raw = storage.getItem(storageKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Partial<PersistedMediaTask>;
-      if (typeof parsed.taskId === 'string' && parsed.taskId && typeof parsed.modality === 'string') {
-        return {
-          taskId: parsed.taskId,
-          modality: parsed.modality as MediaModality,
-          model: typeof parsed.model === 'string' ? parsed.model : '',
-          ...(typeof parsed.idempotencyKey === 'string' ? { idempotencyKey: parsed.idempotencyKey } : {}),
-          createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
-        };
-      }
-    } catch {
-      // Corrupt entry; ignore
-    }
-    return null;
+  const upsertPersistedTask = (record: PersistedMediaTask) => {
+    persistMap.set(`${record.modality}:${record.taskId}`, record);
+    flushPersistedTasks();
   };
 
+  const removePersistedTask = (modality: MediaModality, taskId: string) => {
+    if (persistMap.delete(`${modality}:${taskId}`)) {
+      flushPersistedTasks();
+    }
+  };
+
+  const clearAllPersistedTasks = () => {
+    persistMap.clear();
+    flushPersistedTasks();
+  };
+
+  const readPersistedTasks = (): PersistedMediaTask[] => {
+    if (!storage) return [];
+    try {
+      const raw = storage.getItem(storageKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      const out: PersistedMediaTask[] = [];
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Partial<PersistedMediaTask>;
+        if (typeof rec.taskId === 'string' && rec.taskId && typeof rec.modality === 'string') {
+          out.push({
+            taskId: rec.taskId,
+            modality: rec.modality as MediaModality,
+            model: typeof rec.model === 'string' ? rec.model : '',
+            ...(typeof rec.idempotencyKey === 'string' ? { idempotencyKey: rec.idempotencyKey } : {}),
+            createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+          });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  const computeAndEmit = () => {
+    const primary =
+      (primaryLocalId ? entries.find(e => e.localId === primaryLocalId) : undefined) ??
+      entries[entries.length - 1] ??
+      null;
+    const isBusy = entries.some(e => e.phase === 'uploading' || e.phase === 'submitting');
+    const isPolling = entries.some(e => e.phase === 'queued' || e.phase === 'running');
+    const activeTaskCount = entries.filter(e => isInFlightPhase(e.phase)).length;
+
+    state = primary
+      ? {
+          phase: primary.phase,
+          isBusy,
+          isPolling,
+          uploadProgress: primary.uploadProgress,
+          task: primary.task,
+          outputs: primary.outputs,
+          error: primary.error,
+          uiAction: primary.uiAction,
+          elapsedMs: primary.elapsedMs,
+          tasks: entries,
+          activeTaskCount,
+        }
+      : {
+          ...INITIAL_STATE,
+          tasks: entries,
+          activeTaskCount,
+        };
+
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const trimEntries = () => {
+    if (entries.length <= maxTrackedTasks) return;
+    // Prefer trimming oldest terminal entries first so active tasks are never dropped
+    const next: MediaTaskEntry[] = [...entries];
+    while (next.length > maxTrackedTasks) {
+      const terminalIdx = next.findIndex(e => !isInFlightPhase(e.phase) && e.localId !== primaryLocalId);
+      if (terminalIdx >= 0) {
+        next.splice(terminalIdx, 1);
+      } else {
+        break;
+      }
+    }
+    entries = next;
+  };
+
+  const addEntry = (entry: MediaTaskEntry) => {
+    entries = [...entries, entry];
+    primaryLocalId = entry.localId;
+    trimEntries();
+    computeAndEmit();
+  };
+
+  const updateEntry = (localId: string, patch: Partial<MediaTaskEntry>) => {
+    let changed = false;
+    entries = entries.map(e => {
+      if (e.localId !== localId) return e;
+      changed = true;
+      const merged: MediaTaskEntry = { ...e, ...patch };
+      return {
+        ...merged,
+        outputs: merged.task?.outputs ?? merged.outputs,
+        uiAction: merged.error?.uiAction ?? 'none',
+      };
+    });
+    if (changed) {
+      computeAndEmit();
+    }
+  };
+
+  const findEntry = (idOrTaskId: string): MediaTaskEntry | undefined =>
+    entries.find(e => e.localId === idOrTaskId || e.taskId === idOrTaskId);
+
+  const resolveSnapshotUrls = (snapshot: MediaFrontendTaskSnapshot): MediaFrontendTaskSnapshot => ({
+    ...snapshot,
+    outputs: snapshot.outputs.map(o => ({
+      ...o,
+      contentUrl: client.resolveContentUrl(o.contentUrl),
+      ...(o.lastFrameUrl ? { lastFrameUrl: client.resolveContentUrl(o.lastFrameUrl) } : {}),
+    })),
+  });
+
   const pollUntilDone = async (
+    localId: string,
     modality: MediaModality,
     taskId: string,
+    startedAt: number,
     abort: AbortController,
   ): Promise<MediaFrontendTaskSnapshot | null> => {
     const deadline = Date.now() + timeoutMs;
@@ -246,7 +393,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
           retryable: true,
           taskId,
         };
-        setState({ phase: 'failed', error: timeoutErr, elapsedMs: Date.now() - startedAt });
+        updateEntry(localId, { phase: 'failed', error: timeoutErr, elapsedMs: Date.now() - startedAt });
         options.onError?.(timeoutErr);
         return null;
       }
@@ -255,32 +402,26 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
         const snapshot = await client.getTask(modality, taskId, { signal: abort.signal });
         consecutiveErrors = 0;
 
-        // Resolve absolute/relative content URLs for immediate <img src> / <video src> use
-        const resolvedSnapshot: MediaFrontendTaskSnapshot = {
-          ...snapshot,
-          outputs: snapshot.outputs.map(o => ({
-            ...o,
-            contentUrl: client.resolveContentUrl(o.contentUrl),
-            ...(o.lastFrameUrl ? { lastFrameUrl: client.resolveContentUrl(o.lastFrameUrl) } : {}),
-          })),
-        };
+        const resolvedSnapshot = resolveSnapshotUrls(snapshot);
 
         if (resolvedSnapshot.status === 'succeeded') {
-          // If host delivery failed, preserve taskId + persisted record so UI can trigger recovery!
+          // If host delivery failed, preserve taskId + persisted record so UI can trigger recoverDelivery()
           if (resolvedSnapshot.error?.category === 'delivery_failed') {
-            setState({
+            updateEntry(localId, {
               phase: 'failed',
               task: resolvedSnapshot,
+              outputs: resolvedSnapshot.outputs,
               error: resolvedSnapshot.error,
               elapsedMs: Date.now() - startedAt,
             });
             options.onError?.(resolvedSnapshot.error);
             return resolvedSnapshot;
           }
-          persistTask(null);
-          setState({
+          removePersistedTask(modality, taskId);
+          updateEntry(localId, {
             phase: 'succeeded',
             task: resolvedSnapshot,
+            outputs: resolvedSnapshot.outputs,
             error: null,
             elapsedMs: Date.now() - startedAt,
           });
@@ -288,8 +429,20 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
           return resolvedSnapshot;
         }
 
+        if (resolvedSnapshot.status === 'cancelled') {
+          removePersistedTask(modality, taskId);
+          updateEntry(localId, {
+            phase: 'cancelled',
+            task: resolvedSnapshot,
+            outputs: resolvedSnapshot.outputs,
+            error: null,
+            elapsedMs: Date.now() - startedAt,
+          });
+          return resolvedSnapshot;
+        }
+
         if (resolvedSnapshot.status === 'failed') {
-          persistTask(null);
+          removePersistedTask(modality, taskId);
           const failErr: MediaFrontendError = resolvedSnapshot.error ?? {
             code: 'task_failed',
             category: 'infra_error',
@@ -298,9 +451,10 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
             retryable: false,
             taskId,
           };
-          setState({
+          updateEntry(localId, {
             phase: 'failed',
             task: resolvedSnapshot,
+            outputs: resolvedSnapshot.outputs,
             error: failErr,
             elapsedMs: Date.now() - startedAt,
           });
@@ -308,9 +462,10 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
           return resolvedSnapshot;
         }
 
-        setState({
+        updateEntry(localId, {
           phase: resolvedSnapshot.status === 'queued' ? 'queued' : 'running',
           task: resolvedSnapshot,
+          outputs: resolvedSnapshot.outputs,
           error: null,
           elapsedMs: Date.now() - startedAt,
         });
@@ -319,8 +474,8 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
         const fe = extractFrontendError(err);
         consecutiveErrors += 1;
         if (!fe.retryable || consecutiveErrors >= maxConsecutivePollErrors) {
-          if (!fe.retryable) persistTask(null);
-          setState({ phase: 'failed', error: fe, elapsedMs: Date.now() - startedAt });
+          if (!fe.retryable) removePersistedTask(modality, taskId);
+          updateEntry(localId, { phase: 'failed', error: fe, elapsedMs: Date.now() - startedAt });
           options.onError?.(fe);
           return null;
         }
@@ -337,6 +492,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
   };
 
   const uploadPendingReferences = async (
+    localId: string,
     refs: readonly MediaFormReference[] | undefined,
     existing: readonly MediaFrontendReferenceInput[] | undefined,
     abort: AbortController,
@@ -347,7 +503,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
     const resolved: MediaFrontendReferenceInput[] = [];
 
     if (pendingFiles.length > 0) {
-      setState({
+      updateEntry(localId, {
         phase: 'uploading',
         uploadProgress: { completed: 0, total: pendingFiles.length, currentFileName: pendingFiles[0]?.name },
         error: null,
@@ -368,7 +524,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
       const cachedId = cacheKey ? uploadedFileCache.get(cacheKey) : undefined;
       let assetId = cachedId;
       if (!assetId) {
-        setState({
+        updateEntry(localId, {
           phase: 'uploading',
           uploadProgress: { completed, total: pendingFiles.length, currentFileName: ref.name },
         });
@@ -381,7 +537,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
         if (cacheKey) uploadedFileCache.set(cacheKey, assetId);
       }
       completed += 1;
-      setState({
+      updateEntry(localId, {
         phase: 'uploading',
         uploadProgress: { completed, total: pendingFiles.length, currentFileName: ref.name },
       });
@@ -395,6 +551,95 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
     return resolved;
   };
 
+  const resumeSingle = (
+    target: Pick<PersistedMediaTask, 'modality' | 'taskId'> & { readonly model?: string; readonly createdAt?: number },
+  ): Promise<MediaFrontendTaskSnapshot | null> => {
+    const existing = entries.find(e => e.taskId === target.taskId && e.modality === target.modality);
+    const localId = existing?.localId ?? nextLocalEntryId();
+    const startedAt = target.createdAt ?? existing?.createdAt ?? Date.now();
+
+    // Stop any previous poll loop for this exact task only (never other concurrent tasks)
+    entryAborts.get(localId)?.abort();
+    const abort = new AbortController();
+    entryAborts.set(localId, abort);
+
+    upsertPersistedTask({
+      taskId: target.taskId,
+      modality: target.modality,
+      model: target.model ?? existing?.model ?? '',
+      createdAt: startedAt,
+    });
+
+    const initialSnapshot: MediaFrontendTaskSnapshot =
+      existing?.task ?? {
+        taskId: target.taskId,
+        modality: target.modality,
+        model: target.model ?? '',
+        status: 'running',
+        outputs: [],
+      };
+
+    if (existing) {
+      primaryLocalId = localId;
+      updateEntry(localId, {
+        phase: 'running',
+        task: initialSnapshot,
+        error: null,
+      });
+    } else {
+      addEntry({
+        localId,
+        taskId: target.taskId,
+        modality: target.modality,
+        model: target.model ?? '',
+        phase: 'running',
+        uploadProgress: null,
+        task: initialSnapshot,
+        outputs: [],
+        error: null,
+        uiAction: 'none',
+        createdAt: startedAt,
+        elapsedMs: 0,
+      });
+    }
+
+    return (async () => {
+      try {
+        return await pollUntilDone(localId, target.modality, target.taskId, startedAt, abort);
+      } finally {
+        if (entryAborts.get(localId) === abort) {
+          entryAborts.delete(localId);
+        }
+      }
+    })();
+  };
+
+  const cancelEntryInternal = async (
+    entry: MediaTaskEntry,
+    remote: boolean,
+  ): Promise<MediaFrontendCancelResponse | null> => {
+    const abort = entryAborts.get(entry.localId);
+    if (abort) {
+      entryAborts.delete(entry.localId);
+      abort.abort();
+    }
+    if (submittingLocalId === entry.localId) {
+      submittingLocalId = null;
+      submittingRunPromise = null;
+    }
+
+    if (isInFlightPhase(entry.phase)) {
+      updateEntry(entry.localId, { phase: 'cancelled', uploadProgress: null });
+    }
+
+    if (remote && entry.taskId) {
+      removePersistedTask(entry.modality, entry.taskId);
+      return await client.cancelTask(entry.modality, entry.taskId);
+    }
+
+    return null;
+  };
+
   return {
     getState: () => state,
 
@@ -406,21 +651,41 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
     },
 
     submit(input) {
-      // Built-in anti-double-click deduplication while uploading/submitting
-      if (activeRunPromise && (state.phase === 'uploading' || state.phase === 'submitting')) {
-        return activeRunPromise;
+      // Built-in anti-double-click deduplication while an upload/submit HTTP request is still in flight.
+      // Once submitted (queued/running), subsequent submit() calls run CONCURRENTLY without aborting earlier tasks!
+      if (submittingRunPromise && submittingLocalId) {
+        const subEntry = findEntry(submittingLocalId);
+        if (subEntry && (subEntry.phase === 'uploading' || subEntry.phase === 'submitting')) {
+          return submittingRunPromise;
+        }
       }
 
-      activeAbort?.abort();
+      const localId = nextLocalEntryId();
       const abort = new AbortController();
-      activeAbort = abort;
-      startedAt = Date.now();
+      entryAborts.set(localId, abort);
+      const startedAt = Date.now();
+
+      addEntry({
+        localId,
+        taskId: null,
+        modality: input.request.modality,
+        model: input.request.model,
+        phase: 'submitting',
+        uploadProgress: null,
+        task: null,
+        outputs: [],
+        error: null,
+        uiAction: 'none',
+        createdAt: startedAt,
+        elapsedMs: 0,
+      });
 
       const run = (async (): Promise<MediaFrontendTaskSnapshot | null> => {
         try {
           const idempotencyKey =
             input.request.idempotencyKey ?? generateIdempotencyKey(input.request.modality);
           const resolvedRefs = await uploadPendingReferences(
+            localId,
             input.references,
             input.request.references,
             abort,
@@ -438,7 +703,7 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
             }
           }
 
-          setState({ phase: 'submitting', uploadProgress: null, error: null });
+          updateEntry(localId, { phase: 'submitting', uploadProgress: null, error: null });
 
           const submitted = await client.submitTask(
             {
@@ -450,26 +715,38 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
             { signal: abort.signal },
           );
 
-          persistTask({
+          // Submission accepted by server — release double-click lock so user can queue concurrent tasks
+          if (submittingLocalId === localId) {
+            submittingLocalId = null;
+            submittingRunPromise = null;
+          }
+
+          upsertPersistedTask({
             taskId: submitted.taskId,
             modality: submitted.modality,
             model: submitted.model,
             idempotencyKey: submitted.idempotencyKey ?? idempotencyKey,
-            createdAt: Date.now(),
+            createdAt: startedAt,
           });
 
-          setState({
+          updateEntry(localId, {
+            taskId: submitted.taskId,
             phase: submitted.status === 'queued' ? 'queued' : 'running',
             task: submitted,
+            outputs: submitted.outputs,
             error: null,
             elapsedMs: Date.now() - startedAt,
           });
 
-          return await pollUntilDone(submitted.modality, submitted.taskId, abort);
+          return await pollUntilDone(localId, submitted.modality, submitted.taskId, startedAt, abort);
         } catch (err) {
+          if (submittingLocalId === localId) {
+            submittingLocalId = null;
+            submittingRunPromise = null;
+          }
           if (abort.signal.aborted) return null;
           const fe = extractFrontendError(err);
-          setState({
+          updateEntry(localId, {
             phase: 'failed',
             uploadProgress: null,
             error: fe,
@@ -478,74 +755,128 @@ export function createMediaTaskController(options: MediaTaskControllerOptions): 
           options.onError?.(fe);
           return null;
         } finally {
-          if (activeAbort === abort) {
-            activeRunPromise = null;
+          if (submittingLocalId === localId) {
+            submittingLocalId = null;
+            submittingRunPromise = null;
+          }
+          if (entryAborts.get(localId) === abort) {
+            entryAborts.delete(localId);
           }
         }
       })();
 
-      activeRunPromise = run;
+      submittingLocalId = localId;
+      submittingRunPromise = run;
       return run;
     },
 
     resume(target) {
-      activeAbort?.abort();
-      const abort = new AbortController();
-      activeAbort = abort;
-      startedAt = Date.now();
-      persistTask({
-        taskId: target.taskId,
-        modality: target.modality,
-        model: target.model ?? '',
-        createdAt: Date.now(),
-      });
-      setState({
-        phase: 'running',
-        task: state.task?.taskId === target.taskId
-          ? state.task
-          : {
-              taskId: target.taskId,
-              modality: target.modality,
-              model: target.model ?? '',
-              status: 'running',
-              outputs: [],
-            },
-        error: null,
-      });
-
-      const run = (async () => {
-        try {
-          return await pollUntilDone(target.modality, target.taskId, abort);
-        } finally {
-          if (activeAbort === abort) {
-            activeRunPromise = null;
-          }
-        }
-      })();
-      activeRunPromise = run;
-      return run;
+      return resumeSingle(target);
     },
 
     async restore() {
-      const persisted = readPersistedTask();
-      if (!persisted) return null;
-      return this.resume(persisted);
+      const persisted = readPersistedTasks();
+      if (persisted.length === 0) return null;
+      const results = await Promise.all(persisted.map(item => resumeSingle(item)));
+      return results[results.length - 1] ?? null;
     },
 
-    cancel() {
-      activeAbort?.abort();
-      activeAbort = null;
-      activeRunPromise = null;
-      if (state.phase !== 'idle' && state.phase !== 'succeeded' && state.phase !== 'failed') {
-        setState({ phase: 'cancelled', uploadProgress: null });
+    cancel(cancelOpts) {
+      const remote = cancelOpts?.remote === true;
+      const targetId = cancelOpts?.taskId;
+      const targets = targetId
+        ? entries.filter(e => e.localId === targetId || e.taskId === targetId)
+        : entries.filter(e => isInFlightPhase(e.phase));
+
+      if (!remote) {
+        for (const entry of targets) {
+          void cancelEntryInternal(entry, false);
+        }
+        return;
+      }
+
+      return Promise.all(targets.map(entry => cancelEntryInternal(entry, true))).then(results =>
+        results.filter((r): r is MediaFrontendCancelResponse => r !== null),
+      );
+    },
+
+    async cancelTask(idOrTaskId, opts = {}) {
+      const entry = findEntry(idOrTaskId);
+      if (!entry) return null;
+      return await cancelEntryInternal(entry, opts.remote === true);
+    },
+
+    async recoverDelivery(idOrTaskId) {
+      let entry: MediaTaskEntry | undefined;
+      if (idOrTaskId) {
+        entry = findEntry(idOrTaskId);
+      } else {
+        const primary = primaryLocalId ? findEntry(primaryLocalId) : undefined;
+        if (primary?.error?.category === 'delivery_failed' && primary.taskId) {
+          entry = primary;
+        } else {
+          entry =
+            [...entries].reverse().find(e => e.error?.category === 'delivery_failed' && e.taskId) ??
+            primary;
+        }
+      }
+      if (!entry || !entry.taskId) return null;
+
+      try {
+        const snapshot = await client.recoverDelivery(entry.modality, entry.taskId);
+        const resolved = resolveSnapshotUrls(snapshot);
+        if (resolved.error?.category === 'delivery_failed') {
+          updateEntry(entry.localId, {
+            phase: 'failed',
+            task: resolved,
+            outputs: resolved.outputs,
+            error: resolved.error,
+          });
+          options.onError?.(resolved.error);
+          return resolved;
+        }
+        removePersistedTask(entry.modality, entry.taskId);
+        updateEntry(entry.localId, {
+          phase: 'succeeded',
+          task: resolved,
+          outputs: resolved.outputs,
+          error: null,
+        });
+        options.onSucceeded?.(resolved);
+        return resolved;
+      } catch (err) {
+        const fe = extractFrontendError(err);
+        updateEntry(entry.localId, { phase: 'failed', error: fe });
+        options.onError?.(fe);
+        return null;
       }
     },
 
+    dismissTask(idOrTaskId) {
+      const entry = findEntry(idOrTaskId);
+      if (!entry) return;
+      entryAborts.get(entry.localId)?.abort();
+      entryAborts.delete(entry.localId);
+      if (entry.taskId) {
+        removePersistedTask(entry.modality, entry.taskId);
+      }
+      entries = entries.filter(e => e.localId !== entry.localId);
+      if (primaryLocalId === entry.localId) {
+        primaryLocalId = entries[entries.length - 1]?.localId ?? null;
+      }
+      computeAndEmit();
+    },
+
     reset() {
-      activeAbort?.abort();
-      activeAbort = null;
-      activeRunPromise = null;
-      persistTask(null);
+      for (const abort of entryAborts.values()) {
+        abort.abort();
+      }
+      entryAborts.clear();
+      submittingLocalId = null;
+      submittingRunPromise = null;
+      clearAllPersistedTasks();
+      entries = [];
+      primaryLocalId = null;
       state = INITIAL_STATE;
       for (const listener of listeners) {
         listener();

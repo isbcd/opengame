@@ -21,6 +21,7 @@ export type MediaUiAction =
   | 'sign_in'
   | 'topup'
   | 'upgrade'
+  | 'concurrency_limit'
   | 'edit_input'
   | 'wait_and_retry'
   | 'retry'
@@ -111,7 +112,15 @@ export type MediaFrontendOutputItem = {
   readonly metadata?: Record<string, unknown>;
 };
 
-export type MediaFrontendTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+export type MediaFrontendCancelResponse = {
+  readonly taskId: string;
+  readonly modality: MediaModality;
+  readonly status: 'cancelled';
+  /** True when the upstream AMR API (or host cancel hook) confirmed cancellation remotely. */
+  readonly remoteCancelled: boolean;
+};
+
+export type MediaFrontendTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export type MediaFrontendTaskSnapshot = {
   readonly taskId: string;
@@ -138,7 +147,6 @@ const SIGN_IN_CODES: ReadonlySet<string> = new Set([
 ]);
 
 const TOPUP_CODES: ReadonlySet<string> = new Set([
-  'balance_low',
   'insufficient_credits',
   'quota_exceeded',
   'credits_exhausted',
@@ -148,6 +156,7 @@ const TOPUP_CODES: ReadonlySet<string> = new Set([
   'payment_required',
   'balance_insufficient',
   'insufficient_balance',
+  'balance_low',
 ]);
 
 const UPGRADE_CODES: ReadonlySet<string> = new Set([
@@ -157,12 +166,13 @@ const UPGRADE_CODES: ReadonlySet<string> = new Set([
   'tier_request_kind_not_entitled',
   'model_not_entitled',
   'model_access_denied',
+  'media_not_included',
+  'media_tier_not_included',
+  'plus_required',
   'plan_required',
   'plan_upgrade_required',
   'upgrade_required',
-  'media_not_included',
   'entitlement_required',
-  'plus_required',
   'forbidden',
 ]);
 
@@ -207,6 +217,7 @@ export function classifyMediaUiAction(input: {
     case 'policy_blocked':
       return 'edit_input';
     case 'tenant_concurrency':
+      return 'concurrency_limit';
     case 'provider_capacity':
       return 'wait_and_retry';
     case 'delivery_failed':

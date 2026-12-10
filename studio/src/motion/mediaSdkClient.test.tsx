@@ -94,8 +94,10 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/motion-api/media-sdk/estimate');
   });
 
-  it('aligns SDK error taxonomy & uiAction 1:1 with OpenGame monetization gate behavior', () => {
+  it('aligns SDK error taxonomy & 8-state uiAction 1:1 with OpenGame monetization gate behavior', () => {
     expect(classifyMediaErrorCategory({ code: 'concurrency_limit' })).toBe('tenant_concurrency');
+    expect(classifyMediaUiAction({ code: 'concurrency_limit' })).toBe('concurrency_limit');
+    expect(classifyMediaUiAction({ code: 'provider_overloaded' })).toBe('wait_and_retry');
     expect(classifyMediaUiAction({ code: 'account_not_entitled' })).toBe('upgrade');
     expect(classifyMediaUiAction({ code: 'billing_past_due' })).toBe('topup');
     expect(classifyMediaUiAction({ code: 'balance_low' })).toBe('topup');

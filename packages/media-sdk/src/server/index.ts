@@ -3,13 +3,15 @@
  * `@opendesignai/media-sdk/browser` and `@opendesignai/media-sdk/react`.
  *
  * Mount on any Node.js, Cloudflare Workers, Next.js App Router, Hono, Express, or Fastify backend:
- *   - `GET  {base}/models`                         — Normalized model catalog (Schema-First)
- *   - `GET  {base}/voices`                         — Speech voice list
- *   - `POST {base}/estimate`                       — Pre-flight credit estimation
- *   - `POST {base}/uploads`                        — Streaming multipart or raw binary upload
- *   - `POST {base}/tasks`                          — Validated, idempotent task submission (all 5 modalities)
- *   - `GET  {base}/tasks/:modality/:taskId`        — Single task status poll + optional host delivery hook
- *   - `GET  {base}/tasks/:modality/:taskId/content`— Authenticated streaming artifact proxy (HTTP Range safe)
+ *   - `GET    {base}/models`                         — Normalized model catalog (Schema-First)
+ *   - `GET    {base}/voices`                         — Speech voice list
+ *   - `POST   {base}/estimate`                       — Pre-flight credit estimation
+ *   - `POST   {base}/uploads`                        — Streaming multipart or raw binary upload
+ *   - `POST   {base}/tasks`                          — Validated, idempotent task submission (all 5 modalities)
+ *   - `GET    {base}/tasks/:modality/:taskId`        — Single task status poll + single-flight host delivery hook
+ *   - `DELETE {base}/tasks/:modality/:taskId`        — Cancel task remotely (when supported) + stop background watcher
+ *   - `POST   {base}/tasks/:modality/:taskId/recover`— Explicit idempotent delivery recovery for succeeded tasks
+ *   - `GET    {base}/tasks/:modality/:taskId/content`— Authenticated streaming artifact proxy (HTTP Range & TTL cached)
  *
  * Strictly runtime-agnostic (zero `node:*` imports). For raw `node:http` servers, wrap with
  * `toNodeMediaHandler()` from `@opendesignai/media-sdk/node`.
@@ -25,6 +27,7 @@ import {
   normalizeBasePath,
   serializeMediaFrontendError,
   toMediaFrontendError,
+  type MediaFrontendCancelResponse,
   type MediaFrontendCatalogResponse,
   type MediaFrontendError,
   type MediaFrontendEstimateRequest,
@@ -94,10 +97,11 @@ export type MediaServerHandlerOptions = {
     request: Request,
   ) => Promise<void> | void;
   /**
-   * Optional hook invoked when a polled task reaches `succeeded` (e.g. persist into Asset Library).
-   * Returned value is attached as `snapshot.delivered`. Receives server-only `helpers` with resolved
-   * upstream download sources so hosts never need a second `getTask` round-trip. If this hook throws,
-   * the response surfaces a `delivery_failed` error with `uiAction: 'recover_delivery'` while
+   * Optional hook invoked when a task reaches `succeeded` (e.g. persist into Asset Library).
+   * Deduplicated single-flight per tenant/task so concurrent browser tabs or repeated polls never
+   * double-write. Receives server-only `helpers` (`sources` + `openOutputStream`) so hosts never
+   * need a second `getTask` round-trip. Returned value is attached as `snapshot.delivered`. If this
+   * hook throws, the response surfaces `delivery_failed` with `uiAction: 'recover_delivery'` while
    * preserving `taskId` and `outputs`.
    */
   readonly onTaskSucceeded?: (
@@ -106,6 +110,34 @@ export type MediaServerHandlerOptions = {
     request: Request,
     helpers: MediaServerTaskSuccessHelpers,
   ) => Promise<unknown> | unknown;
+  /**
+   * Optional hook invoked on `DELETE {base}/tasks/:modality/:taskId` (e.g. mark cancelled in DB or
+   * cancel non-image upstream workflows). Return `true` if remote cancellation was confirmed.
+   */
+  readonly onTaskCancelled?: (
+    ctx: MediaServerRequestContext,
+    target: { readonly modality: MediaModality; readonly taskId: string },
+    request: Request,
+  ) => Promise<boolean | void> | boolean | void;
+  /**
+   * Optional server-side background watcher for long-lived Node.js BFFs.
+   * When enabled alongside `onTaskSucceeded`, tasks submitted via `POST /tasks` are automatically
+   * watched in the background so `onTaskSucceeded` still fires even if the user closes their
+   * browser tab before completion. Call `handler.close()` on graceful shutdown.
+   * Default `false` (keeps Edge/Serverless handlers stateless).
+   */
+  readonly backgroundDelivery?:
+    | boolean
+    | {
+        readonly pollIntervalMs?: number;
+        readonly timeoutMs?: number;
+        readonly maxConcurrentWatchers?: number;
+        readonly onError?: (
+          error: unknown,
+          ctx: MediaServerRequestContext,
+          target: { readonly modality: MediaModality; readonly taskId: string },
+        ) => void;
+      };
   /** Whether catalog listing fetches live public schema (default `true`). */
   readonly livePublicCatalog?: boolean;
   /** Registry override for model normalization (`false` disables built-in fallbacks). */
@@ -114,16 +146,95 @@ export type MediaServerHandlerOptions = {
   readonly maxJsonBodyBytes?: number;
   /** Max upload body size in bytes (default 200 MiB). */
   readonly maxUploadBytes?: number;
+  /**
+   * Tenant-scoped TTL in milliseconds for caching resolved artifact download targets on
+   * `GET /tasks/:modality/:taskId/content` so repeated image loads and HTTP Range video seeks do
+   * not hammer upstream `getTask()`. Default `60_000` (60s); set `0` to disable.
+   */
+  readonly artifactCacheTtlMs?: number;
+  /**
+   * Tenant-scoped TTL in milliseconds for caching successful `onTaskSucceeded` delivery results
+   * to prevent duplicate persistence across concurrent tabs/polls. Default `600_000` (10 min); set `0` to disable.
+   */
+  readonly deliveryCacheTtlMs?: number;
 };
 
 export type MediaServerHandler = ((request: Request) => Promise<Response>) & {
   readonly basePath: string;
   matches(requestOrUrl: Request | URL | string): boolean;
+  /** Abort all active background delivery watchers and clear internal bounded caches. */
+  close(): void;
 };
 
 const VALID_MODALITIES: ReadonlySet<string> = new Set(['image', 'video', 'audio', '3d', 'world']);
 const DEFAULT_MAX_JSON_BYTES = 1 * 1024 * 1024;
 const DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+const DEFAULT_ARTIFACT_CACHE_TTL_MS = 60_000;
+const DEFAULT_DELIVERY_CACHE_TTL_MS = 10 * 60_000;
+const MAX_SERVER_CACHE_ENTRIES = 512;
+
+type CachedArtifactTarget = {
+  readonly targetUrl: string;
+  readonly authenticateUpstream: boolean;
+  readonly expiresAt: number;
+};
+
+type CachedDeliveryEntry = {
+  readonly value: unknown;
+  readonly expiresAt: number;
+};
+
+function setBoundedLru<V>(map: Map<string, V>, key: string, value: V, maxEntries: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function getBoundedLru<V extends { readonly expiresAt: number }>(map: Map<string, V>, key: string): V | undefined {
+  const entry = map.get(key);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    map.delete(key);
+    return undefined;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry;
+}
+
+function tenantCachePrefix(ctx: MediaServerRequestContext): string {
+  return `${ctx.scopeKey ?? ''}|${ctx.workspaceId ?? ''}|${ctx.tenantId ?? ''}|${ctx.userId ?? ''}`;
+}
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  if (timer && typeof timer === 'object' && 'unref' in timer && typeof (timer as { unref?: () => void }).unref === 'function') {
+    (timer as { unref: () => void }).unref();
+  }
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    unrefTimer(timer);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -152,7 +263,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function normalizeTaskStatus(rawStatus: string | undefined): MediaFrontendTaskStatus {
   const s = (rawStatus ?? '').trim().toLowerCase();
   if (s === 'succeeded' || s === 'completed' || s === 'done') return 'succeeded';
-  if (s === 'failed' || s === 'error' || s === 'cancelled' || s === 'canceled' || s === 'expired') {
+  if (s === 'cancelled' || s === 'canceled') return 'cancelled';
+  if (s === 'failed' || s === 'error' || s === 'expired') {
     return 'failed';
   }
   if (s === 'queued' || s === 'pending' || s === 'submitted') return 'queued';
@@ -318,6 +430,121 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
   const maxJsonBodyBytes = options.maxJsonBodyBytes ?? DEFAULT_MAX_JSON_BYTES;
   const maxUploadBytes = options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
   const livePublicCatalog = options.livePublicCatalog ?? true;
+  const artifactCacheTtlMs = Math.max(0, options.artifactCacheTtlMs ?? DEFAULT_ARTIFACT_CACHE_TTL_MS);
+  const deliveryCacheTtlMs = Math.max(0, options.deliveryCacheTtlMs ?? DEFAULT_DELIVERY_CACHE_TTL_MS);
+
+  const bgConfig =
+    options.backgroundDelivery === true
+      ? { pollIntervalMs: 2_000, timeoutMs: 15 * 60_000, maxConcurrentWatchers: 256 }
+      : options.backgroundDelivery && typeof options.backgroundDelivery === 'object'
+        ? {
+            pollIntervalMs: Math.max(50, options.backgroundDelivery.pollIntervalMs ?? 2_000),
+            timeoutMs: Math.max(500, options.backgroundDelivery.timeoutMs ?? 15 * 60_000),
+            maxConcurrentWatchers: Math.max(1, options.backgroundDelivery.maxConcurrentWatchers ?? 256),
+            onError: options.backgroundDelivery.onError,
+          }
+        : null;
+
+  const artifactTargetCache = new Map<string, CachedArtifactTarget>();
+  const deliveredCache = new Map<string, CachedDeliveryEntry>();
+  const deliveryInFlight = new Map<string, Promise<unknown>>();
+  const activeWatchers = new Map<string, AbortController>();
+  let closed = false;
+
+  const artifactKey = (ctx: MediaServerRequestContext, modality: MediaModality, taskId: string, variant: string): string =>
+    `${tenantCachePrefix(ctx)}:${modality}:${taskId}:${variant}`;
+
+  const deliveryKey = (ctx: MediaServerRequestContext, modality: MediaModality, taskId: string): string =>
+    `${tenantCachePrefix(ctx)}:${modality}:${taskId}`;
+
+  const evictTaskArtifactCache = (ctx: MediaServerRequestContext, modality: MediaModality, taskId: string): void => {
+    const prefix = `${tenantCachePrefix(ctx)}:${modality}:${taskId}:`;
+    for (const key of artifactTargetCache.keys()) {
+      if (key.startsWith(prefix)) artifactTargetCache.delete(key);
+    }
+  };
+
+  const cacheArtifactTarget = (
+    ctx: MediaServerRequestContext,
+    modality: MediaModality,
+    taskId: string,
+    variant: string,
+    targetUrl: string,
+    authenticateUpstream: boolean,
+  ): void => {
+    if (artifactCacheTtlMs <= 0) return;
+    setBoundedLru(
+      artifactTargetCache,
+      artifactKey(ctx, modality, taskId, variant),
+      { targetUrl, authenticateUpstream, expiresAt: Date.now() + artifactCacheTtlMs },
+      MAX_SERVER_CACHE_ENTRIES,
+    );
+  };
+
+  const buildSuccessHelpers = (
+    taskId: string,
+    resolvedSources: readonly MediaServerResolvedOutputSource[],
+    controls: ReturnType<typeof requestControlsFromContext>,
+  ): MediaServerTaskSuccessHelpers => ({
+    sources: resolvedSources,
+    openOutputStream: (outputOrIndex, streamOpts) => {
+      const idx = typeof outputOrIndex === 'number' ? outputOrIndex : outputOrIndex.index;
+      const found = resolvedSources.find(s => s.output.index === idx);
+      if (!found) {
+        throw new MediaSdkError(`Output index ${String(idx)} has no downloadable source`, {
+          code: 'not_found',
+          source: 'delivery',
+          status: 404,
+          taskId,
+        });
+      }
+      return client.openDownloadStream(found.url, {
+        ...controls,
+        authenticated: found.authenticated,
+        ...(streamOpts?.range ? { range: streamOpts.range } : {}),
+        ...(streamOpts?.signal ? { signal: streamOpts.signal } : {}),
+      });
+    },
+  });
+
+  const deliverOnce = async (
+    ctx: MediaServerRequestContext,
+    snapshot: MediaFrontendTaskSnapshot,
+    request: Request,
+    helpers: MediaServerTaskSuccessHelpers,
+    opts: { readonly force?: boolean } = {},
+  ): Promise<unknown> => {
+    if (!options.onTaskSucceeded) return undefined;
+    const key = deliveryKey(ctx, snapshot.modality, snapshot.taskId);
+    if (!opts.force && deliveryCacheTtlMs > 0) {
+      const cached = getBoundedLru(deliveredCache, key);
+      if (cached) return cached.value;
+    }
+    // Always honor in-flight single-flight lock even when `force: true` so concurrent POST /recover
+    // never races with an already-running onTaskSucceeded write for the same (tenant, modality, taskId).
+    const pending = deliveryInFlight.get(key);
+    if (pending) return await pending;
+    const run = Promise.resolve()
+      .then(() => options.onTaskSucceeded!(ctx, snapshot, request, helpers))
+      .then(result => {
+        if (deliveryCacheTtlMs > 0) {
+          setBoundedLru(
+            deliveredCache,
+            key,
+            { value: result, expiresAt: Date.now() + deliveryCacheTtlMs },
+            MAX_SERVER_CACHE_ENTRIES,
+          );
+        }
+        return result;
+      })
+      .finally(() => {
+        if (deliveryInFlight.get(key) === run) {
+          deliveryInFlight.delete(key);
+        }
+      });
+    deliveryInFlight.set(key, run);
+    return await run;
+  };
 
   const resolveCtx = async (request: Request): Promise<MediaServerRequestContext> => {
     if (!options.resolveRequestContext) return {};
@@ -873,23 +1100,59 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
       await options.onTaskSubmitted(ctx, snapshot, body, request);
     }
 
+    if (bgConfig && options.onTaskSucceeded && snapshot.status !== 'succeeded' && snapshot.status !== 'failed') {
+      startBackgroundWatcher(ctx, modality, snapshot.taskId);
+    }
+
     return jsonResponse(snapshot, 202);
   };
 
-  const handleGetTask = async (
-    request: Request,
+  const resolveSpatialArtifactTarget = (
+    modality: '3d' | 'world',
+    taskId: string,
+    artifact: SpatialArtifact,
+  ): { readonly targetUrl: string; readonly authenticateUpstream: boolean } => {
+    const mediaApiBase = client.config.mediaApiBase;
+    const routeBase = modality === '3d' ? '3d' : 'world';
+    if (artifact.content_path) {
+      const cleanPath = artifact.content_path.startsWith('/') ? artifact.content_path : `/${artifact.content_path}`;
+      if (
+        mediaApiBase.endsWith('/api/v1/media') &&
+        (cleanPath === '/api/v1/media' || cleanPath.startsWith('/api/v1/media/'))
+      ) {
+        return {
+          targetUrl: `${mediaApiBase}${cleanPath.slice('/api/v1/media'.length)}`,
+          authenticateUpstream: true,
+        };
+      }
+      if (/^https?:\/\//i.test(artifact.content_path)) {
+        return {
+          targetUrl: artifact.content_path,
+          authenticateUpstream: artifact.content_path.startsWith(`${mediaApiBase}/`),
+        };
+      }
+      return {
+        targetUrl: `${mediaApiBase}${cleanPath}`,
+        authenticateUpstream: true,
+      };
+    }
+    return {
+      targetUrl: `${mediaApiBase}/${routeBase}/tasks/${encodeURIComponent(taskId)}/content?artifact=${encodeURIComponent(artifact.name)}`,
+      authenticateUpstream: true,
+    };
+  };
+
+  const fetchTaskSnapshot = async (
+    ctx: MediaServerRequestContext,
     modality: MediaModality,
     taskId: string,
-  ): Promise<Response> => {
-    const ctx = await resolveCtx(request);
-    if (options.assertTaskAccess) {
-      await options.assertTaskAccess(ctx, { modality, taskId }, request);
-    }
-    const controls = requestControlsFromContext(ctx, request.signal);
-
-    let snapshot: MediaFrontendTaskSnapshot;
-    const resolvedSources: MediaServerResolvedOutputSource[] = [];
+    controls: ReturnType<typeof requestControlsFromContext>,
+  ): Promise<{
+    readonly snapshot: MediaFrontendTaskSnapshot;
+    readonly resolvedSources: readonly MediaServerResolvedOutputSource[];
+  }> => {
     const mediaApiBase = client.config.mediaApiBase;
+    const resolvedSources: MediaServerResolvedOutputSource[] = [];
 
     if (modality === 'image') {
       const state = await client.images.getTask(taskId, controls);
@@ -905,28 +1168,33 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
                 contentUrl: makeContentUrl(basePath, 'image', state.taskId, { index: String(index) }),
               };
               if (asset.url) {
-                resolvedSources.push({ output: item, url: asset.url, authenticated: asset.url.startsWith(`${mediaApiBase}/`) });
+                const authenticated = asset.url.startsWith(`${mediaApiBase}/`);
+                cacheArtifactTarget(ctx, 'image', state.taskId, `index:${index}`, asset.url, authenticated);
+                resolvedSources.push({ output: item, url: asset.url, authenticated });
               } else if (asset.asset_id) {
-                resolvedSources.push({
-                  output: item,
-                  url: `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`,
-                  authenticated: true,
-                });
+                const url = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
+                cacheArtifactTarget(ctx, 'image', state.taskId, `index:${index}`, url, true);
+                resolvedSources.push({ output: item, url, authenticated: true });
               }
               return item;
             })
           : [];
-      snapshot = {
-        taskId: state.taskId,
-        modality: 'image',
-        model: state.model,
-        status,
-        rawStatus: state.status,
-        ...(state.requestId ? { requestId: state.requestId } : {}),
-        outputs,
-        ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+      return {
+        snapshot: {
+          taskId: state.taskId,
+          modality: 'image',
+          model: state.model,
+          status,
+          rawStatus: state.status,
+          ...(state.requestId ? { requestId: state.requestId } : {}),
+          outputs,
+          ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+        },
+        resolvedSources,
       };
-    } else if (modality === 'video') {
+    }
+
+    if (modality === 'video') {
       const state = await client.videos.getTask(taskId, controls);
       const status = normalizeTaskStatus(state.status);
       const hasLastFrame = Boolean(
@@ -954,16 +1222,21 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
           authenticated: true,
         });
       }
-      snapshot = {
-        taskId: state.taskId,
-        modality: 'video',
-        model: state.model ?? '',
-        status,
-        rawStatus: state.status,
-        outputs,
-        ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+      return {
+        snapshot: {
+          taskId: state.taskId,
+          modality: 'video',
+          model: state.model ?? '',
+          status,
+          rawStatus: state.status,
+          outputs,
+          ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+        },
+        resolvedSources,
       };
-    } else if (modality === 'audio') {
+    }
+
+    if (modality === 'audio') {
       const state = await client.audio.getTask(taskId, controls);
       const status = normalizeTaskStatus(state.status);
       const outputs: MediaFrontendOutputItem[] =
@@ -977,51 +1250,58 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
                 contentUrl: makeContentUrl(basePath, 'audio', state.taskId, { index: String(index) }),
               };
               if (asset.url) {
-                resolvedSources.push({ output: item, url: asset.url, authenticated: asset.url.startsWith(`${mediaApiBase}/`) });
+                const authenticated = asset.url.startsWith(`${mediaApiBase}/`);
+                cacheArtifactTarget(ctx, 'audio', state.taskId, `index:${index}`, asset.url, authenticated);
+                resolvedSources.push({ output: item, url: asset.url, authenticated });
               } else if (asset.asset_id) {
-                resolvedSources.push({
-                  output: item,
-                  url: `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`,
-                  authenticated: true,
-                });
+                const url = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
+                cacheArtifactTarget(ctx, 'audio', state.taskId, `index:${index}`, url, true);
+                resolvedSources.push({ output: item, url, authenticated: true });
               }
               return item;
             })
           : [];
-      snapshot = {
-        taskId: state.taskId,
-        modality: 'audio',
-        model: state.model,
-        status,
-        rawStatus: state.status,
-        ...(state.requestId ? { requestId: state.requestId } : {}),
-        outputs,
-        ...(state.result ? { result: state.result } : {}),
-        ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+      return {
+        snapshot: {
+          taskId: state.taskId,
+          modality: 'audio',
+          model: state.model,
+          status,
+          rawStatus: state.status,
+          ...(state.requestId ? { requestId: state.requestId } : {}),
+          outputs,
+          ...(state.result ? { result: state.result } : {}),
+          ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
+        },
+        resolvedSources,
       };
-    } else {
-      const spatial = modality === '3d' ? client.threeD : client.worlds;
-      const state = await spatial.getTask(taskId, controls);
-      const status = normalizeTaskStatus(state.status);
-      const outputs =
-        status === 'succeeded' ? buildSpatialOutputs(basePath, modality, state.taskId, state.artifacts) : [];
-      if (status === 'succeeded') {
-        const prefix = modality === '3d' ? '3d' : 'worlds';
-        outputs.forEach((item, idx) => {
-          const artifact = state.artifacts[idx];
-          if (!artifact) return;
-          if (typeof artifact.url === 'string' && artifact.url) {
-            resolvedSources.push({ output: item, url: artifact.url, authenticated: artifact.url.startsWith(`${mediaApiBase}/`) });
-          } else if (artifact.name) {
-            resolvedSources.push({
-              output: item,
-              url: `${mediaApiBase}/${prefix}/tasks/${encodeURIComponent(state.taskId)}/artifacts/${encodeURIComponent(artifact.name)}`,
-              authenticated: true,
-            });
-          }
-        });
+    }
+
+    const spatial = modality === '3d' ? client.threeD : client.worlds;
+    const state = await spatial.getTask(taskId, controls);
+    const status = normalizeTaskStatus(state.status);
+    const outputs =
+      status === 'succeeded' ? buildSpatialOutputs(basePath, modality, state.taskId, state.artifacts) : [];
+    if (status === 'succeeded') {
+      for (let i = 0; i < state.artifacts.length; i += 1) {
+        const art = state.artifacts[i]!;
+        const resolved = resolveSpatialArtifactTarget(modality, state.taskId, art);
+        cacheArtifactTarget(ctx, modality, state.taskId, `artifact:${art.name}`, resolved.targetUrl, resolved.authenticateUpstream);
+        if (i === 0) {
+          cacheArtifactTarget(ctx, modality, state.taskId, 'artifact:__default__', resolved.targetUrl, resolved.authenticateUpstream);
+        }
+        const outItem = outputs[i];
+        if (outItem) {
+          resolvedSources.push({
+            output: outItem,
+            url: resolved.targetUrl,
+            authenticated: resolved.authenticateUpstream,
+          });
+        }
       }
-      snapshot = {
+    }
+    return {
+      snapshot: {
         taskId: state.taskId,
         modality,
         model: state.model ?? '',
@@ -1029,34 +1309,91 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
         rawStatus: state.status,
         outputs,
         ...(status === 'failed' ? { error: buildFrontendTaskError(state.error, state.taskId) } : {}),
-      };
-    }
+      },
+      resolvedSources,
+    };
+  };
 
-    if (snapshot.status === 'succeeded' && options.onTaskSucceeded) {
-      const helpers: MediaServerTaskSuccessHelpers = {
-        sources: resolvedSources,
-        openOutputStream: (outputOrIndex, streamOpts) => {
-          const idx = typeof outputOrIndex === 'number' ? outputOrIndex : outputOrIndex.index;
-          const found = resolvedSources.find(s => s.output.index === idx);
-          if (!found) {
-            throw new MediaSdkError(`Output index ${String(idx)} has no downloadable source`, {
-              code: 'not_found',
-              source: 'delivery',
-              status: 404,
-              taskId: snapshot.taskId,
-            });
-          }
-          return client.openDownloadStream(found.url, {
-            ...controls,
-            authenticated: found.authenticated,
-            ...(streamOpts?.range ? { range: streamOpts.range } : {}),
-            ...(streamOpts?.signal ? { signal: streamOpts.signal } : {}),
-          });
-        },
-      };
+  const stopBackgroundWatcher = (ctx: MediaServerRequestContext, modality: MediaModality, taskId: string): void => {
+    const key = deliveryKey(ctx, modality, taskId);
+    const existing = activeWatchers.get(key);
+    if (existing) {
+      activeWatchers.delete(key);
+      existing.abort();
+    }
+  };
+
+  const startBackgroundWatcher = (
+    ctx: MediaServerRequestContext,
+    modality: MediaModality,
+    taskId: string,
+  ): void => {
+    if (!bgConfig || !options.onTaskSucceeded || closed) return;
+    const key = deliveryKey(ctx, modality, taskId);
+    if (activeWatchers.has(key)) return;
+    if (activeWatchers.size >= bgConfig.maxConcurrentWatchers) {
+      return;
+    }
+    const controller = new AbortController();
+    activeWatchers.set(key, controller);
+    const syntheticReq = new Request(`http://localhost${basePath}/tasks/${encodeURIComponent(modality)}/${encodeURIComponent(taskId)}`, {
+      method: 'GET',
+    });
+
+    void (async () => {
+      const deadline = Date.now() + bgConfig.timeoutMs;
+      let consecutiveErrors = 0;
       try {
-        const delivered = await options.onTaskSucceeded(ctx, snapshot, request, helpers);
-        snapshot = { ...snapshot, delivered };
+        while (!controller.signal.aborted && !closed) {
+          if (Date.now() > deadline) break;
+          await sleepAbortable(bgConfig.pollIntervalMs, controller.signal);
+          if (controller.signal.aborted || closed) break;
+          try {
+            const controls = requestControlsFromContext(ctx, controller.signal);
+            const { snapshot, resolvedSources } = await fetchTaskSnapshot(ctx, modality, taskId, controls);
+            consecutiveErrors = 0;
+            if (snapshot.status === 'succeeded') {
+              const helpers = buildSuccessHelpers(snapshot.taskId, resolvedSources, controls);
+              await deliverOnce(ctx, snapshot, syntheticReq, helpers);
+              break;
+            }
+            if (snapshot.status === 'failed' || snapshot.status === 'cancelled') {
+              break;
+            }
+          } catch (err) {
+            if (controller.signal.aborted || closed) break;
+            consecutiveErrors += 1;
+            const nonRetryable = isMediaSdkError(err) && err.retryable === false;
+            if (nonRetryable || consecutiveErrors >= 6) {
+              bgConfig.onError?.(err, ctx, { modality, taskId });
+              break;
+            }
+          }
+        }
+      } catch {
+        // Aborted via cancel() or close()
+      } finally {
+        if (activeWatchers.get(key) === controller) {
+          activeWatchers.delete(key);
+        }
+      }
+    })();
+  };
+
+  const attachDeliveryOrErrorResponse = async (
+    ctx: MediaServerRequestContext,
+    snapshot: MediaFrontendTaskSnapshot,
+    resolvedSources: readonly MediaServerResolvedOutputSource[],
+    controls: ReturnType<typeof requestControlsFromContext>,
+    request: Request,
+    opts: { readonly force?: boolean } = {},
+  ): Promise<Response> => {
+    if (snapshot.status === 'succeeded' && options.onTaskSucceeded) {
+      stopBackgroundWatcher(ctx, snapshot.modality, snapshot.taskId);
+      try {
+        const helpers = buildSuccessHelpers(snapshot.taskId, resolvedSources, controls);
+        const delivered = await deliverOnce(ctx, snapshot, request, helpers, opts);
+        return jsonResponse({ ...snapshot, delivered }, 200);
       } catch (err) {
         const deliveryErr = isMediaSdkError(err)
           ? toMediaFrontendError(err)
@@ -1084,8 +1421,187 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
         );
       }
     }
-
+    if (snapshot.status === 'failed' || snapshot.status === 'cancelled') {
+      stopBackgroundWatcher(ctx, snapshot.modality, snapshot.taskId);
+    }
     return jsonResponse(snapshot, 200);
+  };
+
+  const handleGetTask = async (
+    request: Request,
+    modality: MediaModality,
+    taskId: string,
+  ): Promise<Response> => {
+    const ctx = await resolveCtx(request);
+    if (options.assertTaskAccess) {
+      await options.assertTaskAccess(ctx, { modality, taskId }, request);
+    }
+    const controls = requestControlsFromContext(ctx, request.signal);
+    const { snapshot, resolvedSources } = await fetchTaskSnapshot(ctx, modality, taskId, controls);
+    return await attachDeliveryOrErrorResponse(ctx, snapshot, resolvedSources, controls, request);
+  };
+
+  const handleRecoverTask = async (
+    request: Request,
+    modality: MediaModality,
+    taskId: string,
+  ): Promise<Response> => {
+    const ctx = await resolveCtx(request);
+    if (options.assertTaskAccess) {
+      await options.assertTaskAccess(ctx, { modality, taskId }, request);
+    }
+    evictTaskArtifactCache(ctx, modality, taskId);
+    const controls = requestControlsFromContext(ctx, request.signal);
+    const { snapshot, resolvedSources } = await fetchTaskSnapshot(ctx, modality, taskId, controls);
+    if (snapshot.status !== 'succeeded') {
+      throw new MediaSdkError(`Task ${taskId} is in status '${snapshot.status}', cannot recover delivery`, {
+        code: 'task_not_succeeded',
+        source: 'local',
+        status: 409,
+        taskId,
+      });
+    }
+    return await attachDeliveryOrErrorResponse(ctx, snapshot, resolvedSources, controls, request, { force: true });
+  };
+
+  const handleCancelTask = async (
+    request: Request,
+    modality: MediaModality,
+    taskId: string,
+  ): Promise<Response> => {
+    const ctx = await resolveCtx(request);
+    if (options.assertTaskAccess) {
+      await options.assertTaskAccess(ctx, { modality, taskId }, request);
+    }
+    stopBackgroundWatcher(ctx, modality, taskId);
+    evictTaskArtifactCache(ctx, modality, taskId);
+
+    const controls = requestControlsFromContext(ctx, request.signal);
+    let remoteCancelled = false;
+
+    if (modality === 'image') {
+      try {
+        await client.images.cancel(taskId, controls);
+        remoteCancelled = true;
+      } catch (err) {
+        // Treat already-terminal/already-cancelled 409/404 gracefully; bubble auth/network failures
+        if (isMediaSdkError(err) && (err.status === 409 || err.status === 404)) {
+          remoteCancelled = false;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (options.onTaskCancelled) {
+      const hookResult = await options.onTaskCancelled(ctx, { modality, taskId }, request);
+      if (hookResult === true) {
+        remoteCancelled = true;
+      }
+    }
+
+    const body: MediaFrontendCancelResponse = {
+      taskId,
+      modality,
+      status: 'cancelled',
+      remoteCancelled,
+    };
+    return jsonResponse(body, 200);
+  };
+
+  const resolveContentTargetFresh = async (
+    ctx: MediaServerRequestContext,
+    url: URL,
+    modality: MediaModality,
+    taskId: string,
+    controls: ReturnType<typeof requestControlsFromContext>,
+  ): Promise<{ readonly targetUrl: string; readonly authenticateUpstream: boolean; readonly variantKey: string | null }> => {
+    const mediaApiBase = client.config.mediaApiBase;
+    if (modality === 'video') {
+      const lastFrame = url.searchParams.get('lastFrame') === '1' || url.searchParams.get('lastFrame') === 'true';
+      return {
+        targetUrl: `${mediaApiBase}/videos/tasks/${encodeURIComponent(taskId)}/${lastFrame ? 'last-frame' : 'content'}`,
+        authenticateUpstream: true,
+        variantKey: null,
+      };
+    }
+    if (modality === 'image') {
+      const state = await client.images.getTask(taskId, controls);
+      const index = Number(url.searchParams.get('index') ?? '0');
+      const asset = Number.isInteger(index) && index >= 0 ? state.assets[index] : undefined;
+      if (!asset) {
+        throw new MediaSdkError(`Image output index ${String(url.searchParams.get('index') ?? '0')} not found`, {
+          code: 'not_found',
+          source: 'local',
+          status: 404,
+          taskId,
+        });
+      }
+      if (asset.url) {
+        const authenticateUpstream = asset.url.startsWith(`${mediaApiBase}/`);
+        cacheArtifactTarget(ctx, 'image', taskId, `index:${index}`, asset.url, authenticateUpstream);
+        return { targetUrl: asset.url, authenticateUpstream, variantKey: `index:${index}` };
+      }
+      if (asset.asset_id) {
+        const targetUrl = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
+        cacheArtifactTarget(ctx, 'image', taskId, `index:${index}`, targetUrl, true);
+        return { targetUrl, authenticateUpstream: true, variantKey: `index:${index}` };
+      }
+      throw new MediaSdkError('Image output has neither url nor asset_id', {
+        code: 'not_found',
+        source: 'api',
+        status: 404,
+        taskId,
+      });
+    }
+    if (modality === 'audio') {
+      const state = await client.audio.getTask(taskId, controls);
+      const index = Number(url.searchParams.get('index') ?? '0');
+      const asset = Number.isInteger(index) && index >= 0 ? state.assets[index] : undefined;
+      if (!asset) {
+        throw new MediaSdkError(`Audio output index ${String(url.searchParams.get('index') ?? '0')} not found`, {
+          code: 'not_found',
+          source: 'local',
+          status: 404,
+          taskId,
+        });
+      }
+      if (asset.url) {
+        const authenticateUpstream = asset.url.startsWith(`${mediaApiBase}/`);
+        cacheArtifactTarget(ctx, 'audio', taskId, `index:${index}`, asset.url, authenticateUpstream);
+        return { targetUrl: asset.url, authenticateUpstream, variantKey: `index:${index}` };
+      }
+      if (asset.asset_id) {
+        const targetUrl = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
+        cacheArtifactTarget(ctx, 'audio', taskId, `index:${index}`, targetUrl, true);
+        return { targetUrl, authenticateUpstream: true, variantKey: `index:${index}` };
+      }
+      throw new MediaSdkError('Audio output has neither url nor asset_id', {
+        code: 'not_found',
+        source: 'api',
+        status: 404,
+        taskId,
+      });
+    }
+
+    const spatial = modality === '3d' ? client.threeD : client.worlds;
+    const state = await spatial.getTask(taskId, controls);
+    const requestedKey = url.searchParams.get('artifact')?.trim();
+    const artifact = requestedKey
+      ? state.artifacts.find(a => a.name === requestedKey)
+      : state.artifacts[0];
+    if (!artifact) {
+      throw new MediaSdkError(`Artifact ${requestedKey ?? 'default'} not found`, {
+        code: 'not_found',
+        source: 'local',
+        status: 404,
+        taskId,
+      });
+    }
+    const resolved = resolveSpatialArtifactTarget(modality, taskId, artifact);
+    const variantKey = `artifact:${requestedKey || '__default__'}`;
+    cacheArtifactTarget(ctx, modality, taskId, variantKey, resolved.targetUrl, resolved.authenticateUpstream);
+    return { ...resolved, variantKey };
   };
 
   const handleGetContent = async (
@@ -1100,103 +1616,52 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
     }
     const controls = requestControlsFromContext(ctx, request.signal);
     const range = request.headers.get('range') || undefined;
-    const mediaApiBase = client.config.mediaApiBase;
 
-    let targetUrl: string;
-    let authenticateUpstream = true;
-    if (modality === 'video') {
-      const lastFrame = url.searchParams.get('lastFrame') === '1' || url.searchParams.get('lastFrame') === 'true';
-      targetUrl = `${mediaApiBase}/videos/tasks/${encodeURIComponent(taskId)}/${lastFrame ? 'last-frame' : 'content'}`;
-    } else if (modality === 'image') {
-      const state = await client.images.getTask(taskId, controls);
-      const index = Number(url.searchParams.get('index') ?? '0');
-      const asset = Number.isInteger(index) && index >= 0 ? state.assets[index] : undefined;
-      if (!asset) {
-        throw new MediaSdkError(`Image output index ${String(url.searchParams.get('index') ?? '0')} not found`, {
-          code: 'not_found',
-          source: 'local',
-          status: 404,
-          taskId,
-        });
+    let variantKey: string | null = null;
+    if (modality === 'image' || modality === 'audio') {
+      const idx = Number(url.searchParams.get('index') ?? '0');
+      if (Number.isInteger(idx) && idx >= 0) {
+        variantKey = `index:${idx}`;
       }
-      if (asset.url) {
-        targetUrl = asset.url;
-        authenticateUpstream = asset.url.startsWith(`${mediaApiBase}/`);
-      } else if (asset.asset_id) {
-        targetUrl = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
-      } else {
-        throw new MediaSdkError('Image output has neither url nor asset_id', {
-          code: 'not_found',
-          source: 'api',
-          status: 404,
-          taskId,
-        });
-      }
-    } else if (modality === 'audio') {
-      const state = await client.audio.getTask(taskId, controls);
-      const index = Number(url.searchParams.get('index') ?? '0');
-      const asset = Number.isInteger(index) && index >= 0 ? state.assets[index] : undefined;
-      if (!asset) {
-        throw new MediaSdkError(`Audio output index ${String(url.searchParams.get('index') ?? '0')} not found`, {
-          code: 'not_found',
-          source: 'local',
-          status: 404,
-          taskId,
-        });
-      }
-      if (asset.url) {
-        targetUrl = asset.url;
-        authenticateUpstream = asset.url.startsWith(`${mediaApiBase}/`);
-      } else if (asset.asset_id) {
-        targetUrl = `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`;
-      } else {
-        throw new MediaSdkError('Audio output has neither url nor asset_id', {
-          code: 'not_found',
-          source: 'api',
-          status: 404,
-          taskId,
-        });
-      }
-    } else {
-      const spatial = modality === '3d' ? client.threeD : client.worlds;
-      const state = await spatial.getTask(taskId, controls);
+    } else if (modality === '3d' || modality === 'world') {
       const requestedKey = url.searchParams.get('artifact')?.trim();
-      const artifact = requestedKey
-        ? state.artifacts.find(a => a.name === requestedKey)
-        : state.artifacts[0];
-      if (!artifact) {
-        throw new MediaSdkError(`Artifact ${requestedKey ?? 'default'} not found`, {
-          code: 'not_found',
-          source: 'local',
-          status: 404,
-          taskId,
-        });
-      }
-      const routeBase = modality === '3d' ? '3d' : 'world';
-      if (artifact.content_path) {
-        const cleanPath = artifact.content_path.startsWith('/') ? artifact.content_path : `/${artifact.content_path}`;
-        if (mediaApiBase.endsWith('/api/v1/media') && (cleanPath === '/api/v1/media' || cleanPath.startsWith('/api/v1/media/'))) {
-          targetUrl = `${mediaApiBase}${cleanPath.slice('/api/v1/media'.length)}`;
-        } else if (/^https?:\/\//i.test(artifact.content_path)) {
-          targetUrl = artifact.content_path;
-          authenticateUpstream = artifact.content_path.startsWith(`${mediaApiBase}/`);
-        } else {
-          targetUrl = `${mediaApiBase}${cleanPath}`;
-        }
-      } else {
-        targetUrl = `${mediaApiBase}/${routeBase}/tasks/${encodeURIComponent(taskId)}/content?artifact=${encodeURIComponent(artifact.name)}`;
-      }
+      variantKey = `artifact:${requestedKey || '__default__'}`;
     }
 
-    const upstream = await client.openDownloadStream(targetUrl, {
-      authenticated: authenticateUpstream,
-      ...(range ? { range } : {}),
-      signal: request.signal,
-      ...(ctx.auth !== undefined ? { auth: ctx.auth } : {}),
-      ...(ctx.workspaceId !== undefined ? { workspaceId: ctx.workspaceId } : {}),
-      ...(ctx.scopeKey !== undefined ? { scopeKey: ctx.scopeKey } : {}),
-      ...(ctx.headers ? { headers: ctx.headers } : {}),
-    });
+    let cachedEntry: CachedArtifactTarget | undefined;
+    if (artifactCacheTtlMs > 0 && variantKey) {
+      cachedEntry = getBoundedLru(artifactTargetCache, artifactKey(ctx, modality, taskId, variantKey));
+    }
+
+    const resolvedTarget = cachedEntry
+      ? { targetUrl: cachedEntry.targetUrl, authenticateUpstream: cachedEntry.authenticateUpstream, fromCache: true }
+      : { ...(await resolveContentTargetFresh(ctx, url, modality, taskId, controls)), fromCache: false };
+
+    const openStream = (targetUrl: string, authenticateUpstream: boolean) =>
+      client.openDownloadStream(targetUrl, {
+        authenticated: authenticateUpstream,
+        ...(range ? { range } : {}),
+        signal: request.signal,
+        ...(ctx.auth !== undefined ? { auth: ctx.auth } : {}),
+        ...(ctx.workspaceId !== undefined ? { workspaceId: ctx.workspaceId } : {}),
+        ...(ctx.scopeKey !== undefined ? { scopeKey: ctx.scopeKey } : {}),
+        ...(ctx.headers ? { headers: ctx.headers } : {}),
+      });
+
+    let upstream: Awaited<ReturnType<typeof openStream>>;
+    try {
+      upstream = await openStream(resolvedTarget.targetUrl, resolvedTarget.authenticateUpstream);
+    } catch (err) {
+      // If a cached signed URL expired (403/404/410), evict stale cache, re-fetch task metadata once, and retry.
+      const isStaleStatus = isMediaSdkError(err) && (err.status === 403 || err.status === 404 || err.status === 410);
+      if (resolvedTarget.fromCache && isStaleStatus && variantKey) {
+        artifactTargetCache.delete(artifactKey(ctx, modality, taskId, variantKey));
+        const refreshed = await resolveContentTargetFresh(ctx, url, modality, taskId, controls);
+        upstream = await openStream(refreshed.targetUrl, refreshed.authenticateUpstream);
+      } else {
+        throw err;
+      }
+    }
 
     const outHeaders = new Headers();
     outHeaders.set('content-type', upstream.headers.get('content-type') || 'application/octet-stream');
@@ -1289,12 +1754,11 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
         return await handleSubmitTask(request);
       }
 
-      const taskMatch = /^\/tasks\/([^/]+)\/([^/]+)(\/content)?$/.exec(rel);
+      const taskMatch = /^\/tasks\/([^/]+)\/([^/]+)(\/content|\/recover)?$/.exec(rel);
       if (taskMatch) {
-        if (method !== 'GET') return jsonResponse({ error: { code: 'method_not_allowed', message: 'Use GET' } }, 405, { allow: 'GET' });
         const modality = decodeURIComponent(taskMatch[1]!) as MediaModality;
         const taskId = decodeURIComponent(taskMatch[2]!);
-        const isContent = Boolean(taskMatch[3]);
+        const suffix = taskMatch[3] ?? '';
         if (!VALID_MODALITIES.has(modality)) {
           throw new MediaSdkError(`Unsupported modality: ${modality}`, {
             code: 'invalid_request',
@@ -1311,9 +1775,21 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
             invalidParam: 'taskId',
           });
         }
-        return isContent
-          ? await handleGetContent(request, url, modality, taskId)
-          : await handleGetTask(request, modality, taskId);
+        if (suffix === '/content') {
+          if (method !== 'GET') return jsonResponse({ error: { code: 'method_not_allowed', message: 'Use GET' } }, 405, { allow: 'GET' });
+          return await handleGetContent(request, url, modality, taskId);
+        }
+        if (suffix === '/recover') {
+          if (method !== 'POST') return jsonResponse({ error: { code: 'method_not_allowed', message: 'Use POST' } }, 405, { allow: 'POST' });
+          return await handleRecoverTask(request, modality, taskId);
+        }
+        if (method === 'GET') {
+          return await handleGetTask(request, modality, taskId);
+        }
+        if (method === 'DELETE') {
+          return await handleCancelTask(request, modality, taskId);
+        }
+        return jsonResponse({ error: { code: 'method_not_allowed', message: 'Use GET or DELETE' } }, 405, { allow: 'GET, DELETE' });
       }
 
       return errorResponse(
@@ -1335,6 +1811,15 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
             ? requestOrUrl.toString()
             : requestOrUrl.url;
       return parseRelativePath(target, basePath) !== null;
+    },
+    close(): void {
+      closed = true;
+      for (const controller of activeWatchers.values()) {
+        controller.abort();
+      }
+      activeWatchers.clear();
+      artifactTargetCache.clear();
+      deliveredCache.clear();
     },
   });
 }

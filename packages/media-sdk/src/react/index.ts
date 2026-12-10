@@ -262,6 +262,9 @@ export type UseMediaTaskResult = MediaTaskState & {
   readonly resume: MediaTaskController['resume'];
   readonly restore: MediaTaskController['restore'];
   readonly cancel: MediaTaskController['cancel'];
+  readonly cancelTask: MediaTaskController['cancelTask'];
+  readonly recoverDelivery: MediaTaskController['recoverDelivery'];
+  readonly dismissTask: MediaTaskController['dismissTask'];
   readonly reset: MediaTaskController['reset'];
 };
 
@@ -289,6 +292,7 @@ export function useMediaTask(
       ...(options.maxConsecutivePollErrors !== undefined
         ? { maxConsecutivePollErrors: options.maxConsecutivePollErrors }
         : {}),
+      ...(options.maxTrackedTasks !== undefined ? { maxTrackedTasks: options.maxTrackedTasks } : {}),
       ...(options.storage !== undefined ? { storage: options.storage } : {}),
       ...(options.storageKey !== undefined ? { storageKey: options.storageKey } : {}),
       onSucceeded: snap => onSucceededRef.current?.(snap),
@@ -320,6 +324,9 @@ export function useMediaTask(
     resume: controller.resume,
     restore: controller.restore,
     cancel: controller.cancel,
+    cancelTask: controller.cancelTask,
+    recoverDelivery: controller.recoverDelivery,
+    dismissTask: controller.dismissTask,
     reset: controller.reset,
   };
 }
@@ -496,6 +503,7 @@ export function useMediaGenerator(options: UseMediaGeneratorOptions): UseMediaGe
     pollIntervalMs: options.pollIntervalMs,
     timeoutMs: options.timeoutMs,
     maxConsecutivePollErrors: options.maxConsecutivePollErrors,
+    maxTrackedTasks: options.maxTrackedTasks,
     storage: options.storage,
     storageKey: options.storageKey ?? `opendesign.media_sdk.active_task.${options.modality}`,
     autoRestore: options.autoRestore,

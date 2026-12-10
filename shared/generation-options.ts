@@ -2,7 +2,10 @@ import type { Model, Modality } from './gateway.ts';
 import { isSfxModel, isSpeechModel } from './audio-kind.ts';
 import { isGatewayProvider } from './provider-registry.ts';
 import {
+  compactImageProfileConstraints as sdkCompactImageProfileConstraints,
+  compatibleImageResolutions as sdkCompatibleImageResolutions,
   formatResolutionLabel,
+  normalizeMediaModel,
   sortQualityValues,
   sortResolutions,
 } from '../packages/media-sdk/src/capabilities/index.ts';
@@ -233,11 +236,27 @@ function openDesignImageSizeError(
   return undefined;
 }
 
-/** Published resolutions valid for a chosen image aspect ratio, when the catalogue publishes profile pairs. */
+function toNormalizedOpenDesignImageModel(model: Model) {
+  if (!isOpenDesignMedia(model) || model.modality !== 'image' || !isRecord(model.nativeOptions?.profiles)) {
+    return undefined;
+  }
+  return normalizeMediaModel(
+    {
+      model: model.modelId,
+      kind: 'image',
+      enabled: true,
+      capabilities: { profiles: model.nativeOptions.profiles },
+    },
+    { registry: false },
+  );
+}
+
+/** Published resolutions valid for a chosen image aspect ratio, delegated to `@opendesignai/media-sdk/capabilities`. */
 export function compatibleImageResolutions(model: Model, aspectRatio: unknown, hasInputImage = false): string[] | undefined {
-  const envelope = publishedImageProfiles(model, hasInputImage);
-  if (!envelope || typeof aspectRatio !== 'string' || !aspectRatio.trim()) return undefined;
-  return [...new Set(envelope.profiles.filter(p => p.aspect_ratio === aspectRatio).map(p => p.resolution))];
+  if (typeof aspectRatio !== 'string' || !aspectRatio.trim()) return undefined;
+  const normalized = toNormalizedOpenDesignImageModel(model);
+  if (!normalized) return undefined;
+  return sdkCompatibleImageResolutions(normalized, aspectRatio, hasInputImage ? 'edit' : 'generate');
 }
 
 export type CompactImageResolutionGroup = {
@@ -274,48 +293,25 @@ const COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP = 6;
 
 /**
  * Canonical, bounded grouping of aspect_ratio -> valid resolutions when a model's published image profiles
- * are asymmetric (not a full Cartesian product). Returns undefined for uniform/symmetric models.
+ * are asymmetric (not a full Cartesian product), delegated to `@opendesignai/media-sdk/capabilities`.
  */
 export function compactImageProfileConstraints(
   model: Model,
   hasInputImage = false,
   options?: { maxGroups?: number; maxRatiosPerGroup?: number; maxResolutionsPerGroup?: number },
 ): { groups: CompactImageResolutionGroup[]; groupsTotal: number } | undefined {
-  const envelope = publishedImageProfiles(model, hasInputImage);
-  if (!envelope?.profiles.length) return undefined;
-  const byRatio = new Map<string, Set<string>>();
-  const allResolutions = new Set<string>();
-  for (const profile of envelope.profiles) {
-    allResolutions.add(profile.resolution);
-    const set = byRatio.get(profile.aspect_ratio) ?? new Set<string>();
-    set.add(profile.resolution);
-    byRatio.set(profile.aspect_ratio, set);
-  }
-  if (allResolutions.size <= 1) return undefined;
-  const asymmetric = [...byRatio.values()].some(set => set.size !== allResolutions.size);
-  if (!asymmetric) return undefined;
-
-  // Canonicalize each resolution set (sorted, deduplicated) before grouping so identical sets always collapse.
-  const grouped = new Map<string, { resolutions: string[]; aspectRatios: string[] }>();
-  for (const [ratio, resSet] of byRatio.entries()) {
-    const resolutions = [...resSet].sort((a, b) => a.localeCompare(b));
-    const key = resolutions.join('|');
-    const bucket = grouped.get(key) ?? { resolutions, aspectRatios: [] };
-    bucket.aspectRatios.push(ratio);
-    grouped.set(key, bucket);
-  }
-  const maxGroups = options?.maxGroups ?? COMPACT_DEFAULT_MAX_GROUPS;
-  const maxRatiosPerGroup = options?.maxRatiosPerGroup ?? COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP;
-  const maxResolutionsPerGroup = options?.maxResolutionsPerGroup ?? COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP;
-  const allGroups = [...grouped.values()].map(bucket => ({
-    resolutions: bucket.resolutions.slice(0, maxResolutionsPerGroup),
-    ...(bucket.resolutions.length > maxResolutionsPerGroup ? { resolutionsTotal: bucket.resolutions.length } : {}),
-    aspectRatios: bucket.aspectRatios.slice(0, maxRatiosPerGroup),
-    ...(bucket.aspectRatios.length > maxRatiosPerGroup ? { aspectRatiosTotal: bucket.aspectRatios.length } : {}),
-  }));
+  const normalized = toNormalizedOpenDesignImageModel(model);
+  if (!normalized) return undefined;
+  const result = sdkCompactImageProfileConstraints(normalized, hasInputImage ? 'edit' : 'generate', options);
+  if (!result) return undefined;
   return {
-    groups: allGroups.slice(0, maxGroups),
-    groupsTotal: allGroups.length,
+    groups: result.groups.map(group => ({
+      resolutions: [...group.resolutions],
+      ...(group.resolutionsTotal !== undefined ? { resolutionsTotal: group.resolutionsTotal } : {}),
+      aspectRatios: [...group.aspectRatios],
+      ...(group.aspectRatiosTotal !== undefined ? { aspectRatiosTotal: group.aspectRatiosTotal } : {}),
+    })),
+    groupsTotal: result.groupsTotal,
   };
 }
 

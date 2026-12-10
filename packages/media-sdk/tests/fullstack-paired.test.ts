@@ -17,7 +17,7 @@ import {
   prepareModelParameters,
 } from '../src/capabilities/index.ts';
 import { createMediaClient } from '../src/client.ts';
-import { classifyMediaErrorCategory, MediaSdkError, isMediaSdkError } from '../src/errors.ts';
+import { MediaSdkError, isMediaSdkError } from '../src/errors.ts';
 import { toNodeMediaHandler } from '../src/node/index.ts';
 import { classifyMediaUiAction, serializeMediaFrontendError } from '../src/protocol/index.ts';
 import { useMediaGenerator, type UseMediaGeneratorResult } from '../src/react/index.ts';
@@ -475,10 +475,20 @@ test('Unified uiAction classification covers all billing, auth, rate-limit, poli
   assert.equal(classifyMediaUiAction({ status: 401, code: 'untrusted_caller' }), 'sign_in');
   assert.equal(classifyMediaUiAction({ status: 402, code: 'insufficient_credits' }), 'topup');
   assert.equal(classifyMediaUiAction({ code: 'quota_exceeded' }), 'topup');
+  assert.equal(classifyMediaUiAction({ code: 'balance_low' }), 'topup');
+  assert.equal(classifyMediaUiAction({ code: 'subscription_past_due' }), 'topup');
+  assert.equal(classifyMediaUiAction({ code: 'payment_method_required' }), 'topup');
   assert.equal(classifyMediaUiAction({ status: 403, code: 'tier_model_not_entitled' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'account_not_entitled' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'plan_not_entitled' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'model_access_denied' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'upgrade_required' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'media_not_included' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'plus_required' }), 'upgrade');
   assert.equal(classifyMediaUiAction({ category: 'policy_blocked', code: 'content_policy_violation' }), 'edit_input');
   assert.equal(classifyMediaUiAction({ category: 'user_input', code: 'invalid_request' }), 'edit_input');
-  assert.equal(classifyMediaUiAction({ category: 'tenant_concurrency', status: 429 }), 'wait_and_retry');
+  assert.equal(classifyMediaUiAction({ category: 'tenant_concurrency', status: 429 }), 'concurrency_limit');
+  assert.equal(classifyMediaUiAction({ code: 'concurrency_limit' }), 'concurrency_limit');
   assert.equal(classifyMediaUiAction({ category: 'provider_capacity', status: 503 }), 'wait_and_retry');
   assert.equal(classifyMediaUiAction({ category: 'delivery_failed', code: 'delivery_failed' }), 'recover_delivery');
   assert.equal(classifyMediaUiAction({ category: 'infra_error', retryable: true }), 'retry');
@@ -1092,24 +1102,382 @@ test('Dogfooding regressions: plain HTTP Error 403 preserves status/uiAction, lo
   });
 });
 
-test('OpenGame seamless-parity regressions: concurrency_limit/billing taxonomy & onTaskSucceeded helpers zero extra RTT', async () => {
-  // 1. OpenGame monetization codes align 1:1 with SDK error category & uiAction
-  assert.equal(classifyMediaErrorCategory({ code: 'concurrency_limit' }), 'tenant_concurrency');
-  assert.equal(classifyMediaErrorCategory({ code: 'account_not_entitled' }), 'auth_or_billing');
-  assert.equal(classifyMediaErrorCategory({ code: 'balance_low' }), 'auth_or_billing');
-  assert.equal(classifyMediaUiAction({ code: 'concurrency_limit' }), 'wait_and_retry');
-  assert.equal(classifyMediaUiAction({ code: 'account_not_entitled' }), 'upgrade');
-  assert.equal(classifyMediaUiAction({ code: 'billing_past_due' }), 'topup');
-  assert.equal(classifyMediaUiAction({ code: 'balance_low' }), 'topup');
+test('Server BFF backgroundDelivery persists paid outputs even if browser closes immediately, deduplicates concurrent polls, and supports POST /recover', async t => {
+  let pollCount = 0;
+  let deliverCount = 0;
+  let shouldFailFirstDelivery = false;
 
-  // 2. onTaskSucceeded receives resolved server-only sources + openOutputStream without a 2nd getTask RTT
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr-bg-test.example',
+    auth: 'tok_bg',
+    fetcher: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/media/images/generations' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({ task_id: 'mit_bg_1', model: 'seedream-5.5', status: 'queued' }),
+          { status: 202, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.pathname === '/api/v1/media/images/tasks/mit_bg_1' && init?.method === 'GET') {
+        pollCount += 1;
+        if (pollCount < 2) {
+          return new Response(
+            JSON.stringify({ task_id: 'mit_bg_1', model: 'seedream-5.5', status: 'running' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            task_id: 'mit_bg_1',
+            model: 'seedream-5.5',
+            status: 'succeeded',
+            assets: [{ asset_id: 'ma_bg_out', mime_type: 'image/png', url: 'https://cdn-bg.example/out.png' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.pathname === '/api/v1/media/images/tasks/mit_recover_1' && init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            task_id: 'mit_recover_1',
+            model: 'seedream-5.5',
+            status: 'succeeded',
+            assets: [{ asset_id: 'ma_rec_out', mime_type: 'image/png', url: 'https://cdn-bg.example/rec.png' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    livePublicCatalog: false,
+    backgroundDelivery: { pollIntervalMs: 50, timeoutMs: 5000 },
+    resolveRequestContext: () => ({ userId: 'u_bg', scopeKey: 'ws:bg' }),
+    onTaskSucceeded: async (_ctx, snap) => {
+      deliverCount += 1;
+      await new Promise(r => setTimeout(r, 25));
+      if (shouldFailFirstDelivery && snap.taskId === 'mit_recover_1') {
+        shouldFailFirstDelivery = false;
+        throw new Error('Asset DB temporarily unavailable');
+      }
+      return { savedTaskId: snap.taskId, saveSeq: deliverCount };
+    },
+  });
+
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => {
+    handler.close();
+    srv.close();
+  });
+
+  const fe = createMediaFrontendClient({ endpoint: `${srv.url}/api/media` });
+
+  // 1. Submit and NEVER poll from browser (simulates user closing tab right after submit)
+  const submitted = await fe.submitTask({
+    modality: 'image',
+    model: 'seedream-5.5',
+    prompt: 'background delivery verification',
+  });
+  assert.equal(submitted.taskId, 'mit_bg_1');
+
+  for (let i = 0; i < 40 && deliverCount === 0; i += 1) {
+    await new Promise(r => setTimeout(r, 30));
+  }
+  assert.equal(deliverCount, 1, 'backgroundDelivery persisted paid output without any browser poll');
+
+  // 2. Two concurrent browser tabs polling the completed task must NOT trigger duplicate onTaskSucceeded writes
+  const [tabA, tabB] = await Promise.all([
+    fe.getTask('image', 'mit_bg_1'),
+    fe.getTask('image', 'mit_bg_1'),
+  ]);
+  assert.equal(tabA.status, 'succeeded');
+  assert.equal(tabB.status, 'succeeded');
+  assert.deepEqual(tabA.delivered, { savedTaskId: 'mit_bg_1', saveSeq: 1 });
+  assert.deepEqual(tabB.delivered, { savedTaskId: 'mit_bg_1', saveSeq: 1 });
+  assert.equal(deliverCount, 1, 'idempotent delivery cache prevented duplicate writes');
+
+  // 3. Explicit POST /recover retries failed delivery cleanly via controller.recoverDelivery()
+  shouldFailFirstDelivery = true;
+  const controller = createMediaTaskController({ client: fe, pollIntervalMs: 50, storage: false });
+  const firstAttempt = await controller.resume({ modality: 'image', taskId: 'mit_recover_1', model: 'seedream-5.5' });
+  assert.equal(firstAttempt?.error?.category, 'delivery_failed');
+  assert.equal(controller.getState().uiAction, 'recover_delivery');
+
+  const recovered = await controller.recoverDelivery('mit_recover_1');
+  assert.equal(recovered?.status, 'succeeded');
+  assert.equal(recovered?.error, undefined);
+  assert.deepEqual(recovered?.delivered, { savedTaskId: 'mit_recover_1', saveSeq: 3 });
+  assert.equal(controller.getState().phase, 'succeeded');
+});
+
+test('Server BFF DELETE /tasks/:modality/:taskId cancels upstream image task, stops background watcher, and honors host cancel hook', async t => {
+  let upstreamImageCancelled = false;
+  let videoHookCalled = false;
+
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr-cancel-test.example',
+    auth: 'tok_cancel',
+    fetcher: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/media/images/generations' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({ task_id: 'mit_cancel_1', model: 'seedream-5.5', status: 'running' }),
+          { status: 202, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.pathname === '/api/v1/media/images/tasks/mit_cancel_1' && init?.method === 'DELETE') {
+        upstreamImageCancelled = true;
+        return new Response(
+          JSON.stringify({ task_id: 'mit_cancel_1', status: 'cancelled' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.pathname === '/api/v1/media/images/tasks/mit_cancel_1' && init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({ task_id: 'mit_cancel_1', model: 'seedream-5.5', status: 'running' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    livePublicCatalog: false,
+    backgroundDelivery: { pollIntervalMs: 50, timeoutMs: 5000 },
+    resolveRequestContext: () => ({ userId: 'u_cancel', scopeKey: 'ws:cancel' }),
+    onTaskSucceeded: () => ({ ok: true }),
+    onTaskCancelled: (_ctx, target) => {
+      if (target.modality === 'video') {
+        videoHookCalled = true;
+        return false;
+      }
+    },
+  });
+
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => {
+    handler.close();
+    srv.close();
+  });
+
+  const fe = createMediaFrontendClient({ endpoint: `${srv.url}/api/media` });
+  const memoryStore = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => memoryStore.get(k) ?? null,
+    setItem: (k: string, v: string) => { memoryStore.set(k, v); },
+    removeItem: (k: string) => { memoryStore.delete(k); },
+  };
+  const controller = createMediaTaskController({ client: fe, pollIntervalMs: 80, storage });
+
+  const runPromise = controller.submit({
+    request: { modality: 'image', model: 'seedream-5.5', prompt: 'cancel me' },
+  });
+  for (let i = 0; i < 30 && !controller.getState().task?.taskId; i += 1) {
+    await new Promise(r => setTimeout(r, 15));
+  }
+  assert.equal(controller.getState().task?.taskId, 'mit_cancel_1');
+
+  const cancelResults = await controller.cancel({ remote: true });
+  await runPromise;
+
+  assert.equal(upstreamImageCancelled, true, 'DELETE /tasks/image/:id forwarded upstream cancel');
+  assert.equal(cancelResults?.length, 1);
+  assert.equal(cancelResults?.[0]?.remoteCancelled, true);
+  assert.equal(controller.getState().phase, 'cancelled');
+  assert.equal(memoryStore.size, 0, 'remote cancel cleared persisted task storage');
+
+  // Non-image modality calls onTaskCancelled cleanly without error
+  const videoCancel = await fe.cancelTask('video', 'vid_cancel_1');
+  assert.equal(videoHookCalled, true);
+  assert.equal(videoCancel.status, 'cancelled');
+  assert.equal(videoCancel.remoteCancelled, false);
+});
+
+test('Browser task controller supports concurrent multi-task queue and multi-task page-refresh restore', async () => {
+  let submitSeq = 0;
+  const pollsByTask = new Map<string, number>();
+
+  const mockClient: MediaFrontendClient = {
+    endpoint: '/api/media',
+    async listModels() { return { models: [], status: 'ok' }; },
+    async listVoices() { return { voices: [] }; },
+    async estimate() { return { credits: 10, exact: true, isEstimate: false }; },
+    async uploadFile() { return { assetId: 'ma_1', mimeType: 'image/png', bytes: 4 }; },
+    async submitTask(req) {
+      submitSeq += 1;
+      return {
+        taskId: `mit_multi_${submitSeq}`,
+        modality: req.modality,
+        model: req.model,
+        status: 'running',
+        outputs: [],
+      };
+    },
+    async getTask(modality, taskId) {
+      const n = (pollsByTask.get(taskId) ?? 0) + 1;
+      pollsByTask.set(taskId, n);
+      if (n >= 2) {
+        return {
+          taskId,
+          modality,
+          model: 'seedream-5.5',
+          status: 'succeeded',
+          outputs: [{ index: 0, kind: 'image', contentUrl: `/api/media/tasks/image/${taskId}/content?index=0` }],
+        };
+      }
+      return { taskId, modality, model: 'seedream-5.5', status: 'running', outputs: [] };
+    },
+    async cancelTask(modality, taskId) {
+      return { taskId, modality, status: 'cancelled', remoteCancelled: true };
+    },
+    async recoverDelivery(modality, taskId) {
+      return { taskId, modality, model: 'seedream-5.5', status: 'succeeded', outputs: [] };
+    },
+    resolveContentUrl: u => u,
+  };
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+
+  // 1. Submit Task 1, then while Task 1 is still polling submit Task 2 -> BOTH complete concurrently!
+  const ctrlA = createMediaTaskController({ client: mockClient, pollIntervalMs: 60, storage });
+  const p1 = ctrlA.submit({ request: { modality: 'image', model: 'seedream-5.5', prompt: 'first' } });
+  for (let i = 0; i < 20 && ctrlA.getState().tasks[0]?.taskId !== 'mit_multi_1'; i += 1) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  const p2 = ctrlA.submit({ request: { modality: 'image', model: 'seedream-5.5', prompt: 'second' } });
+  for (let i = 0; i < 20 && ctrlA.getState().tasks.length < 2; i += 1) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  assert.equal(ctrlA.getState().tasks.length, 2);
+  assert.equal(ctrlA.getState().activeTaskCount, 2, 'both tasks remain active concurrently');
+
+  // Simulate browser refresh BEFORE either completes: local unmount cancel() keeps both in storage!
+  ctrlA.cancel();
+  await Promise.all([p1, p2]);
+  assert.ok(store.size > 0, 'local cancel preserved persisted multi-task state');
+
+  // Restore on fresh controller -> BOTH concurrent tasks resume and succeed!
+  const ctrlB = createMediaTaskController({ client: mockClient, pollIntervalMs: 50, storage });
+  await ctrlB.restore();
+  assert.equal(ctrlB.getState().tasks.length, 2);
+  assert.equal(ctrlB.getState().tasks.every(e => e.phase === 'succeeded'), true);
+  assert.equal(ctrlB.getState().activeTaskCount, 0);
+  assert.equal(store.size, 0, 'storage cleared once all concurrent tasks finished');
+
+  ctrlB.dismissTask('mit_multi_1');
+  assert.equal(ctrlB.getState().tasks.length, 1);
+  assert.equal(ctrlB.getState().tasks[0]?.taskId, 'mit_multi_2');
+});
+
+test('Server BFF /content caches artifact targets per tenant and auto-refreshes once on expired 403 signed URL', async t => {
+  let getTaskCalls = 0;
+  let signedUrlVersion = 1;
+
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr-cache-test.example',
+    auth: 'tok_cache',
+    fetcher: async input => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/media/images/tasks/mit_cached_1') {
+        getTaskCalls += 1;
+        return new Response(
+          JSON.stringify({
+            task_id: 'mit_cached_1',
+            model: 'seedream-5.5',
+            status: 'succeeded',
+            assets: [{ asset_id: 'ma_c1', mime_type: 'image/png', url: `https://cdn-cache.example/img-v${signedUrlVersion}.png` }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.href === 'https://cdn-cache.example/img-v1.png') {
+        if (signedUrlVersion > 1) {
+          return new Response('Expired signed URL', { status: 403 });
+        }
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'content-type': 'image/png', 'content-length': '4' },
+        });
+      }
+      if (url.href === 'https://cdn-cache.example/img-v2.png') {
+        return new Response(new Uint8Array([9, 8, 7, 6]), {
+          status: 200,
+          headers: { 'content-type': 'image/png', 'content-length': '4' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    },
+  });
+
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    livePublicCatalog: false,
+    artifactCacheTtlMs: 60_000,
+    resolveRequestContext: req => ({
+      scopeKey: req.headers.get('x-tenant') ?? 't1',
+    }),
+  });
+
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => {
+    handler.close();
+    srv.close();
+  });
+
+  // First fetch populates tenant t1 cache (1 getTask call)
+  const r1 = await fetch(`${srv.url}/api/media/tasks/image/mit_cached_1/content?index=0`, {
+    headers: { 'x-tenant': 't1' },
+  });
+  assert.equal(r1.status, 200);
+  assert.deepEqual(new Uint8Array(await r1.arrayBuffer()), new Uint8Array([1, 2, 3, 4]));
+  assert.equal(getTaskCalls, 1);
+
+  // Second fetch for same tenant hits cache (ZERO extra getTask calls!)
+  const r2 = await fetch(`${srv.url}/api/media/tasks/image/mit_cached_1/content?index=0`, {
+    headers: { 'x-tenant': 't1' },
+  });
+  assert.equal(r2.status, 200);
+  assert.deepEqual(new Uint8Array(await r2.arrayBuffer()), new Uint8Array([1, 2, 3, 4]));
+  assert.equal(getTaskCalls, 1, 'cached /content avoided redundant upstream getTask()');
+
+  // Different tenant t2 does NOT read t1 cache
+  const r3 = await fetch(`${srv.url}/api/media/tasks/image/mit_cached_1/content?index=0`, {
+    headers: { 'x-tenant': 't2' },
+  });
+  assert.equal(r3.status, 200);
+  await r3.arrayBuffer();
+  assert.equal(getTaskCalls, 2, 'artifact cache is strictly isolated per tenant');
+
+  // Simulate v1 signed URL expiring (403) -> handler automatically evicts cache, re-fetches v2, and streams 200!
+  signedUrlVersion = 2;
+  const r4 = await fetch(`${srv.url}/api/media/tasks/image/mit_cached_1/content?index=0`, {
+    headers: { 'x-tenant': 't1' },
+  });
+  assert.equal(r4.status, 200);
+  assert.deepEqual(new Uint8Array(await r4.arrayBuffer()), new Uint8Array([9, 8, 7, 6]));
+  assert.equal(getTaskCalls, 3, 'expired cached URL auto-refreshed exactly once');
+});
+
+test('Server BFF onTaskSucceeded receives server-only helpers.openOutputStream without a second getTask RTT and never leaks signed URLs to browser JSON', async t => {
   let getTaskCount = 0;
-  const mockPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const client = createMediaClient({
-    baseUrl: 'https://amr-api.open-design.ai',
-    auth: 'tok-test',
-    fetcher: (async (input: RequestInfo | URL) => {
-      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+  let capturedBytes: Uint8Array | null = null;
+  let capturedSourceUrl = '';
+
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr-helpers-test.example',
+    auth: 'tok_helpers',
+    fetcher: async input => {
+      const url = new URL(String(input));
       if (url.pathname === '/api/v1/media/images/tasks/mit_helper_1') {
         getTaskCount += 1;
         return new Response(
@@ -1117,49 +1485,216 @@ test('OpenGame seamless-parity regressions: concurrency_limit/billing taxonomy &
             task_id: 'mit_helper_1',
             model: 'seedream-5.5',
             status: 'succeeded',
-            assets: [{ url: 'https://cdn.example.com/out.png', mime_type: 'image/png' }],
+            assets: [
+              {
+                asset_id: 'ma_h1',
+                mime_type: 'image/png',
+                url: 'https://signed-cdn.example/secret-out.png?X-Amz-Signature=supersecret',
+              },
+            ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url.href === 'https://cdn.example.com/out.png') {
-        return new Response(mockPng, { status: 200, headers: { 'content-type': 'image/png' } });
+      if (url.origin === 'https://signed-cdn.example') {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/png', 'content-length': '4' },
+        });
       }
-      return new Response('not found', { status: 404 });
-    }) as typeof fetch,
-  });
-
-  let deliveredBytes = 0;
-  let capturedSourceUrl = '';
-  const handler = createMediaServerHandler({
-    client,
-    basePath: '/api/media',
-    livePublicCatalog: false,
-    onTaskSucceeded: async (_ctx, _snapshot, _req, helpers) => {
-      assert.equal(helpers.sources.length, 1);
-      capturedSourceUrl = helpers.sources[0]!.url;
-      assert.equal(helpers.sources[0]!.authenticated, false);
-      const opened = await helpers.openOutputStream(0);
-      try {
-        const reader = opened.response.body!.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          deliveredBytes += value.byteLength;
-        }
-      } finally {
-        opened.cleanup();
-      }
-      return { bytes: deliveredBytes };
+      return new Response('Not found', { status: 404 });
     },
   });
 
-  const res = await handler(new Request('http://localhost/api/media/tasks/image/mit_helper_1'));
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    livePublicCatalog: false,
+    onTaskSucceeded: async (_ctx, snap, _req, helpers) => {
+      assert.equal(helpers.sources.length, 1);
+      capturedSourceUrl = helpers.sources[0]!.url;
+      assert.equal(helpers.sources[0]!.authenticated, false);
+      const stream = await helpers.openOutputStream(0);
+      try {
+        capturedBytes = new Uint8Array(await new Response(stream.body).arrayBuffer());
+      } finally {
+        stream.cleanup();
+      }
+      return { saved: true, bytes: capturedBytes.byteLength, taskId: snap.taskId };
+    },
+  });
+
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => {
+    handler.close();
+    srv.close();
+  });
+
+  const res = await fetch(`${srv.url}/api/media/tasks/image/mit_helper_1`);
   assert.equal(res.status, 200);
-  const body = (await res.json()) as { delivered?: { bytes: number }; outputs: Array<Record<string, unknown>> };
-  assert.equal(getTaskCount, 1, 'onTaskSucceeded must reuse resolved sources without a second getTask RTT');
-  assert.equal(capturedSourceUrl, 'https://cdn.example.com/out.png');
-  assert.equal(deliveredBytes, mockPng.byteLength);
-  assert.equal(body.delivered?.bytes, mockPng.byteLength);
-  assert.equal('url' in (body.outputs[0] ?? {}), false, 'browser snapshot must never leak signed upstream URL');
+  const rawBody = await res.text();
+  const body = JSON.parse(rawBody) as { status: string; delivered: { saved: boolean; bytes: number }; outputs: Array<{ contentUrl: string }> };
+
+  assert.equal(body.status, 'succeeded');
+  assert.equal(getTaskCount, 1, 'onTaskSucceeded streamed artifact bytes with strictly 1 getTask RTT');
+  assert.deepEqual(capturedBytes, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  assert.match(capturedSourceUrl, /signed-cdn\.example/);
+  assert.deepEqual(body.delivered, { saved: true, bytes: 4, taskId: 'mit_helper_1' });
+  assert.equal(rawBody.includes('signed-cdn.example'), false, 'signed upstream URL must never leak into browser JSON');
+  assert.equal(rawBody.includes('X-Amz-Signature'), false, 'signed query token must never leak into browser JSON');
+  assert.equal(body.outputs[0]?.contentUrl, '/api/media/tasks/image/mit_helper_1/content?index=0');
+});
+
+test('Peer review regressions: cancelled status maps to cancelled, POST /recover respects deliveryInFlight single-flight lock, and no-arg recoverDelivery picks failed entry in multi-task queue', async t => {
+  let deliverCalls = 0;
+  let inflightGetTaskCount = 0;
+  let releaseSlowDelivery: (() => void) | null = null;
+  const slowDeliveryStarted = new Promise<void>(resolve => {
+    releaseSlowDelivery = resolve;
+  });
+  let markRecoverFetched: (() => void) | null = null;
+  const recoverFetched = new Promise<void>(resolve => {
+    markRecoverFetched = resolve;
+  });
+  let resolveDeliveryGate!: () => void;
+  const deliveryGate = new Promise<void>(resolve => {
+    resolveDeliveryGate = resolve;
+  });
+  let recoveredTaskId = '';
+
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr-review-test.example',
+    auth: 'tok_rev',
+    fetcher: async input => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/media/images/tasks/mit_cancelled_remote') {
+        return new Response(
+          JSON.stringify({ task_id: 'mit_cancelled_remote', model: 'seedream-5.5', status: 'canceled' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.pathname === '/api/v1/media/images/tasks/mit_inflight_1') {
+        inflightGetTaskCount += 1;
+        if (inflightGetTaskCount === 2) {
+          markRecoverFetched?.();
+        }
+        return new Response(
+          JSON.stringify({
+            task_id: 'mit_inflight_1',
+            model: 'seedream-5.5',
+            status: 'succeeded',
+            assets: [{ asset_id: 'ma_in1', mime_type: 'image/png', url: 'https://cdn-rev.example/1.png' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    livePublicCatalog: false,
+    onTaskSucceeded: async (_ctx, snap) => {
+      deliverCalls += 1;
+      releaseSlowDelivery?.();
+      await deliveryGate;
+      return { savedTaskId: snap.taskId, calls: deliverCalls };
+    },
+  });
+
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => {
+    handler.close();
+    srv.close();
+  });
+
+  const fe = createMediaFrontendClient({ endpoint: `${srv.url}/api/media` });
+
+  // 1. P1: Remote 'canceled' maps cleanly to status 'cancelled' (and task-controller phase 'cancelled' without error)
+  const cancelledSnap = await fe.getTask('image', 'mit_cancelled_remote');
+  assert.equal(cancelledSnap.status, 'cancelled');
+  assert.equal(cancelledSnap.error, undefined);
+  const cancelCtrl = createMediaTaskController({ client: fe, pollIntervalMs: 50, storage: false });
+  const resumedCancelled = await cancelCtrl.resume({ modality: 'image', taskId: 'mit_cancelled_remote', model: 'seedream-5.5' });
+  assert.equal(resumedCancelled?.status, 'cancelled');
+  assert.equal(cancelCtrl.getState().phase, 'cancelled');
+  assert.equal(cancelCtrl.getState().error, null);
+
+  // 2. P2: Concurrent GET + POST /recover (force: true) shares in-flight single-flight lock (strictly 1 onTaskSucceeded)
+  const getPromise = fe.getTask('image', 'mit_inflight_1');
+  await slowDeliveryStarted;
+  const forceRecoverPromise = fe.recoverDelivery('image', 'mit_inflight_1');
+  await recoverFetched;
+  await new Promise(r => setTimeout(r, 20)); // allow POST /recover handler to await deliveryInFlight
+  resolveDeliveryGate();
+  const [snapA, snapB] = await Promise.all([getPromise, forceRecoverPromise]);
+  assert.equal(deliverCalls, 1, 'force: true POST /recover must NOT race with an in-flight onTaskSucceeded');
+  assert.deepEqual(snapA.delivered, { savedTaskId: 'mit_inflight_1', calls: 1 });
+  assert.deepEqual(snapB.delivered, { savedTaskId: 'mit_inflight_1', calls: 1 });
+
+  // 3. P2: Multi-task no-arg recoverDelivery() picks the delivery_failed Task 1 even when Task 2 is primary
+  let seq = 0;
+  const multiClient: MediaFrontendClient = {
+    endpoint: '/api/media',
+    async listModels() { return { models: [], status: 'ok' }; },
+    async listVoices() { return { voices: [] }; },
+    async estimate() { return { credits: 10, exact: true, isEstimate: false }; },
+    async uploadFile() { return { assetId: 'ma_1', mimeType: 'image/png', bytes: 4 }; },
+    async submitTask(req) {
+      seq += 1;
+      return { taskId: `mit_sel_${seq}`, modality: req.modality, model: req.model, status: 'running', outputs: [] };
+    },
+    async getTask(modality, taskId) {
+      if (taskId === 'mit_sel_1') {
+        return {
+          taskId,
+          modality,
+          model: 'seedream-5.5',
+          status: 'succeeded',
+          outputs: [{ index: 0, kind: 'image', contentUrl: '/api/media/tasks/image/mit_sel_1/content?index=0' }],
+          error: {
+            code: 'delivery_failed',
+            category: 'delivery_failed',
+            uiAction: 'recover_delivery',
+            message: 'Asset DB temporarily down',
+            retryable: true,
+            taskId,
+          },
+        };
+      }
+      return { taskId, modality, model: 'seedream-5.5', status: 'running', outputs: [] };
+    },
+    async cancelTask(modality, taskId) {
+      return { taskId, modality, status: 'cancelled', remoteCancelled: true };
+    },
+    async recoverDelivery(modality, taskId) {
+      recoveredTaskId = taskId;
+      return {
+        taskId,
+        modality,
+        model: 'seedream-5.5',
+        status: 'succeeded',
+        outputs: [{ index: 0, kind: 'image', contentUrl: `/api/media/tasks/image/${taskId}/content?index=0` }],
+        delivered: { recovered: true },
+      };
+    },
+    resolveContentUrl: u => u,
+  };
+
+  const multiCtrl = createMediaTaskController({ client: multiClient, pollIntervalMs: 60, storage: false });
+  t.after(() => multiCtrl.cancel());
+  await multiCtrl.submit({ request: { modality: 'image', model: 'seedream-5.5', prompt: 'task 1 fails delivery' } });
+  const p2 = multiCtrl.submit({ request: { modality: 'image', model: 'seedream-5.5', prompt: 'task 2 still running' } });
+  for (let i = 0; i < 30 && multiCtrl.getState().task?.taskId !== 'mit_sel_2'; i += 1) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  assert.equal(multiCtrl.getState().task?.taskId, 'mit_sel_2', 'Task 2 is now primary');
+
+  const recovered = await multiCtrl.recoverDelivery();
+  assert.equal(recoveredTaskId, 'mit_sel_1', 'no-arg recoverDelivery() must select the delivery_failed Task 1, not running primary Task 2');
+  assert.equal(recovered?.status, 'succeeded');
+  assert.equal(multiCtrl.getState().tasks.find(e => e.taskId === 'mit_sel_1')?.phase, 'succeeded');
+
+  multiCtrl.cancel();
+  await p2;
 });

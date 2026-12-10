@@ -42,7 +42,7 @@ import {
   workspaceFileRange,
 } from './gateway/super-agent-workspace.ts';
 import { assetHttp } from './gateway/asset-http.ts';
-import { mediaSdkHttp } from './gateway/media-sdk-server.ts';
+import { closeMediaSdkHandlers, mediaSdkHttp } from './gateway/media-sdk-server.ts';
 import { capabilityDiscover, capabilityRun, loadCapabilityCatalog, syncCapabilityRemoteConfig } from './gateway/capability-center.ts';
 import { extractRequestReferenceMeta, isMediaTelemetryModality, recordPreGatewayRejection, spatialKindForCapability } from './gateway/media-telemetry.ts';
 import { findCapability } from './shared/capability-registry.ts';
@@ -2462,6 +2462,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
       await context.browser?.close();
       await brandKitsFor(store.directory).close();
       await gateway.close();
+      closeMediaSdkHandlers(store);
       await assetConversations(store).close();
       await superAgentConversations(store).close();
       await agentRuntimesFor(store.directory).close();
