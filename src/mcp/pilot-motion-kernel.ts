@@ -42,6 +42,23 @@ const CLOUD_GAME_SKILLS = Object.freeze([
   },
 ]);
 
+// For sessions without a Prism skill package, serve the same game documents on demand.
+async function gameSkillDetail(skill: (typeof CLOUD_GAME_SKILLS)[number], referencePath?: string) {
+  if (skill.id !== 'game') return { studio: 'game', skill };
+  const file = referencePath ?? 'SKILL.md';
+  if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
+    throw new ToolInputError('Expected a game skill Markdown reference.', 'referencePath', 'invalid_format');
+  }
+  const url = new URL(`../../skills-v2/game/${file}`, import.meta.url);
+  try {
+    const content = await readFile(url, 'utf8');
+    return { studio: 'game', skill, ...(referencePath ? { referencePath } : {}), content };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new CloudError('NOT_FOUND', `Game skill file '${file}' not found`, { status: 404, applied: false });
+  }
+}
+
 let sharedGameTemplates: BuiltinTemplateGameSource | undefined;
 
 function getStatelessGameTemplateSource(): BuiltinTemplateGameSource {
@@ -449,7 +466,7 @@ export async function dispatchCloudCatalog(
         if (!found) {
           throw new CloudError('NOT_FOUND', `Game skill '${id}' not found`, { status: 404, applied: false });
         }
-        return { studio: 'game', skill: found };
+        return gameSkillDetail(found, referencePath);
       }
       const matched = CLOUD_GAME_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
       const page = sliceCatalogItems(matched, limit, cursor);
@@ -492,7 +509,7 @@ export async function dispatchCloudCatalog(
         return { studio: 'design', skill: designDetail };
       }
       const gameSkill = CLOUD_GAME_SKILLS.find(item => item.id === id);
-      if (gameSkill) return { studio: 'game', skill: gameSkill };
+      if (gameSkill) return gameSkillDetail(gameSkill, referencePath);
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Skill '${id}' not found`, { status: 404, applied: false });
       }
