@@ -19,13 +19,23 @@ import { Select } from '../components/ui/Select';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { McpClientAvatar } from './McpClientAvatar';
+import { mcpClients, type McpClient } from './mcpClients';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import { SettingsDialog, SettingsLoading } from './settingsPrimitives';
 
 /** Connect an external client to this workspace over Streamable HTTP MCP; never grants access itself. */
-export function AgentConnectionDialog({ onClose, returnFocus }: { onClose: () => void; returnFocus?: HTMLElement | null }) {
+export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onOpenFullGuide }: {
+  onClose: () => void;
+  returnFocus?: HTMLElement | null;
+  initialClient?: McpClient;
+  onOpenFullGuide?: (client: McpClient) => void;
+}) {
   const { t, locale } = useI18n(), toast = useToast();
-  const [host, setHost] = useState(() => integrationHost(new URLSearchParams(location.search).get('host')));
+  const initialClientMeta = initialClient ? mcpClients.find(item => item.id === initialClient) : undefined;
+  const [selectedClientId, setSelectedClientId] = useState<McpClient | null>(initialClientMeta?.id ?? null);
+  const [host, setHost] = useState(() => initialClientMeta?.host ?? integrationHost(new URLSearchParams(location.search).get('host')));
+  const activeClientMeta = selectedClientId ? mcpClients.find(item => item.id === selectedClientId) : undefined;
   const { info, failed, retry } = useIntegrationInfo();
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
   const prompt = setupPrompt(info, host, language);
@@ -50,8 +60,22 @@ export function AgentConnectionDialog({ onClose, returnFocus }: { onClose: () =>
 
   return <SettingsDialog title={t('Connect Agent')} onClose={onClose} returnFocus={returnFocus}>
     <div className="om-agent-connection">
+      {activeClientMeta && (
+        <div className="om-settings-row" style={{ gap: 'var(--motion-space-12)' }}>
+          <span className="om-settings-row" style={{ gap: 'var(--motion-space-8)' }}>
+            <McpClientAvatar client={activeClientMeta} />
+            <strong>{t(activeClientMeta.name)}</strong>
+          </span>
+          {onOpenFullGuide && (
+            <Button variant="plain" className="om-text-link" onClick={() => onOpenFullGuide(activeClientMeta.id)}>
+              {t('Full MCP guide')}
+              <RemixIcon name="arrow-right-line" size={14} />
+            </Button>
+          )}
+        </div>
+      )}
       <p className="om-muted">{t('Choose your Agent, then paste the Streamable HTTP MCP connection instruction into its conversation.')}</p>
-      <div className="om-label"><span>{t('Agent client')}</span><Select label={t('Agent client')} value={host} onCommit={value => setHost(integrationHost(value))} options={integrationHosts.map(value => ({ value, label: hostNames[value] }))} /></div>
+      <div className="om-label"><span>{t('Agent client')}</span><Select label={t('Agent client')} value={host} onCommit={value => { const nextHost = integrationHost(value); setHost(nextHost); setSelectedClientId(mcpClients.find(item => item.host === nextHost)?.id ?? null); }} options={integrationHosts.map(value => ({ value, label: hostNames[value] }))} /></div>
       {info && (
         <div className="om-settings-row">
           <div className="om-settings-tags">

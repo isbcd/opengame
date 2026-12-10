@@ -459,7 +459,8 @@
     "Story & Narrative": "电影叙事",
     "Fashion & Visual": "时尚视觉",
     "Creative Ads": "创意广告",
-    "Filter cinema templates": "按题材筛选影视模板"
+    "Filter cinema templates": "按题材筛选影视模板",
+    "Plugins": "插件"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -921,7 +922,8 @@
     "Story & Narrative": "ストーリー & 演出",
     "Fashion & Visual": "ファッション映像",
     "Creative Ads": "クリエイティブ広告",
-    "Filter cinema templates": "シネマテンプレートを絞り込む"
+    "Filter cinema templates": "シネマテンプレートを絞り込む",
+    "Plugins": "プラグイン"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1383,7 +1385,8 @@
     "Story & Narrative": "스토리 & 서사",
     "Fashion & Visual": "패션 비주얼",
     "Creative Ads": "크리에이티브 광고",
-    "Filter cinema templates": "시네마 템플릿 필터링"
+    "Filter cinema templates": "시네마 템플릿 필터링",
+    "Plugins": "플러그인"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1845,7 +1848,8 @@
     "Story & Narrative": "Story & Erzählung",
     "Fashion & Visual": "Mode & Visuals",
     "Creative Ads": "Kreativwerbung",
-    "Filter cinema templates": "Filmvorlagen filtern"
+    "Filter cinema templates": "Filmvorlagen filtern",
+    "Plugins": "Erweiterungen"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2307,7 +2311,8 @@
     "Story & Narrative": "Histoire & narration",
     "Fashion & Visual": "Mode & Visuel",
     "Creative Ads": "Pubs créatives",
-    "Filter cinema templates": "Filtrer les modèles cinéma"
+    "Filter cinema templates": "Filtrer les modèles cinéma",
+    "Plugins": "Extensions"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2769,7 +2774,8 @@
     "Story & Narrative": "Сюжет и драма",
     "Fashion & Visual": "Мода и визуал",
     "Creative Ads": "Креативная реклама",
-    "Filter cinema templates": "Фильтровать киношаблоны"
+    "Filter cinema templates": "Фильтровать киношаблоны",
+    "Plugins": "Плагины"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3231,7 +3237,8 @@
     "Story & Narrative": "Historia y narrativa",
     "Fashion & Visual": "Moda y Visual",
     "Creative Ads": "Anuncios creativos",
-    "Filter cinema templates": "Filtrar plantillas de cine"
+    "Filter cinema templates": "Filtrar plantillas de cine",
+    "Plugins": "Complementos"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3693,7 +3700,8 @@
     "Story & Narrative": "História e narrativa",
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Anúncios criativos",
-    "Filter cinema templates": "Filtrar modelos de cinema"
+    "Filter cinema templates": "Filtrar modelos de cinema",
+    "Plugins": "Extensões"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4155,7 +4163,8 @@
     "Story & Narrative": "Storia e narrativa",
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Spot creativi",
-    "Filter cinema templates": "Filtra modelli cinema"
+    "Filter cinema templates": "Filtra modelli cinema",
+    "Plugins": "Estensioni"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4617,6 +4626,7 @@
     "Story & Narrative": "Hikâye ve Anlatı",
     "Fashion & Visual": "Moda ve Görsel",
     "Creative Ads": "Yaratıcı Reklamlar",
-    "Filter cinema templates": "Sinema şablonlarını filtrele"
+    "Filter cinema templates": "Sinema şablonlarını filtrele",
+    "Plugins": "Eklentiler"
   }
 }
