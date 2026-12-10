@@ -1009,6 +1009,118 @@ export async function detectFontBinary(filePath: string, targetPath?: string): P
   return null;
 }
 
+/**
+ * Writes a project upload's media into the workspace library (OPEND-6773) before the project commit, so the
+ * commit can record it as a library version other projects reuse. Content already in the library is reused
+ * instead of added twice. Without Shelf, or when the write fails, the file stays project-only: the user's
+ * upload into the project must not fail because the library copy did.
+ */
+async function copyProjectMediaToLibrary(
+  deps: Pick<MediaIngestDeps, 'db' | 'library' | 'logger'>,
+  input: { jobId: string; workspaceId: string; filePath: string; probed: ProbedMediaInfo; sha256: string },
+): Promise<{ assetId: string; versionId: string; location?: LibraryFileLocation } | undefined> {
+  if (!deps.library) return undefined;
+  if (input.probed.modality !== 'image' && input.probed.modality !== 'video' && input.probed.modality !== 'audio') {
+    return undefined;
+  }
+  try {
+    const [sameContent] = await deps.db
+      .select({ versionId: assetVersions.id, assetId: assetVersions.assetId })
+      .from(assetVersions)
+      .innerJoin(assets, eq(assets.id, assetVersions.assetId))
+      .where(
+        and(
+          eq(assetVersions.workspaceId, input.workspaceId),
+          eq(assetVersions.sha256, input.sha256),
+          eq(assets.trashed, false),
+        ),
+      )
+      .limit(1);
+    if (sameContent) return { assetId: sameContent.assetId, versionId: sameContent.versionId };
+
+    const assetId = deterministicUuid(`${input.jobId}:asset`);
+    const versionId = deterministicUuid(`${input.jobId}:version`);
+    const location = await deps.library.put({
+      workspaceId: input.workspaceId,
+      assetId,
+      versionId,
+      filename: `media.${input.probed.extension}`,
+      body: await readFile(input.filePath),
+      contentType: input.probed.mimeType,
+    });
+    return { assetId, versionId, location };
+  } catch (error) {
+    deps.logger.warn('Project upload kept out of the library (project file still committed)', {
+      jobId: input.jobId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+}
+
+/** Records a library file as an upload version, creating its asset when it is new, and makes it current. */
+async function insertLibraryVersion(
+  tx: DbExecutor,
+  input: {
+    workspaceId: string;
+    assetId: string;
+    versionId: string;
+    createAsset: boolean;
+    name: string;
+    probed: ProbedMediaInfo;
+    location: LibraryFileLocation;
+    sha256: string;
+    sizeBytes: number;
+    parentVersionId: string | null;
+    jobId: string;
+    requestId: string | null;
+    requestHash: string;
+    now: Date;
+  },
+): Promise<void> {
+  if (input.createAsset) {
+    await tx.insert(assets).values(
+      asInsert(assets, {
+        id: input.assetId,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        modality: input.probed.modality,
+        trashed: false,
+        trashedAt: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      }),
+    );
+  }
+  await tx.insert(assetVersions).values(
+    asInsert(assetVersions, {
+      id: input.versionId,
+      workspaceId: input.workspaceId,
+      assetId: input.assetId,
+      source: 'upload',
+      filename: `media.${input.probed.extension}`,
+      ...locationColumns(input.location),
+      displayName: input.name,
+      sha256: input.sha256,
+      sizeBytes: input.sizeBytes,
+      mimeType: input.probed.mimeType,
+      width: input.probed.width ?? null,
+      height: input.probed.height ?? null,
+      durationSec: input.probed.durationSec ?? null,
+      references: [],
+      parentVersionId: input.parentVersionId,
+      jobId: input.jobId,
+      requestId: input.requestId,
+      requestHash: input.requestHash,
+      createdAt: input.now,
+    }),
+  );
+  await tx
+    .update(assets)
+    .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
+    .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+}
+
 async function promoteFileToLibraryOrProject(
   deps: MediaIngestDeps,
   params: {
@@ -1158,6 +1270,17 @@ async function promoteFileToLibraryOrProject(
   } else {
     await uploadCasBlobs();
   }
+  // Project media also goes into the workspace library so other projects can reuse it (OPEND-6773).
+  const projectLibraryCopy =
+    params.purpose === 'project_asset' && probed
+      ? await copyProjectMediaToLibrary(deps, {
+          jobId: params.jobId,
+          workspaceId: params.workspaceId,
+          filePath: params.filePath,
+          probed,
+          sha256,
+        })
+      : undefined;
 
   const requestHash = createHash('sha256')
     .update(
@@ -1492,6 +1615,29 @@ async function promoteFileToLibraryOrProject(
         committedProjectRevision = nextRevision;
         committedProjectVersionId = projectVersionId;
         committedProjectVersionNumber = nextVersionNumber;
+
+        if (projectLibraryCopy?.location && probed) {
+          await insertLibraryVersion(tx, {
+            workspaceId: params.workspaceId,
+            assetId: projectLibraryCopy.assetId,
+            versionId: projectLibraryCopy.versionId,
+            createAsset: true,
+            name: params.name || path.posix.basename(committedProjectPath),
+            probed,
+            location: projectLibraryCopy.location,
+            sha256,
+            sizeBytes,
+            parentVersionId: null,
+            jobId: params.jobId,
+            requestId: params.requestId ?? null,
+            requestHash,
+            now,
+          });
+        }
+        if (projectLibraryCopy) {
+          createdAssetId = projectLibraryCopy.assetId;
+          createdVersionId = projectLibraryCopy.versionId;
+        }
       } else {
         // Library asset creation or new version append; the file is already in Shelf, so no CAS reference.
         if (!probed || !libraryLocation || !libraryAssetId || !libraryVersionId) {
@@ -1534,55 +1680,27 @@ async function promoteFileToLibraryOrProject(
               });
             }
           }
-        } else {
-          assetId = libraryAssetId;
-          await tx.insert(assets).values(
-            asInsert(assets, {
-              id: assetId,
-              workspaceId: params.workspaceId,
-              name: params.name,
-              modality: probed.modality,
-              trashed: false,
-              trashedAt: null,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
         }
 
-        const versionId = libraryVersionId;
-        const filename = `media.${probed.extension}`;
-        await tx.insert(assetVersions).values(
-          asInsert(assetVersions, {
-            id: versionId,
-            workspaceId: params.workspaceId,
-            assetId,
-            source: 'upload',
-            filename,
-            ...locationColumns(libraryLocation),
-            displayName: params.name,
-            sha256,
-            sizeBytes,
-            mimeType: probed.mimeType,
-            width: probed.width ?? null,
-            height: probed.height ?? null,
-            durationSec: probed.durationSec ?? null,
-            references: [],
-            parentVersionId: params.parentVersionId ?? null,
-            jobId: params.jobId,
-            requestId: params.requestId ?? null,
-            requestHash,
-            createdAt: now,
-          }),
-        );
+        await insertLibraryVersion(tx, {
+          workspaceId: params.workspaceId,
+          assetId: assetId ?? libraryAssetId,
+          versionId: libraryVersionId,
+          createAsset: !assetId,
+          name: params.name,
+          probed,
+          location: libraryLocation,
+          sha256,
+          sizeBytes,
+          parentVersionId: params.parentVersionId ?? null,
+          jobId: params.jobId,
+          requestId: params.requestId ?? null,
+          requestHash,
+          now,
+        });
 
-        await tx
-          .update(assets)
-          .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
-          .where(and(eq(assets.id, assetId), eq(assets.workspaceId, params.workspaceId)));
-
-        createdAssetId = assetId;
-        createdVersionId = versionId;
+        createdAssetId = assetId ?? libraryAssetId;
+        createdVersionId = libraryVersionId;
       }
 
       const resultPayload = {

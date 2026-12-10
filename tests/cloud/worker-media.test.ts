@@ -27,7 +27,7 @@ import {
   type PreviewProxyMetadata,
 } from '../../src/db/cas.ts';
 import type { Database } from '../../src/db/client.ts';
-import { assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
+import { assets, assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import {
@@ -3353,3 +3353,143 @@ describe('worker-media: extract_asset_read audio and failures (OPEND-6565)', () 
 function isCloudErrorLike(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string';
 }
+
+describe('worker-media: project uploads join the workspace library (OPEND-6773)', () => {
+  const clip = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
+  const clipSha = createHash('sha256').update(clip).digest('hex');
+  const projectSelects = [
+    [{ id: PID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1 }],
+    [],
+    [{ maxVer: 1 }],
+    [{ maxSeq: 1 }],
+    [{ id: '66666666-6666-4666-8666-666666666666' }],
+  ];
+
+  const upload = async (options: { library?: FakeLibraryFileStore; sameContent?: unknown[] }) => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-project-library-'));
+    try {
+      const storage = new InMemoryStorage();
+      const stagingKey = uploadStagingKey(WID_A, UID_A);
+      await storage.putObject(stagingKey, clip, 'video/mp4');
+      const ticketRow = {
+        id: UID_A,
+        workspaceId: WID_A,
+        userId: UID_A,
+        purpose: 'project_asset',
+        targetProjectId: PID_A,
+        targetAssetId: null,
+        targetPath: 'assets/clip.mp4',
+        filename: 'clip.mp4',
+        expectedMimeType: 'video/mp4',
+        expectedModality: 'video',
+        expectedSha256: clipSha,
+        maxBytes: 1_000_000,
+        s3StagingKey: stagingKey,
+        licenseS3StagingKey: null,
+        licenseFilename: null,
+        licenseMaxBytes: null,
+        state: 'uploaded',
+        requestId: 'req-project-library',
+        resultPayload: null,
+        error: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      };
+      const inserted: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+      const result = await handleUploadCommitJob(
+        {
+          db: createFakeDb({
+            selectQueue: [
+              [ticketRow],
+              ...(options.library ? [options.sameContent ?? []] : []),
+              ...projectSelects,
+            ],
+            onInsert: (table, values) => {
+              inserted.push({ table, values: values as Record<string, unknown> });
+              return [values];
+            },
+          }),
+          storage,
+          ...(options.library ? { library: options.library } : {}),
+          eventBus: { publish: async () => 1 },
+          logger: SILENT_LOGGER,
+          workerId: 'media-project-library-1',
+          tmpBaseDir: tmpRoot,
+          probeMedia: async () => ({
+            modality: 'video',
+            mimeType: 'video/mp4',
+            extension: 'mp4',
+            sizeBytes: clip.byteLength,
+            width: 640,
+            height: 360,
+            durationSec: 2,
+          }),
+          applyBlobDeltas: async () => {},
+        },
+        {
+          jobId: JID_A,
+          workspaceId: WID_A,
+          uploadId: UID_A,
+          purpose: 'project_asset',
+          targetProjectId: PID_A,
+          targetPath: 'assets/clip.mp4',
+          name: 'Clip',
+        },
+      );
+      return { result: result as Record<string, unknown>, inserted, storage };
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  };
+
+  it('commits the project file and records the same bytes as a library upload version', async () => {
+    const library = new FakeLibraryFileStore();
+    const { result, inserted, storage } = await upload({ library });
+
+    assert.equal(result.projectPath, 'assets/clip.mp4');
+    assert.ok(storage.objects.has(workspaceBlobKey(WID_A, clipSha)), 'the project file stays in the S3 CAS');
+    assert.equal(typeof result.assetId, 'string');
+    assert.equal(typeof result.versionId, 'string');
+    assert.deepEqual(library.bytesAt(`${result.assetId}/${result.versionId}/media.mp4`), clip);
+
+    const asset = inserted.find((entry) => entry.table === assets)?.values;
+    const version = inserted.find((entry) => entry.table === assetVersions)?.values;
+    assert.equal(asset?.id, result.assetId);
+    assert.equal(asset?.modality, 'video');
+    assert.equal(asset?.name, 'Clip');
+    assert.equal(version?.id, result.versionId);
+    assert.equal(version?.source, 'upload');
+    assert.equal(version?.sha256, clipSha);
+    assert.equal(version?.shelfProjectId, FAKE_LIBRARY_PROJECT);
+  });
+
+  it('reuses content the library already has instead of adding a second asset', async () => {
+    const library = new FakeLibraryFileStore();
+    const existing = { assetId: '77777777-7777-4777-8777-777777777777', versionId: '88888888-8888-4888-8888-888888888888' };
+    const { result, inserted } = await upload({ library, sameContent: [existing] });
+
+    assert.equal(result.projectPath, 'assets/clip.mp4');
+    assert.equal(result.assetId, existing.assetId);
+    assert.equal(result.versionId, existing.versionId);
+    assert.deepEqual(library.trace, []);
+    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
+  });
+
+  it('still commits the project file when the library write fails', async () => {
+    const library = new FakeLibraryFileStore();
+    library.failNextPut = new Error('shelf unavailable');
+    const { result, inserted } = await upload({ library });
+
+    assert.equal(result.projectPath, 'assets/clip.mp4');
+    assert.equal(result.assetId, undefined);
+    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
+    assert.ok(inserted.some((entry) => entry.table === projectFiles));
+  });
+
+  it('keeps project uploads project-only when the worker has no library', async () => {
+    const { result, inserted } = await upload({});
+
+    assert.equal(result.projectPath, 'assets/clip.mp4');
+    assert.equal(result.assetId, undefined);
+    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
+  });
+});
