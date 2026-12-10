@@ -1,6 +1,10 @@
 import type * as SentryTypes from '@sentry/react';
 import type { ErrorInfo } from 'react';
-import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
+import {
+  sentryPlugin,
+  type SentryBrowserSdkLike as LensSentrySdkLike,
+  type SentryPluginOptions,
+} from '@powerformer/lens/plugins/sentry';
 import {
   readBrowserObservabilityConfig,
   type BrowserObservabilityConfig,
@@ -18,7 +22,8 @@ const FIRST_PARTY_CDN_ORIGIN = 'https://r.open-design.ai';
 const storageRoutes = [
   /projects\/[^/?#]+\/(?:preview|sprite-sheet|image-thumbnail|thumbnail|renders\/file)/,
   /assets\/[^/?#]+\/versions\/[^/?#]+\/(?:file|thumbnail)/,
-  /(?:render|exports)\/[^/?#]+\/(?:view|download)/,
+  // `file` serves the same presigned redirect as `view` and `download`.
+  /(?:render|exports)\/[^/?#]+\/(?:view|download|file)/,
   /project-archives\/[^/?#]+\/file/,
   /templates\/[^/?#]+\/(?:source|poster|preview)/,
   /template-source/,
@@ -77,6 +82,12 @@ export interface CaptureExceptionContext {
   readonly level?: 'error' | 'warning';
   /** Groups events by a stable key instead of the stack trace of the reporting call. */
   readonly fingerprint?: readonly string[];
+  /**
+   * The error text may quote what the person typed or a credential (OPEND-6849). The event keeps the error type,
+   * stack frames, the given tags and extras, and the route pattern of the page; it drops the error message (except
+   * well-known engine messages), the page path and query, the Referer, and breadcrumb text and query strings.
+   */
+  readonly strictPrivacy?: boolean;
 }
 
 export interface PerformanceMetricOptions {
@@ -90,6 +101,11 @@ export interface ObservabilityBreadcrumbInput {
   readonly level?: 'info' | 'warning' | 'error';
   readonly data?: Record<string, string | number | boolean>;
 }
+
+type LensBeforeSend = NonNullable<SentryPluginOptions['beforeSend']>;
+type SentryEvent = Parameters<LensBeforeSend>[0];
+type SentryEventHint = Parameters<LensBeforeSend>[1];
+type SentryBreadcrumb = NonNullable<SentryEvent['breadcrumbs']>[number];
 
 type QueuedOperation =
   | { readonly kind: 'exception'; readonly error: unknown; readonly context: CaptureExceptionContext }
@@ -113,6 +129,9 @@ let queuedOperations: QueuedOperation[] = [];
 let removeEarlyBootListeners: (() => void) | null = null;
 let bootEpoch = 0;
 let liveIdentityProvider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null = null;
+/** Errors reported with `strictPrivacy`; their events are redacted in `beforeSend`. */
+let strictPrivacyErrors = new WeakSet<object>();
+let routeResolver: ((pathname: string) => string | null) | null = null;
 
 export function registerObservabilityIdentityProvider(
   provider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null,
@@ -312,6 +331,8 @@ function initializeSdkInstance(
         targets: resourceErrorTargets,
         ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
       },
+      // Runs after Lens has sanitized the event and applied the session error quota.
+      beforeSend: redactStrictPrivacyEvent,
     });
 
     monitor.init({
@@ -454,12 +475,13 @@ export function captureBrowserException(
   context: CaptureExceptionContext = {},
 ): string | undefined {
   if (!enabled) return undefined;
+  const prepared = prepareStrictPrivacy(error, context);
   if (!activeSdk) {
-    enqueueOperation({ kind: 'exception', error, context });
+    enqueueOperation({ kind: 'exception', error: prepared.error, context: prepared.context });
     return undefined;
   }
   try {
-    return activeSdk.captureException(error, toCaptureContext(context));
+    return activeSdk.captureException(prepared.error, toCaptureContext(prepared.context));
   } catch {
     return undefined;
   }
@@ -467,7 +489,7 @@ export function captureBrowserException(
 
 /**
  * Reports an error caught by a React error boundary. With `context`, the boundary name and the given
- * tags or extras (for example the route that failed) apply to this event only, not to later events.
+ * tags or extras apply to this event only, not to later events; `strictPrivacy` also tags the route pattern.
  */
 export function captureReactBoundaryError(
   error: Error,
@@ -476,48 +498,157 @@ export function captureReactBoundaryError(
   context?: CaptureExceptionContext,
 ): string | undefined {
   if (!enabled) return undefined;
+  const strictContext = context ? prepareStrictPrivacy(error, context).context : undefined;
   if (!activeSdk) {
     enqueueOperation({
       kind: 'react_boundary',
       error,
       componentStack: info.componentStack ?? undefined,
       boundaryName,
-      ...(context ? { context } : {}),
+      ...(strictContext ? { context: strictContext } : {}),
     });
     return undefined;
   }
   try {
-    return captureBoundaryWithSdk(activeSdk, error, info.componentStack ?? undefined, boundaryName, context);
+    return captureBoundaryWithSdk(activeSdk, error, info.componentStack ?? undefined, boundaryName, strictContext);
   } catch {
     return undefined;
   }
 }
 
-const ROUTE_ROOT_SEGMENT = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const ROUTE_WORD_SEGMENT = /^[a-z][a-z-]{0,31}$/;
-const MAX_ROUTE_SEGMENTS = 4;
+/** Route reported when no resolver is registered or the page matches no route. */
+export const UNRESOLVED_BROWSER_ROUTE = '(unresolved)';
+const ROUTE_PATTERN = /^\/[A-Za-z0-9_.:*/-]{0,127}$/;
 
 /**
- * Describes a Studio pathname for error grouping without identifiers: the first segment is kept,
- * later lowercase words are kept and any other segment (IDs, slugs with digits, encoded text)
- * becomes `:id`. Query strings and fragments are never included.
+ * Registers how a pathname maps to its route pattern, such as `/agent/:chatId`. Events reported with
+ * `strictPrivacy` name the page by this pattern only.
  */
-export function describeBrowserRoute(pathname?: string): string {
-  let raw = pathname;
-  if (raw === undefined) {
-    try {
-      raw = typeof window === 'undefined' ? '' : window.location.pathname;
-    } catch {
-      raw = '';
-    }
+export function setBrowserRouteResolver(resolver: ((pathname: string) => string | null) | null): void {
+  routeResolver = resolver;
+}
+
+function resolveRoutePattern(pathname: string): string {
+  try {
+    const route = routeResolver?.(pathname.split(/[?#]/, 1)[0] || '/');
+    return typeof route === 'string' && ROUTE_PATTERN.test(route) ? route : UNRESOLVED_BROWSER_ROUTE;
+  } catch {
+    return UNRESOLVED_BROWSER_ROUTE;
   }
-  const path = String(raw ?? '').split(/[?#]/, 1)[0] ?? '';
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length === 0) return '/';
-  const described = segments.slice(0, MAX_ROUTE_SEGMENTS).map((segment, index) =>
-    (index === 0 ? ROUTE_ROOT_SEGMENT : ROUTE_WORD_SEGMENT).test(segment) ? segment : ':id');
-  if (segments.length > MAX_ROUTE_SEGMENTS) described.push('…');
-  return `/${described.join('/')}`;
+}
+
+function currentRoutePattern(): string {
+  try {
+    return resolveRoutePattern(typeof window === 'undefined' ? '/' : window.location.pathname);
+  } catch {
+    return UNRESOLVED_BROWSER_ROUTE;
+  }
+}
+
+/** Marks a strict-privacy error for `beforeSend` and records the route pattern of the page it happened on. */
+function prepareStrictPrivacy(
+  error: unknown,
+  context: CaptureExceptionContext,
+): { readonly error: unknown; readonly context: CaptureExceptionContext } {
+  if (!context.strictPrivacy) return { error, context };
+  const target = typeof error === 'object' && error !== null ? error : new Error('Non-object error value');
+  strictPrivacyErrors.add(target);
+  return { error: target, context: { ...context, tags: { ...(context.tags ?? {}), route: currentRoutePattern() } } };
+}
+
+/** Engine and React messages that name code, never data. Any other message is replaced. */
+const KNOWN_ERROR_MESSAGES = [
+  /^Cannot (?:read|set) propert(?:y|ies) of (?:undefined|null)(?: \((?:reading|setting) '[\w$]{1,64}'\))?$/,
+  /^(?:undefined|null) is not an object \(evaluating '[\w$.]{1,96}'\)$/,
+  /^[\w$.]{1,96} is not a function$/,
+  /^[\w$]{1,64} is not defined$/,
+  /^Maximum call stack size exceeded$/,
+];
+const MINIFIED_REACT_ERROR = /^Minified React error #(\d{1,4})\b/;
+/** Lazy chunk failures keep their fixed wording; the asset URL after it is dropped. */
+const CHUNK_LOAD_ERROR =
+  /^(Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS)\b/i;
+export const REDACTED_ERROR_MESSAGE = '[redacted]';
+
+function strictErrorMessage(value: string): string {
+  const react = MINIFIED_REACT_ERROR.exec(value);
+  if (react) return `Minified React error #${react[1]}`;
+  const chunk = CHUNK_LOAD_ERROR.exec(value);
+  if (chunk) return chunk[1] ?? REDACTED_ERROR_MESSAGE;
+  return KNOWN_ERROR_MESSAGES.some(pattern => pattern.test(value)) ? value : REDACTED_ERROR_MESSAGE;
+}
+
+function stripQuery(url: string): string {
+  return url.split(/[?#]/, 1)[0] ?? '';
+}
+
+function strictBreadcrumb(crumb: SentryBreadcrumb): SentryBreadcrumb {
+  const next: Record<string, unknown> = {};
+  for (const key of ['type', 'category', 'level', 'timestamp', 'event_id']) {
+    if (crumb[key] !== undefined) next[key] = crumb[key];
+  }
+  const data = crumb.data;
+  if (data && typeof data === 'object') {
+    const kept: Record<string, unknown> = {};
+    if (typeof data.method === 'string' && /^[A-Z]{3,7}$/.test(data.method)) kept.method = data.method;
+    if (typeof data.status_code === 'number') kept.status_code = data.status_code;
+    if (typeof data.url === 'string') kept.url = stripQuery(data.url);
+    if (typeof data.from === 'string') kept.from = resolveRoutePattern(data.from);
+    if (typeof data.to === 'string') kept.to = resolveRoutePattern(data.to);
+    if (Object.keys(kept).length > 0) next.data = kept;
+  }
+  return next as SentryBreadcrumb;
+}
+
+/**
+ * `beforeSend` for errors reported with `strictPrivacy`: keeps the error type, stack frames, tags and extras;
+ * replaces the message, page URL, transaction name and breadcrumbs with their text-free forms.
+ */
+function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): SentryEvent | null {
+  const original = hint?.originalException;
+  if (typeof original !== 'object' || original === null || !strictPrivacyErrors.has(original)) return event;
+  const route = typeof event.tags?.route === 'string' && ROUTE_PATTERN.test(event.tags.route)
+    ? event.tags.route
+    : UNRESOLVED_BROWSER_ROUTE;
+  const next: SentryEvent = { ...event, transaction: route };
+  delete next.message;
+  delete next.culprit;
+  if (next.exception?.values) {
+    next.exception = {
+      ...next.exception,
+      values: next.exception.values.map(value => ({
+        ...value,
+        ...(typeof value.value === 'string' ? { value: strictErrorMessage(value.value) } : {}),
+        ...(value.stacktrace?.frames
+          ? {
+              stacktrace: {
+                ...value.stacktrace,
+                frames: value.stacktrace.frames.map(frame => ({
+                  ...frame,
+                  ...(typeof frame.filename === 'string' ? { filename: stripQuery(frame.filename) } : {}),
+                  ...(typeof frame.abs_path === 'string' ? { abs_path: stripQuery(frame.abs_path) } : {}),
+                })),
+              },
+            }
+          : {}),
+      })),
+    };
+  }
+  if (next.request) {
+    let origin = '';
+    try {
+      origin = typeof window === 'undefined' ? '' : window.location.origin;
+    } catch {
+      origin = '';
+    }
+    const userAgent = next.request.headers?.['User-Agent'];
+    next.request = {
+      url: `${origin === 'null' ? '' : origin}${route.startsWith('/') ? route : '/'}`,
+      ...(userAgent ? { headers: { 'User-Agent': userAgent } } : {}),
+    };
+  }
+  if (Array.isArray(next.breadcrumbs)) next.breadcrumbs = next.breadcrumbs.map(strictBreadcrumb);
+  return next;
 }
 
 /**
@@ -627,4 +758,5 @@ export function resetBrowserObservabilityForTests(): void {
   pendingContext = {};
   queuedOperations = [];
   liveIdentityProvider = null;
+  strictPrivacyErrors = new WeakSet<object>();
 }
