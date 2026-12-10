@@ -40,7 +40,7 @@ import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { openBalanceGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
 import { routeGateUpgradeClick } from '../motion/upgradeRouting';
-import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { captureCurrentPlan, useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
@@ -3255,8 +3255,14 @@ function TurnTimeoutCard({
 
 // Keys of monetization gate cards that already recovered and triggered auto-resume (survives remounts).
 const recoveredGateKeys = new Set<string>();
+/**
+ * Concurrency cards whose upgrade click went to the plans page, by card key, with the plan the account had at the
+ * click (`undefined` until it is known). Kept outside the card so a card that remounts (another chat opened while
+ * checking out) still resumes its request once the account comes back on a different plan.
+ */
+const pendingConcurrencyUpgrades = new Map<string, string | undefined>();
 /** Test-only: clear recovered gate action card state. */
-export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
+export function resetGateActionRecovered() { recoveredGateKeys.clear(); pendingConcurrencyUpgrades.clear(); }
 
 export function GateActionCard({
   card,
@@ -3332,15 +3338,34 @@ export function GateActionCard({
   // The concurrency upgrade goes straight to the plans page, so the card itself picks the task back up: back from
   // checkout, the account is refreshed, and once the plan really changed the interrupted request resumes.
   const markConcurrencyCheckout = useCheckoutReturnRefresh('creative_studio', hookId ?? 'failure_card_concurrency', { studioId: 'game' }, { enabled: isConcurrency && !recovered });
-  const concurrencyUpgradeFromRef = useRef<string | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
   const resumeAfterUpgradeRef = useRef(handleRecovered);
   resumeAfterUpgradeRef.current = handleRecovered;
+  const resumeAfterUpgrade = async () => {
+    const resume = resumeAfterUpgradeRef.current;
+    if (!resume) return;
+    setResumeError(null);
+    setResuming(true);
+    try {
+      await resume();
+      pendingConcurrencyUpgrades.delete(gateKey);
+    } catch (error) {
+      setResumeError(error instanceof Error && error.message ? error.message : t('Could not continue the conversation. Try again.'));
+    } finally {
+      setResuming(false);
+    }
+  };
+  const resumeAfterUpgradeHandler = useRef(resumeAfterUpgrade);
+  resumeAfterUpgradeHandler.current = resumeAfterUpgrade;
+  const upgradeDetectedRef = useRef(false);
   useEffect(() => {
-    const from = concurrencyUpgradeFromRef.current;
-    if (from == null || normalizedPlan == null || normalizedPlan === from) return;
-    concurrencyUpgradeFromRef.current = null;
-    void resumeAfterUpgradeRef.current?.();
-  }, [normalizedPlan]);
+    if (!isConcurrency || upgradeDetectedRef.current || !pendingConcurrencyUpgrades.has(gateKey)) return;
+    const from = pendingConcurrencyUpgrades.get(gateKey);
+    if (from === undefined || normalizedPlan == null || normalizedPlan === from) return;
+    upgradeDetectedRef.current = true;
+    void resumeAfterUpgradeHandler.current();
+  }, [isConcurrency, gateKey, normalizedPlan]);
 
   if (recovered) {
     const recoveredTitle = t(
@@ -3388,10 +3413,20 @@ export function GateActionCard({
       return;
     }
     if (isConcurrency) {
-      concurrencyUpgradeFromRef.current = normalizedPlan ?? null;
+      if (handleRecovered) {
+        pendingConcurrencyUpgrades.set(gateKey, normalizedPlan);
+        // The account may not have loaded yet: take the plan at the click from the service instead.
+        if (normalizedPlan == null) {
+          void captureCurrentPlan().then(plan => {
+            if (pendingConcurrencyUpgrades.has(gateKey) && pendingConcurrencyUpgrades.get(gateKey) === undefined && plan) {
+              pendingConcurrencyUpgrades.set(gateKey, plan.trim().toLowerCase());
+            }
+          });
+        }
+      }
       markConcurrencyCheckout(entryId);
       // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
-      routeGateUpgradeClick('opengame_concurrency_gate', entryId, { locale, context: { studioId: 'game', modality: 'all' } });
+      routeGateUpgradeClick('opengame_failure_card_concurrency', entryId, { locale, context: { studioId: 'game', modality: 'all' } });
       setEntryId(newCampaignEntryId());
       return;
     }
@@ -3574,8 +3609,18 @@ export function GateActionCard({
           )}
         </div>
 
+        {resumeError && (
+          <div className="om-sa-action-card-body" role="alert" data-testid="concurrency-resume-error">
+            <p>{resumeError}</p>
+          </div>
+        )}
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
+            {resumeError && (
+              <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" disabled={resuming} onClick={() => void resumeAfterUpgrade()}>
+                {t('Try again')}
+              </Button>
+            )}
             <Button
               variant="plain"
               type="button"

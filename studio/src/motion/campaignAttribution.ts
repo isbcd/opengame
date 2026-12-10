@@ -192,6 +192,7 @@ export type CampaignEntrySource =
   | 'openmotion_header_pricing'
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
+  | 'opengame_failure_card_concurrency'
   | 'opengame_resolution_gate'
   | 'opengame_studio_free_gate'
   | 'opengame_model_picker'
@@ -209,6 +210,7 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   openmotion_header_pricing: 'header_pricing',
   opengame_balance_gate: 'balance_gate_topup',
   opengame_concurrency_gate: 'concurrency_gate_upgrade',
+  opengame_failure_card_concurrency: 'failure_card_concurrency',
   opengame_resolution_gate: 'studio_res_gate',
   opengame_studio_free_gate: 'studio_free_gate',
   opengame_model_picker: 'model_picker_upgrade',
@@ -227,6 +229,7 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
+  opengame_failure_card_concurrency: 'game',
   opengame_resolution_gate: 'unknown',
   opengame_studio_free_gate: 'assets',
   opengame_model_picker: 'assets',
