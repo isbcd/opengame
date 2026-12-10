@@ -252,9 +252,8 @@ export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
   return out;
 }
 
-async function getGameTemplateCard(id: string, referencePath?: string) {
-  const card = await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
-  return card && gameTemplateEvidenceView(card, referencePath);
+async function getGameTemplateCard(id: string) {
+  return await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
 }
 
 async function listOrSearchMotionTemplates(
@@ -563,11 +562,11 @@ export async function dispatchCloudCatalog(
     if (studio === 'game') {
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for game template get.', 'id', 'missing');
-        const card = await getGameTemplateCard(id, referencePath);
+        const card = await getGameTemplateCard(id);
         if (!card) {
           throw new CloudError('NOT_FOUND', `Game template '${id}' not found`, { status: 404, applied: false });
         }
-        return { studio: 'game', template: card };
+        return { studio: 'game', template: gameTemplateEvidenceView(card, args.referencePath) };
       }
       const catalog = await getStatelessGameTemplateSource().catalog();
       const { matches } = searchGameTemplateCards(catalog.games, { query, category });
@@ -598,8 +597,8 @@ export async function dispatchCloudCatalog(
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
       const designDetail = await readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
-      const gameCard = await getGameTemplateCard(id, referencePath).catch(() => null);
-      if (gameCard) return { studio: 'game', template: gameCard };
+      const gameCard = await getGameTemplateCard(id).catch(() => null);
+      if (gameCard) return { studio: 'game', template: gameTemplateEvidenceView(gameCard, args.referencePath) };
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Template '${id}' not found`, { status: 404, applied: false });
       }

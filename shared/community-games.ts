@@ -1,3 +1,4 @@
+import { ToolInputError } from './tool-input-error.ts';
 import moreCommunityGamesJson from './community-more-games.json' with { type: 'json' };
 import communityBriefsJson from './community-game-briefs.json' with { type: 'json' };
 import { gameGenres, type GameCard, type GameGenre, type GameStyle } from './game-contract.ts';
@@ -248,8 +249,12 @@ export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseD
 }
 
 /** For original-game consultations expose attributable evidence, excluding proposed remake mechanics. */
-export function gameTemplateEvidenceView<T extends GameCard>(card: T, referencePath?: string) {
-  if (referencePath !== 'original' || card.source !== 'community') return card;
+export function gameTemplateEvidenceView<T extends GameCard>(card: T, referencePath?: unknown) {
+  if (referencePath === undefined) return card;
+  if (typeof referencePath !== 'string' || referencePath.trim().toLowerCase() !== 'original') {
+    throw new ToolInputError('Expected original for a game template referencePath.', 'referencePath', 'invalid_format');
+  }
+  if (card.source !== 'community') return card;
   const brief = COMMUNITY_GAME_BRIEFS[card.id.replace(/^community-/, '')];
   const notes = brief && typeof brief === 'object' && 'sourceNotes' in brief ? brief.sourceNotes : undefined;
   return {
