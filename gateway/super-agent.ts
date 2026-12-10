@@ -262,7 +262,7 @@ import {
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
-import { gameShelf } from './cloud/shelf/client.ts';
+import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
@@ -270,6 +270,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -4413,16 +4414,20 @@ export class SuperAgentConversations {
     return shelf;
   }
 
+  /** The key that names this workspace in the Shelf create request IDs of its projects. */
+  private shelfWorkspaceKey(): string {
+    return dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
+  }
+
   private shelfAttachmentStore(): ShelfAttachmentStore | undefined {
     const client = gameShelf();
     if (!client) return undefined;
     if (this.shelfAttachments?.client !== client) {
-      const workspaceKey = dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
       this.shelfAttachments = {
         client,
         store: shelfAttachmentStore({
           client,
-          workspaceKey,
+          workspaceKey: this.shelfWorkspaceKey(),
           indexLibrary: () => libraryAccessFor(this.store.directory)?.index,
         }),
       };
@@ -7853,6 +7858,11 @@ export class SuperAgentConversations {
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
+      outputsProject: chatId => {
+        const client = gameShelf();
+        if (!client) return Promise.reject(new Error('Shelf is not configured'));
+        return createChatOutputsProject(client, this.shelfWorkspaceKey(), chatId);
+      },
     });
     return active.pilotGrant
       ? makeSessions(active.pilotGrant)
@@ -7872,6 +7882,7 @@ export class SuperAgentConversations {
       onEvent: this.runEventHandler(active, runtime).handle,
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
       getGameId: () => this.resolveActivePilotGameId(active),
+      outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
@@ -7893,7 +7904,8 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
-    if (outcome.state === 'stopped' || active.stopped) return;
+    // The library listing of the conversation outputs comes after the turn's end, so a Stop is not held up by it.
+    if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
       if (selection?.publishTarget !== 'taptap' && selection?.publishAction !== 'guide') {
@@ -7903,10 +7915,37 @@ export class SuperAgentConversations {
       }
       await this.deliverPilotDesigns(active, outcome);
     }
-    if (active.stopped) return;
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     await this.stop(active.chat.id, error, outcome.state, { ...stop?.options, pilotAnswered: true });
+    await this.indexPilotOutputs(active, outcome);
+  }
+
+  /**
+   * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
+   * however the turn ended: a turn stopped or failed after generating media still made it. A completed turn reports
+   * the revision Pilot committed, and lists nothing when it did not commit the project; otherwise the latest revision
+   * is listed. The library points at the files where they are; files whose content was already listed are skipped.
+   * A failure only leaves them out of the library.
+   */
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
+    const projectId = chatOutputsShelfProject(active.chat);
+    const index = libraryAccessFor(this.store.directory)?.index;
+    const shelf = gameShelf();
+    if (!projectId || !index || !shelf) return;
+    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
+    if (outcome.state === 'idle' && !committed) return;
+    // A turn that did not complete lists the project only when the Agent could write it.
+    const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
+    if (outcome.state !== 'idle' && !writable) return;
+    try {
+      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
+      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
+      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
+    } catch (error) {
+      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
+    }
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */

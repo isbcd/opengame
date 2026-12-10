@@ -100,6 +100,30 @@ test('pilot progress: media the Agent generated into the game is listed as a cre
   assert.equal(finished[3].fileOp, undefined);
 });
 
+test('pilot progress: media saved into the conversation outputs project gets a card and a file preview (OPEND-6755)', async () => {
+  const events: AgentRunEvent[] = [];
+  const jobs: PilotMediaJobUpdate[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-1', undefined, {
+    outputsFileUrl: path => `/outputs/${path}`,
+    onMediaJobs: updates => { jobs.push(...updates); },
+  });
+  const media = (callId: string, text: string) =>
+    ({ kind: 'settled', event: settled(callId, { type: 'tool', entryId: Number(callId), text, callId, name: 'generate_media', outcome: 'ok' }) });
+  for (const update of [
+    media('1', JSON.stringify({ path: '/workspace/projects/_outputs/assets/tree.png', projectPath: 'assets/tree.png', bytes: 2048, mimeType: 'image/png', kind: 'image' })),
+    media('2', JSON.stringify({ path: '/workspace/projects/_outputs/../secret.png', bytes: 1, kind: 'image' })),
+    media('3', JSON.stringify({ path: '/workspace/projects/game-a/assets/x.png', bytes: 1, kind: 'image' })),
+  ] as StreamUpdate[]) await translator.apply(update);
+  const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
+  assert.deepEqual(finished[0].fileOp, { action: 'create', path: 'assets/tree.png', binary: true, sizeBytes: 2048, previewUrl: '/outputs/assets/tree.png' });
+  assert.equal(finished[1].fileOp, undefined);
+  assert.equal(finished[2].fileOp, undefined);
+  const completed = jobs.filter(job => job.state === 'completed');
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].path, 'assets/tree.png');
+  assert.equal(completed[0].previewUrl, '/outputs/assets/tree.png');
+});
+
 test('pilot media policy: only denied media tool results with recognized codes are blocked (OPEND-6792)', async () => {
   const events: AgentRunEvent[] = [];
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
