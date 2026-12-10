@@ -641,6 +641,7 @@ export function useEffectiveStudioContext({
   const onExplicitNonStudio =
     currentPage === 'explore'
     || currentPage === 'mcp'
+    || currentPage === 'plugins'
     || Boolean(cinemaActive)
     || Boolean(scenarioActive)
     || Boolean(specialty && specialty.id !== 'game')

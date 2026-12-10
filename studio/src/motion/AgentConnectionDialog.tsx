@@ -32,13 +32,17 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
   onOpenFullGuide?: (client: McpClient) => void;
 }) {
   const { t, locale } = useI18n(), toast = useToast();
-  const initialClientMeta = initialClient ? mcpClients.find(item => item.id === initialClient) : undefined;
-  const [selectedClientId, setSelectedClientId] = useState<McpClient | null>(initialClientMeta?.id ?? null);
-  const [host, setHost] = useState(() => initialClientMeta?.host ?? integrationHost(new URLSearchParams(location.search).get('host')));
-  const activeClientMeta = selectedClientId ? mcpClients.find(item => item.id === selectedClientId) : undefined;
+  const initialClientMeta = initialClient
+    ? mcpClients.find(item => item.id === initialClient)
+    : mcpClients.find(item => item.id === new URLSearchParams(location.search).get('host'))
+      ?? mcpClients.find(item => item.host === integrationHost(new URLSearchParams(location.search).get('host')));
+  const [selectedClientId, setSelectedClientId] = useState<McpClient>(initialClientMeta?.id ?? 'codex');
+  const activeClientMeta = mcpClients.find(item => item.id === selectedClientId) ?? mcpClients[0];
+  const host = activeClientMeta.host;
   const { info, failed, retry } = useIntegrationInfo();
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
-  const prompt = setupPrompt(info, host, language);
+  const agentName = activeClientMeta.id === 'mcp' ? t('MCP / CLI') : t(activeClientMeta.name);
+  const prompt = setupPrompt(info, host, language, t).replace('MCP / CLI', agentName);
   const manual = info ? manualConnection(info, host, language) : '';
   const supported = host !== 'chatgpt' || supportsChatgptCloud(info);
   const isHttp = isStreamableHttpTransport(info?.transport);
@@ -75,7 +79,18 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
         </div>
       )}
       <p className="om-muted">{t('Choose your Agent, then paste the Streamable HTTP MCP connection instruction into its conversation.')}</p>
-      <div className="om-label"><span>{t('Agent client')}</span><Select label={t('Agent client')} value={host} onCommit={value => { const nextHost = integrationHost(value); setHost(nextHost); setSelectedClientId(mcpClients.find(item => item.host === nextHost)?.id ?? null); }} options={integrationHosts.map(value => ({ value, label: hostNames[value] }))} /></div>
+      <div className="om-label">
+        <span>{t('Agent client')}</span>
+        <Select
+          label={t('Agent client')}
+          value={activeClientMeta.id}
+          onCommit={value => {
+            const matched = mcpClients.find(item => item.id === value);
+            if (matched) setSelectedClientId(matched.id);
+          }}
+          options={mcpClients.map(item => ({ value: item.id, label: t(item.name) }))}
+        />
+      </div>
       {info && (
         <div className="om-settings-row">
           <div className="om-settings-tags">
