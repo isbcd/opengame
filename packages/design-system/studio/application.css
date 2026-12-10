@@ -120,12 +120,9 @@
   font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-medium);
   line-height: 1;
-  text-decoration: none;
-  transition: color var(--motion-duration-fast) var(--motion-ease-out), background-color var(--motion-duration-fast) var(--motion-ease-out);
+  cursor: default;
+  user-select: none;
 }
-[data-motion-studio] a.om-badge[data-size="xs"]:hover { color: var(--motion-muted); background: var(--motion-inset); }
-[data-motion-studio] a.om-badge[data-size="xs"]:focus-visible { outline: 2px solid var(--motion-focus); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { [data-motion-studio] .om-badge[data-size="xs"] { transition: none; } }
 [data-motion-studio] .om-nav-item:has(> [data-nav-badge]) { gap: var(--motion-space-6); }
 [data-motion-studio] .om-badge[data-nav-badge] {
   flex: none;
