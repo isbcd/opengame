@@ -488,6 +488,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialRoutePreloadKey("/", "?page=ads")).toBe("scenarioHub");
     expect(resolveInitialRoutePreloadKey("/settings/general", "")).toBe("settings");
     expect(resolveInitialRoutePreloadKey("/mcp-setup", "")).toBe("mcp");
+    expect(resolveInitialRoutePreloadKey("/plugins", "")).toBe("plugins");
   });
 
   it("maps initial URLs to minimal route-scoped i18n namespaces", () => {
@@ -498,6 +499,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialI18nNamespaces("/skills", "")).toEqual(["skills", "assets"]);
     expect(resolveInitialI18nNamespaces("/settings/general", "")).toEqual(["settings", "super-agent"]);
     expect(resolveInitialI18nNamespaces("/mcp-setup", "")).toEqual(["mcp", "settings"]);
+    expect(resolveInitialI18nNamespaces("/plugins", "")).toEqual(["mcp", "skills", "settings", "assets"]);
     expect(resolveInitialI18nNamespaces("/agent", "")).toEqual(["super-agent", "game", "settings"]);
     expect(resolveInitialI18nNamespaces("/studios/ads", "")).toEqual(["scenario"]);
     expect(resolveInitialI18nNamespaces("/model-hub/seedance-2-5", "")).toEqual(["model-hub", "game"]);
