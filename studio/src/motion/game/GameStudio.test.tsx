@@ -300,14 +300,9 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
     expect(url.searchParams.has('utm_source')).toBe(false);
 
-    // Manage subscription forwards to workspace subscription settings.
-    const manageBtn = [...freeGate!.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.includes('Manage subscription'),
-    )!;
-    await act(async () => {
-      manageBtn.click();
-    });
-    expect(chrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+    // Proactive inline bar omits redundant "Signed in;" and "Manage subscription" chrome.
+    expect(freeGate!.textContent).not.toContain('Signed in;');
+    expect(freeGate!.textContent).not.toContain('Manage subscription');
 
     // Submitting a game that hits real HTTP 402 through motionApi opens MonetizationGateModal with studioId='game'.
     const sendBtn = container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!;

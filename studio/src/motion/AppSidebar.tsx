@@ -44,6 +44,7 @@ import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -1662,8 +1663,12 @@ export function AppSidebar({
         />
       </div>
 
-      <div className="om-app-sidebar-upgrade" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        <PricingEntry trackingPage={trackingPage} layout="sidebar" onCheckout={onPricingCheckout} />
+      <div
+        className="om-app-sidebar-upgrade"
+        data-monetization-safe-zone="sidebar"
+        onPointerEnter={() => scheduleCloseFlyout(70)}
+      >
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <div className="om-app-sidebar-foot-account">
@@ -1816,6 +1821,7 @@ export function AppCollapsedTopBar({
             {sidebarCollapsed && (
               <div className="om-app-header-links">
                 <CommunityLink />
+                <PricingEntry trackingPage={trackingPage} layout="header" />
                 <GitHubLink />
               </div>
             )}

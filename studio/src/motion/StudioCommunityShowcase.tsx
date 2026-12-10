@@ -22,6 +22,7 @@ import { aspectRatioLabel, ModelShowcaseGallery, type ShowcaseCaseEntry } from '
 import { send, slugField } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
 import { routeUpgradeClick } from './upgradeRouting';
+import { isUltraPlanTier } from './yearEndFlagships';
 
 const cinemaTextToVideo = studioDestination(findMediaStudio('cinema')!, 'text-to-video');
 
@@ -151,6 +152,7 @@ export function StudioCommunityShowcase({
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
+  const isUltra = signedIn && !account.account?.billingUnavailable && isUltraPlanTier(account.account?.plan);
   const accountKnown = account.account !== null || account.error;
   const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const bfPillReportedRef = useRef<string | null>(null);
@@ -164,7 +166,7 @@ export function StudioCommunityShowcase({
   const selectedTarget = selectedHubId ? targets.find(item => item.id === selectedHubId) : undefined;
   const selectedHub = selectedTarget ? findModelHub(selectedTarget.id) : undefined;
   const promoBadgeText = selectedHub?.promoBadge ? t(selectedHub.promoBadge) : undefined;
-  const showBfPill = Boolean(selectedHub && bfActive && promoBadgeText);
+  const showBfPill = Boolean(selectedHub && bfActive && !isUltra && promoBadgeText);
 
   useEffect(() => {
     if (!selectedHub || !showBfPill) {
