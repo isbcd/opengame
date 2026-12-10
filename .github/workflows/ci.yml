@@ -107,6 +107,35 @@ jobs:
           name: ui-metrics
           path: dist/ui-metrics/
           if-no-files-found: error
+      - name: Lint new UI styles and component usage
+        if: steps.scope.outputs.full == 'true'
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          node --test tests/open-design-lint.test.mjs
+          base=""
+          if [[ -n "$PR_HEAD" ]]; then
+            test "$(git rev-parse HEAD^2)" = "$PR_HEAD"
+            base="$(git rev-parse HEAD^1)"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$BASE_SHA" =~ ^[a-f0-9]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            base="$BASE_SHA"
+          fi
+          if [[ -n "$base" ]]; then
+            status=0
+            npm run lint:ui -- --base "$base" --head HEAD --out dist/ui-lint || status=$?
+            if [[ -f dist/ui-lint/report.md ]]; then
+              cat dist/ui-lint/report.md >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$status"
+          fi
+      - name: Upload UI lint report
+        if: always() && steps.scope.outputs.full == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ui-lint
+          path: dist/ui-lint/
+          if-no-files-found: ignore
       - name: Check capture failure classification and bounded recovery
         if: steps.scope.outputs.full == 'true'
         run: node --test tests/capture-retry.test.ts
@@ -320,7 +349,7 @@ jobs:
         if: steps.scope.outputs.full == 'true' && matrix.suite == 'runtime'
         run: |
           node --test tests/design-system.test.ts
-          node --experimental-strip-types --test tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts
+          node --experimental-strip-types --test tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/pricing-experiment.test.ts tests/kernel-v2-telemetry.test.ts
       - name: OpenGame runtime regression
         if: steps.scope.outputs.full == 'true' && matrix.suite == 'runtime'
         run: |

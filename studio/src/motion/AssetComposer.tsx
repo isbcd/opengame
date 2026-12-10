@@ -36,8 +36,7 @@ import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
-import { createOfferVisit } from './offerTracking';
-import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
+import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
@@ -64,9 +63,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
-  const offerStudio = active && offerWorkspace ? studio?.destination.studio.id : undefined;
-  const sceneId = scene?.id;
-  const offerVisit = useMemo(() => offerStudio && sceneId ? createOfferVisit({ studio: offerStudio, scene: sceneId }) : undefined, [offerStudio, sceneId]);
   const videoLanding = Boolean(studio?.destination.landing && scene?.modality === 'video');
   const mediaWorkspace = imageWorkspace || videoLanding || videoWorkspace;
   const isDock = composerLayout === 'dock' || (composerLayout === undefined && imageWorkspace);
@@ -793,12 +789,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const openDesignSetup = imageWorkspace
     ? <ProviderSetupNotice message={openDesignSetupMessage}>{configureOpenDesign}</ProviderSetupNotice>
     : <div className="om-creation-setup" role="status"><RemixIcon name="plug-line" size={20} /><p className="om-muted">{openDesignSetupMessage}</p><div className="om-control-row">{configureOpenDesign}</div></div>;
-  const subscriptionNotice = <StudioFreeGateCard
+  const rememberAccountModel = () => {
+    if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
+  };
+  const showInlineSubscriptionNotice = !mediaWorkspace;
+  const subscriptionNotice = showInlineSubscriptionNotice ? <StudioFreeGateCard
     pageName={trackingPage}
     studioId={effectiveStudioId}
     modality={draft.modality}
+    onUpgrade={rememberAccountModel}
     onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-  />;
+  /> : null;
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
     : 'No compatible OpenDesign models are currently available for this feature. Check Model gateway or sync models.')}>
@@ -824,18 +825,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         onInfo?.(t('Switched to {to}.', { to: modelFamilyLabel(multiRatioCandidate) }));
       }
     : undefined;
-  const rememberAccountModel = () => {
-    if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
-  };
-  let providerNotice;
-  let setup;
-  const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
-  if (studio && accountGuide === 'sign-in') {
-    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} />;
-  } else if (studio && accountGuide === 'upgrade') {
-    setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} />;
-  } else setup = <>
-      {unconfiguredPreferred && (imageWorkspace
+  const setup = <>
+      {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
           <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
             {preferred!.provider === 'account' ? t('Sign in with OpenDesign') : t('Configure {provider}', { provider: providerLabel })}
@@ -845,7 +836,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Configure a provider or sign in to use media models.')}</Button>)}
-      {accountNotIncluded && subscriptionNotice}
+      {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
@@ -858,8 +849,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
-      hideProvider={unifiedCloudOnly}
-      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
+      hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
+      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
@@ -878,6 +869,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
+    suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
     onLockedResolutionClick={(_val, labelText, entryId) => {
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
@@ -896,7 +888,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
-  const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  const generate = !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
     disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
@@ -1294,15 +1286,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const showDockAddButton = Boolean(showReferenceSection && attachableReferences > 0);
     const hasDockCapabilityControls = !feature && !videoFeatureRule && capabilityControls.length > 0;
     const hasSetupContent = Boolean(
-      (studio && accountGuide === 'upgrade')
-      || (!(studio && (accountGuide === 'sign-in' || accountGuide === 'upgrade')) && (
-        unconfiguredPreferred
-        || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
-        || accountNotIncluded
-        || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable)
-      )),
+      unconfiguredPreferred
+      || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
+      || (showInlineSubscriptionNotice && accountNotIncluded)
+      || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable),
     );
-    const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
+    const hasDockNotices = Boolean(hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
@@ -1310,7 +1299,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {(hasDockNotices || hasDockCapabilityControls) && (
         <div className="om-dock-above-tray">
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
-          {providerNotice}
           {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
           {(unknownReferences || cloudModelMissing) && modelNotice}

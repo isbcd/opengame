@@ -1013,7 +1013,7 @@
 .om-canvas-card[data-rel="0"] {
   --card-pose: translateY(7px) rotate(-3deg);
   z-index: 4;
-  border-color: color-mix(in srgb, var(--motion-creation-home-accent) 42%, var(--ea-border-strong, var(--motion-border)));
+  border-color: var(--domain-image-studio-featured-card-outline);
 }
 .om-canvas-card[data-rel="1"] {
   --card-pose: translate(89%, -6px) rotate(7deg);
@@ -1474,13 +1474,13 @@
   height: 100%;
   object-fit: cover;
   object-position: center 26%;
-  filter: brightness(0.76) contrast(1.05) saturate(0.88) blur(0.45px);
+  filter: brightness(0.76) contrast(1.05) saturate(0.88);
   transform-origin: center center;
   animation: om-hero-dolly 16s ease-in-out infinite alternate;
   transition: filter var(--motion-duration-normal) var(--motion-ease-out);
 }
 .om-hero-model-card:hover .om-hero-model-art {
-  filter: brightness(0.94) contrast(1.07) saturate(1.02) blur(0px);
+  filter: brightness(0.94) contrast(1.07) saturate(1.02);
 }
 video.om-hero-model-art {
   animation: none;
@@ -2962,14 +2962,14 @@ video.om-step-output-art {
     background-image:
       radial-gradient(ellipse 10% 24% at 101% 0%,
         color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
-        color-mix(in srgb, var(--guide-reflection) 26%, transparent) 44%, transparent 91%),
+        var(--domain-image-studio-corner-violet) 44%, transparent 91%),
       radial-gradient(ellipse 12% 50% at 102% 8%,
-        color-mix(in srgb, var(--guide-reflection) 21%, transparent) 6%,
-        color-mix(in srgb, var(--guide-reflection) 11%, transparent) 52%, transparent 96%),
+        var(--domain-image-studio-edge-violet) 6%,
+        var(--domain-image-studio-edge-violet-fade) 52%, transparent 96%),
       linear-gradient(to bottom, transparent, var(--guide-canvas) 61%),
       linear-gradient(108deg, transparent 14%,
         color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) 28%, transparent) 32%, transparent 43%);
+        var(--domain-image-studio-overhead-silver) 32%, transparent 43%);
   }
 
   .om-assets-page[data-image-dock="true"] .om-image-dock-shell::before {
@@ -2986,8 +2986,8 @@ video.om-step-output-art {
         color-mix(in srgb, var(--guide-reflection) var(--guide-reflection-strength), transparent),
         color-mix(in srgb, var(--guide-reflection) 10%, transparent) 65%, transparent),
       radial-gradient(ellipse 34% 44% at 32% 44%,
-        color-mix(in srgb, var(--guide-blue) 44%, transparent),
-        color-mix(in srgb, var(--guide-blue) 22%, transparent) 54%, transparent);
+        var(--domain-image-studio-dock-blue),
+        var(--domain-image-studio-dock-blue-fade) 54%, transparent);
   }
 }
 

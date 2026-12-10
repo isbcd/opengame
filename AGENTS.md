@@ -6,7 +6,7 @@ OpenMotion is a standalone npm application at the repository root. Run commands 
 
 Before publishing a branch, select local checks for the changed boundary. Run `npm ci` when dependencies or lockfiles change, or installed dependencies are missing or stale; otherwise reuse the existing installation.
 
-- Runtime or Studio changes: run `npm run check`, `npm run typecheck:studio`, `npm run build:studio` and affected deterministic tests.
+- Runtime or Studio changes: run `npm run check`, `npm run lint:ui -- --base origin/main`, `npm run typecheck:studio`, `npm run build:studio` and affected deterministic tests.
 - Skill, contract, installer or distribution changes: run the affected deterministic and packaging/installation checks.
 - Prose-only changes that do not alter those boundaries: check links and run `git diff --check`; no dependency reinstall or Studio build is required.
 
@@ -84,7 +84,7 @@ Check the [component library registry and contribution guide](packages/open-desi
 
 Record an exercised Studio consumer and an explicit adoption decision for each registered control. Follow the [contribution steps](packages/open-design-ui/README.md#contribute-a-control) when deciding whether to enforce reuse.
 
-Use the shared Button, IconButton or Slider for new Studio actions and range controls. The design check blocks native `<button>` and `<input type="range">` above the per-file legacy baseline. Lower the baseline when migrating a legacy control.
+Use the shared Button, IconButton or Slider for new Studio actions and range controls. The design check blocks native `<button>` and `<input type="range">` above the per-file legacy baseline, and `npm run lint:ui -- --changed` enforces diff-only ESLint + Stylelint rules (raw colors, hardcoded spacing/font/radius lengths, arbitrary Tailwind values, static inline styles, `!important`, off-scale `color-mix()`, and enforced `open-design-ui` controls) on all new or edited UI lines. Read [studio/src/AGENTS.md](studio/src/AGENTS.md) before editing Studio UI, and place isolated campaign/domain visual palettes under `packages/design-system/domains/` instead of core `tokens.json`. Lower the baseline when migrating a legacy control.
 
 Follow [the shared design system](docs/design-system.md#interaction-and-feedback-contract) and the [UI craft and anti-patterns checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist) for all new or changed product UI. **Before writing or changing any Studio UI or CSS**, re-read these rules so recurring styling mistakes are prevented upfront. Reuse shared components and semantic tokens in both light and dark themes; do not introduce page-specific palettes or native-looking replacement controls.
 
