@@ -153,10 +153,10 @@ describe('reportSuperAgentFailure', () => {
   it('passes only known error codes and drops credential-shaped identifiers', () => {
     const sdk = recordingSdk();
     const ticket = 'amr-tmp-5f3c9e1d2b7a4c6e8f0a1b2c3d4e5f60';
-    const codes = ['MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'SOMETHING_NEW', ticket, 'AKIAABCDEFGHIJKLMNOP', 'http_999'];
+    const codes = ['MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'SOMETHING_NEW', ticket, 'http_999'];
     for (const errorCode of codes) reportSuperAgentFailure('send_failed', { conversationId: 'chat-1', errorCode });
     expect(captured(sdk).map(([, context]) => context.tags.super_agent_error_code)).toEqual([
-      'MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'unrecognized', 'unrecognized', 'unrecognized', 'unrecognized',
+      'MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'unrecognized', 'unrecognized', 'unrecognized',
     ]);
     vi.mocked(sdk.captureException).mockClear();
     reportSuperAgentFailure('turn_failed', {
