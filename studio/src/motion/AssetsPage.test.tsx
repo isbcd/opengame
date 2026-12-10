@@ -2256,6 +2256,9 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
     remember: vi.fn(),
     chooseModel: chooseVideoModel,
   };
+  const prevNow = Date.now();
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  try {
   await act(async () => root.render(<AssetsPage key="vid-community" active studio={videoStudio} />));
   await act(async () => { await vi.dynamicImportSettled(); });
   await flush();
@@ -2268,10 +2271,10 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   await act(async () => videoModelTabs[2].click());
   await flush();
   expect(chooseVideoModel).not.toHaveBeenCalled();
-  // Seedance 2.5 preserves its Black Friday promo pill inside the in-studio Community showcase.
+  // Seedance 2.5 preserves its Year-End promo pill inside the in-studio Community showcase.
   const bfPill = container.querySelector<HTMLAnchorElement>('.om-hub-promo-pill');
   expect(bfPill).not.toBeNull();
-  expect(bfPill!.textContent).toContain('Black Friday 50% Off');
+  expect(bfPill!.textContent).toContain('Up to 60% Off');
   expect(bfPill!.href).toContain('od_entry_source=model_hub_bf_pill');
   expect(bfPill!.href).toContain('od_campaign_id=black_friday_2026');
   // Clicking Remix on a Seedance 2.5 template DOES switch the composer to Seedance 2.5.
@@ -2287,6 +2290,9 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).not.toHaveBeenCalled();
   expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('gemini-4');
   expect(container.querySelectorAll('.om-hub-showcase-card').length).toBeGreaterThan(50);
+  } finally {
+    vi.setSystemTime(prevNow);
+  }
 
   // Cold-loading / reloading a shared Community URL with an explicit model keeps that model instead of overriding from hub.
   const preserveModel = vi.fn();
