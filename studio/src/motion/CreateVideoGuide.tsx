@@ -33,14 +33,14 @@ export function CreateVideoGuide({ active, onPrompt }: {
     <h2 id={headingId}>{t('Shoot an AI blockbuster in 3 steps')}</h2>
     <p className={styles.subtitle}>{t('Turn reference materials into moving images and bring your ideas to life.')}</p>
     <ol className={styles.steps}>
-      <GuideStep number="01" title={t('Add references')} description={t('Add character and scene references to set the style of your video.')}>
+      <GuideStep number="01" title={t('Add references')} description={t('Add any reference images, including characters and scenes.')}>
         <div className={styles.references}>
           <img src={references} alt="" width="465" height="382" />
           <span className={styles.sceneLabel}>{t('Scene reference')}</span>
           <span className={styles.characterLabel}>{t('Character reference')}</span>
         </div>
       </GuideStep>
-      <GuideStep number="02" title={t('Enter a prompt')} description={t('Describe the camera movement and action, then set the duration, aspect ratio and resolution.')}>
+      <GuideStep number="02" title={t('Enter a prompt')} description={t('Describe the shot you want and choose your generation settings.')}>
         <div className={styles.demo}>
           <p className={styles.prompt}>{before}<strong>{reference}</strong>{after}</p>
           <div className={styles.settings}>
@@ -54,7 +54,7 @@ export function CreateVideoGuide({ active, onPrompt }: {
           </div>
         </div>
       </GuideStep>
-      <GuideStep number="03" title={t('Generate & export')} description={t('Preview your video, download it or keep refining it.')}>
+      <GuideStep number="03" title={t('Generate in one click')} description={t('Download your video or keep refining it.')}>
         <GuideVideo className={styles.player} clip={clip} poster={poster} active={active} label={t('Video preview')} />
       </GuideStep>
     </ol>

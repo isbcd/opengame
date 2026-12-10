@@ -63,7 +63,7 @@ it('shows one Create Video walkthrough and copies its illustrated prompt into th
   const onPrompt = vi.fn();
   await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-video')} onPrompt={onPrompt} />));
   expect([...container.querySelectorAll('ol li > :first-child h3')].map(h => h.textContent)).toEqual([
-    '01Add references', '02Enter a prompt', '03Generate & export',
+    '01Add references', '02Enter a prompt', '03Generate in one click',
   ]);
   expect(container.querySelector('.om-video-preset-tabs')).toBeNull();
   const prompt = container.querySelector('li:nth-child(2) p:has(strong)')!;
