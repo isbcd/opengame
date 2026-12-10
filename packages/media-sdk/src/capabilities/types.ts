@@ -454,7 +454,7 @@ export type FetchPublicCatalogOptions = {
 
 export type NormalizeModelOptions = {
   readonly publicModel?: PublicCatalogModel;
-  readonly snapshot?: AmrPublicCatalogSnapshot;
+  readonly snapshot?: AmrPublicCatalogSnapshot | false;
   readonly registry?: MediaRegistry | false;
   readonly authenticated?: boolean;
 };

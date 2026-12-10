@@ -1458,4 +1458,42 @@ describe('@opendesignai/media-sdk/capabilities — full 5-modality schema engine
       clearPublicCatalogCache();
     }
   });
+
+  it('honors snapshot: false in normalizeMediaModel without bleeding baked-in snapshot fields', () => {
+    const bareSpeech = normalizeMediaModel(
+      { model: 'elevenlabs-v3', kind: 'audio_speech', capabilities: {} },
+      { snapshot: false, registry: false },
+    );
+    assert.equal(bareSpeech.sources.snapshot, false);
+    assert.equal(bareSpeech.sources.registry, false);
+    assert.equal(bareSpeech.audio?.voices, undefined);
+    assert.deepEqual(bareSpeech.audio?.nativeParameters ?? {}, {});
+
+    const slimImage = normalizeMediaModel(
+      {
+        model: 'gpt-image-2.6-flare',
+        kind: 'image',
+        capabilities: {
+          profiles: {
+            generations: {
+              profiles: [
+                { aspect_ratio: '1:1', resolution: '1K' },
+                { aspect_ratio: '16:9', resolution: '1K' },
+              ],
+              default: { aspect_ratio: '1:1', resolution: '1K' },
+            },
+          },
+          quality: { values: ['medium', 'high'] },
+        },
+      },
+      { snapshot: false },
+    );
+    assert.equal(slimImage.sources.snapshot, false);
+    assert.deepEqual(
+      slimImage.image?.profiles?.generations?.profiles.map(p => p.aspect_ratio),
+      ['1:1', '16:9'],
+    );
+    assert.deepEqual(slimImage.image?.quality?.values, ['medium', 'high']);
+    assert.equal(slimImage.image?.nativeParameters?.mask_asset_id, undefined);
+  });
 });

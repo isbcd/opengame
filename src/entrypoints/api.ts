@@ -325,6 +325,7 @@ import { createAssetRoutes } from '../routes/assets.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort } from '../routes/models.ts';
+import { createMediaSdkRoutes } from '../routes/media-sdk.ts';
 import { createOnboardingRoutes } from '../routes/onboarding.ts';
 import { renderCloudInstallGuide } from '../services/cloud-onboarding.ts';
 import { createProjectsRouter } from '../routes/projects.ts';
@@ -5046,6 +5047,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return authWithWelcome(c, next);
   });
   app.use('/motion-api/account/*', authWithWelcome);
+  app.use('/motion-api/media-sdk/*', authWithWelcome);
+  app.use('/cloud-api/media-sdk/*', authWithWelcome);
 
   app.route(
     '/',
@@ -5070,6 +5073,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route(
     '/motion-api/models',
     createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
+  );
+  app.route(
+    '/motion-api/media-sdk',
+    createMediaSdkRoutes({ gateway, basePath: '/motion-api/media-sdk' }),
+  );
+  app.route(
+    '/cloud-api/media-sdk',
+    createMediaSdkRoutes({ gateway, basePath: '/cloud-api/media-sdk' }),
   );
   app.route(
     '/motion-api/account',

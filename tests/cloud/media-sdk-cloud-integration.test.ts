@@ -5,6 +5,9 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { assetLibraryTool } from '../../shared/cloud-asset-tools.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { GatewayError, normalizeGatewayErrorMessage } from '../../src/services/model-gateway.ts';
+import { Hono } from 'hono';
+import { createMediaSdkRoutes } from '../../src/routes/media-sdk.ts';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
 import { OpenDesignModelGateway, type ModelCatalogCache } from '../../src/services/opendesign-adapter.ts';
 
 function createMemoryCache(): ModelCatalogCache & { store: Map<string, string>; deleted: string[] } {
@@ -626,5 +629,88 @@ describe('Cloud OpenDesignModelGateway (@opendesignai/media-sdk integration)', (
       () => gateway.listMediaModels(ctx),
       (err: unknown) => err instanceof GatewayError && err.status === 403,
     );
+  });
+
+  it('Hono /motion-api/media-sdk BFF mount forwards multi-tenant estimate fields and enforces cross-workspace task isolation', async () => {
+    const estimateBodies: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = [];
+    const fetcher: typeof fetch = async (input, init = {}) => {
+      const url = String(input);
+      const headers: Record<string, string> = {};
+      new Headers(init.headers).forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+      if (url.endsWith('/api/v1/media/pricing/estimate')) {
+        estimateBodies.push({
+          body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>,
+          headers,
+        });
+        return Response.json({ credits: 200, exact: true, is_estimate: false });
+      }
+      if (url.endsWith('/api/v1/media/images/generations')) {
+        return Response.json({ task_id: 'mit_cloud_bff_1' }, { status: 202 });
+      }
+      if (url.endsWith('/api/v1/media/images/tasks/mit_cloud_bff_1')) {
+        return Response.json({ task_id: 'mit_cloud_bff_1', status: 'running' });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      fetcher,
+    });
+
+    let activeWorkspace = 'ws-tenant-a';
+    const app = new Hono<AuthEnv>();
+    app.use('/motion-api/media-sdk/*', async (c, next) => {
+      c.set('auth', {
+        userId: `user-${activeWorkspace}`,
+        workspaceId: activeWorkspace,
+        externalWorkspaceId: `ext-${activeWorkspace}`,
+        externalUserId: `ext-u-${activeWorkspace}`,
+        role: 'owner',
+        scopes: ['media:write', 'media:read'],
+      } as unknown as AuthEnv['Variables']['auth']);
+      await next();
+    });
+    app.route(
+      '/motion-api/media-sdk',
+      createMediaSdkRoutes({ gateway, basePath: '/motion-api/media-sdk', livePublicCatalog: false }),
+    );
+
+    const estRes = await app.request('https://cloud.test/motion-api/media-sdk/estimate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'seedream-5.5',
+        operation: 'edits',
+        size: '2K',
+        audio: 'on',
+      }),
+    });
+    assert.equal(estRes.status, 200);
+    assert.deepEqual(await estRes.json(), { credits: 200, exact: true, isEstimate: false, range: false });
+    assert.equal(estimateBodies[0].body.operation, 'edits');
+    assert.equal(estimateBodies[0].body.size, '2K');
+    assert.equal(estimateBodies[0].body.audio, 'on');
+    assert.equal(estimateBodies[0].headers['x-internal-token'], 's2s-secret');
+    assert.equal(estimateBodies[0].headers['x-workspace-team-id'], 'ext-ws-tenant-a');
+    assert.equal(estimateBodies[0].headers['authorization'], undefined);
+
+    // Submit as tenant A, then verify tenant B gets 403 forbidden on GET /tasks
+    const submitRes = await app.request('https://cloud.test/motion-api/media-sdk/tasks', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ modality: 'image', model: 'seedream-5.5', prompt: 'hello' }),
+    });
+    assert.equal(submitRes.status, 202);
+
+    activeWorkspace = 'ws-tenant-b';
+    const crossTenantRes = await app.request(
+      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_cloud_bff_1',
+    );
+    assert.equal(crossTenantRes.status, 403);
   });
 });

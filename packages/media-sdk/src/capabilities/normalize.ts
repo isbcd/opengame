@@ -712,7 +712,7 @@ export function normalizeMediaModel(
   rawModel: MediaCatalogModel,
   options: NormalizeModelOptions = {},
 ): NormalizedMediaModel {
-  const snapshot = options.snapshot ?? getAmrPublicCatalogSnapshot();
+  const snapshot = options.snapshot === false ? undefined : (options.snapshot ?? getAmrPublicCatalogSnapshot());
   const { registry, active: registryActive } = resolveActiveRegistry(options.registry);
   const patchedRaw = registryActive ? registry.patchCatalogModel(rawModel) : rawModel;
   const registryOverride = registryActive
@@ -720,7 +720,7 @@ export function normalizeMediaModel(
     : undefined;
   const kind = canonicalModelKind(patchedRaw.kind);
   const modality = modalityForKind(kind);
-  const snapEntry: AmrSnapshotModel | undefined = Object.hasOwn(snapshot.models, patchedRaw.model)
+  const snapEntry: AmrSnapshotModel | undefined = snapshot && Object.hasOwn(snapshot.models, patchedRaw.model)
     ? snapshot.models[patchedRaw.model]
     : undefined;
   const pubEntry: PublicCatalogModel | undefined = options.publicModel;

@@ -1332,4 +1332,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
     return json.text ? [{ start: 0, end: 0, text: json.text.trim() }] : [];
   }
+
+  /** Expose the underlying `@opendesignai/media-sdk` client for paired `/server` BFF mounts. */
+  getMediaSdkClient(): MediaClient {
+    return this.sdkClient;
+  }
+
+  /** Build S2S multi-tenant headers (`x-workspace-*` / user headers) for paired `/server` BFF mounts. */
+  getMediaSdkTenantHeaders(ctx: GatewayCallContext): Record<string, string> {
+    return this.buildTenantHeaders(ctx);
+  }
 }

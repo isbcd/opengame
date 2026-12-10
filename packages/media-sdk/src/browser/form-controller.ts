@@ -78,6 +78,8 @@ export type MediaFormState = {
   readonly values: Readonly<Record<string, unknown>>;
   readonly references: readonly MediaFormReference[];
   readonly referenceConstraints: MediaFormReferenceConstraints;
+  /** True when the active video model locks aspect ratio to the attached input image (`firstFrameFollowsInputRatio`). */
+  readonly inputImageRatioLocked: boolean;
   readonly autoAdjustments: readonly MediaFormAutoAdjustment[];
   readonly validation: ParameterValidationResult;
   readonly canSubmit: boolean;
@@ -280,6 +282,10 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
 
     const imageRefs = references.filter(r => r.kind === 'image');
     const isEdit = modality === 'image' && imageRefs.length > 0;
+    const hasVideoInputImage = modality === 'video' && imageRefs.length > 0;
+    const inputImageRatioLocked = Boolean(
+      selectedModel?.modality === 'video' && hasVideoInputImage && selectedModel.video?.firstFrameFollowsInputRatio,
+    );
 
     // Operation reconciliation for 3D/World
     if (selectedModel && (modality === '3d' || modality === 'world')) {
@@ -300,12 +306,29 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       operation = undefined;
     }
 
-    // Voice reconciliation for speech audio models
+    const referenceConstraints = computeReferenceConstraints(selectedModel);
+    const mode = isEdit ? 'edit' : 'generate';
+
+    let rawFields: MediaParameterField[] = selectedModel
+      ? getModelFields(selectedModel, { mode, ...(operation ? { operation } : {}) })
+      : [];
+
+    // Hide aspect ratio controls when the active video model inherits ratio from the first-frame image
+    if (inputImageRatioLocked) {
+      rawFields = rawFields.filter(f => f.key !== 'ratio' && f.key !== 'aspect_ratio');
+    }
+
+    // Voice reconciliation for speech audio models (respects `allowCustom` & syncs with `values.voice`)
     if (selectedModel && modality === 'audio' && selectedModel.audio?.audioKind === 'speech') {
       const voices = selectedModel.audio.voices ?? [];
+      const voiceField = rawFields.find(f => f.key === 'voice');
+      const allowCustomVoice = Boolean(voiceField?.allowCustom);
+      if (typeof values.voice === 'string' && values.voice.trim() && !voice) {
+        voice = values.voice.trim();
+      }
       if (!voice) {
         voice = defaultVoiceForModel(selectedModel);
-      } else if (voices.length > 0 && !voices.some(v => v.value === voice)) {
+      } else if (voices.length > 0 && !allowCustomVoice && !voices.some(v => v.value === voice)) {
         const nextVoice = defaultVoiceForModel(selectedModel) ?? voices[0]!.value;
         adjustments.push({
           field: 'voice',
@@ -318,13 +341,6 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
     } else if (modality !== 'audio') {
       voice = undefined;
     }
-
-    const referenceConstraints = computeReferenceConstraints(selectedModel);
-    const mode = isEdit ? 'edit' : 'generate';
-
-    let rawFields: MediaParameterField[] = selectedModel
-      ? getModelFields(selectedModel, { mode, ...(operation ? { operation } : {}) })
-      : [];
 
     // Reconcile field values against current model & cross-field constraints
     const nextValues: Record<string, unknown> = { ...values };
@@ -389,6 +405,9 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
           delete nextValues[k];
         }
       }
+      if (voice !== undefined && allowedKeys.has('voice')) {
+        nextValues.voice = voice;
+      }
 
       for (const field of rawFields) {
         const cur = nextValues[field.key];
@@ -400,7 +419,8 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         }
         if (field.choices && field.choices.length > 0) {
           const validValues = field.choices.map(c => c.value);
-          if (!validValues.includes(cur as string | number | boolean)) {
+          const customAllowed = Boolean(field.allowCustom && typeof cur === 'string' && cur.trim().length > 0);
+          if (!customAllowed && !validValues.includes(cur as string | number | boolean)) {
             const fallback =
               field.default !== undefined && validValues.includes(field.default)
                 ? field.default
@@ -462,6 +482,7 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       const checked = validateModelParameters(selectedModel, nextValues, {
         mode,
         operation,
+        hasInputImage: isEdit || hasVideoInputImage,
         convertMusicDurationToMs: true,
         packImageOutput: true,
         topLevel: {
@@ -569,6 +590,7 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       values: { ...values },
       references: [...references],
       referenceConstraints,
+      inputImageRatioLocked,
       autoAdjustments: [...autoAdjustments],
       validation,
       canSubmit: Boolean(selectedModel) && validation.ok,
@@ -629,12 +651,23 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
     },
 
     setVoice(nextVoice) {
-      if (nextVoice === voice) return;
+      if (nextVoice === voice && values.voice === nextVoice) return;
       voice = nextVoice;
+      if (nextVoice === undefined) {
+        const copy = { ...values };
+        delete copy.voice;
+        values = copy;
+      } else {
+        values = { ...values, voice: nextVoice };
+      }
       emit('voice');
     },
 
     setField(key, value) {
+      if (key === 'voice') {
+        const nextVoice = typeof value === 'string' && value.trim() ? value.trim() : undefined;
+        voice = nextVoice;
+      }
       if (value === undefined) {
         if (!(key in values)) return;
         const copy = { ...values };
@@ -648,6 +681,10 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
     },
 
     setFields(patch) {
+      if ('voice' in patch) {
+        const v = patch.voice;
+        voice = typeof v === 'string' && v.trim() ? v.trim() : undefined;
+      }
       values = { ...values, ...patch };
       emit();
     },
@@ -708,9 +745,13 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
                 ...(r.role ? { role: r.role } : {}),
               }));
       const isEdit = state.modality === 'image' && (refs.length > 0 || state.references.length > 0);
+      const hasVideoInputImage =
+        state.modality === 'video' &&
+        (refs.some(r => !r.kind || r.kind === 'image') || state.references.some(r => r.kind === 'image'));
       const prepared = prepareModelParameters(state.selectedModel, state.values, {
         mode: isEdit ? 'edit' : 'generate',
         operation: state.operation,
+        hasInputImage: isEdit || hasVideoInputImage,
         convertMusicDurationToMs: true,
         packImageOutput: true,
       });
@@ -718,6 +759,9 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         ...prepared.parameters,
         ...(prepared.output ? { output: prepared.output } : {}),
       };
+      if (state.modality === 'audio' && state.selectedModel.audio?.audioKind === 'speech') {
+        delete parameters.voice;
+      }
       return {
         modality: state.modality,
         model: state.selectedModel.model,
@@ -738,9 +782,11 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       const resolution =
         typeof vals.resolution === 'string' && vals.resolution.trim()
           ? vals.resolution.trim()
-          : typeof vals.size === 'string' && vals.size.trim()
-            ? vals.size.trim()
-            : undefined;
+          : undefined;
+      const size =
+        typeof vals.size === 'string' && vals.size.trim()
+          ? vals.size.trim()
+          : undefined;
       const ratio =
         typeof vals.aspect_ratio === 'string' && vals.aspect_ratio.trim()
           ? vals.aspect_ratio.trim()
@@ -758,6 +804,10 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         typeof vals.quality === 'string' && vals.quality.trim()
           ? vals.quality.trim()
           : undefined;
+      const mode: 'exact' | 'range' | undefined =
+        vals.mode === 'exact' || vals.mode === 'range' ? vals.mode : undefined;
+      const webSearch = typeof vals.web_search === 'boolean' ? vals.web_search : undefined;
+      const highThinking = typeof vals.high_thinking === 'boolean' ? vals.high_thinking : undefined;
       const audio =
         typeof vals.generate_audio === 'boolean'
           ? (vals.generate_audio ? 'on' : 'off')
@@ -768,8 +818,18 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       const hasVideoInput = state.references.some(r => r.kind === 'video');
       const isSpeechModel = state.modality === 'audio' && state.selectedModel.audio?.audioKind === 'speech';
       const isMusicOrSfx = state.modality === 'audio' && !isSpeechModel;
+      const operation: 'generations' | 'edits' | undefined =
+        state.modality === 'image' && imageRefs > 0 ? 'edits' : undefined;
+      const taskOperation =
+        (state.modality === '3d' || state.modality === 'world') && state.operation
+          ? state.operation
+          : undefined;
       return {
         model: state.selectedModel.model,
+        ...(operation ? { operation } : {}),
+        ...(taskOperation ? { taskOperation } : {}),
+        ...(mode ? { mode } : {}),
+        ...(size ? { size } : {}),
         ...(resolution ? { resolution } : {}),
         ...(ratio ? { ratio } : {}),
         ...(duration !== undefined && !isMusicOrSfx ? { duration } : {}),
@@ -777,6 +837,8 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         ...(hasVideoInput ? { hasVideoInput: true } : {}),
         ...(audio ? { audio } : {}),
         ...(quality ? { quality } : {}),
+        ...(webSearch !== undefined ? { webSearch } : {}),
+        ...(highThinking !== undefined ? { highThinking } : {}),
         ...(isSpeechModel && state.prompt.trim() ? { inputCharacters: state.prompt.trim().length } : {}),
         ...(isMusicOrSfx && duration !== undefined ? { audioDurationMillis: Math.round(duration * 1000) } : {}),
       };
