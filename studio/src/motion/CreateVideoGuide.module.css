@@ -330,10 +330,16 @@
 }
 @container asset-gallery (width <= 625px) or (height < 356px) or ((width < 850px) and (height < 425px)) {
   .guide { flex: none; }
-  .steps { grid-template-columns: minmax(0, 1fr); max-width: 390px; margin: auto; gap: 14px; }
+  .steps {
+    --visual-height-limit: 224px;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 576px;
+    margin: auto;
+    gap: 14px;
+  }
   .card { padding: 12px; }
-  .visual { aspect-ratio: 1.65; }
+  .visual { aspect-ratio: 1.65; max-height: var(--visual-height-limit); }
   .references { width: min(100%, 262px); }
-  .player { aspect-ratio: 16 / 9; }
+  .player { width: min(100%, calc(var(--visual-height-limit) * 16 / 9)); aspect-ratio: 16 / 9; }
   .caption { padding: 12px 6px 6px; }
 }
