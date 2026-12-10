@@ -8,6 +8,7 @@ import { validProperties } from '../../../tracking/core.ts';
 import { studioEvents } from '../../../tracking/events.ts';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { ProviderConnection } from '../../../shared/provider-directory';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
 const mockState = vi.hoisted(() => ({
@@ -730,4 +731,52 @@ it('uses container queries for narrow-pane Fable banner layout, wrapping option 
   expect(narrow520Block).toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*wrap/s);
   expect(narrow520Block).not.toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*nowrap/s);
   expect(superAgentCss).toMatch(/@container sa-stream \(max-width: 640px\)[\s\S]*?\.om-sa-stream\[data-mode='game'\]\s+\.om-sa-mode-showcase/);
+});
+
+it('hides the BYOK API key entry in FableModelHubView when modelProviders is disabled and keeps it when enabled (OPEND-6658)', async () => {
+  const onSettings = vi.fn();
+  const onProvider = vi.fn();
+  const renderHub = async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ModelHub
+            id={FABLE_5_2_HUB_ID}
+            onExplore={() => {}}
+            onProvider={onProvider}
+            onModel={() => {}}
+            onUse={() => {}}
+            onSettings={onSettings}
+          />
+        </I18nProvider>,
+      );
+    });
+  };
+
+  try {
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+
+    // Signed out: hides BYOK link and avoids rendering an empty access-hint container.
+    mockState.account = { state: 'signed-out', plan: undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
+    mockState.agents = [];
+    mockState.providers = [];
+    await renderHub();
+    expect(container.querySelector('.om-fable-access-hint')).toBeNull();
+    expect(container.textContent).not.toContain('Connect your own API key');
+
+    // Signed in on Free plan: keeps View plans while hiding Connect your own API key.
+    mockState.account = { state: 'signed-in', plan: 'free', billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
+    await renderHub();
+    const gatedHint = container.querySelector<HTMLElement>('.om-fable-access-hint');
+    expect(gatedHint).not.toBeNull();
+    expect(gatedHint?.textContent).toContain('View plans');
+    expect(gatedHint?.textContent).not.toContain('Connect your own API key');
+
+    // Enabled: shows Connect your own API key again.
+    setCloudFeatureOverridesForTest({ modelProviders: true });
+    await renderHub();
+    expect(container.querySelector('.om-fable-access-hint')?.textContent).toContain('Connect your own API key');
+  } finally {
+    setCloudFeatureOverridesForTest(null);
+  }
 });

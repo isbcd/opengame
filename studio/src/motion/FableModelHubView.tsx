@@ -7,6 +7,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { startAccountLogin } from './accountLogin';
@@ -106,6 +107,7 @@ export function FableModelHubView({
   onRemixGame,
 }: FableModelHubViewProps) {
   const { t, locale } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const toast = useToast();
   const { account, error: accountError } = useAccountSummary();
   const { data: agentDir } = useLocalAgents();
@@ -500,7 +502,7 @@ export function FableModelHubView({
               )}
             </div>
 
-            {!access.canBuildDirectly && (
+            {!access.canBuildDirectly && (access.kind === 'plan-upgrade-required' || modelProvidersEnabled) && (
               <div className="om-fable-access-hint" data-access-state={access.kind}>
                 {access.kind === 'plan-upgrade-required' && (
                   <Button
@@ -512,18 +514,20 @@ export function FableModelHubView({
                     {t('View plans')}
                   </Button>
                 )}
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-fable-access-hint-link"
-                  onClick={() => {
-                    trackHub('hub_availability', 'connect_key');
-                    onProvider('anthropic');
-                  }}
-                >
-                  <RemixIcon name="plug-line" size={13} />
-                  <span>{t('Connect your own API key')}</span>
-                </Button>
+                {modelProvidersEnabled && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-fable-access-hint-link"
+                    onClick={() => {
+                      trackHub('hub_availability', 'connect_key');
+                      onProvider('anthropic');
+                    }}
+                  >
+                    <RemixIcon name="plug-line" size={13} />
+                    <span>{t('Connect your own API key')}</span>
+                  </Button>
+                )}
               </div>
             )}
           </div>

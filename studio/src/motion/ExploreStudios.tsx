@@ -390,6 +390,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const gateway = useMediaCatalog(active && modelsFor !== null);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
@@ -410,7 +411,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
       {modelsFor === kind && <div className="om-index-models" id="om-explore-models">
         <MediaModelChoices {...gateway} kind={kind} onModel={model => { track('capability_index', 'select_model', { medium: kind, model }); onModel(model); }}
           onNavigate={target => { track('capability_index', 'select_model', { medium: kind, ...destinationTarget(target) }); onNavigate(target); }}
-          openProviders={() => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); }} />
+          openProviders={modelProvidersEnabled ? () => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); } : undefined} />
       </div>}
     </div>;
   };
@@ -440,7 +441,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
           <Button variant="plain" className="om-nav-item" onClick={event => { track('capability_index', 'template_library'); openLibrary(event.currentTarget); }}>{t('Template library')}</Button>
           {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_assets'); openAssets(); }}>{t('Workspace assets')}</Button>
-          <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>
+          {modelProvidersEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>}
           {onMcp && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_mcp'); onMcp(); }}>{t('MCP · Connect Agent')}</Button>}
         </div>
       </div>
