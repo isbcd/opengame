@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
@@ -83,7 +82,6 @@ export function HomeTopNav({
   const agentTasks = useOptionalAgentTasks();
   const pathname = useLocation().pathname.replace(/\/$/, '');
   const isOnCommunity = pathname === HOME_COMMUNITY_PATH;
-  const onNanoBanana = parseLocalizedModelHubPath(pathname)?.slug === 'nano-banana-3';
   const onMcp = currentPage === 'mcp' || pathname.startsWith('/mcp-setup');
   const onPlugins = currentPage === 'plugins' || pathname.startsWith('/plugins');
   const onSkills = pathname.startsWith('/skills');
@@ -122,7 +120,7 @@ export function HomeTopNav({
   const onAudio = Boolean(soundTab) || destination?.scene.modality === 'audio';
   const onImage = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && destination?.scene.modality === 'image';
   const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
-  const onExplore = currentPage === 'explore' && !onNanoBanana && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
+  const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
 
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality

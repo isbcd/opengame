@@ -2681,6 +2681,7 @@ it('opens the localized NB3 hub from Explore and exposes Nano Banana 3 and Happy
   await act(async () => card.click());
   expect(location.pathname).toBe('/en/models/nano-banana-3');
   await waitForMount(() => container.querySelector('.om-model-hub[data-hub="nano-banana-3"] h1'), 'Nano Banana 3 hub');
+  expect(button('Explore').getAttribute('aria-current')).toBe('page');
   await traverse(-1);
   expect(location.href).toBe(exploreUrl);
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
