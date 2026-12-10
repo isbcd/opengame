@@ -385,6 +385,9 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith('motion.super-agent.read-result.')) localStorage.removeItem(key);
   }
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('motion.super-agent.viewer-choice.')) sessionStorage.removeItem(key);
+  }
   Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
   (globalThis as any).EventSource = originalEventSource;
   vi.restoreAllMocks();
@@ -4128,12 +4131,17 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     await typeInComposer(composer, 'Pixel shooter in space', { clear: true });
     await act(async () => shooterBadge.click());
     expect(composer.textContent).toBe('Pixel shooter in space');
-    await act(async () => adSwitch.click());
-    await act(async () => adTab.click());
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    // OPEND-6656: explicitly selecting Landscape in Viral mode must stay Landscape (16:9)
+    // in both UI and submitted turn parameters after switching to Money-making mode.
     await chooseLayout('Landscape');
     expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
+    await act(async () => adSwitch.click());
+    await flush();
+    await act(async () => adTab.click());
     expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.textContent).toBe('Landscape');
     expect([...selectedShortcuts()]).toEqual([shooterBadge]);
     expect(composer.textContent).toBe('Pixel shooter in space');
 
@@ -4170,6 +4178,8 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(turnBody?.hiddenInstructions).toContain('Mode: Game Studio');
     expect(turnBody?.hiddenInstructions).toContain('Genre: Shooter');
     expect(turnBody?.hiddenInstructions).toContain('Style: Pixel art');
+    expect(turnBody?.hiddenInstructions).toContain('Layout: Landscape (16:9)');
+    expect(turnBody?.hiddenInstructions).not.toContain('Portrait (9:16)');
     expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
     expect(turnBody?.hiddenInstructions).toContain('goal=publishable mini-game with monetization potential');
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([
@@ -4546,7 +4556,63 @@ it.each([
   expect(editor.textContent).toBe(draftAfterAcquire);
 });
 
-it('opens only explicit media presentations for the selected chat and keeps its live card available after dismissal', async () => {
+it('keeps an image-only chat inline after closing the viewer, visiting a building game and receiving the image', async () => {
+  const photoId = '68290000-0000-4000-8000-000000000001';
+  const gameId = 'abababab-abab-abab-abab-abababababab';
+  const photo: SuperAgentChat = { ...sampleChat, id: photoId, intent: 'poster', projectKind: 'workspace',
+    state: 'running', approvals: [], messages: [{ id: 'u', role: 'user', text: 'Generate a photograph', createdAt: 1000 }],
+    artifacts: [], activeArtifactId: undefined };
+  const game: SuperAgentArtifact = { id: 'game:sky', kind: 'game-project', title: 'Sky', projectId: 'sky',
+    buildPhase: 'building', createdAt: 1000, updatedAt: 1000 };
+  const building: SuperAgentChat = { ...photo, id: gameId, intent: 'game', artifacts: [game], activeArtifactId: game.id };
+  const original = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${photoId}`) return Response.json({ conversation: photo });
+    if (String(input) === `${SUPER_AGENT_API}/chats/${gameId}`) return Response.json({ conversation: building });
+    return original(input, init);
+  });
+  const renderChat = async (chatId: string) => {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={chatId}
+      onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+      onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>));
+    await flush();
+  };
+  const viewer = () => container.querySelector('.om-sa-viewer');
+  const click = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  await renderChat(gameId);
+  expect(viewer()).toBeTruthy();
+  await renderChat(photoId);
+  expect(viewer()).toBeNull();
+  await click('button[aria-label="Artifact Viewer"]');
+  await click('button[aria-label="Close viewer"]');
+  expect(viewer()).toBeNull();
+  await renderChat(gameId);
+  expect(viewer()).toBeTruthy();
+  await renderChat(photoId);
+  expect(viewer()).toBeNull();
+
+  const image = { ...sampleChat.artifacts[1], assetPresentationAt: 4000, presentedAt: 4000 };
+  const delivered = { ...photo, state: 'idle', updatedAt: 4000, artifacts: [image], activeArtifactId: image.id,
+    messages: [...photo.messages, { id: `presentation:${image.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [image.id] }] };
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({ data: JSON.stringify(delivered) } as MessageEvent);
+    }
+  });
+  expect(viewer()).toBeNull();
+  await click('.om-sa-presented-assets .om-sa-link');
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
+
+  await renderChat(gameId);
+  await click('button[aria-label="Close viewer"]');
+  await act(async () => root.render(null));
+  await renderChat(gameId);
+  expect(viewer()).toBeNull();
+  await click('button[aria-label="Artifact Viewer"]');
+  expect(viewer()).toBeTruthy();
+});
+
+it('opens only explicit media presentations in a mixed project for the selected chat and keeps its live card available after dismissal', async () => {
   const chatId = 'abcdabcd-aaaa-bbbb-cccc-111111111111';
   const image = { ...sampleChat.artifacts[1], presentedAt: 4000, assetPresentationAt: 4000 };
   let current: SuperAgentChat = { ...sampleChat, id: chatId, approvals: [], state: 'running',
@@ -4564,7 +4630,7 @@ it('opens only explicit media presentations for the selected chat and keeps its 
     });
     await flush();
   };
-  current = { ...current, activeArtifactId: image.id, artifacts: [image] };
+  current = { ...current, activeArtifactId: image.id, artifacts: [sampleChat.artifacts[0], image] };
   await emit(current);
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   current = { ...current, messages: [...current.messages, { id: `presentation:${image.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [image.id] }] };
@@ -4573,12 +4639,12 @@ it('opens only explicit media presentations for the selected chat and keeps its 
   await emit(current);
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
-  await emit({ ...current, artifacts: [{ ...image, presentedAt: 4500 }] });
+  await emit({ ...current, artifacts: [sampleChat.artifacts[0], { ...image, presentedAt: 4500 }] });
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-presented-assets .om-sa-link')!.click());
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
   await act(async () => root.render(null));
-  current = { ...current, artifacts: [{ ...image, presentedAt: 5000, assetPresentationAt: 5000 }], updatedAt: 5000 };
+  current = { ...current, artifacts: [sampleChat.artifacts[0], { ...image, presentedAt: 5000, assetPresentationAt: 5000 }], updatedAt: 5000 };
   await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace {...props} /></I18nProvider>));
   await flush();
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
@@ -11539,6 +11605,8 @@ it('handles mode switching, tab release, publish state cleanup, and session tran
   await act(async () => {
     switchChat(CODING_CHAT_ID);
   });
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Artifact Viewer"]')!.click());
   await vi.waitFor(async () => {
     await flush();
     expect(container.querySelector('.om-sa-viewer')?.getAttribute('data-studio-mode')).toBe('default');

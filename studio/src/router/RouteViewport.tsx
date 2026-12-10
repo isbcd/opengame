@@ -37,6 +37,7 @@ import {
   LazyModelOverview,
   LazyMotionStudioPage,
   LazyNotFoundPage,
+  LazyPluginsPage,
   LazyScenarioHub,
   LazyScenarioWorkspace,
   LazySettingsCenter,
@@ -79,7 +80,6 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
-  communityHubArrival: number;
   agentHomeVisit: number;
   studioDrafts: RefObject<Map<string, AssetDraft>>;
   skillBriefs: RefObject<Map<string, SkillParameters>>;
@@ -126,7 +126,6 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
-  communityHubArrival,
   agentHomeVisit,
   studioDrafts,
   skillBriefs,
@@ -513,17 +512,11 @@ export function RouteViewport({
               drafts={studioDrafts}
               active={!connectionsOpen}
               destination={page.studio}
-              studioTab={page.studioTab ?? null}
-              communityHub={page.communityHub ?? null}
-              communityHubArrival={communityHubArrival}
-              onSelectStudioTab={(studioTab, communityHub = null, replace = true) =>
-                navigatePage({ studioTab, communityHub }, replace, 'keep')
-              }
               visit={studioVisit}
               hasProject={Boolean(projectId)}
               cinemaTemplateId={page.cinemaTemplate}
-              onOpenStudio={studio => navigatePage({ studio, studioTab: null, communityHub: null, templates: false }, false, 'from-page')}
-              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null, replace = false) =>
+              onOpenStudio={studio => navigatePage({ studio, templates: false }, false, 'from-page')}
+              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null) =>
                 navigatePage(
                   {
                     studio,
@@ -534,7 +527,7 @@ export function RouteViewport({
                         ? page.cinemaTemplate
                         : null,
                   },
-                  replace,
+                  false,
                   'keep',
                 )
               }
@@ -693,6 +686,21 @@ export function RouteViewport({
             </RouteSurface>
           </div>
         )}
+
+      {page.plugins && !settings && !templatesPage && (
+        <div className="om-skills-host om-route-surface">
+          <RouteSurface>
+            <LazyPluginsPage
+              previewsEnabled={!connectionsOpen}
+              skillId={page.skill}
+              onSkillChange={skill => navigatePage({ skill })}
+              onOpenMcp={client => openMcp(client, undefined, true)}
+              onOpenAllSkills={() => navigatePage({ skills: true, skill: null, skillCategory: null, templates: false }, false, 'from-page')}
+              hasProject={Boolean(projectId)}
+            />
+          </RouteSurface>
+        </div>
+      )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 
