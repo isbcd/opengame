@@ -4048,7 +4048,8 @@ const turnMetrics = async () => {
   const counts = families.find(family => family.name === 'opengame_super_agent_turns_total')?.values ?? [];
   const durations = (families.find(family => family.name === 'opengame_super_agent_turn_duration_seconds')?.values ?? [])
     .filter(entry => (entry as { metricName?: string }).metricName === 'opengame_super_agent_turn_duration_seconds_count');
-  return { counts, durations };
+  const saveFailures = families.find(family => family.name === 'opengame_super_agent_conversation_save_failures_total')?.values ?? [];
+  return { counts, durations, saveFailures };
 };
 
 const PRIVATE_PROMPT = 'PRIVATE-PROMPT-6849 hide the treasure under level 3';
@@ -4173,7 +4174,7 @@ test('turn metrics: a background turn failure is captured in the trace of the re
   }
 }));
 
-test('turn metrics: a turn whose end could not be saved is captured as a save failure and counted as end_not_saved (OPEND-6849)', t => fixture(async store => {
+test('turn metrics: a turn whose end could not be saved is captured as a save failure, and counted once when the next request picks it up (OPEND-6849)', t => fixture(async store => {
   resetMetricsForTests();
   const observed = observedApi(t);
   const pilot = new FakePilot();
@@ -4209,8 +4210,19 @@ test('turn metrics: a turn whose end could not be saved is captured as a save fa
       }
       assert.equal(observed.failures().length, 0, 'the turn end is not reported a second time');
       assert.equal(observed.captureError.mock.callCount(), saveFailures.length);
-      const { counts } = await turnMetrics();
-      assert.deepEqual(counts.map(entry => [entry.labels.outcome, entry.labels.reason, entry.value]), [['failed', 'end_not_saved', 1]]);
+      const before = await turnMetrics();
+      assert.deepEqual(before.counts, [], 'the store still holds the turn as running, so it is not counted yet');
+      assert.deepEqual(before.saveFailures.map(entry => [entry.labels.kind, entry.value]), [['store', saveFailures.length]]);
+
+      // The next request (a new message, or a model switch) picks the turn up; Pilot's answer ends it as it really ended.
+      await service().resumePilot(chat.id, runtime);
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      const after = await turnMetrics();
+      assert.deepEqual(after.counts.map(entry => [entry.labels.outcome, entry.labels.reason, entry.value]), [['completed', 'none', 1]],
+        'the turn is counted once, as completed');
+      assert.equal(observed.failures().length, 0);
+      assert.equal(observed.captureError.mock.callCount(), saveFailures.length, 'nothing more is captured');
     });
   } finally {
     observed.unbind();

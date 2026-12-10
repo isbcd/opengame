@@ -57,7 +57,8 @@ export const SUPER_AGENT_TURN_OUTCOMES = ['completed', 'failed', 'timeout', 'can
 /**
  * Why a turn did not complete. `none` for completed and cancelled turns; the lower-case Super Agent error code for a
  * failed turn; `turn_limit`, `queue_timeout` or `timeout` for a timed-out turn; `turn_lost` or `interrupted` for a
- * lost turn; `end_not_saved` when the end of the turn could not be stored. Anything else is `other`.
+ * lost turn. Anything else is `other`. A turn whose end could not be stored is not counted here: the store still
+ * holds it as running, and it is counted when the next request picks it up and ends it.
  */
 export const SUPER_AGENT_TURN_REASONS = [
   'none',
@@ -66,7 +67,6 @@ export const SUPER_AGENT_TURN_REASONS = [
   'timeout',
   'turn_lost',
   'interrupted',
-  'end_not_saved',
   'aborted',
   'auth_error',
   'rate_limited',
@@ -79,6 +79,8 @@ export const SUPER_AGENT_TURN_REASONS = [
   'turn_failed',
   'other',
 ] as const;
+/** Why a conversation save failed after its retries: another writer changed it, or the store kept failing. */
+export const SUPER_AGENT_SAVE_FAILURE_KINDS = ['conflict', 'store'] as const;
 /** Browser diagnostic kinds that mean a page or app crash (OPEND-6849). */
 export const BROWSER_CRASH_KINDS = [
   'react_crash',
@@ -324,6 +326,13 @@ export const superAgentTurnDurationSeconds = new Histogram({
   registers: [metricsRegistry],
 });
 
+export const superAgentConversationSaveFailuresTotal = new Counter({
+  name: 'opengame_super_agent_conversation_save_failures_total',
+  help: 'Total Super Agent conversation saves that failed after their retries while a turn ran or ended, by studio and kind.',
+  labelNames: ['studio', 'kind'] as const,
+  registers: [metricsRegistry],
+});
+
 export const browserCrashEventsTotal = new Counter({
   name: 'opengame_browser_crash_events_total',
   help: 'Total browser crash diagnostics received by kind.',
@@ -508,6 +517,17 @@ export function recordSuperAgentTurn(params: {
   superAgentTurnsTotal.inc({ studio, outcome, reason: normalizeSuperAgentTurnReason(params.reason) });
   const seconds = Number.isFinite(params.durationSeconds) ? Math.max(0, params.durationSeconds) : 0;
   superAgentTurnDurationSeconds.observe({ studio, outcome }, seconds);
+}
+
+/** Counts one conversation save that failed after its retries. */
+export function recordSuperAgentConversationSaveFailure(params: {
+  studio: string | null | undefined;
+  conflict: boolean;
+}): void {
+  superAgentConversationSaveFailuresTotal.inc({
+    studio: normalizeSuperAgentTurnStudio(params.studio),
+    kind: params.conflict ? 'conflict' : 'store',
+  });
 }
 
 export function recordBrowserCrashEvent(kind: BrowserCrashKind): void {

@@ -3,9 +3,9 @@
  *
  * A turn runs in the background after `POST /turn` has answered, so a failed, timed-out or lost turn never reaches
  * the API's error handler. The conversation service reports each ended turn here instead: every ended turn is
- * counted, and a turn that did not complete, or whose end could not be saved, is captured by Lens inside its own span
- * (so it appears in the turn request's trace) and written to the API log with the conversation, turn, Pilot session
- * and trace IDs.
+ * counted once, and a turn that did not complete, or a conversation save that failed, is captured by Lens inside its
+ * own span (so it appears in the turn request's trace) and written to the API log with the conversation, turn, Pilot
+ * session and trace IDs.
  *
  * The api app binds its Lens client and logger at start-up. Without a binding (local Studio, tests) only the counters
  * are kept. Reports carry IDs, closed codes and the failure text the person already sees, redacted by the caller; they
@@ -16,6 +16,7 @@ import type { Logger } from '../infra/logger.ts';
 import {
   normalizeSuperAgentTurnReason,
   normalizeSuperAgentTurnStudio,
+  recordSuperAgentConversationSaveFailure,
   recordSuperAgentTurn,
   type SuperAgentTurnOutcome,
   type SuperAgentTurnReason,
@@ -57,7 +58,10 @@ export interface SuperAgentTurnEnd {
   readonly queueTimeout?: boolean;
   /** Pilot no longer had the input. */
   readonly turnLost?: boolean;
-  /** The end of the turn could not be stored. */
+  /**
+   * The end of the turn could not be stored. The store still holds the turn as running, so it is counted when the
+   * next request picks it up and ends it; the failed save itself is counted and captured where it failed.
+   */
   readonly endNotSaved?: boolean;
 }
 
@@ -66,7 +70,6 @@ export function classifySuperAgentTurnEnd(end: SuperAgentTurnEnd): {
   outcome: SuperAgentTurnOutcome;
   reason: SuperAgentTurnReason;
 } {
-  if (end.endNotSaved) return { outcome: 'failed', reason: 'end_not_saved' };
   if (!end.failed) {
     if (end.state === 'idle') return { outcome: 'completed', reason: 'none' };
     if (end.state === 'cancelled') return { outcome: 'cancelled', reason: 'none' };
@@ -210,7 +213,8 @@ function capture(
 
 /**
  * Reports an ended turn: counts it, and captures and logs it when it did not complete. A turn whose end could not be
- * saved was already captured when the save failed, so it is only counted here.
+ * saved is left to the request that picks it up and ends it, so it is counted once, with how it really ended; the
+ * failed save was already counted and captured.
  */
 export function reportSuperAgentTurnEnd(input: {
   readonly end: SuperAgentTurnEnd;
@@ -218,6 +222,7 @@ export function reportSuperAgentTurnEnd(input: {
   readonly durationMs: number;
   readonly detail?: SuperAgentReportInput<SuperAgentFailureDetail>;
 }): void {
+  if (input.end.endNotSaved) return;
   try {
     const labels = classifySuperAgentTurnEnd(input.end);
     const context = resolveInput(input.context, NO_CONTEXT);
@@ -228,27 +233,29 @@ export function reportSuperAgentTurnEnd(input: {
       reason: labels.reason,
       durationSeconds: durationMs / 1000,
     });
-    if (labels.outcome === 'completed' || labels.outcome === 'cancelled' || labels.reason === 'end_not_saved') return;
+    if (labels.outcome === 'completed' || labels.outcome === 'cancelled') return;
     capture('super_agent_turn_failed', 'Super Agent turn failed', labels, context, resolveInput(input.detail, {}), { durationMs });
   } catch {
     // Reporting must never change how a turn ends.
   }
 }
 
-/** Captures and logs a conversation save that failed after its retries while a turn was running or ending. */
+/** Counts, captures and logs a conversation save that failed after its retries while a turn was running or ending. */
 export function reportSuperAgentTurnSaveFailure(input: {
   readonly context: SuperAgentReportInput<SuperAgentTurnContext>;
   readonly conflict: boolean;
   readonly attempts: number;
   readonly detail?: SuperAgentReportInput<SuperAgentFailureDetail>;
 }): void {
-  if (!binding) return;
   try {
+    const context = resolveInput(input.context, NO_CONTEXT);
+    recordSuperAgentConversationSaveFailure({ studio: context.studio, conflict: input.conflict });
+    if (!binding) return;
     capture(
       'super_agent_turn_save_failed',
       'Super Agent conversation save failed',
-      { outcome: 'failed', reason: 'end_not_saved' },
-      resolveInput(input.context, NO_CONTEXT),
+      { outcome: 'failed', reason: input.conflict ? 'save_conflict' : 'save_failed' },
+      context,
       resolveInput(input.detail, {}),
       { conflict: input.conflict, attempts: Number.isFinite(input.attempts) ? Math.max(0, Math.round(input.attempts)) : 0 },
     );

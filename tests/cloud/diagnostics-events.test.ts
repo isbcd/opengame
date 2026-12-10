@@ -166,6 +166,7 @@ describe('cloud browser diagnostics intake (OPEND-6849)', () => {
     assert.match(body, /opengame_browser_crash_events_total\{kind="unhandled_rejection"\} 1/);
     assert.match(body, /# TYPE opengame_super_agent_turns_total counter/);
     assert.match(body, /# TYPE opengame_super_agent_turn_duration_seconds histogram/);
+    assert.match(body, /# TYPE opengame_super_agent_conversation_save_failures_total counter/);
   });
 
   it('parses only the local server batch shape and reduces kinds to a fixed set', () => {

@@ -78,8 +78,7 @@ describe('Super Agent turn labels (OPEND-6849)', () => {
     assert.deepEqual(classifySuperAgentTurnEnd({ state: 'cancelled', failed: true, errorCode: 'INTERRUPTED' }), { outcome: 'lost', reason: 'interrupted' });
     assert.deepEqual(classifySuperAgentTurnEnd({ state: 'failed', failed: true, errorCode: 'RATE_LIMITED' }), { outcome: 'failed', reason: 'rate_limited' });
     assert.deepEqual(classifySuperAgentTurnEnd({ state: 'failed', failed: true, errorCode: 'SOMETHING_NEW' }), { outcome: 'failed', reason: 'other' });
-    // A completed turn whose end could not be stored is shown as failed.
-    assert.deepEqual(classifySuperAgentTurnEnd({ state: 'idle', failed: false, endNotSaved: true }), { outcome: 'failed', reason: 'end_not_saved' });
+    assert.ok(!(SUPER_AGENT_TURN_REASONS as readonly string[]).includes('end_not_saved'), 'an unsaved end is not a turn outcome');
   });
 });
 
@@ -191,19 +190,26 @@ describe('Super Agent turn metrics and failure reports (OPEND-6849)', () => {
     }
   });
 
-  it('captures a failed save with its context, and counts nothing and captures nothing twice for that turn', async () => {
+  it('counts and captures a failed save, and leaves a turn whose end was not saved to the request that picks it up', async () => {
     const { binding, captured, logs } = fakeBinding();
     const unbind = bindSuperAgentObservability(binding);
     try {
       reportSuperAgentTurnSaveFailure({ context, conflict: false, attempts: 4, detail: { message: 'connection terminated', cause: new Error('connection terminated') } });
+      reportSuperAgentTurnSaveFailure({ context, conflict: true, attempts: 1 });
       reportSuperAgentTurnEnd({ end: { state: 'idle', failed: false, endNotSaved: true }, context, durationMs: 50 });
-      assert.equal(captured.length, 1, 'the turn end is not captured again');
+      reportSuperAgentTurnEnd({ end: { state: 'failed', failed: true, errorCode: 'MODEL_ERROR', endNotSaved: true }, context, durationMs: 50 });
+      assert.equal(captured.length, 2, 'only the failed saves are captured');
       assert.equal(captured[0].error.name, 'SuperAgentTurnSaveFailure');
       assert.equal(captured[0].context.area, 'super_agent_turn_save_failed');
+      assert.deepEqual(captured.map(entry => entry.context.tags.reason), ['save_failed', 'save_conflict']);
       assert.equal(captured[0].context.extra.pilotSessionId, context.pilotSessionId);
       assert.deepEqual({ conflict: logs[0].fields.conflict, attempts: logs[0].fields.attempts }, { conflict: false, attempts: 4 });
-      const turns = await metricValues('opengame_super_agent_turns_total');
-      assert.deepEqual(turns.map(entry => [entry.labels, entry.value]), [[{ studio: 'game', outcome: 'failed', reason: 'end_not_saved' }, 1]]);
+      assert.deepEqual(await metricValues('opengame_super_agent_turns_total'), [], 'the unsaved turn end is not counted');
+      const saves = await metricValues('opengame_super_agent_conversation_save_failures_total');
+      assert.deepEqual(saves.map(entry => [entry.labels, entry.value]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), [
+        [{ studio: 'game', kind: 'conflict' }, 1],
+        [{ studio: 'game', kind: 'store' }, 1],
+      ]);
     } finally {
       unbind();
     }
@@ -239,7 +245,10 @@ describe('Super Agent turn metrics and failure reports (OPEND-6849)', () => {
 
   it('counts turns but reports nothing when no api app is bound (local Studio)', async () => {
     assert.doesNotThrow(() => reportSuperAgentTurnEnd({ end: { state: 'failed', failed: true, errorCode: 'MODEL_ERROR' }, context, durationMs: 1 }));
+    assert.doesNotThrow(() => reportSuperAgentTurnSaveFailure({ context: () => context, conflict: false, attempts: 4 }));
     const turns = await metricValues('opengame_super_agent_turns_total');
     assert.equal(turns.length, 1);
+    const saves = await metricValues('opengame_super_agent_conversation_save_failures_total');
+    assert.deepEqual(saves.map(entry => [entry.labels, entry.value]), [[{ studio: 'game', kind: 'store' }, 1]]);
   });
 });
