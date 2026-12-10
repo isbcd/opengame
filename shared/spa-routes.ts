@@ -41,6 +41,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/scenarios',
   '/game',
   '/skills',
+  '/plugins',
   '/models',
   '/model-hub',
   '/assets',
@@ -198,6 +199,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       }
       case 'skills':
         query.set('page', 'skills');
+        if (second && !query.has('skill')) query.set('skill', second);
+        break;
+      case 'plugins':
+        query.set('page', 'plugins');
         if (second && !query.has('skill')) query.set('skill', second);
         break;
       case 'models':

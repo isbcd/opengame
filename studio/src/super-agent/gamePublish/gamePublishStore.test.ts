@@ -1275,4 +1275,41 @@ describe('gamePublishStore', () => {
     }));
     expect(gamePublishSessionFor(input.artifactId)?.package?.result?.checks.some(c => c.tone === 'fail')).toBe(false);
   });
+
+  it('builds accurate prompts and audit-first guidance in requestComplianceUpgrade for technical, China, and remake modes', () => {
+    gamePublishActions.open(input);
+
+    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+      chinaStore: false,
+      reasons: ['raw-emoji-sprite-slop', 'unknown-injected-reason'],
+    });
+    const techCall = handoff.mock.calls[0]?.[0] as { prompt: string; hiddenInstructions: string };
+    expect(techCall.prompt).toContain('Fix store technical issues');
+    expect(techCall.prompt).toContain('Raw emoji icons in scripts');
+    expect(techCall.prompt).not.toContain('China store compliance');
+    expect(techCall.hiddenInstructions).toContain('raw-emoji-sprite-slop');
+    expect(techCall.hiddenInstructions).not.toContain('unknown-injected-reason');
+    expect(techCall.hiddenInstructions).toContain('First call opendesign_verify(studio="game", projectId="abc12345", verifier="compliance", params={triage:true, chinaStore:false})');
+    expect(techCall.hiddenInstructions).toContain('until passed is true with zero remaining reasons');
+
+    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+      chinaStore: true,
+      reasons: ['missing-health-game-notice', 'missing-cadpa-age-rating'],
+    });
+    const chinaCall = handoff.mock.calls[1]?.[0] as { prompt: string; hiddenInstructions: string };
+    expect(chinaCall.prompt).toContain('Add China store compliance elements');
+    expect(chinaCall.prompt).toContain('Missing Health Game Notice');
+    expect(chinaCall.prompt).toContain('Missing CADPA age rating');
+    expect(chinaCall.hiddenInstructions).toContain('chinaStore:true');
+
+    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'template-risk', {
+      chinaStore: false,
+      reasons: ['built-in-template-uncached'],
+    });
+    const remakeCall = handoff.mock.calls[2]?.[0] as { prompt: string; hiddenInstructions: string };
+    expect(remakeCall.prompt).toContain('Upgrade “Coin Jar” to a store-ready original remake');
+    expect(remakeCall.prompt).toContain('Built-in template / engine residue');
+    expect(remakeCall.hiddenInstructions).toContain('capture the cover first via opendesign_studio_action(studio="game", action="capture_cover", projectId=newId)');
+    expect(remakeCall.hiddenInstructions).toContain('re-run compliance verification until passed is true and write that passing markdownReport to COMMERCIAL_AUDIT.md');
+  });
 });

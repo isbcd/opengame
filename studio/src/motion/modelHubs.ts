@@ -80,7 +80,6 @@ const designTextToImage = studioDestination(design, 'text-to-image');
 export const modelHubs: ModelHub[] = [
   {
     ...modelHubCardById['nano-banana-3'],
-    kind: 'nano-banana-3',
     modelName: 'Nano Banana 3',
     eyebrow: 'Shared Open Design Wallet',
 
