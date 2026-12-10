@@ -135,6 +135,7 @@ export const designRoutes = {
   catalogSystems: `${DESIGN_API}/catalog/systems`,                // GET ?q=
   catalogSystem: (id: string) => `${DESIGN_API}/catalog/systems/${encodeURIComponent(id)}`,
   catalogSkills: `${DESIGN_API}/catalog/skills`,                  // GET ?scenario=&q=
+  catalogSkillCover: (id: string) => `${DESIGN_API}/catalog/skills/${encodeURIComponent(id)}/cover.svg`, // GET generated SVG visual cover
   projects: `${DESIGN_API}/projects`,                             // GET ?scenario=&trashed=1 · POST create
   project: (id: string) => `${DESIGN_API}/projects/${id}`,        // GET detail · PATCH {title, expectedTitle} · DELETE (trashed only)
   projectAction: (id: string, action: 'duplicate' | 'trash' | 'restore' | 'open-in' | 'reveal') => `${DESIGN_API}/projects/${id}/${action}`, // POST
