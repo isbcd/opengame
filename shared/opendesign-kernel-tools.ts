@@ -188,7 +188,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_read',
     title: 'OpenDesign · Asset Read',
     description:
-      'Read workspace assets, pinned asset versions, and Brand Kits. action=list filters by modality, source (render = exported videos saved to the library) and query. action=read returns native image/audio content blocks (and 1-12 frame contact sheets for video) at a pinned assetId/versionId for direct visual/audio inspection.',
+      'Read assets, pinned versions, and Brand Kits. list filters by modality, source (render = saved exports), query; read returns a pinned version as image/audio or video frames.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
