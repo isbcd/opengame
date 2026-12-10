@@ -181,3 +181,12 @@ it('hw_01: the Explore card chip reports one exposure and hands its entry to the
   await render(<Probe key="annual" />);
   expect(container.querySelector('button')?.getAttribute('data-show')).toBe('false');
 });
+
+it('hw_04: a follower owned by the history receives the clicked entry, so checkout return survives the job finishing', async () => {
+  const follower = vi.fn();
+  account(PLUS_MONTHLY);
+  await render(<HappyWanGeneratingOffer studioId="cinema" checkoutReturn={follower} />);
+  await clickCta();
+  const click = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(follower).toHaveBeenCalledWith(click?.entry_id);
+});

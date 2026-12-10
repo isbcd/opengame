@@ -110,7 +110,15 @@ export function happyWanOfferFields(touchpoint: 'hw_01' | HappyWanTouchpoint, va
  * One HappyWan offer line: an icon, the copy and an upgrade link. Mount it only when it should show; it reports one
  * exposure per mount (or per changed offer) and rotates its `entry_id` after each click.
  */
-export function HappyWanOffer({ touchpoint, variant, page, account, campaign, studioId, copy, cta, layout = 'line', testId, onUpgrade }: {
+/**
+ * The checkout-return follower for a touchpoint whose line can disappear while checkout is open (a job finishes, the
+ * lightbox closes). Call it in a component that stays mounted and pass the result as `checkoutReturn`.
+ */
+export function useHappyWanCheckoutReturn(touchpoint: 'hw_04' | 'hw_05', studioId: string) {
+  return useCheckoutReturnRefresh('creative_studio', HOOK[touchpoint], { studioId, modality: 'video' });
+}
+
+export function HappyWanOffer({ touchpoint, variant, page, account, campaign, studioId, copy, cta, layout = 'line', testId, onUpgrade, checkoutReturn }: {
   touchpoint: HappyWanTouchpoint;
   variant: HappyWanVariant;
   page: OfferPage;
@@ -123,13 +131,16 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
   layout?: 'line' | 'bar' | 'footer';
   testId?: string;
   onUpgrade?: () => void;
+  /** A follower from `useHappyWanCheckoutReturn` that outlives this line; without it the line follows its own checkout. */
+  checkoutReturn?: (entryId: string) => void;
 }) {
   const { locale } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const hookId = HOOK[touchpoint];
   const source = SOURCE[touchpoint];
   const context = { studioId, modality: 'video' as const };
-  const markCheckoutReturn = useCheckoutReturnRefresh(page, hookId, context);
+  const ownCheckoutReturn = useCheckoutReturnRefresh(page, hookId, context, { enabled: !checkoutReturn });
+  const markCheckoutReturn = checkoutReturn ?? ownCheckoutReturn;
   const fields = happyWanOfferFields(touchpoint, variant, account, campaign);
   const common = { hook_id: hookId, studio_id: studioId, modality: 'video' as const, hub_id: 'happywan' };
   useYearEndExposure(true, yearEndExposureKey(fields, `${variant}|${entryId}`), () =>
@@ -183,23 +194,23 @@ export function HappyWanHubOffer() {
 }
 
 /** hw_04 · A HappyWan job is queued or generating on Plus: Pro and above use the high-speed queue. */
-export function HappyWanGeneratingOffer({ studioId }: { studioId: string }) {
+export function HappyWanGeneratingOffer({ studioId, checkoutReturn }: { studioId: string; checkoutReturn?: (entryId: string) => void }) {
   const { t } = useI18n();
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   if (happyWanAudience(account).audience !== 'plus') return null;
   return <HappyWanOffer touchpoint="hw_04" variant="high_speed_queue" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
-    testId="happywan-generating-offer" copy={t('Pro and above use the high-speed queue')} cta={t('Upgrade')} />;
+    testId="happywan-generating-offer" copy={t('Pro and above use the high-speed queue')} cta={t('Upgrade')} checkoutReturn={checkoutReturn} />;
 }
 
 /** hw_05 · A finished HappyWan video during Year-End, for a paid plan not yet annual: annual makes HappyWan unlimited. */
-export function HappyWanResultOffer({ studioId }: { studioId: string }) {
+export function HappyWanResultOffer({ studioId, checkoutReturn }: { studioId: string; checkoutReturn?: (entryId: string) => void }) {
   const { t } = useI18n();
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   if (!campaign || !canSwitchToAnnual(happyWanAudience(account))) return null;
   return <HappyWanOffer touchpoint="hw_05" variant="go_annual" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
-    layout="footer" testId="happywan-result-offer"
+    layout="footer" testId="happywan-result-offer" checkoutReturn={checkoutReturn}
     copy={t('Year-End annual: HappyWan up to 365 days unlimited · up to 60% off')} cta={t('Switch to annual')} />;
 }
 
