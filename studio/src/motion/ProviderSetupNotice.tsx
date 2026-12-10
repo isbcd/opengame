@@ -13,6 +13,7 @@ import { reportOfferClick, type OfferKind, type OfferVisit } from './offerTracki
 import { useSubscriptionOpener } from './useSubscriptionOpener';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useGuestSignInHandler, withSignUpCredit } from './imageTouchpoints';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
 import { useBlackFridayActive } from './campaignAttribution';
 import { yearEndFields } from './yearEndTracking';
 import styles from './GenerationOffer.module.css';
@@ -71,28 +72,33 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
 }
 
 /**
- * Signed-out composer card. On the image page with free-after-sign-in models it states the sign-in perk (touchpoint
- * ig_01) instead of the paid Year-End pitch, and it runs sign-ins started by the other image touchpoints.
+ * Signed-out composer card (touchpoint ig_01). It states the sign-in perk instead of the paid Year-End pitch, and it
+ * runs sign-ins started by the other image touchpoints.
  */
-export function GenerationSignInNotice({ destination, onSignIn, visit, freeModels = [] }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; freeModels?: string[] }) {
+export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; freeModels?: string[] }) {
   const { t } = useI18n(), toast = useToast();
   const campaign = useBlackFridayActive();
   const { state, busy, action, trackBrowserSignIn } = useAccountSignIn(destination, toast.showToast);
   const retry = !state.account && state.error;
-  const signInPerks = destination.scene.modality === 'image' && freeModels.length > 0;
+  // Signed out, the card states the sign-in perk for this studio (images: Nano, videos: HappyWan, others: both), never
+  // the annual discount; the paid pitch is only a fallback while the perk is switched off in `signInPerks`.
+  const modality = destination.scene.modality;
+  const perkFocus = modality === 'image' ? 'image' as const : modality === 'video' ? 'video' as const : 'both' as const;
+  const signInPerks = hasLiveSignInPerk(perkFocus);
   const offerCopy = generationOfferCopy(destination, 'sign_in');
-  const title = signInPerks ? t('Sign in to generate images for free') : t(offerCopy.title);
-  const details = signInPerks ? withSignUpCredit(t('Free after sign-in: {models}', { models: freeModels.join(' · ') }), t) : t(offerCopy.details);
+  const title = !signInPerks ? t(offerCopy.title)
+    : perkFocus === 'image' ? t('Sign in to generate images for free') : perkFocus === 'video' ? t('Sign in to generate videos for free') : t('Sign in to create for free');
+  const details = signInPerks ? withSignUpCredit(signInPerkText(perkFocus, t), t) : t(offerCopy.details);
   const signedOut = state.account?.state === 'signed-out';
   useGuestSignInHandler(signedOut ? attribution => { onSignIn(); void action('login', attribution); } : null);
   // One entry per offer visit: the card is counted once per visit, so every sign-in from it joins that exposure.
   const [perkEntryId] = useState(newTrackingId);
   const perksVisit = visit && signInPerks
-    ? { ...visit, fields: { ...visit.fields, ...yearEndFields('ig_01', { account: state.account, campaign }), modality: 'image' as const, hook_id: 'studio_generate' as const, entry_id: perkEntryId } }
+    ? { ...visit, fields: { ...visit.fields, ...yearEndFields('ig_01', { account: state.account, campaign }), ...(modality === 'image' || modality === 'video' || modality === 'audio' ? { modality } : {}), hook_id: 'studio_generate' as const, entry_id: perkEntryId } }
     : visit;
   const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? perksVisit : undefined} title={title} details={details}>
     <Button variant="plain" className={styles.signInButton} disabled={state.account ? busy : !state.error} onClick={onClick}>
-      {t(retry ? 'Retry' : 'Sign in now')}
+      {t(retry ? 'Retry' : signInPerks ? 'Sign in with OpenDesign' : 'Sign in now')}
       <RemixIcon name={retry ? 'refresh-line' : 'arrow-right-up-line'} size={12} />
     </Button>
   </MultimodalOfferCard>;

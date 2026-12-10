@@ -56,7 +56,7 @@ it('starts the OpenDesign sign-in in one click and stays on the current page', a
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });
   const openAccount = render({ state: 'signed-out' });
   // Touchpoint ig_07: the free-image perk sits inside the call to action, and its exposure shares the click's entry.
-  expect(button().textContent).toBe('开始使用免费生图');
+  expect(button().textContent).toBe('开始使用免费体验');
   await vi.waitFor(() => expect(vi.mocked(trackMotion).mock.calls.some(([event]) => event === 'surface_view')).toBe(true));
   const perkView = vi.mocked(trackMotion).mock.calls.find(([event, fields]) => event === 'surface_view' && (fields as Record<string, unknown>).touchpoint_id === 'ig_07')![1] as Record<string, unknown>;
   expect(perkView).toMatchObject({ area: 'header', element: 'sign_in', hook_id: 'header_signin', plan_tier: 'guest' });

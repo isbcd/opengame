@@ -22,6 +22,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
@@ -350,7 +351,26 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
-  const yearEndFooter = campaign && !isUltraPlanUser ? (
+  // Signed out, the footer states the sign-in perk (ig_02) instead of the annual offer, and starts sign-in.
+  // The real account state decides, not provider setup: a signed-out visitor with an API key still sees the sign-in perk.
+  const guestPicker = account?.state === 'signed-out' || (accountPrompt === 'sign-in' && !signedInAccount);
+  const guestPerkFocus = pickerModality === 'video' ? 'video' as const : pickerModality === 'image' ? 'image' as const : null;
+  const signInFooter = guestPicker && guestPerkFocus && hasLiveSignInPerk(guestPerkFocus) ? (
+    <footer className="om-picker-footer om-picker-yearend-footer" data-testid="picker-sign-in-footer">
+      {open && <TouchpointExposure fields={signInFields} place={{ area: 'model_picker', modality: guestPerkFocus }} element="sign_in" hookId="studio_generate" entryId={signInEntryId} />}
+      <Button variant="plain" type="button" className="om-picker-yearend-link om-picker-sign-in-link" onClick={event => {
+        const entryId = signInEntryId;
+        close();
+        signInFromTouchpoint(event, { area: 'model_picker', modality: guestPerkFocus }, signInFields, entryId, () => onConfigureProvider?.('account'));
+        window.setTimeout(() => setSignInEntryId(newCampaignEntryId()), 0);
+      }}>
+        <RemixIcon name="login-box-line" size={11} />
+        <span className="om-picker-yearend-copy">{signInPerkText(guestPerkFocus, t)}</span>
+        <span className="om-picker-yearend-cta">{t('Sign in')}</span>
+      </Button>
+    </footer>
+  ) : null;
+  const yearEndFooter = guestPicker ? signInFooter : campaign && !isUltraPlanUser ? (
     <footer className="om-picker-footer om-picker-yearend-footer">
       {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `footer|${campaignEntryId}`)} report={() =>
         reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, modality: pickerModality })} />}

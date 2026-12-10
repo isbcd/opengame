@@ -10,11 +10,11 @@ import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { WorkspaceChromeContext } from './WorkspaceChromeContext';
-import { normalizePlanTier } from './yearEndFlagships';
+import { normalizePlanTier, resolveBillingInterval } from './yearEndFlagships';
 import type { EntryAttribution } from './entitlementAttribution';
 import { isFreeAfterSignInImageModel, modelFamilyLabel } from './imageMenuModels';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
-import { SIGN_UP_CREDIT } from './signInPerks';
+import { SIGN_UP_CREDIT, hasLiveSignInPerk, signInPerkText } from './signInPerks';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 
 /**
@@ -121,7 +121,7 @@ export function upgradeFromTouchpoint(
 
 export function TouchpointExposure({ fields, place, element, hookId, entryId, variant = '' }: {
   fields: YearEndFields; place: TouchpointPlace; element: 'upgrade' | 'tier_badge' | 'sign_in' | 'gate_card';
-  hookId: 'studio_generate' | 'header_signin' | 'studio_res_gate' | 'balance_gate_topup'; entryId: string; variant?: string;
+  hookId: 'studio_generate' | 'header_signin' | 'header_pricing' | 'studio_res_gate' | 'balance_gate_topup'; entryId: string; variant?: string;
 }) {
   return <YearEndExposure exposureKey={yearEndExposureKey(fields, `${element}|${variant}|${entryId}`)} report={() =>
     reportYearEndView(place.page ?? 'creative_studio', place.area, element, {
@@ -159,31 +159,57 @@ export function TouchpointHint({ icon = 'flashlight-fill', text, cta, onClick, h
 }
 
 /**
- * Sign-in perk strip for signed-out visitors: ig_04 under the image gallery hero (catalog models) and ig_08 on Explore
- * (the known free models). Sign-in runs through the composer card when one is mounted, otherwise directly.
+ * The perk strip under the image gallery hero (ig_04) and on Explore (ig_08), split by sign-in state:
+ * - signed out, it states the sign-in perk (ig_04 the Nano images, ig_08 both halves of the either-or perk) and starts
+ *   sign-in, through the composer card when one is mounted, otherwise directly;
+ * - signed in without an annual plan, it states the annual discount and opens the console plans page.
  */
-export function GuestPerksLine({ models, names: knownNames, studioId, touchpoint = 'ig_04', page = 'creative_studio' }: {
-  models?: ReadonlyArray<Model>; names?: readonly string[]; studioId?: string; touchpoint?: 'ig_04' | 'ig_08'; page?: CreativePage;
+export function ImagePerksLine({ studioId, touchpoint = 'ig_04', page = 'creative_studio' }: {
+  studioId?: string; touchpoint?: 'ig_04' | 'ig_08'; page?: CreativePage;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const chrome = useContext(WorkspaceChromeContext);
   const account = useLastAccountSummary();
   const campaign = useBlackFridayActive();
-  const names = knownNames ? [...knownNames] : freeAfterSignInModelNames(models ?? []);
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  if (account?.state !== 'signed-out' || names.length === 0) return null;
-  const fields = yearEndFields(touchpoint, { account, campaign });
+  const signedIn = account?.state === 'signed-in';
+  const markCheckoutReturn = useCheckoutReturnRefresh(page, 'header_pricing', { ...(studioId ? { studioId } : {}), modality: touchpoint === 'ig_08' ? 'all' : 'image' }, { enabled: signedIn });
   const place: TouchpointPlace = touchpoint === 'ig_08'
-    ? { area: 'explore_spotlight', modality: 'image', page }
+    ? { area: 'explore_spotlight', modality: 'all', page }
     : { area: 'asset_create', modality: 'image', page, ...(studioId ? { studioId } : {}) };
-  return <div className="om-image-guest-perks" data-touchpoint={touchpoint}>
-    <TouchpointHint compact icon="login-box-line" testId={touchpoint === 'ig_08' ? 'explore-guest-perks' : 'image-guest-perks'}
-      text={withSignUpCredit(t('Sign in to create for free · {models}', { models: names.join(' · ') }), t)} cta={t('Sign in')}
-      onClick={event => {
-        signInFromTouchpoint(event, place, fields, entryId, () => chrome?.openAccountSettings?.());
-        window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+  const rotate = () => window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+  if (account?.state === 'signed-out') {
+    const focus = touchpoint === 'ig_08' ? 'both' : 'image';
+    if (!hasLiveSignInPerk(focus)) return null;
+    const fields = yearEndFields(touchpoint, { account, campaign });
+    return <div className="om-image-guest-perks" data-touchpoint={touchpoint} data-state="signed-out">
+      <TouchpointHint compact icon="login-box-line" testId={touchpoint === 'ig_08' ? 'explore-guest-perks' : 'image-guest-perks'}
+        text={withSignUpCredit(signInPerkText(focus, t), t)} cta={t('Sign in')}
+        onClick={event => {
+          signInFromTouchpoint(event, place, fields, entryId, () => chrome?.openAccountSettings?.());
+          rotate();
+        }}>
+        <TouchpointExposure fields={fields} place={place} element="sign_in" hookId="studio_generate" entryId={entryId} />
+      </TouchpointHint>
+    </div>;
+  }
+  // Annual subscribers already hold the discount; they get tier upgrades elsewhere (#815).
+  if (!signedIn || account.billingUnavailable || resolveBillingInterval(account) === 'year') return null;
+  const fields = yearEndFields(touchpoint, { account, campaign, targetInterval: 'year' });
+  const context = { studioId: studioId ?? (touchpoint === 'ig_08' ? 'header' : 'design'), modality: (touchpoint === 'ig_08' ? 'all' : 'image') as 'all' | 'image' };
+  return <div className="om-image-guest-perks" data-touchpoint={touchpoint} data-state="signed-in">
+    <TouchpointHint compact icon="flashlight-fill" testId={touchpoint === 'ig_08' ? 'explore-annual-offer' : 'image-annual-offer'}
+      href={campaignPricingUrl(locale, 'openmotion_header_pricing', entryId, context)}
+      text={campaign ? t('Year-End: up to 60% off annual plans') : t('Save more with annual billing')} cta={t('View annual plans')}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        const clickedId = entryId;
+        markCheckoutReturn(clickedId);
+        upgradeFromTouchpoint(event, locale, 'openmotion_header_pricing', clickedId, context, (destination, method) =>
+          reportYearEndClick(page, place.area, 'open_pricing', { ...fields, hook_id: 'header_pricing', entry_id: clickedId,
+            destination, interaction_method: method, modality: context.modality, ...(studioId ? { studio_id: studioId } : {}) }));
+        rotate();
       }}>
-      <TouchpointExposure fields={fields} place={place} element="sign_in" hookId="studio_generate" entryId={entryId} />
+      <TouchpointExposure fields={fields} place={place} element="upgrade" hookId="header_pricing" entryId={entryId} />
     </TouchpointHint>
   </div>;
 }

@@ -22,6 +22,7 @@ import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitive
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { setMotionSignedIn } from './trackingContext';
+import { publishAccountSummary } from './accountSummaryStore';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { formatBalance } from './balanceFormat';
@@ -127,26 +128,7 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
   lastSignedInIdentity = next;
 }
 
-let lastAccountSummary: AccountSummary | null = null;
-const accountSummaryListeners = new Set<(value: AccountSummary) => void>();
-function publishAccountSummary(value: AccountSummary) {
-  lastAccountSummary = value;
-  for (const listener of accountSummaryListeners) listener(value);
-}
-
-/**
- * The account summary most recently read by any `useAccountSummary` (the header chrome reads it on load). Never sends
- * a request itself, so passive surfaces such as upgrade nudges can follow the account without adding reads.
- */
-export function useLastAccountSummary() {
-  const [account, setAccount] = useState<AccountSummary | null>(lastAccountSummary);
-  useEffect(() => {
-    setAccount(lastAccountSummary);
-    accountSummaryListeners.add(setAccount);
-    return () => { accountSummaryListeners.delete(setAccount); };
-  }, []);
-  return account;
-}
+export { useLastAccountSummary } from './accountSummaryStore';
 
 /** Coalesces simultaneous cold-start `settings/account` reads without caching settled responses. */
 export function fetchAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<AccountSummary> {

@@ -1011,10 +1011,10 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   expect(submit().textContent).toMatch(/^Sign in to generate/);
   const card = container.querySelector('[data-generation-offer="sign_in"]')!;
   expect(card.querySelector('h3')?.textContent).toBe('Sign in to generate images for free');
-  expect(card.querySelector('p')?.textContent).toMatch(/^Free after sign-in: /);
+  expect(card.querySelector('p')?.textContent).toMatch(/^Sign in to generate .*Nano images free$/);
   expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
-  expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
+  expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in with OpenDesign']);
   const login = card.querySelector<HTMLButtonElement>('button')!;
   expect(login.hasAttribute('data-primary')).toBe(false);
   await act(async () => login.click());
@@ -1076,15 +1076,19 @@ it.each([
     expect(picker('Generation model').textContent).toMatch(
       state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
     );
-    expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
+    expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in with OpenDesign' : 'Upgrade');
     const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
-    // Touchpoint ig_01: signed-out image pages name the models a free account can use instead of the paid pitch.
-    const imageGuest = modality === 'image' && state === 'guest';
-    const guestGenerate = (modality === 'image' || modality === 'video') && state === 'guest';
-    expect(offer.querySelector('h3')?.textContent)
-      .toBe(imageGuest ? 'Sign in to generate images for free' : modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    if (imageGuest) expect(offer.querySelector('p')?.textContent).toMatch(/^Free after sign-in: /);
-    else expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? 'Year-End · Up to 60% off · Go from $7/mo' : '10 flagships up to 365 days unlimited · Go from $7/mo');
+    // Touchpoint ig_01: signed out, every studio states the sign-in perk (images: Nano, videos: HappyWan) and never the
+    // annual discount; signed-in gates keep the paid pitch.
+    const guest = state === 'guest';
+    const guestGenerate = (modality === 'image' || modality === 'video') && guest;
+    expect(offer.querySelector('h3')?.textContent).toBe(guest
+      ? (modality === 'image' ? 'Sign in to generate images for free' : modality === 'video' ? 'Sign in to generate videos for free' : 'Sign in to create for free')
+      : modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
+    if (guest) {
+      expect(offer.querySelector('p')?.textContent).toMatch(modality === 'image' ? /Nano images free$/ : modality === 'video' ? /HappyWan videos free$/ : /Nano images or .*HappyWan videos free$/);
+      expect(offer.textContent).not.toMatch(/off|Year-End/);
+    } else expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? 'Year-End · Up to 60% off · Go from $7/mo' : '10 flagships up to 365 days unlimited · Go from $7/mo');
     // Touchpoint ig_03: the signed-out image and video generate button starts sign-in; other gates keep submission disabled.
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(!guestGenerate);
     await click(picker('Provider'));

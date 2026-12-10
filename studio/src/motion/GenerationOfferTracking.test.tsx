@@ -61,7 +61,10 @@ it('qualifies each guide once per scene visit and links each real button click t
         advance(1);
         const fields = { page_name: 'creative_studio', area: 'asset_create', studio_id: destination.studio.id, scene_id: sceneId,
           offer_visit_id: visit.fields.offer_visit_id, offer_kind: kind };
-        expect(packets()).toEqual([['surface_view', { ...fields, element: 'card' }]]);
+        // Signed out, every composer card states the sign-in perk, so its exposure carries the ig_01 touchpoint fields.
+        expect(packets()).toEqual([['surface_view', kind === 'sign_in'
+          ? expect.objectContaining({ ...fields, element: 'card', touchpoint_id: 'ig_01', plan_tier: 'guest', hook_id: 'studio_generate', entry_id: expect.stringMatching(uuid) })
+          : { ...fields, element: 'card' }]]);
         await act(async () => root.render(null));
         await renderCard(kind);
         advance(1200);

@@ -76,7 +76,7 @@ export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'pro
 /** Any OpenDesign model, image or video, that a live `signInPerks` entry makes free after sign-in. */
 export function isFreeAfterSignInModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
   if (!isOpenDesignProvider(model.provider)) return false;
-  return isLiveSignInFreeLabel(modelFamilyLabel(model as Model), model.modality);
+  return isLiveSignInFreeLabel(modelFamilyLabel(model as Model), model.modality) || isLiveSignInFreeLabel(model.modelId, model.modality);
 }
 
 export type ImageModelTier = 'free' | 'plus' | 'pro';

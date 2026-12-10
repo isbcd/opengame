@@ -226,7 +226,7 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
 // Image generation page touchpoints (ig_01–ig_06): sign-in perks shown to visitors and upgrade nudges along the way, on the
 // same exposure → click → outcome funnel as Year-End; they report `campaign_id` only inside the campaign window.
-export const imageTouchpointIds = ['ig_01', 'ig_02', 'ig_03', 'ig_04', 'ig_05', 'ig_06', 'ig_07', 'ig_08'] as const;
+export const imageTouchpointIds = ['ig_01', 'ig_02', 'ig_03', 'ig_04', 'ig_05', 'ig_06', 'ig_07', 'ig_08', 'ig_09', 'ig_10'] as const;
 export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12', ...imageTouchpointIds] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],

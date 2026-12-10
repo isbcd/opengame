@@ -10,7 +10,7 @@ import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
 import { useBlackFridayActive } from './campaignAttribution';
-import { SIGN_IN_FREE_MODELS } from './signInPerks';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
 import { YearEndExposure, yearEndExposureKey, yearEndFields, reportYearEndView } from './yearEndTracking';
 import styles from './StartEntry.module.css';
 
@@ -50,7 +50,7 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
   // Touchpoint ig_07: the visitor's sign-in perk on the always-visible entry. Exposure and click share `perkEntryId`,
   // which the sign-in request carries as its entry.
   const campaign = useBlackFridayActive();
-  const showPerk = !authorizing && SIGN_IN_FREE_MODELS.length > 0;
+  const showPerk = !authorizing && hasLiveSignInPerk('both');
   const perkFields = yearEndFields('ig_07', { account, campaign });
   const [perkEntryId, setPerkEntryId] = useState(newTrackingId);
 
@@ -152,10 +152,10 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
         <Popover.Trigger
           render={
             <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}
-              title={showPerk ? `${t('Sign in to create for free')} · ${SIGN_IN_FREE_MODELS.join(' · ')}` : undefined}>
+              title={showPerk ? signInPerkText('both', t) : undefined}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
-              {showPerk && <span className={styles.perk} data-testid="start-entry-perk">{t('Free images')}</span>}
+              {showPerk && <span className={styles.perk} data-testid="start-entry-perk">{t('Free trial')}</span>}
             </Button>
           }
         />

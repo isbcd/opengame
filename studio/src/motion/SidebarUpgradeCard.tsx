@@ -21,6 +21,7 @@ import {
   resolveBillingInterval,
 } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
+import { SidebarSignInCard } from './SidebarSignIn';
 import styles from './SidebarUpgradeCard.module.css';
 
 const STRATEGY_VARIANT = {
@@ -62,9 +63,12 @@ function renderEmphasis(text: string) {
 export function SidebarUpgradeCard({
   trackingPage,
   onCheckout,
+  onSignInFailure,
 }: {
   trackingPage: CreativePage;
   onCheckout?: (entryId: string) => void;
+  /** Runs when the signed-out card could not start sign-in, e.g. to open Settings › Account. */
+  onSignInFailure?: () => void;
 }) {
   const { locale, t } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
@@ -105,9 +109,12 @@ export function SidebarUpgradeCard({
   const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
   const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
   // A collapsed card is still an exposure of the same offer; expanding or collapsing is reported as its own click.
-  const afterExposure = useYearEndExposure(!hidden && account !== null, yearEndExposureKey(yearEnd, strategy), () =>
+  const afterExposure = useYearEndExposure(!hidden && account?.state === 'signed-in', yearEndExposureKey(yearEnd, strategy), () =>
     reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
   if (hidden) return null;
+  // Until sign-in completes (signed out, authorizing, re-auth) the card states the sign-in perk instead of the annual
+  // offer (ig_10), so a visitor mid-sign-in cannot start a purchase from here.
+  if (account && account.state !== 'signed-in') return <SidebarSignInCard trackingPage={trackingPage} onFailure={onSignInFailure} />;
 
   const heading = (() => {
     switch (strategy) {

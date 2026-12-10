@@ -45,6 +45,8 @@ import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
+import { SidebarTasksSignIn } from './SidebarSignIn';
+import { useLastAccountSummary } from './accountSummaryStore';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -177,6 +179,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
   dismissExternalTask,
   prefetchTask,
   taskResultRead,
+  emptySlot,
 }: {
   conversations: SuperAgentChatSummary[];
   externalTasks: SuperAgentExternalTaskSummary[];
@@ -194,6 +197,8 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
   dismissExternalTask?: (studio: 'game', projectId: string) => Promise<void>;
   prefetchTask?: (id: string) => void;
   taskResultRead?: (item: SuperAgentChatSummary) => boolean;
+  /** Replaces the empty-list hint, e.g. the signed-out sign-in entry (ig_09). */
+  emptySlot?: ReactNode;
 }) {
   const { t } = useI18n();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -429,7 +434,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             ))}
           </div>
         ) : !conversations.length && !externalTasks.length ? (
-          <p className="om-sa-chat-empty">
+          emptySlot ?? <p className="om-sa-chat-empty">
             {t('Start a new conversation to create sites, games, films, or media.')}
           </p>
         ) : (
@@ -670,6 +675,7 @@ export function AppSidebar({
   workspaceOnly?: boolean;
 }) {
   const { t } = useI18n();
+  const signedOut = useLastAccountSummary()?.state === 'signed-out';
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
 
@@ -1660,6 +1666,7 @@ export function AppSidebar({
           dismissExternalTask={agentTasks?.dismissExternalTask}
           prefetchTask={agentTasks?.prefetch}
           taskResultRead={agentTasks?.taskResultRead}
+          emptySlot={signedOut ? <SidebarTasksSignIn trackingPage={trackingPage} onFailure={() => openSettings('account')} /> : undefined}
         />
       </div>
 
@@ -1668,7 +1675,7 @@ export function AppSidebar({
         data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
-        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} />
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} onSignInFailure={() => openSettings('account')} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <div className="om-app-sidebar-foot-account">
