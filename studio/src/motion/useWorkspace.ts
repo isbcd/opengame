@@ -64,9 +64,16 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   } catch {
     // Non-JSON error body.
   }
-  if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+  const currentAccount = accountEpoch === getPrivateCacheEpoch();
+  // Concurrent denied reads can arrive after the first 401 has already retired
+  // the guest's cache. They still need to report their typed auth error to the
+  // route's sign-in gate; they must not retire the current account again.
+  const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
+  if (!currentAccount && !(response.status === 401 && alreadyGuest)) {
+    throw new DOMException('The active workspace changed.', 'AbortError');
+  }
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && currentAccount) {
       // Stop private polling before notifying invalidation subscribers, including
       // the subscriber that owns this read. Otherwise its immediate refresh can loop on 401.
       if (getCachedCloudDisklessMode()) setCloudAuthHint('guest');
@@ -88,7 +95,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     if (authRecovery) error.authRecovery = authRecovery;
     const method = (fetchInit.method ?? 'GET').toUpperCase();
     const isMutating = method !== 'GET' && method !== 'HEAD';
-    if (authRecovery && (authRecovery.kind === 'auth_unavailable' || (!suppressAuthRecovery && isMutating))) {
+    if (currentAccount && authRecovery && (authRecovery.kind === 'auth_unavailable' || (!suppressAuthRecovery && isMutating))) {
       notifyAuthRecovery(authRecovery);
     }
     throw error;

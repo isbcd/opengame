@@ -4,7 +4,7 @@ import {
   peekCachedAssetHistory, peekCachedAssetList, runCachedAssetHistory, runCachedAssetList, saveCachedAssetHistory,
 } from './assetCache';
 import {
-  clearPrivateSwrCache, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
+  clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
 import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
 import { motionApi } from './useWorkspace';
@@ -143,6 +143,22 @@ describe('private account cache invalidation', () => {
     expect(getPrivateSwrIdentity()).toBe('user-b:workspace-b');
     expect(readSwrCache('private', 'sample')).toEqual({ owner: 'new' });
     expect(isKnownCloudGuest()).toBe(false);
+  });
+
+  it('preserves typed auth errors for concurrent denied guest reads without clearing the account twice', async () => {
+    let finishFirst!: (response: Response) => void;
+    let finishSecond!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }));
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve; }));
+    const first = expect(motionApi('/projects')).rejects.toMatchObject({ status: 401 });
+    const second = expect(motionApi('/preview/open', { method: 'POST', suppressAuthRecovery: true })).rejects.toMatchObject({ status: 401 });
+    finishFirst(Response.json({ error: 'Authentication required', errorCode: 'auth_required' }, { status: 401 }));
+    await first;
+    const guestEpoch = getPrivateCacheEpoch();
+    finishSecond(Response.json({ error: 'Authentication required', errorCode: 'auth_required' }, { status: 401 }));
+    await second;
+    expect(isKnownCloudGuest()).toBe(true);
+    expect(getPrivateCacheEpoch()).toBe(guestEpoch);
   });
 
   it('retires pending gateway catalog requests on account change', async () => {
