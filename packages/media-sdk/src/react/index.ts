@@ -40,7 +40,11 @@ import {
 } from '../browser/index.ts';
 import type { NormalizedMediaModel } from '../capabilities/types.ts';
 import { toMediaFrontendError } from '../protocol/index.ts';
-import type { MediaModality, VideoImageRole } from '../types.ts';
+import type {
+  MediaFrontendEstimateRequest,
+  MediaFrontendEstimateResponse,
+} from '../protocol/index.ts';
+import type { MediaModality, MediaSpeechVoice, VideoImageRole } from '../types.ts';
 
 export * from '../browser/index.ts';
 
@@ -173,6 +177,7 @@ export type UseMediaFormResult = MediaFormState & {
   readonly clearReferences: () => void;
   readonly reset: () => void;
   readonly buildSubmitRequest: MediaFormController['buildSubmitRequest'];
+  readonly buildEstimateRequest: MediaFormController['buildEstimateRequest'];
 };
 
 export function useMediaForm(
@@ -242,6 +247,7 @@ export function useMediaForm(
     clearReferences: controller.clearReferences,
     reset: controller.reset,
     buildSubmitRequest: controller.buildSubmitRequest,
+    buildEstimateRequest: controller.buildEstimateRequest,
   };
 }
 
@@ -271,9 +277,11 @@ export function useMediaTask(
 
   const controllerRef = useRef<MediaTaskController | null>(null);
   const clientRef = useRef(client);
-  if (!controllerRef.current || clientRef.current !== client) {
+  const storageKeyRef = useRef(options.storageKey);
+  if (!controllerRef.current || clientRef.current !== client || storageKeyRef.current !== options.storageKey) {
     controllerRef.current?.cancel();
     clientRef.current = client;
+    storageKeyRef.current = options.storageKey;
     controllerRef.current = createMediaTaskController({
       client,
       ...(options.pollIntervalMs !== undefined ? { pollIntervalMs: options.pollIntervalMs } : {}),
@@ -314,6 +322,126 @@ export function useMediaTask(
     cancel: controller.cancel,
     reset: controller.reset,
   };
+}
+
+export type UseMediaVoicesOptions = MediaFrontendClientOptions & {
+  readonly client?: MediaFrontendClient;
+  readonly model?: string;
+  readonly enabled?: boolean;
+};
+
+export type UseMediaVoicesResult = {
+  readonly voices: readonly MediaSpeechVoice[];
+  readonly loading: boolean;
+  readonly error: MediaFrontendError | null;
+  readonly refresh: () => Promise<void>;
+};
+
+export function useMediaVoices(options: UseMediaVoicesOptions = {}): UseMediaVoicesResult {
+  const client = useMediaFrontendClient(options);
+  const enabled = options.enabled ?? true;
+  const model = options.model;
+  const [voices, setVoices] = useState<readonly MediaSpeechVoice[]>([]);
+  const [loading, setLoading] = useState(Boolean(enabled && model));
+  const [error, setError] = useState<MediaFrontendError | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!model) {
+      setVoices([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    abortRef.current?.abort();
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await client.listVoices({ model, signal: abort.signal });
+      if (abort.signal.aborted) return;
+      setVoices(res.voices);
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      setError(isMediaFrontendClientError(err) ? err.frontendError : toMediaFrontendError(err));
+    } finally {
+      if (!abort.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, [client, model]);
+
+  useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    void refresh();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [enabled, refresh]);
+
+  return { voices, loading, error, refresh };
+}
+
+export type UseMediaEstimateOptions = MediaFrontendClientOptions & {
+  readonly client?: MediaFrontendClient;
+  readonly request: MediaFrontendEstimateRequest | null | undefined;
+  readonly enabled?: boolean;
+  readonly debounceMs?: number;
+};
+
+export type UseMediaEstimateResult = {
+  readonly estimate: MediaFrontendEstimateResponse | null;
+  readonly loading: boolean;
+  readonly error: MediaFrontendError | null;
+};
+
+export function useMediaEstimate(options: UseMediaEstimateOptions): UseMediaEstimateResult {
+  const client = useMediaFrontendClient(options);
+  const enabled = options.enabled ?? true;
+  const debounceMs = options.debounceMs ?? 150;
+  const serialized = options.request ? JSON.stringify(options.request) : '';
+  const [estimate, setEstimate] = useState<MediaFrontendEstimateResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<MediaFrontendError | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !serialized) {
+      setEstimate(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const parsed = JSON.parse(serialized) as MediaFrontendEstimateRequest;
+    const abort = new AbortController();
+    setLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await client.estimate(parsed, { signal: abort.signal });
+        if (abort.signal.aborted) return;
+        setEstimate(res);
+        setError(null);
+      } catch (err) {
+        if (abort.signal.aborted) return;
+        setEstimate(null);
+        setError(isMediaFrontendClientError(err) ? err.frontendError : toMediaFrontendError(err));
+      } finally {
+        if (!abort.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }, Math.max(0, debounceMs));
+
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [client, enabled, serialized, debounceMs]);
+
+  return { estimate, loading, error };
 }
 
 export type UseMediaGeneratorOptions = MediaFrontendClientOptions &

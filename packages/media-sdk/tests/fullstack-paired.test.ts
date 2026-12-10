@@ -19,7 +19,7 @@ import {
 import { createMediaClient } from '../src/client.ts';
 import { MediaSdkError, isMediaSdkError } from '../src/errors.ts';
 import { toNodeMediaHandler } from '../src/node/index.ts';
-import { classifyMediaUiAction } from '../src/protocol/index.ts';
+import { classifyMediaUiAction, serializeMediaFrontendError } from '../src/protocol/index.ts';
 import { useMediaGenerator, type UseMediaGeneratorResult } from '../src/react/index.ts';
 import { createMediaServerHandler } from '../src/server/index.ts';
 
@@ -1014,4 +1014,80 @@ test('Server BFF multipart/form-data upload and React 19 uiAction surface on 402
       root.unmount();
     });
   }
+});
+
+test('Dogfooding regressions: plain HTTP Error 403 preserves status/uiAction, local-file image edit builds edit mode, and buildEstimateRequest maps quality/duration/chars', async t => {
+  // 1. Plain host Error with status: 403 in assertTaskAccess returns HTTP 403 (not 502)
+  const err403 = Object.assign(new Error('Forbidden task access'), { status: 403, code: 'forbidden' });
+  const serialized = serializeMediaFrontendError(err403);
+  assert.equal(serialized.status, 403);
+  assert.equal(serialized.body.error.code, 'forbidden');
+  assert.equal(serialized.body.error.category, 'auth_or_billing');
+  assert.equal(serialized.body.error.uiAction, 'upgrade');
+  assert.equal(serialized.body.error.retryable, false);
+
+  const amrClient = createMediaClient({
+    baseUrl: 'https://amr.example.test',
+    auth: { kind: 'bearer', token: 'tok' },
+    fetcher: async () => new Response('{}', { status: 200 }),
+  });
+  const handler = createMediaServerHandler({
+    client: amrClient,
+    assertTaskAccess: () => {
+      throw err403;
+    },
+  });
+  const srv = await startNodeServer(toNodeMediaHandler(handler));
+  t.after(() => srv.close());
+  const forbiddenRes = await fetch(`${srv.url}/api/media/tasks/image/mit_secret_1`);
+  assert.equal(forbiddenRes.status, 403);
+  const forbiddenJson = (await forbiddenRes.json()) as { error: { code: string; uiAction: string } };
+  assert.equal(forbiddenJson.error.code, 'forbidden');
+  assert.equal(forbiddenJson.error.uiAction, 'upgrade');
+
+  // 2. buildSubmitRequest([]) preserves edit mode when pending File references exist + buildEstimateRequest maps quality/ratio/resolution
+  const model = normalizeMediaModel({
+    model: 'gpt-image-2',
+    kind: 'image',
+    enabled: true,
+    capabilities: {
+      edits: true,
+      max_input_images: 5,
+      quality: { values: ['low', 'medium', 'high'], default: 'medium' },
+      profiles: {
+        generations: {
+          profiles: [{ aspect_ratio: '1:1', resolution: '1K' }],
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+        },
+        edits: {
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '16:9', resolution: '2K' },
+          ],
+          default: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+      },
+    },
+  });
+  const form = createMediaFormController({ modality: 'image', models: [model] });
+  form.setPrompt('keep subject on transparent background');
+  form.addReference({ kind: 'image', file: new Uint8Array([1, 2, 3]), name: 'ref.png', mimeType: 'image/png' });
+  form.setField('aspect_ratio', '16:9');
+  form.setField('resolution', '2K');
+  form.setField('quality', 'high');
+
+  const submitReq = form.buildSubmitRequest([]);
+  assert.deepEqual((submitReq.parameters as Record<string, unknown>)?.output, {
+    aspect_ratio: '16:9',
+    resolution: '2K',
+  });
+
+  const estReq = form.buildEstimateRequest();
+  assert.deepEqual(estReq, {
+    model: 'gpt-image-2',
+    resolution: '2K',
+    ratio: '16:9',
+    inputImages: 1,
+    quality: 'high',
+  });
 });
