@@ -1549,7 +1549,7 @@
   background: var(--motion-scrim-solid);
 }
 .om-assets-page[data-video-panels] .om-assets-library > :is(.om-creator-pane, .om-assets-main) {
-  border: 1px solid var(--motion-border-subtle);
+  border: 1px solid light-dark(var(--motion-neutral-n3), var(--motion-raised));
   border-radius: 22px;
 }
 .om-assets-page[data-video-panels] .om-creator-pane {
@@ -1565,11 +1565,11 @@
   overflow-x: auto;
   gap: var(--motion-space-4);
 }
-.om-video-panel-modes .om-nav-item {
+[data-motion-studio] .om-video-panel-modes .om-nav-item {
   flex: none;
   min-height: 32px;
   padding: var(--motion-space-4) var(--motion-space-10);
-  font-size: var(--motion-text-md);
+  font-size: var(--motion-text-xs);
   line-height: 20px;
   white-space: nowrap;
 }
@@ -1885,7 +1885,7 @@ video.om-hero-model-art {
   border-radius: var(--motion-radius-step-14);
   background: var(--ea-card, var(--motion-raised));
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 9%, transparent), var(--motion-shadow-xs);
+  box-shadow: var(--motion-shadow-xs);
   display: grid;
   gap: var(--motion-space-8);
 }
@@ -2156,7 +2156,7 @@ video.om-hero-model-art {
   border-radius: var(--motion-radius-step-14);
   background: var(--ea-card, var(--motion-raised));
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 9%, transparent), var(--motion-shadow-xs);
+  box-shadow: var(--motion-shadow-xs);
   display: grid;
   gap: var(--motion-space-6);
   transition: border-color var(--motion-duration-fast) ease;
@@ -2236,7 +2236,7 @@ video.om-hero-model-art {
   border-radius: var(--motion-radius-step-14);
   background: var(--ea-card, var(--motion-raised));
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 9%, transparent), var(--motion-shadow-xs);
+  box-shadow: var(--motion-shadow-xs);
   overflow: hidden;
   display: grid;
 }
