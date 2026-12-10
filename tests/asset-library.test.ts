@@ -1157,4 +1157,28 @@ test('full media filename queries with spaces match strictly without fuzzy false
   const renamedHit = await library.list({ query: 'Summer Beach Sunset 01.png' });
   assert.equal(renamedHit.total, 1);
   assert.deepEqual(renamedHit.assets.map(asset => asset.id), [first.id]);
+
+  // Unicode NFD/NFC normalization: macOS NFD filenames match NFC queries (and vice versa), including after rename.
+  const nfdName = 'Cafe\u0301 Banner 01.png';
+  const nfcName = 'Caf\u00e9 Banner 01.png';
+  assert.notEqual(nfdName, nfcName);
+  const accentedNfd = await library.importFile(sample, { requestId: 'unicode-file-nfd', name: nfdName });
+  const accentedNfc = await library.importFile(sample, { requestId: 'unicode-file-nfc', name: 'R\u00e9sum\u00e9 Cover.png' });
+
+  const nfcQueryHit = await library.list({ query: nfcName });
+  assert.equal(nfcQueryHit.total, 1);
+  assert.deepEqual(nfcQueryHit.assets.map(asset => asset.id), [accentedNfd.id]);
+
+  const nfdQueryHit = await library.list({ query: 'Re\u0301sume\u0301 Cover.png' });
+  assert.equal(nfdQueryHit.total, 1);
+  assert.deepEqual(nfdQueryHit.assets.map(asset => asset.id), [accentedNfc.id]);
+
+  await library.update(accentedNfd.id, { name: 'Localized Poster' });
+  const renamedNfcQueryHit = await library.list({ query: 'CAF\u00c9 BANNER 01.PNG' });
+  assert.equal(renamedNfcQueryHit.total, 1);
+  assert.deepEqual(renamedNfcQueryHit.assets.map(asset => asset.id), [accentedNfd.id]);
+
+  const accentedMiss = await library.list({ query: 'Caf\u00e9 Banner 02.png' });
+  assert.equal(accentedMiss.total, 0);
+  assert.deepEqual(accentedMiss.assets, []);
 }, false));

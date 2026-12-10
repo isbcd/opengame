@@ -15,12 +15,16 @@ import { probeLibraryMedia } from './asset-probe.ts';
 
 const MEDIA_FILENAME_QUERY_RE = /\S.*\.(png|jpe?g|webp|gif|avif|mp4|mov|webm|mkv|m4v|mp3|wav|m4a|aac|ogg|opus|flac|glb|gltf)$/i;
 
+function normalizeExactFilename(value: string): string {
+  return value.trim().normalize('NFC').toLowerCase();
+}
+
 function filterAssetsByFilename(assets: readonly LibraryAsset[], query: string): LibraryAsset[] {
-  const needle = query.trim().toLowerCase();
+  const needle = normalizeExactFilename(query);
   const namesOf = (asset: LibraryAsset) => {
-    const names = [asset.name.trim().toLowerCase()];
+    const names = [normalizeExactFilename(asset.name)];
     for (const version of asset.versions) {
-      const versionName = version.name?.trim().toLowerCase();
+      const versionName = version.name ? normalizeExactFilename(version.name) : '';
       if (versionName) names.push(versionName);
     }
     return names;
