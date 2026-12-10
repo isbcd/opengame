@@ -113,6 +113,8 @@ describe('reportSuperAgentFailure', () => {
     expect(error.name).toBe('SuperAgentFailure');
     expect(context.tags).toEqual({
       area: 'super_agent',
+      // No route resolver is registered in this file; the app registers Studio's routes.
+      route: '(unresolved)',
       super_agent_failure: 'send_failed',
       super_agent_error_code: 'PILOT_UNAVAILABLE',
       super_agent_stage: 'turn',
@@ -139,12 +141,40 @@ describe('reportSuperAgentFailure', () => {
       waitedSeconds: Number.NaN,
     });
     const [, context] = captured(sdk)[0]!;
-    expect(context.tags.super_agent_error_code).toBe('invalid');
+    expect(context.tags.super_agent_error_code).toBe('unrecognized');
     expect(context.tags.super_agent_stage).toBe('invalid');
     expect(context.tags.conversation_id).toBeUndefined();
     expect(context.tags.turn_id).toBeUndefined();
-    expect(context.extra).toEqual({ error_name: 'invalid' });
+    expect(context.extra).toBeUndefined();
+    expect(context.fingerprint).toEqual(['super-agent', 'preview_load_failed', 'unrecognized']);
     expectNoSecrets(captured(sdk));
+  });
+
+  it('passes only known error codes and drops credential-shaped identifiers', () => {
+    const sdk = recordingSdk();
+    const ticket = 'amr-tmp-5f3c9e1d2b7a4c6e8f0a1b2c3d4e5f60';
+    const codes = ['MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'SOMETHING_NEW', ticket, 'AKIAABCDEFGHIJKLMNOP', 'http_999'];
+    for (const errorCode of codes) reportSuperAgentFailure('send_failed', { conversationId: 'chat-1', errorCode });
+    expect(captured(sdk).map(([, context]) => context.tags.super_agent_error_code)).toEqual([
+      'MODEL_ERROR', 'MODEL_LOCKED', 'http_503', 'turn_limit', 'unrecognized', 'unrecognized', 'unrecognized', 'unrecognized',
+    ]);
+    vi.mocked(sdk.captureException).mockClear();
+    reportSuperAgentFailure('turn_failed', {
+      conversationId: ticket,
+      turnId: 'amr-grant-0123456789abcdef',
+      requestId: 'sk-live-0123456789abcdef',
+      threadId: 'pilot-session-1',
+      projectId: 'secret_token_value',
+      engine: ticket,
+      stage: 'running',
+    });
+    const [, context] = captured(sdk)[0]!;
+    expect(context.tags.conversation_id).toBeUndefined();
+    expect(context.tags.turn_id).toBeUndefined();
+    expect(context.tags.super_agent_engine).toBe('invalid');
+    expect(context.tags.super_agent_stage).toBe('running');
+    expect(context.extra).toEqual({ thread_id: 'pilot-session-1' });
+    expect(JSON.stringify(captured(sdk))).not.toMatch(/amr-tmp|amr-grant|sk-live|secret_token/);
   });
 
   it('derives closed error codes from status, network failures and names', () => {
@@ -152,7 +182,10 @@ describe('reportSuperAgentFailure', () => {
       errorCode: 'http_429', httpStatus: 429, errorName: 'Error',
     });
     expect(describeSuperAgentError(new TypeError('Failed to fetch'))).toEqual({ errorCode: 'network_error', errorName: 'TypeError' });
-    expect(describeSuperAgentError(Object.assign(new Error('x'), { code: PROMPT }))).toEqual({ errorCode: 'unknown', errorName: 'Error' });
+    expect(describeSuperAgentError(Object.assign(new Error('x'), { code: PROMPT }))).toEqual({ errorCode: 'unrecognized', errorName: 'Error' });
+    expect(describeSuperAgentError(Object.assign(new Error('x'), { code: 'MODEL_LOCKED', status: 409, name: BEARER }))).toEqual({
+      errorCode: 'MODEL_LOCKED', httpStatus: 409,
+    });
     expect(describeSuperAgentError('plain string')).toEqual({ errorCode: 'unknown' });
   });
 
@@ -161,6 +194,20 @@ describe('reportSuperAgentFailure', () => {
     rememberSuperAgentTurn('chat-1', 'turn-7');
     reportSuperAgentFailure('preview_load_failed', { conversationId: 'chat-1', errorCode: 'startup_timeout' });
     expect(captured(sdk)[0]![1].tags.turn_id).toBe('turn-7');
+  });
+
+  it('never falls back to a remembered turn ID that quotes text, nor to the turn before it', () => {
+    const sdk = recordingSdk();
+    rememberSuperAgentTurn('chat-1', 'turn-7');
+    rememberSuperAgentTurn('chat-1', `turn ${PROMPT}`);
+    reportSuperAgentFailure('preview_load_failed', { conversationId: 'chat-1', errorCode: 'startup_timeout' });
+    // A snapshot whose tracking turn ID quotes the prompt, seen by the watch, then a preview failure without a turn.
+    const watch = new SuperAgentTurnWatch({ report: vi.fn() });
+    watch.observe(chat({ id: 'chat-2', messages: [{ id: 'u1', role: 'user', text: PROMPT, createdAt: 1, trackingTurnId: `${PROMPT} ${BEARER}` }] }));
+    reportSuperAgentFailure('preview_load_failed', { conversationId: 'chat-2', errorCode: 'startup_failed' });
+    watch.dispose();
+    expect(captured(sdk).map(([, context]) => context.tags.turn_id)).toEqual([undefined, undefined]);
+    expectNoSecrets(captured(sdk));
   });
 
   it('is a no-op when browser observability is off', () => {
@@ -365,6 +412,87 @@ describe('SuperAgentTurnWatch', () => {
       watch.dispose();
       advance(SUPER_AGENT_STALL_THRESHOLD_MS * 2);
       expect(report).not.toHaveBeenCalled();
+    });
+
+    it('does not report the same turn again after switching away and back (A to B to A)', () => {
+      const report = vi.fn();
+      const watch = new SuperAgentTurnWatch({ report, now: () => now });
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(1);
+      watch.observe(chat({ id: 'chat-2', state: 'idle' }));
+      advance(1_000);
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 3);
+      expect(report).toHaveBeenCalledTimes(1);
+
+      // The next turn of the same conversation still reports.
+      watch.observe(chat({
+        updatedAt: 100,
+        messages: [...chat().messages, { id: 'u2', role: 'user', text: 'next', createdAt: 3, trackingTurnId: 'turn-2' }],
+      }));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ conversationId: 'chat-1', turnId: 'turn-2' }));
+      watch.dispose();
+    });
+
+    it('does not report the same turn again after the workspace remounts', () => {
+      const report = vi.fn();
+      const first = new SuperAgentTurnWatch({ report, now: () => now });
+      first.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      first.noteStreamExhausted('chat-1', { attempts: 6, reason: 'retry_budget' });
+      first.observe(chat({ state: 'failed', updatedAt: 20, errorCode: 'MODEL_ERROR' }));
+      first.dispose();
+      expect(report.mock.calls.map(([point]) => point)).toEqual(['stream_stalled', 'stream_reconnect_exhausted', 'turn_failed']);
+
+      const second = new SuperAgentTurnWatch({ report, now: () => now });
+      second.observe(chat({ updatedAt: 21 }));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 2);
+      second.noteStreamExhausted('chat-1', { attempts: 6, reason: 'retry_budget' });
+      second.observe(chat({ state: 'failed', updatedAt: 22, errorCode: 'MODEL_ERROR' }));
+      expect(report).toHaveBeenCalledTimes(3);
+
+      // A later turn reports again.
+      second.observe(chat({
+        updatedAt: 200,
+        messages: [...chat().messages, { id: 'u2', role: 'user', text: 'next', createdAt: 3, trackingTurnId: 'turn-2' }],
+      }));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(4);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ turnId: 'turn-2' }));
+      second.dispose();
+    });
+
+    it('waits a full minute again when a reconnect brings new progress, and reports once at 60 seconds otherwise', () => {
+      const report = vi.fn();
+      const watch = new SuperAgentTurnWatch({ report, now: () => now });
+      watch.observe(chat());
+      advance(59_000);
+      watch.noteStreamError('chat-1');
+      watch.observe(chat());
+      advance(1_000);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ waitedSeconds: 60, reconnects: 1 }));
+
+      const next = chat({
+        updatedAt: 300,
+        messages: [...chat().messages, { id: 'u3', role: 'user', text: 'next', createdAt: 4, trackingTurnId: 'turn-3' }],
+      });
+      watch.observe(next);
+      advance(59_000);
+      watch.noteStreamError('chat-1');
+      watch.observe({
+        ...next,
+        updatedAt: 301,
+        messages: [...next.messages, { id: 'a3', role: 'assistant', text: 'Reconnected with news', createdAt: 5, status: 'streaming' }],
+      });
+      advance(59_000);
+      expect(report).toHaveBeenCalledTimes(1);
+      advance(1_000);
+      expect(report).toHaveBeenCalledTimes(2);
+      watch.dispose();
     });
   });
 });

@@ -11,12 +11,12 @@ import {
   captureBrowserException,
   captureReactBoundaryError,
   createReactRootErrorHandlers,
-  describeBrowserRoute,
   flushBrowserObservability,
   initBrowserObservability,
   isBrowserObservabilityEnabled,
   recordPerformanceMetric,
   resetBrowserObservabilityForTests,
+  setBrowserRouteResolver,
   setObservabilityContext,
   waitForBrowserObservabilityReady,
   type SentryBrowserSdkLike,
@@ -85,6 +85,8 @@ describe('@openmotion/observability/browser', () => {
       '/api/projects/p/image-thumbnail/assets/image.webp', '/api/projects/p/renders/file/export.mp4',
       '/motion-api/assets/a/versions/v/file', '/motion-api/assets/a/versions/v/file?frame=1', '/motion-api/assets/a/versions/v/thumbnail',
       '/motion-api/project-archives/a/file', '/motion-api/exports/j/view', '/api/render/j/view?frame=1', '/api/render/j/download',
+      // `file` is the third alias of the export redirect (OPEND-6849).
+      '/api/exports/j/file', '/motion-api/exports/j/file', '/motion-api/render/j/file?download=1', '/cloud-api/exports/j/file#x',
       '/api/templates/t/poster', '/motion-api/templates/t/source/assets/font.woff2', '/api/template-source/t/logo.svg',
       'https://storage.example.test/catalog/blobs/b',
       // Both servers accept `/cloud-api/` for every route, so its storage redirects stay excluded (OPEND-6849).
@@ -108,14 +110,82 @@ describe('@openmotion/observability/browser', () => {
     expect(propagates('https://other.example.test/cloud-api/super-agent/chats')).toBe(false);
   });
 
-  it('describes routes without identifiers, query strings or fragments', () => {
-    expect(describeBrowserRoute('/')).toBe('/');
-    expect(describeBrowserRoute('/agent')).toBe('/agent');
-    expect(describeBrowserRoute('/agent/2f1c7a7e-1b2d-4c1e-9f00-1234567890ab')).toBe('/agent/:id');
-    expect(describeBrowserRoute('/settings/models?token=secret#x')).toBe('/settings/models');
-    expect(describeBrowserRoute('/game/My%20Game/edit')).toBe('/game/:id/edit');
-    expect(describeBrowserRoute('/templates/abc123/x/y/z')).toBe('/templates/:id/x/y/…');
-    expect(describeBrowserRoute('/user@example.com')).toBe('/:id');
+  it('redacts strict-privacy events after Lens sanitizes them and leaves other events alone', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    setBrowserRouteResolver(path => (path.startsWith('/agent/') ? '/agent/:chatId' : null));
+    window.history.replaceState(null, '', '/agent/plantedmarker?q=typed%20prompt#frag');
+    try {
+      initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+      const strict = new Error('typed prompt amr-tmp-0123456789abcdef');
+      captureBrowserException(strict, { area: 'super_agent', strictPrivacy: true });
+      expect(sdk.captureException).toHaveBeenLastCalledWith(strict, { tags: { route: '/agent/:chatId', area: 'super_agent' } });
+      const beforeSend = getOptions()!.beforeSend as (event: Record<string, any>, hint?: unknown) => Record<string, any> | null;
+      const event = () => ({
+        message: 'typed prompt',
+        transaction: '/agent/plantedmarker',
+        culprit: 'typed prompt',
+        tags: { route: '/agent/:chatId' },
+        exception: { values: [
+          { type: 'Error', value: 'typed prompt amr-tmp-0123456789abcdef', stacktrace: { frames: [{ filename: 'https://app.test/assets/a.js?v=typed', abs_path: 'https://app.test/assets/a.js#typed' }] } },
+          { type: 'TypeError', value: "Cannot read properties of undefined (reading 'turns')" },
+          { type: 'TypeError', value: 'Failed to fetch dynamically imported module: https://app.test/assets/Page-abc.js?q=typed' },
+          { type: 'Error', value: 'Minified React error #185; visit https://react.dev/errors/185?args[]=typed for the full message' },
+        ] },
+        request: { url: 'https://app.test/agent/plantedmarker?q=typed', headers: { 'User-Agent': 'UA', Referer: 'https://app.test/?q=typed' }, query_string: 'q=typed' },
+        breadcrumbs: [
+          { category: 'console', level: 'warning', message: 'typed prompt', data: { arguments: ['typed prompt'], logger: 'console' } },
+          { category: 'sentry.event', level: 'error', event_id: 'e1', message: 'Error: typed prompt' },
+          { category: 'ui.click', message: 'button[title="typed prompt"]' },
+          { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats?prompt=typed#x', request_body_size: 9 } },
+          { category: 'navigation', data: { from: '/agent/plantedmarker?q=typed', to: '/somewhere/plantedmarker' } },
+        ],
+      });
+      const redacted = beforeSend(event(), { originalException: strict })!;
+      expect(redacted.message).toBeUndefined();
+      expect(redacted.culprit).toBeUndefined();
+      expect(redacted.transaction).toBe('/agent/:chatId');
+      expect(redacted.exception.values.map((value: { value: string }) => value.value)).toEqual([
+        '[redacted]',
+        "Cannot read properties of undefined (reading 'turns')",
+        'Failed to fetch dynamically imported module',
+        'Minified React error #185',
+      ]);
+      expect(redacted.exception.values[0].stacktrace.frames[0]).toMatchObject({
+        filename: 'https://app.test/assets/a.js', abs_path: 'https://app.test/assets/a.js',
+      });
+      expect(redacted.request).toEqual({ url: `${window.location.origin}/agent/:chatId`, headers: { 'User-Agent': 'UA' } });
+      expect(redacted.breadcrumbs).toEqual([
+        { category: 'console', level: 'warning' },
+        { category: 'sentry.event', level: 'error', event_id: 'e1' },
+        { category: 'ui.click' },
+        { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats' } },
+        { category: 'navigation', data: { from: '/agent/:chatId', to: '(unresolved)' } },
+      ]);
+      expect(JSON.stringify(redacted)).not.toMatch(/typed|plantedmarker|amr-tmp/);
+
+      // Events of errors reported without `strictPrivacy` keep Lens's sanitization only.
+      const plain = beforeSend(event(), { originalException: new Error('typed prompt') })!;
+      expect(plain.exception.values[0].value).toBe('typed prompt amr-tmp-0123456789abcdef');
+      expect(plain.transaction).toBe('/agent/plantedmarker');
+    } finally {
+      setBrowserRouteResolver(null);
+    }
+  });
+
+  it('reports an unresolved route when no resolver is registered or it answers with free text', () => {
+    const { sdk } = createFakeSdk();
+    window.history.replaceState(null, '', '/plantedmarker?q=typed');
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+    captureBrowserException(new Error('a'), { strictPrivacy: true });
+    expect(sdk.captureException).toHaveBeenLastCalledWith(expect.any(Error), { tags: { route: '(unresolved)' } });
+    setBrowserRouteResolver(path => `${path} typed`);
+    try {
+      captureBrowserException(new Error('b'), { strictPrivacy: true });
+      expect(sdk.captureException).toHaveBeenLastCalledWith(expect.any(Error), { tags: { route: '(unresolved)' } });
+    } finally {
+      setBrowserRouteResolver(null);
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('passes per-event boundary context, severity and fingerprint without changing the default calls', () => {
@@ -146,16 +216,22 @@ describe('@openmotion/observability/browser', () => {
   it('replays buffered boundary context once the lazy SDK loads', async () => {
     const { sdk } = createFakeSdk();
     initBrowserObservability({ loader: async () => sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+    setBrowserRouteResolver(path => (path.startsWith('/settings') ? '/settings/:section' : null));
+    window.history.replaceState(null, '', '/settings/general');
     captureReactBoundaryError(new Error('early'), { componentStack: '\n in Settings' }, 'SettingsSurfaceBoundary', {
-      tags: { route: '/settings' },
+      strictPrivacy: true,
     });
+    // The route is the page the crash happened on, not the page when the SDK finished loading.
+    window.history.replaceState(null, '', '/agent/elsewhere');
+    setBrowserRouteResolver(null);
     captureBrowserException(new Error('early send'), { level: 'warning', fingerprint: ['a', 'b'] });
     expect(await waitForBrowserObservabilityReady()).toBe(true);
     expect(sdk.captureReactException).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'early' }),
       { componentStack: '\n in Settings' },
-      { tags: { route: '/settings', error_boundary: 'SettingsSurfaceBoundary' } },
+      { tags: { route: '/settings/:section', error_boundary: 'SettingsSurfaceBoundary' } },
     );
+    window.history.replaceState(null, '', '/');
     expect(sdk.captureException).toHaveBeenCalledWith(expect.any(Error), { level: 'warning', fingerprint: ['a', 'b'] });
   });
 

@@ -117,7 +117,9 @@ it('shows the generic page error, not the settings error, when a game page fails
   expect(surface?.closest('.om-super-agent-host')).toBeTruthy();
   expect(container.textContent).toContain('This page ran into a problem');
   expect(container.textContent).not.toContain('Could not load settings');
-  expect(recordBrowserDiagnostic).toHaveBeenCalledWith('route_error', 'Game page exploded', expect.any(String));
+  // The diagnostic names the error type only: its message may quote user input (OPEND-6849).
+  expect(recordBrowserDiagnostic).toHaveBeenCalledWith('route_error', 'Error', expect.any(String));
+  expect(JSON.stringify(vi.mocked(recordBrowserDiagnostic).mock.calls.filter(([kind]) => kind === 'route_error'))).not.toContain('exploded');
 
   failing.page = false;
   const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Try again')!;
@@ -159,13 +161,14 @@ it('keeps the settings error for a failing settings route', async () => {
   expect(container.textContent).not.toContain('This page ran into a problem');
   expect(container.querySelector('[data-route-error]')).toBeNull();
   expect(container.querySelector('[data-route-error-community]')).toBeNull();
-  expect(recordBrowserDiagnostic).toHaveBeenCalledWith('settings_error', 'Settings page exploded', expect.any(String));
+  expect(recordBrowserDiagnostic).toHaveBeenCalledWith('settings_error', 'Error', expect.any(String));
+  expect(JSON.stringify(vi.mocked(recordBrowserDiagnostic).mock.calls.filter(([kind]) => kind === 'settings_error'))).not.toContain('exploded');
 });
 
 // OPEND-6849: React stops a caught render error at the boundary, so the boundary itself reports it.
-it('reports a page render failure to Sentry once with its route and still shows the recovery page', async () => {
+it('reports a page render failure to Sentry once with its route pattern and still shows the recovery page', async () => {
   const sdk = recordSentry();
-  window.history.replaceState(null, '', '/agent/2f1c7a7e-1b2d-4c1e-9f00-1234567890ab?prompt=secret');
+  window.history.replaceState(null, '', '/agent/plantedmarker?prompt=secret');
   await renderRoute('/studios/game');
   expect(container.querySelector('[data-route-error]')).toBeTruthy();
   expect(container.textContent).toContain('This page ran into a problem');
@@ -173,10 +176,10 @@ it('reports a page render failure to Sentry once with its route and still shows 
   expect(sdk.captureReactException).toHaveBeenCalledWith(
     expect.objectContaining({ message: 'Game page exploded' }),
     { componentStack: expect.any(String) },
-    { tags: { route: '/agent/:id', error_boundary: 'RouteErrorBoundary' } },
+    { tags: { route: '/agent/:chatId', error_boundary: 'RouteErrorBoundary' } },
   );
   expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
-  expect(JSON.stringify(vi.mocked(sdk.captureReactException).mock.calls[0]?.[2])).not.toContain('secret');
+  expect(JSON.stringify(vi.mocked(sdk.captureReactException).mock.calls[0]?.[2])).not.toMatch(/secret|plantedmarker/);
 });
 
 it('reports a settings render failure to Sentry once from the settings boundary', async () => {
@@ -189,7 +192,7 @@ it('reports a settings render failure to Sentry once from the settings boundary'
   expect(sdk.captureReactException).toHaveBeenCalledWith(
     expect.objectContaining({ message: 'Settings page exploded' }),
     { componentStack: expect.any(String) },
-    { tags: { route: '/settings/general', error_boundary: 'SettingsSurfaceBoundary' } },
+    { tags: { route: '/settings/:section', error_boundary: 'SettingsSurfaceBoundary' } },
   );
   expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
 });

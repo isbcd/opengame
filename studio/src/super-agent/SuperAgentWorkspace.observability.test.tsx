@@ -254,6 +254,27 @@ it('reports a failed send with the conversation, its request ID and the error co
   expectNoSecrets(captures);
 });
 
+it.each([
+  ['an unknown code', 'NEW_UPSTREAM_CODE'],
+  ['a bare short-lived ticket as the code', 'amr-tmp-5f3c9e1d2b7a4c6e8f0a1b2c3d4e5f60'],
+  ['the prompt as the code', PROMPT],
+])('reports a failed send whose response carries %s as unrecognized, in the tag and the grouping key', async (_label, code) => {
+  const sdk = recordingSdk();
+  installFetch(snapshot({}), url => (url === `${SUPER_AGENT_API}/chats/${CHAT_ID}/turn` ? json({ error: 'Rejected', code }, 502) : undefined));
+  await renderWorkspace();
+  await typeInComposer(PROMPT);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await flush();
+
+  const captures = superAgentCaptures(sdk);
+  expect(captures).toHaveLength(1);
+  const [, context] = captures[0]!;
+  expect(context.tags).toMatchObject({ super_agent_error_code: 'unrecognized', http_status: '502' });
+  expect(context.fingerprint).toEqual(['super-agent', 'send_failed', 'unrecognized']);
+  expect(JSON.stringify(captures)).not.toContain(code);
+  expectNoSecrets(captures);
+});
+
 it('reports a turn that ends failed on the open stream once, without its error text', async () => {
   const sdk = recordingSdk();
   const running = snapshot({
