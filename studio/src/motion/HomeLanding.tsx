@@ -234,7 +234,8 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const hubId = (entry.target as HTMLElement).dataset.hub;
-        if (!entry.isIntersecting || !hubId || cardEntryIds.current.has(hubId)) continue;
+        // The first callback reports any overlap as intersecting; only a card at least half visible counts as seen.
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !hubId || cardEntryIds.current.has(hubId)) continue;
         const entryId = newTrackingId();
         cardEntryIds.current.set(hubId, entryId);
         send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId });

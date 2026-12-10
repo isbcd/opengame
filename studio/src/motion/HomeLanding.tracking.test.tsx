@@ -22,10 +22,10 @@ class FakeObserver {
   unobserve(target: Element) { this.observed.delete(target); }
   disconnect() { this.observed.clear(); }
   takeRecords() { return []; }
-  static show(target: Element) {
+  static show(target: Element, intersectionRatio = 0.6) {
     for (const observer of FakeObserver.all) {
       if (!observer.observed.has(target)) continue;
-      observer.callback([{ target, isIntersecting: true, intersectionRatio: 0.6 } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+      observer.callback([{ target, isIntersecting: true, intersectionRatio } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
     }
   }
 }
@@ -62,6 +62,10 @@ const card = (hubId: string) => container.querySelector<HTMLElement>(`[data-hub=
 it('reports each model card once when it comes into view, and joins its click by the same entry_id', async () => {
   const onOpenModelHub = render(true);
   expect(card('happywan')).toBeTruthy();
+  // A sliver at the rail's edge is not a view yet.
+  act(() => FakeObserver.show(card('happywan'), 0.1));
+  await flush();
+  expect(sent.filter(row => row.event === 'surface_view')).toEqual([]);
   act(() => FakeObserver.show(card('happywan')));
   act(() => FakeObserver.show(card('happywan')));
   await flush();

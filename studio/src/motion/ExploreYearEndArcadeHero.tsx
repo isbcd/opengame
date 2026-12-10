@@ -648,16 +648,17 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  // Per-channel exposure: once the screen is revealed, each perk channel shown counts once per hero entry.
+  // Per-channel exposure: once the screen is revealed and actually seen (hero in view, no launch modal over it), each perk
+  // channel shown counts once per hero entry.
   const channelViewsRef = useRef(new Set<string>());
   useEffect(() => {
-    if (!active || !wiped || easterEggActive) return;
+    if (!playing || !wiped || easterEggActive) return;
     const channel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
     const key = `${entryId}|${channel.id}`;
     if (channelViewsRef.current.has(key)) return;
     channelViewsRef.current.add(key);
     reportYearEndChannelView(channel.id, (ARCADE_CHANNELS[channelIdx] ? channelIdx : 0) + 1, entryId);
-  }, [active, wiped, easterEggActive, channelIdx, entryId]);
+  }, [playing, wiped, easterEggActive, channelIdx, entryId]);
 
   const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, YEAR_END_PRICING);
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>, slideId?: string) => {
