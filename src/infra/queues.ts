@@ -193,6 +193,10 @@ export function buildLibraryMoveJobId(workspaceId: string, versionId: string): s
   return `libmove__${workspaceId}__${versionId}`;
 }
 
+export function buildLibraryCopyJobId(workspaceId: string, sourceId: string): string {
+  return `libcopy__${workspaceId}__${sourceId}`;
+}
+
 export function buildVideoSpriteJobId(workspaceId: string, sha256: string): string {
   return `sprite__${workspaceId}__${sha256}`;
 }
@@ -241,6 +245,8 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
       return 5;
     case 'shelf_index':
       return 6;
+    case 'library_copy':
+      return 7;
     case 'library_move':
       return 8;
     case 'generate_preview_proxy':
@@ -328,6 +334,8 @@ export class QueueService {
                     })()
                 : name === 'library_move'
                   ? buildLibraryMoveJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_move']).versionId)
+                : name === 'library_copy'
+                  ? buildLibraryCopyJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_copy']).sourceId)
                 : 'jobId' in validated && typeof validated.jobId === 'string'
                   ? validated.jobId
                   : undefined;

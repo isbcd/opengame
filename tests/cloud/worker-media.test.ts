@@ -43,6 +43,7 @@ import {
   buildPreviewProxyJobId,
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
+  type QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
 import { jobChannel, projectChannel } from '../../src/infra/redis.ts';
@@ -91,6 +92,7 @@ import {
   handleMediaProbeJob,
   handleUploadCommitJob,
   handleShelfIndexJob,
+  handleLibraryCopyJob,
   handleLibraryMoveJob,
   handleUrlFetchJob,
   processMediaIngestJob,
@@ -277,6 +279,10 @@ function createFakeDb(options: {
 
   const exec: Record<string, unknown> = {
     select: () => makeSelect(),
+    execute: async () => {
+      trace.push('db:execute');
+      return [];
+    },
     insert: (table: unknown) => ({
       values(values: unknown) {
         trace.push(`db:insert`);
@@ -3357,72 +3363,79 @@ function isCloudErrorLike(error: unknown): boolean {
 describe('worker-media: project uploads join the workspace library (OPEND-6773)', () => {
   const clip = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
   const clipSha = createHash('sha256').update(clip).digest('hex');
-  const projectSelects = [
-    [{ id: PID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1 }],
-    [],
-    [{ maxVer: 1 }],
-    [{ maxSeq: 1 }],
-    [{ id: '66666666-6666-4666-8666-666666666666' }],
-  ];
+  const probeClip = async () => ({
+    modality: 'video' as const,
+    mimeType: 'video/mp4',
+    extension: 'mp4',
+    sizeBytes: clip.byteLength,
+    width: 640,
+    height: 360,
+    durationSec: 2,
+  });
+  const otherCopy = { assetId: '77777777-7777-4777-8777-777777777777', versionId: '88888888-8888-4888-8888-888888888888' };
 
-  const upload = async (options: { library?: FakeLibraryFileStore; sameContent?: unknown[] }) => {
+  it('queues a library copy of a committed project upload without touching the library itself', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-project-library-'));
     try {
       const storage = new InMemoryStorage();
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, clip, 'video/mp4');
-      const ticketRow = {
-        id: UID_A,
-        workspaceId: WID_A,
-        userId: UID_A,
-        purpose: 'project_asset',
-        targetProjectId: PID_A,
-        targetAssetId: null,
-        targetPath: 'assets/clip.mp4',
-        filename: 'clip.mp4',
-        expectedMimeType: 'video/mp4',
-        expectedModality: 'video',
-        expectedSha256: clipSha,
-        maxBytes: 1_000_000,
-        s3StagingKey: stagingKey,
-        licenseS3StagingKey: null,
-        licenseFilename: null,
-        licenseMaxBytes: null,
-        state: 'uploaded',
-        requestId: 'req-project-library',
-        resultPayload: null,
-        error: null,
-        expiresAt: new Date(Date.now() + 60_000),
-      };
-      const inserted: Array<{ table: unknown; values: Record<string, unknown> }> = [];
-      const result = await handleUploadCommitJob(
+      const library = new FakeLibraryFileStore();
+      const queued: Array<{ name: string; payload: Record<string, unknown> }> = [];
+      const inserted: unknown[] = [];
+      const result = (await handleUploadCommitJob(
         {
           db: createFakeDb({
             selectQueue: [
-              [ticketRow],
-              ...(options.library ? [options.sameContent ?? []] : []),
-              ...projectSelects,
+              [
+                {
+                  id: UID_A,
+                  workspaceId: WID_A,
+                  userId: UID_A,
+                  purpose: 'project_asset',
+                  targetProjectId: PID_A,
+                  targetAssetId: null,
+                  targetPath: 'assets/clip.mp4',
+                  filename: 'clip.mp4',
+                  expectedMimeType: 'video/mp4',
+                  expectedModality: 'video',
+                  expectedSha256: clipSha,
+                  maxBytes: 1_000_000,
+                  s3StagingKey: stagingKey,
+                  licenseS3StagingKey: null,
+                  licenseFilename: null,
+                  licenseMaxBytes: null,
+                  state: 'uploaded',
+                  requestId: 'req-project-library',
+                  resultPayload: null,
+                  error: null,
+                  expiresAt: new Date(Date.now() + 60_000),
+                },
+              ],
+              [{ id: PID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1 }],
+              [],
+              [{ maxVer: 1 }],
+              [{ maxSeq: 1 }],
+              [{ id: '66666666-6666-4666-8666-666666666666' }],
             ],
             onInsert: (table, values) => {
-              inserted.push({ table, values: values as Record<string, unknown> });
+              inserted.push(table);
               return [values];
             },
           }),
           storage,
-          ...(options.library ? { library: options.library } : {}),
+          library,
+          queues: {
+            enqueueMediaIngest: (async (name: string, payload: Record<string, unknown>) => {
+              queued.push({ name, payload });
+              return undefined;
+            }) as unknown as QueueService['enqueueMediaIngest'],
+          },
           eventBus: { publish: async () => 1 },
           logger: SILENT_LOGGER,
           workerId: 'media-project-library-1',
           tmpBaseDir: tmpRoot,
-          probeMedia: async () => ({
-            modality: 'video',
-            mimeType: 'video/mp4',
-            extension: 'mp4',
-            sizeBytes: clip.byteLength,
-            width: 640,
-            height: 360,
-            durationSec: 2,
-          }),
+          probeMedia: probeClip,
           applyBlobDeltas: async () => {},
         },
         {
@@ -3434,62 +3447,133 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
           targetPath: 'assets/clip.mp4',
           name: 'Clip',
         },
+      )) as Record<string, unknown>;
+
+      assert.equal(result.projectPath, 'assets/clip.mp4');
+      assert.ok(inserted.includes(projectFiles), 'the project file is committed');
+      assert.equal(inserted.includes(assets) || inserted.includes(assetVersions), false);
+      assert.deepEqual(library.trace, [], 'the upload never waits on Shelf');
+      assert.deepEqual(
+        queued.find((job) => job.name === 'library_copy')?.payload,
+        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
       );
-      return { result: result as Record<string, unknown>, inserted, storage };
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  const copy = async (options: {
+    selectQueue: unknown[][];
+    library?: FakeLibraryFileStore;
+    onInsert?: (table: unknown, values: unknown) => unknown[];
+    probeMedia?: () => Promise<Awaited<ReturnType<typeof probeClip>>>;
+    trace?: string[];
+  }) => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-library-copy-'));
+    try {
+      const storage = new InMemoryStorage();
+      await storage.putObject(workspaceBlobKey(WID_A, clipSha), clip, 'video/mp4');
+      return await handleLibraryCopyJob(
+        {
+          db: createFakeDb({ selectQueue: options.selectQueue, onInsert: options.onInsert, trace: options.trace }),
+          storage,
+          library: options.library ?? new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1 },
+          logger: SILENT_LOGGER,
+          workerId: 'media-library-copy-1',
+          tmpBaseDir: tmpRoot,
+          probeMedia: options.probeMedia ?? probeClip,
+          applyBlobDeltas: async () => {},
+        },
+        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
+      );
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
   };
 
-  it('commits the project file and records the same bytes as a library upload version', async () => {
+  it('copies the project bytes into Shelf and records them as a library upload version under a lock', async () => {
     const library = new FakeLibraryFileStore();
-    const { result, inserted, storage } = await upload({ library });
+    const trace: string[] = [];
+    const inserted: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+    const result = await copy({
+      library,
+      trace,
+      selectQueue: [[], []],
+      onInsert: (table, values) => {
+        inserted.push({ table, values: values as Record<string, unknown> });
+        return [values];
+      },
+    });
 
-    assert.equal(result.projectPath, 'assets/clip.mp4');
-    assert.ok(storage.objects.has(workspaceBlobKey(WID_A, clipSha)), 'the project file stays in the S3 CAS');
-    assert.equal(typeof result.assetId, 'string');
-    assert.equal(typeof result.versionId, 'string');
+    assert.ok(result.status === 'copied');
     assert.deepEqual(library.bytesAt(`${result.assetId}/${result.versionId}/media.mp4`), clip);
-
     const asset = inserted.find((entry) => entry.table === assets)?.values;
     const version = inserted.find((entry) => entry.table === assetVersions)?.values;
     assert.equal(asset?.id, result.assetId);
-    assert.equal(asset?.modality, 'video');
     assert.equal(asset?.name, 'Clip');
+    assert.equal(asset?.modality, 'video');
     assert.equal(version?.id, result.versionId);
     assert.equal(version?.source, 'upload');
     assert.equal(version?.sha256, clipSha);
     assert.equal(version?.shelfProjectId, FAKE_LIBRARY_PROJECT);
+    assert.ok(trace.indexOf('db:execute') < trace.indexOf('db:insert'), 'the advisory lock is taken before inserting');
   });
 
-  it('reuses content the library already has instead of adding a second asset', async () => {
+  it('reuses the current library version of the same content instead of adding a second asset', async () => {
     const library = new FakeLibraryFileStore();
-    const existing = { assetId: '77777777-7777-4777-8777-777777777777', versionId: '88888888-8888-4888-8888-888888888888' };
-    const { result, inserted } = await upload({ library, sameContent: [existing] });
+    const result = await copy({ library, selectQueue: [[otherCopy]] });
 
-    assert.equal(result.projectPath, 'assets/clip.mp4');
-    assert.equal(result.assetId, existing.assetId);
-    assert.equal(result.versionId, existing.versionId);
+    assert.deepEqual(result, { status: 'reused', ...otherCopy });
     assert.deepEqual(library.trace, []);
-    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
   });
 
-  it('still commits the project file when the library write fails', async () => {
+  it('removes its Shelf file when a concurrent upload of the same content recorded a copy first', async () => {
+    const library = new FakeLibraryFileStore();
+    const result = await copy({ library, selectQueue: [[], [otherCopy]] });
+
+    assert.deepEqual(result, { status: 'reused', ...otherCopy });
+    assert.equal(library.trace.filter((entry) => entry.startsWith('put:')).length, 1);
+    assert.equal(library.files.size, 0, 'the unrecorded copy is removed');
+  });
+
+  it('removes its Shelf file and fails for a retry when the library transaction fails', async () => {
+    const library = new FakeLibraryFileStore();
+    await assert.rejects(
+      copy({
+        library,
+        selectQueue: [[], []],
+        onInsert: () => {
+          throw new Error('database unavailable');
+        },
+      }),
+      /database unavailable/,
+    );
+    assert.equal(library.files.size, 0);
+  });
+
+  it('fails for a retry, without recording anything, when Shelf rejects the write', async () => {
     const library = new FakeLibraryFileStore();
     library.failNextPut = new Error('shelf unavailable');
-    const { result, inserted } = await upload({ library });
-
-    assert.equal(result.projectPath, 'assets/clip.mp4');
-    assert.equal(result.assetId, undefined);
-    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
-    assert.ok(inserted.some((entry) => entry.table === projectFiles));
+    const inserted: unknown[] = [];
+    await assert.rejects(
+      copy({ library, selectQueue: [[], []], onInsert: (table, values) => (inserted.push(table), [values]) }),
+      /shelf unavailable/,
+    );
+    assert.deepEqual(inserted, []);
   });
 
-  it('keeps project uploads project-only when the worker has no library', async () => {
-    const { result, inserted } = await upload({});
+  it('skips files that are not image, video or audio', async () => {
+    const library = new FakeLibraryFileStore();
+    const result = await copy({
+      library,
+      selectQueue: [[]],
+      probeMedia: async () => {
+        throw new Error('not media');
+      },
+    });
 
-    assert.equal(result.projectPath, 'assets/clip.mp4');
-    assert.equal(result.assetId, undefined);
-    assert.equal(inserted.some((entry) => entry.table === assets || entry.table === assetVersions), false);
+    assert.deepEqual(result, { status: 'skipped', reason: 'not_media' });
+    assert.deepEqual(library.trace, []);
   });
 });
