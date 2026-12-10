@@ -1,13 +1,8 @@
-import {
-  normalizeSearchText,
-  parseSearchQuery,
-  rankSearchResults,
-  scoreSearchDocument,
-  type SearchDocumentInput,
-} from '../../../../shared/fuzzy-search';
+import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { compareGameCatalogOrder, type GameCard } from '../../../../shared/game-contract';
 import type { Translate } from '../../i18n/messages';
 import { buildGameSearchDoc, galleryGenreId } from '../../../../shared/game-gallery';
+import { rankRelaxedGameMatches } from '../../../../shared/game-search';
 
 export { buildGameSearchDoc };
 
@@ -41,76 +36,6 @@ export const GAME_POPULAR_SEARCH_TOPICS_EN: readonly string[] = [
 
 export function popularGameSearchTopics(locale: string): readonly string[] {
   return locale.startsWith('zh') ? GAME_POPULAR_SEARCH_TOPICS_ZH : GAME_POPULAR_SEARCH_TOPICS_EN;
-}
-
-function charBigrams(text: string): Set<string> {
-  const compact = text.replace(/\s+/g, '');
-  if (!compact) return new Set();
-  if (compact.length === 1) return new Set([compact]);
-  const out = new Set<string>();
-  for (let i = 0; i < compact.length - 1; i++) out.add(compact.slice(i, i + 2));
-  return out;
-}
-
-/**
- * Relaxed similarity scorer used only when strict `rankSearchResults` returns 0.
- * Finds games sharing partial sub-terms, individual CJK characters, or character bigrams
- * so users searching non-1:1 phrasing still discover closely related playable games.
- */
-function relaxedGameSimilarity(doc: SearchDocumentInput, query: string): number {
-  const normalized = normalizeSearchText(query);
-  if (!normalized) return 0;
-
-  const haystack = normalizeSearchText([
-    doc.title ?? '',
-    doc.subtitle ?? '',
-    doc.description ?? '',
-    ...(doc.tags ?? []),
-    ...(doc.aliases ?? []),
-  ].join(' '));
-  if (!haystack) return 0;
-  const compactHay = haystack.replace(/\s+/g, '');
-
-  let score = 0;
-  const parsed = parseSearchQuery(query);
-
-  // 1. Any individual concept group (or its synonym/related variants) matching on its own
-  if (parsed.groups.length > 1) {
-    for (const group of parsed.groups) {
-      const singleScore = scoreSearchDocument(doc, group.raw);
-      if (singleScore > 0) score += singleScore * 0.6;
-    }
-  }
-
-  // 2. Partial CJK character & bigram overlap
-  const cjkChars = [...new Set(normalized.match(/[\u4e00-\u9fff]/g) ?? [])];
-  if (cjkChars.length > 0) {
-    let charHits = 0;
-    for (const ch of cjkChars) {
-      if (compactHay.includes(ch)) charHits++;
-    }
-    if (charHits > 0) score += (charHits / cjkChars.length) * 1.4;
-
-    const qBigrams = charBigrams(cjkChars.join(''));
-    let bigramHits = 0;
-    for (const bg of qBigrams) {
-      if (compactHay.includes(bg)) bigramHits++;
-    }
-    if (bigramHits > 0) score += bigramHits * 1.2;
-  }
-
-  // 3. Relaxed ASCII word / prefix overlap (>= 3 chars on token boundaries so gibberish never false-matches)
-  const hayTokens = haystack.match(/[a-z0-9]{3,}/g) ?? [];
-  const asciiTokens = normalized.match(/[a-z0-9]{3,}/g) ?? [];
-  for (const tok of asciiTokens) {
-    if (hayTokens.some(ht => ht === tok)) {
-      score += 0.9;
-    } else if (tok.length >= 4 && hayTokens.some(ht => ht.startsWith(tok.slice(0, 4)) || (ht.length >= 4 && tok.startsWith(ht)))) {
-      score += 0.45;
-    }
-  }
-
-  return score;
 }
 
 /**
@@ -178,12 +103,7 @@ export function searchGamesWithFallback(
 
   // Fallback 2: Relaxed partial-term / character-similarity match across all published games.
   const searchPool = allPublishedGames.length > 0 ? allPublishedGames : scopedGames;
-  const relaxed = searchPool
-    .map((game, index) => ({ game, score: relaxedGameSimilarity(toDoc(game), needle), index }))
-    .filter(entry => entry.score >= 0.45)
-    .sort((a, b) => (b.score - a.score) || (a.index - b.index))
-    .slice(0, limit)
-    .map(entry => entry.game);
+  const relaxed = rankRelaxedGameMatches(searchPool, needle, toDoc, { minScore: 0.45, limit });
 
   if (relaxed.length > 0) {
     return { matches: [], fallbackKind: 'similar', fallbackGames: relaxed };

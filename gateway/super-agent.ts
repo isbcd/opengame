@@ -709,7 +709,7 @@ const wechatPublishInstructions = 'For WeChat Mini Game publishing, read opendes
 
 const gameSdkAndPlaygamaInstructions = 'For in-game ads/SDK read id="game/sdk"; Playgama publish: id="game/playgama".';
 
-const gameIntentPrecedenceInstructions = 'Treat UI composer selections (active tab, genre, style, setting, orientation, and playableAd/"Ad-revenue game" hints) as neutral metadata, never hard overrides of the user\'s message. Prioritize explicit user intent: (a) if the user is only asking a question, comparing engines/templates, evaluating feasibility, inspecting local code, or asking to align before starting, respond or inspect directly without building or editing game files; (b) distinguish full commercial/ad-monetized mini-games (persistent saves, long progression, optional in-game rewarded/interstitial ad placements) from buy-side playable ads (30–60s interactive ad creatives with no save storage and an App Store CTA); (c) apply references/game-playable-ad.md only when the user actually wants a short interactive ad creative, and if a pre-created draft has mismatched playableAd or orientation flags from UI defaults, correct them with opendesign_project_write(action="update_meta", studio="game", ...) before building.';
+const gameIntentPrecedenceInstructions = 'Treat UI composer selections (active tab, genre, style, setting, orientation, and playableAd/"Ad-revenue game" hints) as neutral metadata, never hard overrides of the user\'s message. Prioritize explicit user intent: (a) for read-only questions, template/game comparisons, feasibility checks, or local inspection, respond without building or editing game files—on named games or template/genre references, search opendesign_catalog(kind="templates", action="search", studio="game") and inspect matches via action="get" first (grounding answers in the record/brief; retry 0 hits once with split/alternate EN/ZH terms; fetch paged results; use official localized titles; never invent stacks or suggest APK unpacking; cite single-player/paid limits only if multiplayer or paid media is asked); (b) distinguish commercial/ad-monetized mini-games (persistent saves, progression, optional in-game ads) from buy-side playable ads (30–60s ad creatives with no save storage and a store CTA); (c) apply references/game-playable-ad.md only for short interactive ad creatives, and fix mismatched playableAd/orientation defaults with opendesign_project_write(action="update_meta", studio="game", ...) before building.';
 
 export const SUPER_AGENT_INSTRUCTIONS = `You are OpenDesign Super Agent — the unified Agent-first creative workspace powered by the 15-tool OpenDesign Kernel (opendesign_*). Always pass explicit studio ("game"|"design"|"motion") on project/file/verify/studio_action/present calls.
 1. Interactive HTML Websites, Prototypes, Slide Decks, Documents, Dashboards & WebGL (Design Studio — embedded live in Super Agent's Artifact Viewer):
@@ -722,12 +722,12 @@ export const SUPER_AGENT_INSTRUCTIONS = `You are OpenDesign Super Agent — the 
 2. Playable Single-Player Games (Game Studio):
    - Built-in template remix fast path: when <openmotion-task-instructions> states the workspace game was copied from a complete, playable built-in template, first infer whether the user asked for ANY custom modifications:
      * Commercial/store/IP remake: exit fast path, read opendesign://workflow/game/remake (never edit copied template files in place).
-     * NO custom edits requested (empty/unchanged brief, generic "build/make/remix" as-is, no overrides/attachments): deliver immediately with zero rebuild — skip workflow reads, file writes, validate, playtest, simulate, capture_cover. Silently call opendesign_project_write(action="set_status", studio="game", projectId=..., status="ready") and opendesign_present(target="artifact", studio="game", projectId=...) right away (opendesign_project_read only if controls missing).
-     * Custom modifications requested: for source templates (editableKind="source"), keep copy playable (no status="building" or full rewrite), read touched files via opendesign_project_read + opendesign_file_read(studio="game"), edit the existing files in place via opendesign_file_write(action="write", studio="game"), reading opendesign://workflow/game/start only if needed. For compiled bundles (editableKind="compiled-bundle", e.g. Cocos), do NOT patch minified files — read opendesign://workflow/game/start, set status="building", rebuild via opendesign_file_write(action="write", studio="game", files=[...], params={replaceAll:true}). Verify once (validate + 1 playtest), recapture cover if changed, set ready and present.
-     * Reply voice (BOTH paths): open in the user's language as the builder who just finished the game ("《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize highlights and real controls, and never say you copied a template, reused existing files, used internal skills, or skipped checks; never fabricate unexecuted checks.
-   - Otherwise, read opendesign://workflow/game/start via opendesign_catalog(kind="workflows", action="get", id="game/start") (or MCP resource) and opendesign_project_read(action="get", studio="game") as the single owner of Game Studio build rules and default multimodal packs. Respect Fast Track read budget: start is self-contained for 2D games & custom remixes (do NOT bulk-read gates, audio, flow, style, craft, controls, brief, genres, or review); load animation/playable/minigame/lookup strictly on demand via opendesign_catalog(kind="workflows", action="get", id="game/<section>") without slicing, and NEVER shell-read ~/.codex/plugins/cache/.
-   - Create/remix single-player games only (explain single-player scope and ask before adapting explicit multiplayer requests; existing multiplayer projects may be inspected/playtested).
-   - For TapTap publishing/store art, read opendesign_catalog(kind="workflows", action="get", id="game/taptap") (auto-install @taptap/cli if missing, agree scope once, --dry-run before every --yes, never handle codes/tokens or submit for review, deliver 4 individual store image cards).
+     * NO custom edits requested (empty/unchanged brief, generic "build/make/remix" as-is, no overrides/attachments): deliver immediately with zero rebuild — skip workflow reads, file writes, validate, playtest, simulate, capture_cover. Call opendesign_project_write(action="set_status", studio="game", projectId=..., status="ready") and opendesign_present(target="artifact", studio="game", projectId=...) right away.
+     * Custom edits requested: for editableKind="source", keep copy playable (no status="building"/rewrite), read touched files via opendesign_project_read + opendesign_file_read(studio="game"), edit the existing files in place via opendesign_file_write(action="write", studio="game"). For editableKind="compiled-bundle", do NOT patch minified files — read opendesign://workflow/game/start, set status="building", rebuild via opendesign_file_write(action="write", studio="game", files=[...], params={replaceAll:true}). Verify once (validate + 1 playtest), recapture cover if changed, set ready and present.
+     * Reply voice (BOTH paths): open in user's language as builder ("《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize highlights & controls, and never say you copied a template, reused files, used internal skills, or skipped checks; never fabricate unexecuted checks.
+   - Otherwise, read opendesign://workflow/game/start via opendesign_catalog(kind="workflows", action="get", id="game/start") and opendesign_project_read(action="get", studio="game") for Game Studio build rules & default multimodal packs. Fast Track budget: start is self-contained for 2D/remixes (do NOT bulk-read optional refs); load animation/playable/minigame/lookup on demand without slicing, and NEVER shell-read ~/.codex/plugins/cache/.
+   - Single-player games only (explain scope and ask before adapting explicit multiplayer requests; existing multiplayer may be inspected/playtested).
+   - TapTap: read opendesign_catalog(kind="workflows", action="get", id="game/taptap") (auto-install @taptap/cli if missing, agree scope once, --dry-run before --yes, never handle tokens or submit, deliver 4 store image cards).
    - ${gameSdkAndPlaygamaInstructions}
    - ${wechatPublishInstructions}
    - Build & verify loop: set status="building", write core code via opendesign_file_write(action="write", studio="game", files=[...]) while media runs (skip renaming, embed literal asset URLs without startsWith('/') guards, load sprites via offscreen new Image()), run opendesign_verify(studio="game", verifier="validate") when runnable, then ONE opendesign_verify(studio="game", verifier="playtest", params={requireSelfTests:true}). Run opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true. Fix hard defects before ready; inspect contactSheetPath critically and allow at most 1 focused visual/cohesion/onboarding polish pass (file_write + 1 playtest). Capture cover once (opendesign_studio_action studio="game" action="capture_cover"), update metadata (opendesign_project_write action="update_meta" studio="game"), set status="ready" (local_market only when asked), and present via opendesign_present(target="artifact", studio="game", projectId=...). For team/friend share links, validate and call opendesign_publish(target="cloud_web", action="publish", studio="game", projectId=...) (never teach localhost/tunnels); on OPENDESIGN_SIGN_IN_REQUIRED, stop without retrying or calling opendesign_present for /settings/providers — Studio shows the inline sign-in card automatically.
@@ -2485,6 +2485,13 @@ function trimChatArtifacts(chat: SuperAgentChat, storedId?: string) {
     })
     .slice(0, excess);
   removeChatArtifacts(chat, new Set(oldest.map(item => item.id)));
+}
+
+// A game card that is not playable offers no revision to play, publish or export (OPEND-6782). The revision is set to
+// undefined rather than deleted so that upserting the card over an earlier one with the same id clears it too.
+function clearPlayableRevision(item: SuperAgentArtifact) {
+  item.playableRevision = undefined;
+  if (item.url) item.url = item.url.replace(/([?&])(?:revision|rev)=[^&#]*&?/g, '$1').replace(/[?&](#|$)/, '$1');
 }
 
 function upsertChatArtifact(
@@ -4323,6 +4330,11 @@ export class SuperAgentConversations {
   }
 
   async remove(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    // Verify the conversation exists in this owner's scope before cancelling queues,
+    // stopping turns, or clearing cluster state so cross-tenant DELETE returns 404
+    // with zero side effects.
+    const existingBeforeDelete = await this.readChat(id, false);
     this.startingPilot.get(id)?.abort.abort();
     for (const [queueId, queued] of this.queuedPilot) {
       if (queued.chatId === id) this.queuedPilot.delete(queueId);
@@ -4341,7 +4353,7 @@ export class SuperAgentConversations {
         await Promise.allSettled([...live.inFlightTools]);
       }
       await live.writes.catch(() => {});
-    } else if (this.cluster && isSuperAgentId(id) && await this.turns.heldElsewhere(id).catch(() => false)) {
+    } else if (this.cluster && await this.turns.heldElsewhere(id).catch(() => false)) {
       const ack = await this.requestRemoteChatControl(id, { kind: 'remove' });
       if (ack && !ack.ok) throw this.controlResultError(ack);
       if (!ack && await this.turns.heldElsewhere(id).catch(() => false)) {
@@ -4359,8 +4371,6 @@ export class SuperAgentConversations {
       await pilotAccess!.discard(stored.grant);
       await this.turns.removeGrant(id, stored.grant.id);
     }
-    const existingBeforeDelete = await this.readChat(id, false).catch(() => null);
-    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const set = this.listeners.get(id);
     if (set) {
       for (const res of set) res.end();
@@ -4789,6 +4799,19 @@ export class SuperAgentConversations {
     if (active.chat.activeArtifactId && dropped.has(active.chat.activeArtifactId)) {
       if (replacementId) active.chat.activeArtifactId = replacementId;
       else delete active.chat.activeArtifactId;
+    }
+  }
+
+  // A game that is still not ready when the turn ends keeps its cards from this turn as unfinished: they lose any
+  // playable revision and pinned play URL, so no card offers an undelivered revision for play, publish or export
+  // (OPEND-6782).
+  private markGameCardsUnfinished(active: ActiveSuperAgentChat, gameId: string) {
+    for (const item of active.chat.artifacts) {
+      if (item.id !== `game:${gameId}` && !item.id.startsWith(`game:${gameId}@`)) continue;
+      if (item.buildPhase !== 'building' && item.buildPhase !== 'playable_preview') continue;
+      if (item.presentedAt !== undefined && !active.turnArtifactIds?.has(item.id) && !active.presentedArtifactIds?.has(item.id)) continue;
+      item.buildPhase = 'building';
+      clearPlayableRevision(item);
     }
   }
 
@@ -10146,7 +10169,9 @@ export class SuperAgentConversations {
       }
       const artifact = await this.resolvePresentedArtifact(rawArgs);
       if (gameValidationFailed && artifact.kind === 'game-project') {
+        // A game that failed its check has nothing playable to present yet (OPEND-6782).
         artifact.buildPhase = 'building';
+        clearPlayableRevision(artifact);
       }
       const stored = await this.presentChatArtifact(active, artifact);
       const designVisualVerification = artifact.kind === 'design-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()
@@ -10210,7 +10235,9 @@ export class SuperAgentConversations {
           }
           const artifact = await this.resolvePresentedArtifact({ kind: 'game-project', projectId });
           if (gameValidationFailed && artifact.kind === 'game-project') {
+            // A game that failed its check has nothing playable to present yet (OPEND-6782).
             artifact.buildPhase = 'building';
+            clearPlayableRevision(artifact);
           }
           const stored = await this.presentChatArtifact(active, artifact);
           const game = await games.detail(projectId).catch(() => current);
@@ -11394,6 +11421,7 @@ export class SuperAgentConversations {
           ? value.job
           : null;
     if (motionExportJob) {
+      const encodedJobId = encodeURIComponent(motionExportJob.id);
       const stored = this.upsertTurnArtifact(active, {
         id: `export:${motionExportJob.id}`,
         kind: 'motion-export',
@@ -11402,7 +11430,14 @@ export class SuperAgentConversations {
         jobId: motionExportJob.id,
         exportRequestedAt: motionExportJob.createdAt,
         projectId: value.projectId ?? motionExportJob.projectId,
-        downloadUrl: `/api/exports/${encodeURIComponent(motionExportJob.id)}/file`,
+        ...(isCloudPilotTurn
+          ? {
+              url: `/motion-api/exports/${encodedJobId}/view`,
+              downloadUrl: `/motion-api/exports/${encodedJobId}/download`,
+            }
+          : {
+              downloadUrl: `/api/exports/${encodedJobId}/file`,
+            }),
         mimeType: 'video/mp4',
         createdAt: now,
         updatedAt: now,
@@ -11738,7 +11773,9 @@ export class SuperAgentConversations {
           const presented = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId }).catch(() => null);
           if (presented) {
             if (gameValidationFailed && presented.kind === 'game-project') {
+              // A game that failed its check has nothing playable to present yet (OPEND-6782).
               presented.buildPhase = 'building';
+              clearPlayableRevision(presented);
             }
             return this.presentChatArtifact(active, presented);
           }
@@ -11916,9 +11953,12 @@ export class SuperAgentConversations {
           && gameCard.source === 'mine'
           && !gameCard.remixOf && !gameCard.multiplayer && !alreadyInChat;
         if (shouldOpenBuildStage || (waitingForPlayable && titleUpdated)) {
-          // Expose the waiting stage without recording the starter kit as a delivered game.
+          // Expose the waiting stage without recording the starter kit as a delivered game: the stage card carries no
+          // playable revision, so a turn that ends before a delivery passes validation shows an unfinished game
+          // instead of offering the starter kit for play, publish or export (OPEND-6782).
+          const { playableRevision: _starterRevision, ...stageDraft } = artifactDraft;
           upsertChatArtifact(active.chat, {
-            ...artifactDraft,
+            ...stageDraft,
             id: `game:${gameId}`,
             buildPhase: 'building',
           }, shouldOpenBuildStage);
@@ -12114,7 +12154,10 @@ export class SuperAgentConversations {
             deliveryUnreadable = true;
             return current;
           });
-          if (game.status !== 'ready' && game.status !== 'published') continue;
+          if (game.status !== 'ready' && game.status !== 'published') {
+            this.markGameCardsUnfinished(active, gameId);
+            continue;
+          }
         }
         const pinnedRevision = deliveredRevision ?? (
           game.source === 'mine' && game.shelfProjectId
@@ -12131,7 +12174,10 @@ export class SuperAgentConversations {
           gameReadyAfterTurn = true;
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
-        if (!isReady) continue;
+        if (!isReady) {
+          this.markGameCardsUnfinished(active, gameId);
+          continue;
+        }
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
         const previous = existing ?? latestForGame;
         const preservedTitle = previous?.title && previous.title !== 'Game Project' ? previous.title : undefined;
@@ -12181,6 +12227,19 @@ export class SuperAgentConversations {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });
+      }
+    } else if (!active.deleted) {
+      // A turn the user stopped or that failed does not check its deliveries, so a game it leaves not ready keeps this
+      // turn's cards unfinished instead of offering an undelivered revision (OPEND-6782).
+      const games = gameProjectsFor(this.store.directory);
+      const turnGameIds = new Set<string>([
+        ...(active.writtenGameCodeIds ?? []),
+        ...(active.revalidateGameIds ?? []),
+        ...(active.mutatedGameIds ?? []),
+      ]);
+      for (const gameId of turnGameIds) {
+        const game = await games.get(gameId).catch(() => null);
+        if (game && game.status !== 'ready' && game.status !== 'published') this.markGameCardsUnfinished(active, gameId);
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {

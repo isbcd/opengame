@@ -147,7 +147,7 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
       let loginRequested = false;
       let invalidLogin = false;
       const writes = [];
-      const returnTo = routePath + '?utm_source=login-test';
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {

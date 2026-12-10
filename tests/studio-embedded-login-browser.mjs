@@ -30,7 +30,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       let signedIn = false;
       const writes = [];
       let passwordAttempts = 0, otpAttempts = 0;
-      const returnTo = routePath + '?utm_source=login-test';
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
