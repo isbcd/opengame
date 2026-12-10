@@ -4131,12 +4131,17 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     await typeInComposer(composer, 'Pixel shooter in space', { clear: true });
     await act(async () => shooterBadge.click());
     expect(composer.textContent).toBe('Pixel shooter in space');
-    await act(async () => adSwitch.click());
-    await act(async () => adTab.click());
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    // OPEND-6656: explicitly selecting Landscape in Viral mode must stay Landscape (16:9)
+    // in both UI and submitted turn parameters after switching to Money-making mode.
     await chooseLayout('Landscape');
     expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
+    await act(async () => adSwitch.click());
+    await flush();
+    await act(async () => adTab.click());
     expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.textContent).toBe('Landscape');
     expect([...selectedShortcuts()]).toEqual([shooterBadge]);
     expect(composer.textContent).toBe('Pixel shooter in space');
 
@@ -4173,6 +4178,8 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(turnBody?.hiddenInstructions).toContain('Mode: Game Studio');
     expect(turnBody?.hiddenInstructions).toContain('Genre: Shooter');
     expect(turnBody?.hiddenInstructions).toContain('Style: Pixel art');
+    expect(turnBody?.hiddenInstructions).toContain('Layout: Landscape (16:9)');
+    expect(turnBody?.hiddenInstructions).not.toContain('Portrait (9:16)');
     expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
     expect(turnBody?.hiddenInstructions).toContain('goal=publishable mini-game with monetization potential');
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([

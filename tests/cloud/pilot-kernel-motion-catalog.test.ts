@@ -210,6 +210,27 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     );
   });
 
+  it('serves the game skill and its references only on request when no Prism package is bound', async () => {
+    const dispatcher = new McpToolDispatcher(makeStatelessCloudConfig(), {});
+    const ctx = { auth: makePilotAuth(), supportsMcpAppsUi: false };
+    const catalog = (args: Record<string, unknown>) =>
+      dispatcher.dispatch('opendesign_catalog', { studio: 'game', kind: 'skills', ...args }, ctx);
+    const list = await catalog({ action: 'list' });
+    assert.notEqual(list.isError, true);
+    assert.doesNotMatch(JSON.stringify(list.structuredContent), /runSelfTests/);
+    for (const file of ['SKILL.md', 'references/game-remix-customize.md']) {
+      const reference = file === 'SKILL.md' ? {} : { referencePath: file };
+      const result = await catalog({ action: 'get', id: 'game', ...reference });
+      assert.notEqual(result.isError, true);
+      assert.equal(result.structuredContent?.content,
+        readFileSync(new URL(`../../skills-v2/game/${file}`, import.meta.url), 'utf8'));
+    }
+    for (const referencePath of ['../media/SKILL.md', 'references/missing.md']) {
+      const result = await catalog({ action: 'get', id: 'game', referencePath });
+      assert.equal(result.isError, true);
+    }
+  });
+
   it('serves real read-only Design Catalog entries to external MCP callers via legacy openmotion_design_catalog', async () => {
     const config = makeStatelessCloudConfig('openmotion');
     const dispatcher = new McpToolDispatcher(config, {});

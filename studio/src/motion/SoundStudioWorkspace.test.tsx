@@ -1382,7 +1382,11 @@ describe('SoundStudioWorkspace', () => {
       expect(host.textContent).not.toContain('This task’s model is unavailable');
       const guideSignIn = host.querySelector<HTMLButtonElement>('[data-guest-model-guide="true"] button')!;
       await act(async () => guideSignIn.click());
-      expect(modal).toHaveBeenCalledExactlyOnceWith({ mode: 'guest', hookId: 'studio_generate' });
+      expect(modal).toHaveBeenCalledExactlyOnceWith({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        entryId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+      });
       expect(startAccountLogin).not.toHaveBeenCalled();
 
       modal.mockClear();
