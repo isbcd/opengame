@@ -61,9 +61,11 @@
 .steps {
   position: relative;
   display: grid;
+  container-type: inline-size;
+  width: 94%;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(16px, 2.2cqw, 28px);
-  margin: 0;
+  gap: clamp(16px, 2cqw, 26px);
+  margin: 0 auto;
   padding: 0;
   list-style: none;
 }
@@ -297,11 +299,10 @@
 @container asset-gallery (width <= 625px) or (height < 356px) or ((width < 850px) and (height < 425px)) {
   .guide { flex: none; }
   .steps {
-    --visual-height-limit: 204px;
+    --visual-height-limit: 192px;
     grid-template-columns: minmax(0, 1fr);
-    max-width: 576px;
-    margin: auto;
-    gap: 24px;
+    max-width: 540px;
+    gap: var(--motion-space-20);
   }
   .card { padding: 12px; }
   .visual { aspect-ratio: 1.8; max-height: var(--visual-height-limit); }
