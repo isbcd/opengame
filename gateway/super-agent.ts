@@ -270,6 +270,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
+import { chatOutputsRootKey, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -4413,16 +4414,20 @@ export class SuperAgentConversations {
     return shelf;
   }
 
+  /** The key that names this workspace in the Shelf create request IDs of its projects. */
+  private shelfWorkspaceKey(): string {
+    return dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
+  }
+
   private shelfAttachmentStore(): ShelfAttachmentStore | undefined {
     const client = gameShelf();
     if (!client) return undefined;
     if (this.shelfAttachments?.client !== client) {
-      const workspaceKey = dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
       this.shelfAttachments = {
         client,
         store: shelfAttachmentStore({
           client,
-          workspaceKey,
+          workspaceKey: this.shelfWorkspaceKey(),
           indexLibrary: () => libraryAccessFor(this.store.directory)?.index,
         }),
       };
@@ -7853,6 +7858,11 @@ export class SuperAgentConversations {
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
+      outputsProject: chatId => {
+        const client = gameShelf();
+        if (!client) return Promise.reject(new Error('Shelf is not configured'));
+        return createChatOutputsProject(client, this.shelfWorkspaceKey(), chatId);
+      },
     });
     return active.pilotGrant
       ? makeSessions(active.pilotGrant)

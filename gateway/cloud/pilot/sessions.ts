@@ -46,6 +46,7 @@ import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
+import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
 
 /** Creating or replacing a session, including one retry after a request conflict, gives up after this long. */
 export const PILOT_SESSION_DEADLINE_MS = 30_000;
@@ -125,6 +126,8 @@ export function pilotMcpUrl(env: RuntimeEnv = runtimeEnv): string | undefined {
 
 export type PilotSession = {
   sessionId: string;
+  /** True when the conversation's outputs project is mounted writable in the session (OPEND-6755). */
+  outputs?: boolean;
   /** True when the session was just created, so it has none of the earlier conversation. */
   fresh: boolean;
   /** The game the conversation currently works on; absent when the conversation has none. */
@@ -207,6 +210,11 @@ export type PilotSessionsDeps = {
   env?: RuntimeEnv;
   /** OpenGame's cloud MCP endpoint for new sessions. */
   mcpUrl?: string;
+  /**
+   * Creates, or finds again, the conversation's outputs project (OPEND-6755). Without it a conversation with no
+   * project the person may write mounts none, and the Agent has nowhere to save what it makes.
+   */
+  outputsProject?: (chatId: string) => Promise<string>;
   log?: (message: string, detail: Record<string, unknown>) => void;
   deadlineMs?: number;
 };
@@ -465,7 +473,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
    * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
-  async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<ChatProjectRecord[]> {
+  async function conversationProjects(turn: PilotTurn, game: PilotSessionGame | undefined): Promise<{ projects: ChatProjectRecord[]; writable: boolean }> {
     if (game) {
       await projectStore.add(turn.chat.id, {
         studio: 'game',
@@ -484,7 +492,30 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       await projectStore.add(turn.chat.id, { studio: 'motion', projectId, access: 'rw' });
     }
     const projects = await projectStore.list(turn.chat.id);
-    return (await mayWrite()) ? projects : projects.map(project => ({ ...project, access: 'ro' as const }));
+    const writable = await mayWrite();
+    return { projects: writable ? projects : projects.map(project => ({ ...project, access: 'ro' as const })), writable };
+  }
+
+  /**
+   * The conversation's outputs mount (OPEND-6755): wanted when the person may write and no project of the
+   * conversation is mounted writable, so the Agent has one place to save what it makes. The project is created on
+   * first need and its ID kept with the conversation. When it cannot be created the turn goes on without it.
+   */
+  async function outputsMount(turn: PilotTurn, projects: readonly ChatProjectRecord[], writable: boolean): Promise<SuperAgentPilotMount | undefined> {
+    if (!writable || !deps.outputsProject || projects.some(project => mountOf(project)?.access === 'rw')) return undefined;
+    const { chat } = turn;
+    let shelfProjectId = chat.remote?.outputsShelfProjectId;
+    if (!shelfProjectId) {
+      try {
+        shelfProjectId = await deps.outputsProject(chat.id);
+      } catch (error) {
+        log('Could not create the conversation outputs project', { chatId: chat.id, error: (error as Error)?.message ?? null });
+        return undefined;
+      }
+      chat.remote = { ...chat.remote, outputsShelfProjectId: shelfProjectId };
+      await deps.persist(turn);
+    }
+    return { projectId: OUTPUTS_MOUNT, shelfProjectId, access: 'rw' };
   }
 
   function turnDeadline(turn: PilotTurn): AbortSignal {
@@ -497,6 +528,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     turn: PilotTurn,
     game: PilotSessionGame | undefined,
     projects: ChatProjectRecord[],
+    outputs: SuperAgentPilotMount | undefined,
     reason: SessionReason,
   ): Promise<PilotSession> {
     const { chat } = turn;
@@ -511,6 +543,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     const mounts = [
       ...projects.flatMap(project => mountOf(project) ?? []),
       ...(previous?.mounts ?? []).filter(mount => mount.projectId === ATTACHMENTS_MOUNT),
+      ...(outputs ? [outputs] : []),
     ];
     const skills = effectivePilotSkills(deps.skills, chat, env);
     const resend = reason === 'retry'
@@ -562,7 +595,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           mounts: mounts.length,
           skillsVersion: skills?.version ?? null,
         });
-        return { sessionId, fresh: true, ...(game ? { game } : {}), projects };
+        return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: true } : {}) };
       } catch (error) {
         signal?.throwIfAborted();
         const code = errorCode(error);
@@ -601,7 +634,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
 
   async function rebuildSession(turn: PilotTurn): Promise<PilotSession> {
     const game = await turnGame(turn);
-    const session = await create(turn, game, await conversationProjects(turn, game), 'missing');
+    const { projects, writable } = await conversationProjects(turn, game);
+    const session = await create(turn, game, projects, await outputsMount(turn, projects, writable), 'missing');
     turn.chat.messages.push({
       id: randomUUID(),
       role: 'assistant',
@@ -618,13 +652,16 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       const client = requireClient();
       const { chat } = turn;
       const game = await turnGame(turn);
-      const projects = await conversationProjects(turn, game);
+      const { projects, writable } = await conversationProjects(turn, game);
+      const outputs = await outputsMount(turn, projects, writable);
       const skills = effectivePilotSkills(deps.skills, chat, env);
       const current = chat.remote?.session;
-      // A project mounted with other access (the person lost or regained write access) needs a new session.
+      // A project mounted with other access (the person lost or regained write access) needs a new session. So does
+      // an outputs mount no longer wanted: beside a writable project it would leave Pilot two places to save media.
       if (
         chat.threadId && current && !current.pendingRequestId && current.mounts && currentSetup(current, skills)
         && !remountNeeded(current.mounts, projects)
+        && (outputs !== undefined || !current.mounts.some(mount => mount.projectId === OUTPUTS_MOUNT))
       ) {
         const sessionId = chat.threadId;
         const signal = turn.abortController?.signal;
@@ -632,8 +669,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           const deadline = turnDeadline(turn);
           const added = projects.flatMap(project => {
             const mount = mountOf(project);
-            return mount && !current.mounts!.some(item => sameMount(item, mount)) ? [{ project, mount }] : [];
+            return mount && !current.mounts!.some(item => sameMount(item, mount)) ? [{ project: mount, mount }] : [];
           });
+          if (outputs && !current.mounts.some(item => sameMount(item, outputs))) added.push({ project: outputs, mount: outputs });
           const reported = await verifyMounts(client, sessionId, current.mounts, deadline, added.length > 0);
           // Projects the conversation took on since the session started are mounted into the running session. A game
           // the Agent created during a turn was mounted then, by another process: record it instead of mounting it again.
@@ -659,14 +697,14 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           if (!current.shelfProjectId) delete current.shelfProjectId;
           await deps.persist(turn);
         }
-        return { sessionId, fresh: false, ...(game ? { game } : {}), projects };
+        return { sessionId, fresh: false, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: true } : {}) };
       }
       const reason: SessionReason = !current
         ? 'first'
         : current.pendingRequestId
           ? 'retry'
           : !currentSetup(current, skills) || !current.mounts ? 'upgraded' : 'restarted';
-      return create(turn, game, projects, reason);
+      return create(turn, game, projects, outputs, reason);
     },
 
     rebuildSession,
