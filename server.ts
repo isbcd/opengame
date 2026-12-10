@@ -898,6 +898,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
@@ -949,6 +950,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
         return json(res, 200, await triggers.list());
