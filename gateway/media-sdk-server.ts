@@ -1,7 +1,7 @@
 /**
  * OpenGame Local full-stack BFF mount for `@opendesignai/media-sdk/server`.
  *
- * Mounts the standard 7-route SDK protocol at `/motion-api/media-sdk` (and `/design-api/media-sdk`):
+ * Mounts the standard 9-route SDK protocol at `/motion-api/media-sdk` (plus `/design-api/media-sdk` and `/cloud-api/media-sdk`):
  *   - GET  /motion-api/media-sdk/models
  *   - GET  /motion-api/media-sdk/voices
  *   - POST /motion-api/media-sdk/estimate
