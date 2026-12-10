@@ -378,6 +378,14 @@ export function gameFileRoutes(
       }
       const mode = url.searchParams.get('bundle') ?? 'default';
       if (mode !== 'default' && mode !== 'es2017') throw new CloudError('INVALID_ARGUMENT', 'Unsupported bundle mode.');
+      if (typeof service.files.exportWithMeta !== 'function') {
+        const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+        emitGameExport('success');
+        return new Response(new Uint8Array(data), { headers: {
+          'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
+        } });
+      }
       const { data, etag } = await service.files.exportWithMeta(actor, game, c.req.query('revision'), mode);
       const cacheHeaders = {
         'Cache-Control': 'private, max-age=30, must-revalidate',

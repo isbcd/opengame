@@ -303,11 +303,17 @@ export class GameBundleFiles {
     return { revision, fileCount: files.length, totalBytes: files.reduce((sum, file) => sum + file.bytes, 0) };
   }
 
-  async entries(game: GameFileLocation, revision?: string, scope: GameReleaseFiles = 'web', limit = GAME_ZIP_LIMIT) {
+  async entries(
+    game: GameFileLocation,
+    revision?: string,
+    scope: GameReleaseFiles = 'web',
+    limit = GAME_ZIP_LIMIT,
+    prelistedFiles?: GameFile[],
+  ) {
     if (!revision && this.shelf && game.shelfProjectId) {
       revision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
     }
-    const files = await this.releaseFiles(game, revision, scope);
+    const files = prelistedFiles ?? await this.releaseFiles(game, revision, scope);
     // Stored ZIP entries use two name fields and 76 bytes of headers, plus one archive footer.
     const headerBytes = zipHeaders(files);
     checkSize(headerBytes + files.reduce((sum, file) => sum + file.bytes, 0), limit);
@@ -333,8 +339,15 @@ export class GameBundleFiles {
     return entries;
   }
 
-  async exportEntries(auth: AuthContext, game: GameFileLocation, revision: string | undefined, scope: Exclude<GameReleaseFiles, 'audit'>, limit = GAME_ZIP_LIMIT) {
-    const entries = await this.entries(game, revision, scope, limit);
+  async exportEntries(
+    auth: AuthContext,
+    game: GameFileLocation,
+    revision: string | undefined,
+    scope: Exclude<GameReleaseFiles, 'audit'>,
+    limit = GAME_ZIP_LIMIT,
+    prelistedFiles?: GameFile[],
+  ) {
+    const entries = await this.entries(game, revision, scope, limit, prelistedFiles);
     const port = scope === 'openpaas' && entries.some(entry => entry.name === 'openpaas-minigame/main.js');
     if (port) for (const entry of entries) entry.name = entry.name.replace(OPENPAAS_PORT_PREFIX_RE, '$1');
     const paths = new Set(entries.map(entry => entry.name));
@@ -380,7 +393,7 @@ export class GameBundleFiles {
       total += file.data.length;
       checkSize(total, limit);
     }
-    return { entries, port };
+    return { entries, port, hasLibraryAssets: versions.size > 0 };
   }
 
   private getCachedExport(cacheKey: string): GameExportResult | undefined {
@@ -437,15 +450,24 @@ export class GameBundleFiles {
       }
     }
     const assetsScopeKey = hasScope(auth, 'assets:read') ? 'assets' : 'no-assets';
-    const cacheKey = `${game.workspaceId}:${game.ownerUserId}:${game.id}:${resolvedRevision}:${mode}:${limit}:${assetsScopeKey}`;
-    const cached = this.getCachedExport(cacheKey);
-    if (cached) return cached;
-
-    const inflight = this.inflightExports.get(cacheKey);
+    const requestKey = `${game.workspaceId}:${game.ownerUserId}:${game.id}:${resolvedRevision}:${mode}:${limit}:${assetsScopeKey}`;
+    const inflight = this.inflightExports.get(requestKey);
     if (inflight) return inflight;
 
     const run = (async (): Promise<GameExportResult> => {
-      const { entries } = await this.exportEntries(auth, game, effectiveReadRevision, 'web', limit);
+      // Validate file list & ZIP budget before serving from cache so budget/manifest changes fail fast without reading blobs.
+      const listedFiles = await this.releaseFiles(game, effectiveReadRevision, 'web');
+      checkSize(zipHeaders(listedFiles) + listedFiles.reduce((sum, file) => sum + file.bytes, 0), limit);
+      requireGameEntry(listedFiles, 'web');
+      const manifestHash = createHash('sha256')
+        .update(JSON.stringify(listedFiles.map(file => [file.path, file.bytes])))
+        .digest('hex')
+        .slice(0, 16);
+      const cacheKey = `${requestKey}:${manifestHash}`;
+      const cached = this.getCachedExport(cacheKey);
+      if (cached) return cached;
+
+      const { entries, hasLibraryAssets } = await this.exportEntries(auth, game, effectiveReadRevision, 'web', limit, listedFiles);
       let data: Buffer;
       if (mode === 'default') {
         data = zip(entries);
@@ -465,15 +487,16 @@ export class GameBundleFiles {
       }
       const etag = `"${createHash('sha256').update(resolvedRevision).update(':').update(mode).update(':').update(data).digest('hex').slice(0, 24)}"`;
       const result: GameExportResult = { data, revision: resolvedRevision, etag };
-      this.setCachedExport(cacheKey, result);
+      // Only cache self-contained bundles; games referencing workspace library assets must re-check library size/auth on each export.
+      if (!hasLibraryAssets) this.setCachedExport(cacheKey, result);
       return result;
     })();
 
-    this.inflightExports.set(cacheKey, run);
+    this.inflightExports.set(requestKey, run);
     try {
       return await run;
     } finally {
-      if (this.inflightExports.get(cacheKey) === run) this.inflightExports.delete(cacheKey);
+      if (this.inflightExports.get(requestKey) === run) this.inflightExports.delete(requestKey);
     }
   }
 
