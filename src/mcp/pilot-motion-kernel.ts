@@ -5,7 +5,7 @@ import { designCatalog } from '../../shared/design-catalog.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
-import { lookupCommunityShowcaseDetail } from '../../shared/community-games.ts';
+import { gameTemplateEvidenceView, lookupCommunityShowcaseDetail } from '../../shared/community-games.ts';
 import { searchGameTemplateCards } from '../../shared/game-template-search.ts';
 import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
 import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
@@ -252,8 +252,9 @@ export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
   return out;
 }
 
-async function getGameTemplateCard(id: string) {
-  return await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
+async function getGameTemplateCard(id: string, referencePath?: string) {
+  const card = await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
+  return card && gameTemplateEvidenceView(card, referencePath);
 }
 
 async function listOrSearchMotionTemplates(
@@ -562,7 +563,7 @@ export async function dispatchCloudCatalog(
     if (studio === 'game') {
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for game template get.', 'id', 'missing');
-        const card = await getGameTemplateCard(id);
+        const card = await getGameTemplateCard(id, referencePath);
         if (!card) {
           throw new CloudError('NOT_FOUND', `Game template '${id}' not found`, { status: 404, applied: false });
         }
@@ -597,7 +598,7 @@ export async function dispatchCloudCatalog(
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
       const designDetail = await readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
-      const gameCard = await getGameTemplateCard(id).catch(() => null);
+      const gameCard = await getGameTemplateCard(id, referencePath).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameCard };
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Template '${id}' not found`, { status: 404, applied: false });
