@@ -20,6 +20,7 @@ const choices = [
 ];
 
 async function mount(props: {
+  open?: boolean;
   offline?: boolean;
   mediaToolsExpected?: boolean;
   runtimesLoading?: boolean;
@@ -33,7 +34,7 @@ async function mount(props: {
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <AgentModelPicker
-        open
+        open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
         activeAgent={props.selection ? undefined : available[0].agent}
@@ -166,4 +167,16 @@ it('shows the Year-End upgrade bar during the campaign and hides it for Ultra su
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+});
+
+it('does not subscribe to account-change refetches while the model picker popover is closed', async () => {
+  setCachedCloudDisklessMode(true);
+  const fetchSpy = vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' }));
+  vi.stubGlobal('fetch', fetchSpy);
+  await mount({ open: false });
+  await act(async () => {
+    window.dispatchEvent(new Event('motion:account-changed'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

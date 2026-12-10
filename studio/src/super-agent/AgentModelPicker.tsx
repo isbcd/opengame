@@ -196,7 +196,7 @@ export function AgentModelPicker({
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
-  const { account } = useAccountSummary({ eager: open });
+  const { account } = useAccountSummary({ eager: open, enabled: open });
   const cloudWeb = useCloudWebMode();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
