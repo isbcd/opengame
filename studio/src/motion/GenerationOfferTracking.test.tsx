@@ -5,84 +5,13 @@ import { expect, it, vi } from 'vitest';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AccountSettings } from './AccountSettings';
-import { mediaEditorDestination } from './creativeStudios';
-import { createOfferVisit, type OfferKind } from './offerTracking';
 import { gatewayRequest } from './gatewayClient';
-import { GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
-
-it('qualifies each guide once per scene visit and links each real button click to its account request', async () => {
-  const container = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(container);
-  let intersect: (ratio: number) => void;
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
-    observe(target: Element) { intersect = ratio => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]); }
-    disconnect() {}
-  });
-  vi.useFakeTimers();
-  let hidden = false;
-  const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
-  const changeVisibility = (next: boolean) => { hidden = next; document.dispatchEvent(new Event('visibilitychange')); };
-  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
-  const packets = () => vi.mocked(trackMotion).mock.calls;
-  const gateway = vi.mocked(gatewayRequest);
-  gateway.mockImplementation(async path => path.endsWith('subscription') ? { opened: true } : { state: 'signed-out' });
-  await loadReportingTransport();
-  try {
-    let previousVisit = '';
-    for (const sceneId of ['remove-background', 'video-camera-control', 'video-multi-shot'] as const) {
-      const destination = mediaEditorDestination(sceneId);
-      const visit = createOfferVisit({ studio: destination.studio.id, scene: sceneId });
-      expect(visit.fields.offer_visit_id).not.toBe(previousVisit);
-      previousVisit = visit.fields.offer_visit_id;
-      const renderCard = (kind: OfferKind) => act(async () => root.render(kind === 'sign_in'
-        ? <GenerationSignInNotice destination={destination} visit={visit} onSignIn={() => {}} />
-        : <GenerationUpgradeNotice destination={destination} visit={visit} onUpgrade={() => {}} onError={() => {}} />));
-      for (const kind of ['sign_in', 'upgrade'] as const) {
-        vi.mocked(trackMotion).mockClear();
-        await renderCard(kind);
-        intersect!(0.49); advance(1500);
-        intersect!(1); advance(700); intersect!(0); advance(500);
-        intersect!(0.5); advance(700); changeVisibility(true); advance(1200);
-        changeVisibility(false); advance(600);
-        const modal = document.createElement('dialog');
-        modal.open = true;
-        await act(async () => { document.body.append(modal); });
-        advance(1500);
-        await act(async () => { modal.remove(); });
-        advance(999);
-        expect(packets()).toHaveLength(0);
-        advance(1);
-        const fields = { page_name: 'creative_studio', area: 'asset_create', studio_id: destination.studio.id, scene_id: sceneId,
-          offer_visit_id: visit.fields.offer_visit_id, offer_kind: kind };
-        expect(packets()).toEqual([['surface_view', { ...fields, element: 'card' }]]);
-        await act(async () => root.render(null));
-        await renderCard(kind);
-        advance(1200);
-        expect(packets()).toHaveLength(1);
-        const button = container.querySelector<HTMLButtonElement>('[data-generation-offer] button')!;
-        await act(async () => button.click());
-        const click = packets()[1];
-        expect(packets()).toHaveLength(2);
-        expect(click).toEqual(['ui_click', expect.objectContaining({ ...fields, element: kind === 'sign_in' ? 'sign_in' : 'view_plans', entry_id: expect.stringMatching(uuid) })]);
-        const entryId = (click[1] as { entry_id: string }).entry_id;
-        expect(gateway).toHaveBeenCalledWith('settings/account/' + (kind === 'sign_in' ? 'login' : 'subscription'), 'POST', { entryId, hookId: kind === 'sign_in' ? 'studio_generate' : 'studio_free_gate' });
-        for (const [event, props] of packets()) expect(validProperties(studioEvents, event, props)).toBe(true);
-        expect(validProperties(studioEvents, 'surface_view', { ...fields, element: 'card', offer_kind: 'private note' })).toBe(false);
-        expect(validProperties(studioEvents, 'ui_click', { ...click[1], entry_id: 'private note' })).toBe(false);
-      }
-    }
-  } finally {
-    await act(async () => root.unmount()); container.remove();
-    visibility.mockRestore(); vi.unstubAllGlobals(); vi.useRealTimers();
-  }
-});
 
 it('attributes settings impressions and handoffs to the section and counts each card once per visit', async () => {
   const container = document.body.appendChild(document.createElement('div'));
@@ -146,81 +75,5 @@ it('attributes settings impressions and handoffs to the section and counts each 
     container.remove();
     vi.unstubAllGlobals();
     vi.useRealTimers();
-  }
-});
-
-it('hw_03: a guest on HappyWan gets the sign-in perk card, reported as hw_03 sign_in_first', async () => {
-  const container = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(container);
-  let intersect: (ratio: number) => void;
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
-    observe(target: Element) { intersect = ratio => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]); }
-    disconnect() {}
-  });
-  vi.useFakeTimers();
-  vi.mocked(gatewayRequest).mockImplementation(async () => ({ state: 'signed-out' }));
-  await loadReportingTransport();
-  try {
-    const base = mediaEditorDestination('video-camera-control');
-    const destination = { ...base, model: 'account:happywan' };
-    const visit = createOfferVisit({ studio: destination.studio.id, scene: 'video-camera-control' });
-    vi.mocked(trackMotion).mockClear();
-    // A restored draft: the route names no model, the composer resolved HappyWan.
-    await act(async () => root.render(<GenerationSignInNotice destination={{ ...destination, model: undefined }} modelId="account:happywan" visit={visit} onSignIn={() => {}} />));
-    await act(async () => { await Promise.resolve(); });
-    expect(container.querySelector('h3')?.textContent).toBe('Sign in to generate {videos} HappyWan videos free');
-    expect(container.textContent).not.toContain('60%');
-    intersect!(1); act(() => { vi.advanceTimersByTime(1000); });
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-generation-offer] button')!.click());
-    const packets = vi.mocked(trackMotion).mock.calls;
-    expect(packets.map(([event]) => event)).toEqual(['surface_view', 'ui_click']);
-    for (const [event, props] of packets) {
-      expect(props).toMatchObject({ touchpoint_id: 'hw_03', offer_variant: 'sign_in_first', offer_kind: 'sign_in' });
-      expect(validProperties(studioEvents, event, props)).toBe(true);
-    }
-    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ entryId: (packets[0][1] as { entry_id: string }).entry_id }));
-  } finally {
-    await act(async () => root.unmount()); container.remove();
-    vi.unstubAllGlobals(); vi.useRealTimers();
-  }
-});
-
-it('hw_03: a HappyWan card naming options beyond Lite reports itself as hw_03 on exposure and click', async () => {
-  const container = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(container);
-  let intersect: (ratio: number) => void;
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
-    observe(target: Element) { intersect = ratio => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]); }
-    disconnect() {}
-  });
-  vi.useFakeTimers();
-  vi.mocked(gatewayRequest).mockImplementation(async path => path.endsWith('subscription') ? { opened: true } : { state: 'signed-out' });
-  await loadReportingTransport();
-  try {
-    const base = mediaEditorDestination('video-camera-control');
-    const destination = { ...base, model: 'account:happywan' };
-    const visit = createOfferVisit({ studio: destination.studio.id, scene: 'video-camera-control' });
-    vi.mocked(trackMotion).mockClear();
-    await act(async () => root.render(<GenerationUpgradeNotice destination={destination} visit={visit} onUpgrade={() => {}} onError={() => {}} happyWanOptions={['1080p', '30s']} />));
-    expect(container.querySelector('h3')?.textContent).toBe('HappyWan {options} needs Plus or above');
-    intersect!(1); act(() => { vi.advanceTimersByTime(1000); });
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-generation-offer] button')!.click());
-    const packets = vi.mocked(trackMotion).mock.calls;
-    expect(packets.map(([event]) => event)).toEqual(['surface_view', 'ui_click']);
-    for (const [event, props] of packets) {
-      expect(props).toMatchObject({ touchpoint_id: 'hw_03', offer_variant: 'needs_plus', offer_kind: 'upgrade' });
-      expect(validProperties(studioEvents, event, props)).toBe(true);
-    }
-    expect(packets[1][1]).toMatchObject({ model_id: expect.stringContaining('happywan') });
-    // Exposure, click and the account request share one entry.
-    const entryId = (packets[0][1] as { entry_id?: string }).entry_id;
-    expect(entryId).toMatch(uuid);
-    expect((packets[1][1] as { entry_id: string }).entry_id).toBe(entryId);
-    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/subscription', 'POST', expect.objectContaining({ entryId }));
-  } finally {
-    await act(async () => root.unmount()); container.remove();
-    vi.unstubAllGlobals(); vi.useRealTimers();
   }
 });

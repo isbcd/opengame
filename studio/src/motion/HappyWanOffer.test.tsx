@@ -8,8 +8,8 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
-  HappyWanGeneratingOffer, HappyWanGuestSignIn, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer, happyWanBeyondLite,
-  canSwitchToAnnual, happyWanAudience, happyWanUpgradeOptions, isHappyWanModel,
+  HappyWanHubOffer, HappyWanParamsOffer, happyWanBeyondLite,
+  canSwitchToAnnual, happyWanAudience, isHappyWanModel,
   startHappyWanSignIn,
 } from './HappyWanOffer';
 import { gatewayRequest } from './gatewayClient';
@@ -83,15 +83,6 @@ it('recognises HappyWan ids and labels, Lite included', () => {
   expect(isHappyWanModel('account:wan-2.7', 'Wan 2.7')).toBe(false);
 });
 
-it('names only the options HappyWan Lite cannot make', () => {
-  const t = (key: string, values?: Record<string, string | number>) => key.replace(/\{(\w+)\}/g, (_, name) => String(values?.[name] ?? ''));
-  expect(happyWanUpgradeOptions({ resolution: '480p', duration: 5, ratio: '16:9', references: 1 }, t)).toEqual([]);
-  expect(happyWanUpgradeOptions({ ratio: 'adaptive' }, t)).toEqual([]);
-  expect(happyWanUpgradeOptions({ resolution: '1080p', duration: 30, ratio: '21:9', references: 3 }, t))
-    .toEqual(['21:9', '1080p', '30s', '3 references']);
-  expect(happyWanUpgradeOptions({ duration: -1 }, t)).toEqual(['Auto length']);
-});
-
 it('sorts viewers into guest, plans without video, and plans that can switch to annual', () => {
   expect(happyWanAudience({ state: 'signed-out' } as never).audience).toBe('guest');
   expect(happyWanAudience({ state: 'signed-in', plan: 'go' } as never).audience).toBe('needs_plus');
@@ -145,41 +136,6 @@ it('hw_02: outside Year-End a monthly plan sees no annual offer and Free sees no
   expect(container.textContent).not.toContain('60%');
 });
 
-it('hw_04: only Plus sees the high-speed queue offer while a HappyWan job runs', async () => {
-  account(PLUS_MONTHLY);
-  await render(<HappyWanGeneratingOffer key="plus" studioId="cinema" />);
-  expect(container.textContent).toContain('Pro and above use the high-speed queue');
-  await clickCta();
-  expectValid();
-  expect(calls().find(([name]) => name === 'surface_view')?.[1]).toMatchObject({ touchpoint_id: 'hw_04', offer_variant: 'high_speed_queue', plan_tier_target: 'pro' });
-
-  account(PRO_ANNUAL);
-  await render(<HappyWanGeneratingOffer key="pro" studioId="cinema" />);
-  expect(container.querySelector('[role="note"]')).toBeNull();
-});
-
-it('hw_05: a finished HappyWan video offers annual during Year-End to plans not yet annual', async () => {
-  account(PLUS_MONTHLY);
-  await render(<HappyWanResultOffer key="plus" studioId="cinema" />);
-  expect(container.textContent).toContain('Year-End annual: HappyWan up to 365 days unlimited');
-  await clickCta();
-  expectValid();
-  expect(calls().find(([name]) => name === 'ui_click')?.[1]).toMatchObject({ touchpoint_id: 'hw_05', billing_cycle: 'yearly', hook_id: 'happywan_result' });
-
-  account(PRO_ANNUAL);
-  await render(<HappyWanResultOffer key="pro" studioId="cinema" />);
-  expect(container.querySelector('[role="note"]')).toBeNull();
-});
-
-it('hw_04: a follower owned by the history receives the clicked entry, so checkout return survives the job finishing', async () => {
-  const follower = vi.fn();
-  account(PLUS_MONTHLY);
-  await render(<HappyWanGeneratingOffer studioId="cinema" checkoutReturn={follower} />);
-  await clickCta();
-  const click = calls().find(([name]) => name === 'ui_click')?.[1];
-  expect(follower).toHaveBeenCalledWith(click?.entry_id);
-});
-
 it('hw_07: marks only the options HappyWan Lite cannot make', () => {
   expect(happyWanBeyondLite('resolution', '480p')).toBe(false);
   expect(happyWanBeyondLite('resolution', '1080p')).toBe(true);
@@ -224,26 +180,9 @@ it('hw_07: the parameter line speaks to guests and plans without video, and its 
   expect(container.textContent).not.toContain('Plus and above unlock');
 });
 
-it('hw_08: the video guide names both sign-in perks to guests only, and its click signs in', async () => {
-  account(GUEST);
-  await render(<HappyWanGuestSignIn key="guest" studioId="cinema" />);
-  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos or ${SIGN_IN_FREE_QUOTA.nanoImages} Nano images free`);
-  await clickCta();
-  expectValid();
-  const view = calls().find(([name]) => name === 'surface_view')?.[1];
-  const click = calls().find(([name]) => name === 'ui_click')?.[1];
-  expect(view).toMatchObject({ touchpoint_id: 'hw_08', hook_id: 'happywan_signin', offer_variant: 'sign_in_first' });
-  expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', entry_id: view?.entry_id });
-  expect(routeUpgradeClick).not.toHaveBeenCalled();
-
-  account(FREE);
-  await render(<HappyWanGuestSignIn key="free" studioId="cinema" />);
-  expect(container.querySelector('[data-testid="happywan-guest-sign-in"]')).toBeNull();
-});
-
 it('treats a sign-in the service refused as a failure, so the click falls back', async () => {
   vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'signed-out', errorCode: 'login_backoff' });
-  await expect(startHappyWanSignIn({ hookId: 'happywan_signin', entryId: 'e1' })).rejects.toThrow();
+  await expect(startHappyWanSignIn({ hookId: 'happywan_params', entryId: 'e1' })).rejects.toThrow();
   vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'authorizing' });
-  await expect(startHappyWanSignIn({ hookId: 'happywan_signin', entryId: 'e2' })).resolves.toBeUndefined();
+  await expect(startHappyWanSignIn({ hookId: 'happywan_params', entryId: 'e2' })).resolves.toBeUndefined();
 });

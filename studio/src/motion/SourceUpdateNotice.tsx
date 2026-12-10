@@ -53,24 +53,53 @@ export interface SourceUpdateApplyResponse {
   error?: string;
 }
 
-function readDismissedToken(): string | null {
+const MAX_DISMISSED_TOKENS = 8;
+
+// Touching localStorage/sessionStorage can throw (SecurityError) when site storage is blocked.
+function getStorage(kind: 'localStorage' | 'sessionStorage'): Storage | undefined {
   try {
-    return typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem(DISMISSED_COMMIT_SESSION_KEY)
-      : null;
+    return typeof window !== 'undefined' ? window[kind] : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function writeDismissedToken(token: string): void {
+function readStorage(storage: Storage | undefined): string[] {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(DISMISSED_COMMIT_SESSION_KEY, token);
-    }
+    const raw = storage?.getItem(DISMISSED_COMMIT_SESSION_KEY);
+    if (!raw) return [];
+    if (!raw.startsWith('[')) return [raw];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
   } catch {
-    /* ignore storage errors */
+    return [];
   }
+}
+
+// Dismissals persist per commit across reloads and tabs (localStorage), so a notice the
+// user closed does not come back on every refresh; a newer commit produces a new token.
+function readDismissedTokens(): string[] {
+  return Array.from(new Set([
+    ...readStorage(getStorage('localStorage')),
+    ...readStorage(getStorage('sessionStorage')),
+  ]));
+}
+
+function writeDismissedTokens(tokens: string[]): string[] {
+  const next = Array.from(new Set([...tokens, ...readDismissedTokens()])).slice(0, MAX_DISMISSED_TOKENS);
+  const serialized = JSON.stringify(next);
+  for (const kind of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = getStorage(kind);
+      if (storage) {
+        storage.setItem(DISMISSED_COMMIT_SESSION_KEY, serialized);
+        break;
+      }
+    } catch {
+      /* fall back to the next storage */
+    }
+  }
+  return next;
 }
 
 function shortCommit(hash: string | undefined): string {
@@ -116,7 +145,8 @@ export function SourceUpdateNotice({
   const { t } = useI18n();
   const desktopApp = isDesktopApp();
   const [status, setStatus] = useState<SourceUpdateStatusResponse | null>(null);
-  const [dismissedToken, setDismissedToken] = useState<string | null>(() => readDismissedToken());
+  const [dismissedTokens, setDismissedTokens] = useState<string[]>(() => readDismissedTokens());
+  const [appliedCommit, setAppliedCommit] = useState<string | null>(null);
   const [phase, setPhase] = useState<'idle' | 'applying' | 'applied'>('idle');
   const [observingBackground, setObservingBackground] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -272,6 +302,7 @@ export function SourceUpdateNotice({
     try {
       const outcome = await gatewayRequest<SourceUpdateApplyResponse>('update/apply', 'POST');
       if (outcome?.updated || outcome?.status === 'up_to_date') {
+        setAppliedCommit(outcome.currentCommit?.trim() || null);
         setPhase('applied');
         return;
       }
@@ -326,10 +357,14 @@ export function SourceUpdateNotice({
 
   if (desktopApp || !hasPendingSourceUpdate(status)) return null;
 
-  const updateToken = status.restartRequired
-    ? `restart:${status.currentCommit || 'applied'}`
-    : status.remoteCommit || 'available';
-  if (phase !== 'applied' && dismissedToken === updateToken) return null;
+  const availableToken = status.remoteCommit || 'available';
+  const restartCommit = status.restartRequired
+    ? status.currentCommit
+    : appliedCommit || status.remoteCommit;
+  const updateToken = phase === 'applied' || status.restartRequired
+    ? `restart:${restartCommit || 'applied'}`
+    : availableToken;
+  if (dismissedTokens.includes(updateToken)) return null;
 
   const fromHash = shortCommit(status.restartRequired ? status.runningCommit : status.currentCommit);
   const toHash = shortCommit(status.restartRequired ? status.currentCommit : status.remoteCommit);
@@ -363,7 +398,8 @@ export function SourceUpdateNotice({
     </Button>
   ) : null;
 
-  const copyButton = (
+  // Once the update is on disk, `npm run update` has nothing left to do; only a restart helps.
+  const copyButton = phase === 'applied' ? null : (
     <Tooltip label={`${t('Copy update command')} (${SOURCE_UPDATE_COMMAND})`} side="bottom">
       <IconButton
         variant="plain"
@@ -383,8 +419,12 @@ export function SourceUpdateNotice({
       className="om-header-update-icon-btn"
       aria-label={t('Dismiss')}
       onClick={() => {
-        writeDismissedToken(updateToken);
-        setDismissedToken(updateToken);
+        // Dismissing after a manual apply also covers the "update available" token for the
+        // same commit, so neither state of this update reappears after a reload.
+        const tokens = phase === 'applied' && !status.restartRequired
+          ? [updateToken, availableToken]
+          : [updateToken];
+        setDismissedTokens(writeDismissedTokens(tokens));
         if (phase === 'applied') setStatus(null);
       }}
       icon={<RemixIcon name="close-line" size={13} />}

@@ -1,4 +1,4 @@
-/* HappyWan offer line (hw_02–hw_05): a borderless tonal strip with one link. Shares the Year-End studio bar's
+/* HappyWan offer line (hw_02, hw_07): a borderless tonal strip with one link. Shares the Year-End studio bar's
    tokens (StudioFreeGateCard) so the two read as one family. */
 .offer {
   display: flex;
@@ -22,11 +22,6 @@
 .offer[data-layout="bar"] {
   width: 100%;
   padding: var(--motion-space-8) var(--motion-space-12);
-}
-
-.offer[data-layout="footer"] {
-  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-6) var(--motion-space-10);
-  background: var(--motion-panel);
 }
 
 .offer[data-campaign="year-end"] {

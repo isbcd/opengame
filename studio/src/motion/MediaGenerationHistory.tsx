@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { assetMediaUrl, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob, Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
-import { HappyWanGeneratingOffer, HappyWanResultOffer, isHappyWanModel, useHappyWanCheckoutReturn } from './HappyWanOffer';
 import {
   DEFAULT_VIRTUALIZE_THRESHOLD,
   packJustifiedGenerationRows,
@@ -179,7 +178,6 @@ function GenerationLightbox({
   onOpenDetail,
   onDownload,
   onTrack,
-  happyWanCheckoutReturn,
 }: {
   assets: LibraryAsset[];
   activeId: string;
@@ -194,8 +192,6 @@ function GenerationLightbox({
   onOpenDetail: (asset: LibraryAsset) => void;
   onDownload?: () => void;
   onTrack: GalleryTrack;
-  /** hw_05's checkout follower, owned by the history so it survives the lightbox closing. */
-  happyWanCheckoutReturn?: (entryId: string) => void;
 }) {
   const { t } = useI18n();
   const [zoomed, setZoomed] = useState(false);
@@ -360,7 +356,6 @@ function GenerationLightbox({
               </Button>
             )}
           </div>
-          {asset.modality === 'video' && isHappyWanModel(version.model, modelName) && <HappyWanResultOffer studioId="cinema" checkoutReturn={happyWanCheckoutReturn} />}
         </footer>
       </div>
     </div>
@@ -479,9 +474,6 @@ export function MediaGenerationHistory({
 
   const assets = data?.assets ?? [];
   const visibleJobs = page === 0 ? placeholderJobs : [];
-  // hw_04 / hw_05 checkout followers live here: the job can finish, or the lightbox close, while checkout is open.
-  const happyWanGeneratingReturn = useHappyWanCheckoutReturn('hw_04', 'cinema');
-  const happyWanResultReturn = useHappyWanCheckoutReturn('hw_05', 'cinema');
   const assetsById = useMemo(() => new Map(assets.map(asset => [asset.id, asset])), [assets]);
 
   const availableFilterModels = useMemo(() => {
@@ -1037,7 +1029,6 @@ export function MediaGenerationHistory({
           onOpenDetail={onOpenDetail}
           onDownload={onDownload}
           onTrack={track}
-          happyWanCheckoutReturn={happyWanResultReturn}
         />
       )}
 
@@ -1059,7 +1050,6 @@ export function MediaGenerationHistory({
                 {t('{count} generating', { count: activeCount })}
               </Button>
             )}
-            {visibleJobs.some(job => (job.state === 'queued' || job.state === 'running') && isHappyWanModel(job.model?.id, job.model?.label)) && <HappyWanGeneratingOffer studioId="cinema" checkoutReturn={happyWanGeneratingReturn} />}
             {hasFilters && (
               <Button variant="plain" className="om-nav-item" onClick={() => { track('filter_reset'); setQuery(''); setSearchOpen(false); resetLocalFilters(); }}>
                 {t('Clear filters')}

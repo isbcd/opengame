@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -369,10 +369,8 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
   </div>;
 }
 
-export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample, videoSignIn }: {
+export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample }: {
   destination: StudioDestination;
-  /** The video guide's sign-in entry under the try-preset bar (HappyWan touchpoint hw_08); it renders nothing when signed in. */
-  videoSignIn?: ReactNode;
   onPrompt: (prompt: string) => void;
   active?: boolean;
   modelName?: string;
@@ -568,7 +566,6 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
           <RemixIcon name="arrow-right-line" size={14} />
         </span>
       </Button>
-      {videoSignIn}
     </section>;
   }
   const [heroBefore, heroAfter] = t('Start creating with {model}').split('{model}');
