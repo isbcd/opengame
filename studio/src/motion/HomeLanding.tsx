@@ -235,9 +235,18 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   const happyWanOfferRef = useRef(happyWanOffer);
   happyWanOfferRef.current = happyWanOffer;
   const hubOfferFields = (hubId: string) => (hubId === 'happywan' ? happyWanOfferRef.current.fields : undefined) ?? {};
+  // Whether the HappyWan card's exposure already carried hw_01; when the account loads after the card was counted, the chip
+  // shows later and gets its exposure then, under the card's entry, so the click still joins one.
+  const happyWanChipReported = useRef(false);
+  useEffect(() => {
+    const entryId = cardEntryIds.current.get('happywan');
+    if (!active || !happyWanOffer.fields || !entryId || happyWanChipReported.current) return;
+    happyWanChipReported.current = true;
+    send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: entryId, ...happyWanOffer.fields });
+  }, [active, happyWanOffer.fields?.touchpoint_id, happyWanOffer.fields?.plan_tier]);
   useEffect(() => {
     const section = modelsRef.current;
-    if (!active) { cardEntryIds.current.clear(); return; }
+    if (!active) { cardEntryIds.current.clear(); happyWanChipReported.current = false; return; }
     if (!section || typeof IntersectionObserver !== 'function') return;
     const pending = new Map<Element, number>();
     const observer = new IntersectionObserver(entries => {
@@ -257,7 +266,9 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           if (cardEntryIds.current.has(hubId)) return;
           const entryId = newTrackingId();
           cardEntryIds.current.set(hubId, entryId);
-          send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId, ...hubOfferFields(hubId) });
+          const offerFields = hubOfferFields(hubId);
+          if (hubId === 'happywan' && 'touchpoint_id' in offerFields) happyWanChipReported.current = true;
+          send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId, ...offerFields });
           observer.unobserve(entry.target);
         }, 1000));
       }
