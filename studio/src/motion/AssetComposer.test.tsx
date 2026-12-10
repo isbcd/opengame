@@ -3156,3 +3156,25 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
   expect(onError).not.toHaveBeenCalled();
   closeMonetizationGate();
 });
+
+it('reports every Generate click before validation and the submit failure reason without prompt text', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const banana: Model = { id: 'account:nano-banana-3', provider: 'account', modelId: 'nano-banana-3', label: 'Nano Banana 3', modality: 'image', source: 'live', mode: 'text-to-image' };
+  const catalog = { models: [banana], status: { routes: {}, providers: [{ id: 'account', label: 'OpenDesign', available: true }] } };
+  await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', model: banana.id, prompt: 'PRIVATE prompt about a lighthouse', parameters: { aspect_ratio: '16:9', resolution: '2K' }, references: [] }} studio={{
+    catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
+    destination: { ...mediaEditorDestination('text-to-image'), model: banana.id },
+  }} />));
+  vi.mocked(trackMotion).mockClear();
+  generate.mockRejectedValue(Object.assign(new Error('Too many requests'), { status: 429, code: 'rate_limit_exceeded' }));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  const rows = vi.mocked(trackMotion).mock.calls.map(([event, properties]) => ({ event, properties: properties as Record<string, unknown> }));
+  const click = rows.find(row => row.event === 'ui_click' && row.properties.element === 'generate_click')!;
+  expect(click.properties).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', studio_id: 'design', scene_id: 'text-to-image',
+    model_provider: 'account', model_id: 'nano-banana-3', capability_id: 'text-to-image', reference_count: 0, prompt_length_bucket: '21-100', modality: 'image' });
+  const submit = rows.find(row => row.event === 'asset_generation_submit_result')!;
+  expect(submit.properties).toMatchObject({ outcome: 'failure', failure_reason: 'rate_limited', model_id: 'nano-banana-3' });
+  expect(rows.indexOf(click)).toBeLessThan(rows.indexOf(submit));
+  for (const row of rows) expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);
+  expect(JSON.stringify(rows)).not.toMatch(/PRIVATE|lighthouse|Nano Banana 3/);
+});

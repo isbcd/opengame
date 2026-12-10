@@ -24,6 +24,7 @@ import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
+import { newEntryId, reportComposerView, reportGalleryClick, reportGenerationJobResult, terminalJob, type GenerationContext } from './generationTracking';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
 import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
@@ -452,6 +453,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     } catch (error) { onError((error as Error).message); }
   };
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
+    rememberSubmittedJob(job.id);
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
     setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
@@ -593,6 +595,45 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions]);
+  // Generation page reporting: gallery clicks carry the Studio, scene and the composer's model; each job submitted
+  // from this page view reports its final state once (later reloads are covered by the worker's own result event).
+  const studioDestinationId = studio?.destination.studio.id, studioSceneId = studio?.destination.scene.id;
+  // The composer's resolved model, tagged with the scene it was resolved for so a scene switch never reports the old model.
+  const [resolvedModel, setResolvedModel] = useState<{ scene?: string; model: string | null }>({ model: null });
+  const onResolvedModel = useCallback((model: string | null) => setResolvedModel({ scene: studioSceneId, model }), [studioSceneId]);
+  const composerModel = resolvedModel.scene === studioSceneId ? resolvedModel.model : null;
+  const trackedModel = composerModel ?? draft.model ?? studio?.destination.model ?? null;
+  // One entry_id per (scene, model) view: the composer exposure opens it, and its clicks and results carry it (#815 convention).
+  const entryId = useMemo(() => (studioSceneId ? newEntryId() : undefined), [studioSceneId, trackedModel]);
+  const generationContext: GenerationContext | undefined = studio
+    ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: trackedModel, entryId, modality: studio.destination.scene.modality }
+    : undefined;
+  const reportedComposerEntry = useRef<string | undefined>(undefined);
+  const onTrackingEntry = studio?.onTrackingEntry;
+  useEffect(() => { onTrackingEntry?.(entryId); }, [onTrackingEntry, entryId]);
+  const composerModality = studio?.destination.scene.modality, studioCapability = studio?.destination.scene.id;
+  useEffect(() => {
+    if (!active || !entryId || !composerModel || reportedComposerEntry.current === entryId) return;
+    reportedComposerEntry.current = entryId;
+    reportComposerView({ studio: studioDestinationId, scene: studioSceneId, model: composerModel, entryId }, { capability: studioCapability, modality: composerModality });
+  }, [active, entryId, composerModel, studioDestinationId, studioSceneId, studioCapability, composerModality]);
+  // Jobs submitted from this page view, with the Studio, scene and entry they were submitted from. Running jobs picked up
+  // after a reload or from another window are not ours to report; the worker's own result event covers them.
+  const submittedJobs = useRef(new Map<string, { studio?: string; scene?: string; entryId?: string; reported?: boolean }>());
+  const generationContextRef = useRef(generationContext);
+  generationContextRef.current = generationContext;
+  const rememberSubmittedJob = useCallback((jobId: string) => {
+    const context = generationContextRef.current;
+    if (context && !submittedJobs.current.has(jobId)) submittedJobs.current.set(jobId, { studio: context.studio, scene: context.scene, entryId: context.entryId });
+  }, []);
+  useEffect(() => {
+    for (const job of jobs) {
+      const submitted = submittedJobs.current.get(job.id);
+      if (!submitted || submitted.reported || !terminalJob(job)) continue;
+      submitted.reported = true;
+      reportGenerationJobResult({ studio: submitted.studio, scene: submitted.scene, entryId: submitted.entryId }, job);
+    }
+  }, [jobs]);
   const activePlaceholderCount = useMemo(
     () => placeholderJobs.filter(job => job.state === 'queued' || job.state === 'running').length,
     [placeholderJobs],
@@ -937,7 +978,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     modelName={studioModels?.selected && imageModelLabel(studioModels.selected)} /> : <p className="om-muted">{t('No assets yet')}</p>);
   const history = { tasks, selectedKey, loading: historyLoading, error: historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
-  const composer = <AssetComposer studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={mediaGenerations ? false : !showGalleryPlaceholders} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
+  const composer = <AssetComposer onResolvedModel={onResolvedModel} trackingEntryId={entryId} studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={mediaGenerations ? false : !showGalleryPlaceholders} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
     onNew={() => startDraft(mode === 'agent' ? draft : { modality: draft.modality, prompt: '', references: [] }, mode)} onChatChanged={chatChanged}
     onChatStarted={id => setTaskIds(current => ({ ...current, agent: id }))}
     onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onRetryJob={retryFailedJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => referenceUpload.current?.click() : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={job => {
@@ -976,6 +1017,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t('Prompt and settings loaded'), 'info');
   };
   const selectStudioTab = (nextTab: StudioRouteTab, nextHub: MediaShowcaseHubId | null = nextTab === 'community' ? communityHub : null) => {
+    const galleryTab = (tab: StudioRouteTab) => tab === 'guide' ? 'guide' : tab === 'community' ? 'community' : 'history';
+    const currentTab = guide ? 'guide' : communityView ? 'community' : 'history';
+    if (generationContext && studio && galleryTab(nextTab) !== currentTab) {
+      reportGalleryClick(generationContext, 'gallery_tab', { gallery_tab: galleryTab(nextTab), modality: studio.destination.scene.modality });
+    }
     const resolvedHub = nextTab === 'community' ? nextHub : null;
     pendingBannerHubRef.current = null;
     setStudioTab(nextTab);
@@ -1143,6 +1189,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           placeholderJobs={placeholderJobs}
           emptyContent={studioEmpty}
           blankCanvas={blankCanvas}
+          trackingContext={generationContext}
           onOpenDetail={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }}
           onReusePrompt={applyPrompt}
           onUseReference={studio.destination.scene.modality === 'image' ? attachReference : undefined}

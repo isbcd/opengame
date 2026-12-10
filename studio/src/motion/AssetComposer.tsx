@@ -41,11 +41,12 @@ import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
+import * as generationTracking from './generationTracking';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraft { modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
-export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
+export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose, onResolvedModel, trackingEntryId }: {
   active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
   mode: AssetTaskMode; onMode: (mode: AssetTaskMode) => void; taskIds: { direct?: string; agent?: string };
@@ -54,6 +55,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onRetryJob?: (job: GenerationJob) => Promise<void>; onReference: (targetRole?: AssetReferenceRole) => void; onUploadReference?: () => void;
   onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean;
   onCreated: (job: GenerationJob) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
+  /** The model the picker currently shows, so the page can report it with gallery clicks. */
+  onResolvedModel?: (model: string | null) => void;
+  /** The generation page's entry_id for this (scene, model) view; composer clicks and submit results carry it. */
+  trackingEntryId?: string;
 }) {
   const { t, locale } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
@@ -130,6 +135,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     gateway, draft.modality, modelId, studio?.destination, draft.references.length, draft.preferredModel,
   );
   const { available, selected, choices, compatible, preferred, accountPrompt } = resolvedModels;
+  // Studio forms report composer clicks with the Studio, scene and the model currently shown in the picker.
+  const generationContext: generationTracking.GenerationContext | undefined = studio
+    ? { studio: studioId, scene: sceneId, model: selected?.id ?? preferred?.id ?? modelId ?? null, entryId: trackingEntryId, modality: draft.modality }
+    : undefined;
+  const resolvedModelId = selected?.id ?? preferred?.id ?? modelId ?? null;
+  // Tracked aspect/resolution defaults follow the option set in use: the edit options once a reference is attached.
+  const trackedOptions = selected && draft.references.length > 0 ? generationOptions(selected, true) ?? selected.generationOptions : selected?.generationOptions;
+  useEffect(() => { onResolvedModel?.(resolvedModelId); }, [onResolvedModel, resolvedModelId]);
   const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
   const cloudFeatureUnavailable = featureMode && unifiedCloudOnly && !available.length;
   const cloudUpgradeNeeded = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
@@ -371,8 +384,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const studioContext = studio
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
       : undefined;
+    // Whether the request reached the gateway: a throw before it is the Studio's own parameter check.
+    let requestSent = false;
+    let submitDetails: { parameters?: Record<string, unknown>; entryId?: string } = { parameters: generationTracking.withShapeDefaults(selected, parameters.values, trackedOptions), entryId: trackingEntryId };
     try {
       const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
+      submitDetails = { parameters: generationTracking.withShapeDefaults(selected, { ...parameters.values, ...parsed }, trackedOptions), entryId: trackingEntryId };
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
@@ -385,6 +402,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution');
         const resLabel = formatResolutionLabel(resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution);
         openResolutionGate({ resolutionLabel: resLabel, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+        tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext, { ...submitDetails, failureReason: 'plan_gate' });
         return;
       }
       const prompt = activeCapability
@@ -441,6 +459,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}),
         references: submittedReferences,
       };
+      requestSent = true;
       if (runCount <= 1) {
         const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() });
         if (mounted.current) {
@@ -448,7 +467,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
           onCreated(result.job);
         }
-        tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
+        tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, submitDetails);
       } else {
         const settled = await Promise.allSettled(
           Array.from({ length: runCount }, () => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() })),
@@ -473,14 +492,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               if (!gate) onError((primaryFailure as Error).message);
             }
           }
-          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
+          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, submitDetails);
         } else if (primaryFailure) {
           throw primaryFailure;
         }
       }
     } catch (error) {
-      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext);
-      if (autoRetry) throw error;
+      if (autoRetry) {
+        tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext,
+          { ...submitDetails, failureReason: requestSent ? generationTracking.submitFailureReason(error) : 'local_validation' });
+        throw error;
+      }
       const gate = handleMonetizationGateError(
         error,
         {
@@ -495,6 +517,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         },
         { openModal: mounted.current },
       );
+      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext,
+        { ...submitDetails, failureReason: requestSent || gate ? generationTracking.submitFailureReason(error, gate?.kind) : 'local_validation' });
       if (!gate && mounted.current) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
@@ -806,6 +830,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
+    const current = selected?.id ?? preferred?.id ?? modelId;
+    if (generationContext && model !== current) generationTracking.reportModelSelect(generationContext, current, model);
     setDraft(current => ({ ...current, model, parameters: undefined }));
     if (studio) studio.chooseModel(model);
   };
@@ -859,7 +885,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
-      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
+      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
+      onOpenModels={generationContext ? () => generationTracking.reportModelPickerOpen(generationContext) : undefined} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
@@ -879,10 +906,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
     onSwitchRatioModel={switchToMultiRatioModel}
-    onLockedResolutionClick={(_val, labelText, entryId) => {
+    onLockedResolutionClick={(value, labelText, entryId) => {
+      if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {
+      if (generationContext) {
+        // Report the ratio and resolution controls only when their value actually changes.
+        const ratioKey = ['aspect_ratio', 'ratio'].find(key => key in value.values || key in parameters.values);
+        const resolutionKey = ['resolution', 'size'].find(key => key in value.values || key in parameters.values);
+        if (ratioKey && value.values[ratioKey] !== parameters.values[ratioKey]) generationTracking.reportAspectSelect(generationContext, value.values[ratioKey]);
+        if (resolutionKey && value.values[resolutionKey] !== parameters.values[resolutionKey]) generationTracking.reportResolutionSelect(generationContext, value.values[resolutionKey], false);
+      }
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
         const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) };
@@ -899,7 +934,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
+    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={event => {
+      if (generationContext) generationTracking.reportGenerateClick(generationContext, { capability: activeCapability?.id ?? activeCapabilityId, parameters: generationTracking.withShapeDefaults(selected, parameters.values, trackedOptions),
+        referenceCount: draft.references.length, prompt: draft.prompt, batchCount: showStudioBatch ? batchCount : undefined, modality: draft.modality, method: generationTracking.interactionMethod(event) });
+      void submit();
+    }}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
     {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}
   </Button>;
@@ -1238,6 +1277,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           aria-label={t('Expand composer')}
           onClick={() => {
             captureDockSurfaceRect();
+            if (generationContext) generationTracking.reportComposerToggle(generationContext, true);
             onDockCollapsedChange?.(false);
             window.requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }));
           }}
@@ -1285,6 +1325,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 aria-label={t('Collapse composer')}
                 icon={<RemixIcon name="arrow-down-s-line" size={16} />}
                 onClick={() => {
+                  if (generationContext) generationTracking.reportComposerToggle(generationContext, false);
                   captureDockSurfaceRect();
                   onDockCollapsedChange?.(true);
                 }}
