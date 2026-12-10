@@ -1640,11 +1640,42 @@ export function SuperAgentWorkspace({
     let cancelled = false;
     const targetId = subscribedChatId;
     let lastSnapshotAt = 0;
+    let lastSnapshotRef: SuperAgentChat | null = null;
+    let lastSnapshotJson: string | null = null;
     let receivedSnapshot = false;
+    const isExactDuplicateSnapshot = (prev: SuperAgentChat, next: SuperAgentChat): boolean => {
+      if (prev === next) return true;
+      if (
+        prev.id !== next.id
+        || prev.updatedAt !== next.updatedAt
+        || prev.state !== next.state
+        || prev.title !== next.title
+        || prev.activeArtifactId !== next.activeArtifactId
+        || prev.error !== next.error
+        || prev.messages.length !== next.messages.length
+        || prev.artifacts.length !== next.artifacts.length
+        || (prev.queuedMessages?.length ?? 0) !== (next.queuedMessages?.length ?? 0)
+        || (prev.approvals?.length ?? 0) !== (next.approvals?.length ?? 0)
+      ) {
+        return false;
+      }
+      if (lastSnapshotJson === null) lastSnapshotJson = JSON.stringify(prev);
+      const nextJson = JSON.stringify(next);
+      return nextJson === lastSnapshotJson;
+    };
     const isCurrent = () => !cancelled && chatOwner === superAgentCacheOwner();
     const acceptSnapshot = (snapshot: SuperAgentChat, initial = false) => {
       if (!isCurrent() || snapshot.id !== targetId || snapshot.updatedAt < lastSnapshotAt) return;
+      // Avoid redundant full-tree React reconciliation when SSE initial snapshot is byte-identical
+      // to the just-applied HTTP snapshot on cold open or hot SPA switch (OPEND-6708).
+      if (receivedSnapshot && lastSnapshotRef && !pendingViewerRestore.current && isExactDuplicateSnapshot(lastSnapshotRef, snapshot)) {
+        setLoadFailed(false);
+        setLoadingChat(false);
+        return;
+      }
       lastSnapshotAt = snapshot.updatedAt;
+      lastSnapshotRef = snapshot;
+      lastSnapshotJson = null;
       applyChatSnapshot(snapshot, initial || (active && !receivedSnapshot));
       const restore = pendingViewerRestore.current;
       if (restore?.owner === chatOwner && restore.chatId === targetId) {
