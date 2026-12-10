@@ -59,8 +59,12 @@ const shapeKeys = ['aspect_ratio', 'ratio', 'resolution', 'size'] as const;
 export function withShapeDefaults(model: Pick<Model, 'defaults' | 'generationOptions'> | null | undefined, parameters: Record<string, unknown> | undefined,
   options: Model['generationOptions'] = model?.generationOptions): Record<string, unknown> | undefined {
   if (!model) return parameters;
+  // A shape the request sets inside `output` wins over the model's top-level default, which parameterFields would read first.
+  const output = parameters?.output && typeof parameters.output === 'object' && !Array.isArray(parameters.output) ? parameters.output as Record<string, unknown> : undefined;
+  const setInOutput = (key: typeof shapeKeys[number]) => key === 'aspect_ratio' || key === 'ratio' ? output?.aspect_ratio !== undefined : output?.resolution !== undefined;
   const defaults: Record<string, unknown> = {};
   for (const key of shapeKeys) {
+    if (setInOutput(key)) continue;
     const value = model.defaults?.[key] ?? options?.fields.find(field => field.key === key)?.default ?? model.generationOptions?.fields.find(field => field.key === key)?.default;
     if (value !== undefined) defaults[key] = value;
   }

@@ -453,8 +453,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) { onError((error as Error).message); }
   };
-  const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
-    rememberSubmittedJob(job.id);
+  const registerGeneratedJob = (job: GenerationJob, { announce = true, submitted }: { announce?: boolean; submitted?: GenerationContext } = {}) => {
+    rememberSubmittedJob(job.id, submitted);
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
     setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
@@ -471,6 +471,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
+    // The page view the retry was started from, before the request: a model switch while it is in flight opens a new entry.
+    const submitted = generationContextRef.current;
     const { job: next } = await assetRequest<{ job: GenerationJob }>({
       action: 'generate',
       requestId: crypto.randomUUID(),
@@ -484,7 +486,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
       references: job.library?.references ?? [],
     });
-    registerGeneratedJob(next);
+    registerGeneratedJob(next, { submitted });
   };
   const retryFailedSoundJob = async (job: GenerationJob) => {
     const { job: next } = await assetRequest<{ job: GenerationJob }>({
@@ -621,8 +623,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const submittedJobs = useRef(new Map<string, { studio?: string; scene?: string; entryId?: string; reported?: boolean }>());
   const generationContextRef = useRef(generationContext);
   generationContextRef.current = generationContext;
-  const rememberSubmittedJob = useCallback((jobId: string) => {
-    const context = generationContextRef.current;
+  const rememberSubmittedJob = useCallback((jobId: string, submitted?: GenerationContext) => {
+    const context = submitted ?? generationContextRef.current;
     if (context && !submittedJobs.current.has(jobId)) submittedJobs.current.set(jobId, { studio: context.studio, scene: context.scene, entryId: context.entryId });
   }, []);
   useEffect(() => {
@@ -982,8 +984,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const composer = <AssetComposer onResolvedModel={onResolvedModel} trackingEntryId={entryId} studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={mediaGenerations ? false : !showGalleryPlaceholders} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
     onNew={() => startDraft(mode === 'agent' ? draft : { modality: draft.modality, prompt: '', references: [] }, mode)} onChatChanged={chatChanged}
     onChatStarted={id => setTaskIds(current => ({ ...current, agent: id }))}
-    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onRetryJob={retryFailedJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => referenceUpload.current?.click() : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={job => {
-      registerGeneratedJob(job);
+    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onRetryJob={retryFailedJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => referenceUpload.current?.click() : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={(job, submittedEntryId) => {
+      const context = generationContextRef.current;
+      registerGeneratedJob(job, { submitted: context && submittedEntryId !== undefined ? { ...context, entryId: submittedEntryId } : context });
     }} onError={onError} onInfo={onInfo} onClose={() => { selectionRequest.current++; setSelectingTask(false); setCreating(false); }} />;
   const libraryToolbar = <AssetGalleryToolbar browser={browser} games={gamesView} onGames={() => { setGamesView(true); if (kind === 'trash') setKind('all'); }} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
     if (next !== kind || gamesView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });

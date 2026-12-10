@@ -61,7 +61,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   onChatChanged: (chat: AssetChatSummary) => void; onChatStarted: (id: string) => void;
   onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onRetryJob?: (job: GenerationJob) => Promise<void>; onReference: (targetRole?: AssetReferenceRole) => void; onUploadReference?: () => void;
   onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean;
-  onCreated: (job: GenerationJob) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
+  /** `submittedEntryId`: the page entry the generation was submitted under, read before the request. */
+  onCreated: (job: GenerationJob, submittedEntryId?: string) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
   /** The model the picker currently shows, so the page can report it with its composer exposure. */
   onResolvedModel?: (model: string | null) => void;
   /** The generation page's entry_id for this (scene, model) view; composer clicks and submit results carry it. */
@@ -469,12 +470,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         references: submittedReferences,
       };
       requestSent = true;
+      // The page entry this submit belongs to, fixed now so a model switch before the response cannot move it.
+      const created = (job: GenerationJob) => (submitDetails.entryId ? onCreated(job, submitDetails.entryId) : onCreated(job));
       if (runCount <= 1) {
         const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() });
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
           setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
-          onCreated(result.job);
+          created(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, submitDetails);
       } else {
@@ -491,7 +494,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           if (mounted.current) {
             setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
-            for (const job of createdJobs) onCreated(job);
+            for (const job of createdJobs) created(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(
                 primaryFailure,

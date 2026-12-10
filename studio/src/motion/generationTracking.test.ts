@@ -116,3 +116,10 @@ it('joins the composer exposure, clicks and the job result by one entry_id', () 
   expect(sent.at(-1)?.properties).not.toHaveProperty('entry_id');
   expectAdmitted();
 });
+
+it('keeps a shape the request sets inside output over the model default', async () => {
+  const { withShapeDefaults, parameterFields } = await import('./generationTracking');
+  const model = { defaults: { aspect_ratio: '1:1', resolution: '1K' } } as never;
+  expect(parameterFields(withShapeDefaults(model, { output: { aspect_ratio: '16:9', resolution: '4K' } }))).toEqual({ aspect: '16:9', resolution: '4k' });
+  expect(parameterFields(withShapeDefaults(model, {}))).toEqual({ aspect: '1:1', resolution: '1k' });
+});
