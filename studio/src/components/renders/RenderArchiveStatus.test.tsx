@@ -11,7 +11,8 @@ vi.mock("../../utils/cloudRuntime", async importOriginal => ({
   ...await importOriginal<typeof import("../../utils/cloudRuntime")>(),
   useCloudDisklessMode: () => mode.cloud,
 }));
-vi.mock("../../motion/WorkspaceChromeContext", () => ({ useOptionalWorkspaceChrome: () => null }));
+const chrome = vi.hoisted(() => ({ value: null as null | { openAssets: () => void; openAsset?: (assetId: string, assetVersion: string | null) => void } }));
+vi.mock("../../motion/WorkspaceChromeContext", () => ({ useOptionalWorkspaceChrome: () => chrome.value }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let host: HTMLDivElement;
@@ -24,6 +25,7 @@ const render = (archive?: RenderArchive) => act(() => root.render(
 
 beforeEach(() => {
   mode.cloud = true;
+  chrome.value = null;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   onError.mockReset();
 });
@@ -36,6 +38,15 @@ describe("export library save status", () => {
     expect(readRenderArchive({ state: "unknown" })).toBeUndefined();
     expect(serverRenderJobs([{ id: "export-2", filename: "b.mp4" }])[0]).not.toHaveProperty("archive");
     expect(serverRenderJobs([{ id: "export-3", filename: "c.mp4", status: "complete", archive: null }])[0].archive).toBeNull();
+  });
+
+  it("opens the saved video itself from View in Assets", () => {
+    const openAsset = vi.fn(), openAssets = vi.fn();
+    chrome.value = { openAssets, openAsset };
+    render({ state: "completed", assetId: "a1", versionId: "v1", updatedAt: Date.now() });
+    act(() => button("View in Assets")!.click());
+    expect(openAsset).toHaveBeenCalledWith("a1", "v1");
+    expect(openAssets).not.toHaveBeenCalled();
   });
 
   it("shows a completed save without offering to save again", () => {
