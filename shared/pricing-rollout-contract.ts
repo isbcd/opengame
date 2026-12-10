@@ -68,6 +68,7 @@ export function advance(previous: Watermark | undefined, config: Config): { stat
   const p = config.fields, prior = previous?.config.fields;
   if (p.phase === 'off') {
     if (prior && (p.generation < prior.generation || p.revision < prior.revision)) return { state: previous, admit: false };
+    if (previous?.config.payload === config.payload && previous.stoppedGeneration === p.generation) return { state: previous, admit: false };
     return { state: { config, stoppedGeneration: p.generation }, admit: false };
   }
   if (previous && prior) {

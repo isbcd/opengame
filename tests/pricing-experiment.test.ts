@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pricingEntryFields, pricingExperimentArm, pricingExperimentLocallyDisabled, trackPricingEntry } from '../shared/pricing-experiment-tracking.ts';
+import { createPricingEntryTracker, pricingEntryFields, pricingExperimentArm, pricingExperimentLocallyDisabled, trackPricingEntry } from '../shared/pricing-experiment-tracking.ts';
 import { pricingExperimentHooks } from '../shared/pricing-experiment.ts';
 import { YEAR_END_STARTS_AT, YEAR_END_ENDS_AT } from '../shared/year-end-campaign.ts';
 import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
@@ -280,6 +280,54 @@ async function rolloutFixture(commit: string | undefined = build) {
   };
 }
 
+test('the actual entry tracker uses a signed lease at read time, never retroactively enrolls, and rechecks stop before emitting', async t => {
+  for (const [key, value] of Object.entries({
+    OPENMOTION_PRODUCT: 'opengame', MOTION_DEPLOYMENT_MODE: 'local', OPENMOTION_DEPLOYMENT_MODE: 'local', OPENGAME_PRICING_AA_ENABLED: '1',
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const f = await rolloutFixture(); t.after(f.close);
+  const events: PendingEvent[] = [];
+  const tracking = createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true,
+    flushIntervalMs: 0, send: async batch => { events.push(...batch); return 'accepted'; } });
+  t.after(() => tracking.close());
+  const barrier = Promise.withResolvers<DeviceIdentity>();
+  const track = createPricingEntryTracker({ controller: () => f.controller, now: () => new Date(f.time().wall), device: () => barrier.promise });
+  const params = new URLSearchParams({ pricing_entry_id: input.entryId, pricing_hook_id: input.hookId,
+    pricing_surface: 'header', pricing_campaign_state: 'inactive' });
+  const entry = (dnt = false) => track(tracking, 'signed-out', params, dnt, 'local', f.directory);
+  await entry(true);
+  tracking.setEnabled(false); await entry(); tracking.setEnabled(true);
+  assert.equal(f.requests(), 0);
+  const first = entry();
+  await f.controller.refresh(); // The signed lease arrives after the authoritative read.
+  barrier.resolve(device(1)); await first; await tracking.flush();
+  assert.equal(events[0].properties.experiment_phase, 'baseline');
+  assert.equal(events[0].properties.pricing_rollout_state, 'config_unavailable');
+  params.set('pricing_surface', 'sidebar');
+  await entry(); await tracking.flush();
+  assert.equal(events[1].properties.experiment_phase, 'aa');
+  assert.equal(events[1].properties.experiment_arm, pricingExperimentArm(device(1)));
+  assert.equal(events[1].properties.pricing_rollout_revision, 2);
+  const decision = f.controller.decision.bind(f.controller);
+  const stopBeforeEmit = t.mock.method(f.controller, 'decision', async (...args: Parameters<PricingRollout['decision']>) => {
+    const enrollment = await decision(...args);
+    assert.equal(enrollment.state, 'assigned');
+    f.serve(f.signed({ phase: 'off', revision: 3 })); await f.controller.refresh();
+    return enrollment;
+  });
+  await entry();
+  stopBeforeEmit.mock.restore();
+  await entry(); await tracking.flush();
+  assert.equal(events[2].properties.experiment_phase, 'baseline');
+  assert.equal(events[2].properties.pricing_rollout_state, 'config_unavailable');
+  assert.equal(events[3].properties.pricing_rollout_state, 'remote_off');
+  assert.equal(events[3].properties.experiment_phase, 'baseline');
+  assert.equal(events.length, 4);
+});
+
 test('authenticates only the closed signed config document with exact windows, versions and bounded lease', () => {
   const f = signedConfigFixture(), valid = f.signed();
   assert.equal(pricingConfigPublicKey.asymmetricKeyType, 'ed25519');
@@ -304,6 +352,11 @@ test('starts off, authenticates stale off without permanently locking a newer ru
   f.serve(f.initialOff);
   await f.controller.refresh();
   assert.deepEqual(await f.decision(), { state: 'remote_off', revision: 1, generation: 1 });
+  const watermark = join(f.directory, 'tracking/pricing-rollout-state.json');
+  await utimes(watermark, 1, 1);
+  const offMtime = (await stat(watermark)).mtimeMs;
+  await f.controller.refresh();
+  assert.equal((await stat(watermark)).mtimeMs, offMtime, 'Unchanged durable off must not rewrite the state');
   f.serve(f.signed()); await f.controller.refresh();
   assert.deepEqual(await f.decision(), { state: 'assigned', revision: 2, generation: 2 });
   const active = f.controller.snapshot();
@@ -329,6 +382,19 @@ test('starts off, authenticates stale off without permanently locking a newer ru
   assert.equal((await f.decision(restarted)).state, 'config_unavailable');
   f.advance(day); f.serve(f.nextRun); await restarted.refresh();
   assert.equal((await f.decision(restarted)).state, 'assigned');
+});
+
+test('an authentic off already in flight stays durable after stop without retaining diagnostic metadata', async t => {
+  const f = await rolloutFixture(); t.after(f.close);
+  const response = Promise.withResolvers<Response>();
+  const controller = f.create({ fetcher: (() => response.promise) as typeof fetch });
+  const pending = controller.refresh();
+  controller.stop();
+  response.resolve(configResponse(f.signed({ phase: 'off', revision: 3 }), f.time().wall));
+  await pending;
+  assert.deepEqual(await f.decision(controller), { state: 'config_unavailable' });
+  await f.controller.refresh();
+  assert.equal((await f.decision()).state, 'config_unavailable', 'Old AA cannot replace the durable stop');
 });
 
 test('serializes parallel state writes and rejects a sibling process lease after durable emergency off', async t => {

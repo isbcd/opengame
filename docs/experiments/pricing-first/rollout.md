@@ -138,7 +138,11 @@ all installations from observed clicks or count old clients as eligible.
    reload/restart, signed invalid/reordered docs, skew/sleep, offline
    expiry and original auth/entitlement behavior. Verify online stop
    within two minutes and lease lapse within five minutes, including
-   actual CDN edge Date/Age and cache policy. These are acceptance
+   actual CDN edge Date/Age and cache policy. Serve config with
+   `Cache-Control: no-store, max-age=0` and bypass edge caching; prohibit
+   stale-if-error. Verify that a nonzero Age measures elapsed time since
+   the response Date, not time added to a newly generated edge Date.
+   These are acceptance
    targets, not a claim of current production propagation.
 3. A legitimate enabled run needs an independently controlled signer
    refreshing issued/expiry and increasing revision comfortably before

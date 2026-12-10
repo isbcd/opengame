@@ -115,28 +115,38 @@ export function stopPricingRollout(tracking: OmTracking | undefined, directory: 
   if (tracking) rolloutControllers.get(tracking)?.get(directory)?.stop();
 }
 
-// Independent of navigation and authorization. Never send a device identifier to Studio or a URL:
-// the existing tracking sender attaches the same pseudonymous device_id to the entry event.
-// AMR receipts retain the product-prefixed entry_id, which is the cross-service join key.
-export async function trackPricingEntry(
-  tracking: OmTracking | undefined, state: AccountSummary['state'], params: URLSearchParams, dnt: boolean, mode: DeploymentMode, directory?: string,
-) {
-  if (dnt || !tracking?.enabled()) return;
-  const single = (key: string) => params.getAll(key).length === 1 ? params.get(key) : null;
-  const input: PricingEntry = {
-    product: currentProductId(), env: process.env, state, mode,
-    hookId: single('pricing_hook_id'), entryId: single('pricing_entry_id'),
-    surface: single('pricing_surface'), campaignState: single('pricing_campaign_state'),
+// The local server binds the fixed production controller, device reader and clock.
+// A separate binding allows deterministic signed-config integration tests without a network request.
+export function createPricingEntryTracker(runtime: {
+  controller: typeof controllerFor;
+  now: () => Date;
+  device: () => Promise<DeviceIdentity>;
+}) {
+  // Independent of navigation and authorization. The existing tracking sender attaches device_id;
+  // AMR receipts retain the product-prefixed entry_id as the cross-service join key.
+  return async function trackPricingEntry(
+    tracking: OmTracking | undefined, state: AccountSummary['state'], params: URLSearchParams, dnt: boolean, mode: DeploymentMode, directory?: string,
+  ) {
+    if (dnt || !tracking?.enabled()) return;
+    const single = (key: string) => params.getAll(key).length === 1 ? params.get(key) : null;
+    const input: PricingEntry = {
+      product: currentProductId(), env: process.env, state, mode,
+      hookId: single('pricing_hook_id'), entryId: single('pricing_entry_id'),
+      surface: single('pricing_surface'), campaignState: single('pricing_campaign_state'),
+    };
+    if (!eligible(input)) return;
+    const occurredAt = runtime.now().toISOString();
+    // Capture availability at the actual read; a later successful poll cannot retroactively enroll this click.
+    const controller = directory && permanent(input) && !pricingExperimentLocallyDisabled(input.env)
+      ? runtime.controller(tracking, directory, mode) : undefined;
+    const snapshot = controller?.snapshot();
+    controller?.start();
+    const device = await runtime.device();
+    let rollout = controller && snapshot ? await controller.decision(snapshot, Date.parse(occurredAt), device) : undefined;
+    if (rollout?.state === 'assigned' && snapshot && !controller?.stillCurrent(snapshot)) rollout = { state: 'config_unavailable' };
+    const fields = pricingEntryFields({ ...input, occurredAt, device, rollout });
+    if (fields) tracking.track('pricing_entry_attribution', fields, undefined, 'mcp');
   };
-  if (!eligible(input)) return;
-  const occurredAt = new Date().toISOString();
-  // Capture availability at the actual read; a later successful poll cannot retroactively enroll this click.
-  const controller = directory && permanent(input) ? controllerFor(tracking, directory, mode) : undefined;
-  const snapshot = controller?.snapshot();
-  controller?.start();
-  const device = await loadDeviceIdentity();
-  let rollout = controller && snapshot ? await controller.decision(snapshot, Date.parse(occurredAt), device) : undefined;
-  if (rollout?.state === 'assigned' && snapshot && !controller?.stillCurrent(snapshot)) rollout = { state: 'config_unavailable' };
-  const fields = pricingEntryFields({ ...input, occurredAt, device, rollout });
-  if (fields) tracking.track('pricing_entry_attribution', fields, undefined, 'mcp');
 }
+
+export const trackPricingEntry = createPricingEntryTracker({ controller: controllerFor, now: () => new Date(), device: loadDeviceIdentity });

@@ -75,6 +75,8 @@ export class PricingRollout {
     await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     return withProcessLock(this.file + '.lock', async () => {
       const previous = await this.readState(), next = advance(previous, config);
+      // Repeated AA revisions must still demonstrate that the durable stop state is writable.
+      // An unchanged, already durable off does not need to rewrite the watermark.
       if (next.state && (next.state !== previous || next.admit)) await this.writeState(next.state);
       return next.admit;
     }, 1000);
@@ -93,7 +95,8 @@ export class PricingRollout {
         const config = authenticateConfig(await boundedBody(response), this.options.key);
         if (config.fields.phase === 'off') {
           // Authentic off takes effect before clock checks or durable state I/O.
-          this.clear(epoch === this.epoch && this.options.enabled() ? 'remote_off' : 'config_unavailable', config);
+          if (epoch === this.epoch && this.options.enabled()) this.clear('remote_off', config);
+          else this.clear();
           await this.authorize(config);
           return;
         }
