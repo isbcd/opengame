@@ -37,7 +37,7 @@ import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMedi
 import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
-import { setPendingAttribution } from './entitlementAttribution';
+import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { routeGateUpgradeClick } from './upgradeRouting';
 import { newCampaignEntryId } from './campaignAttribution';
@@ -61,6 +61,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
+  // Back from the plans page after a locked-model click, refresh the account so the upgraded models unlock.
+  const markModelPickerCheckout = useCheckoutReturnRefresh(trackingPage, 'model_picker_upgrade', { studioId: effectiveStudioId, modality: draft.modality }, { enabled: active });
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
@@ -864,8 +866,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
       onLockedModelClick={() => {
         const entryId = newCampaignEntryId();
+        markModelPickerCheckout(entryId);
         // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
-        routeGateUpgradeClick('opengame_studio_free_gate', entryId, {
+        routeGateUpgradeClick('opengame_model_picker', entryId, {
           locale,
           context: { studioId: effectiveStudioId, modality: draft.modality },
           recommendedPlan: 'plus',

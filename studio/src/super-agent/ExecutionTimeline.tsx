@@ -40,6 +40,7 @@ import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { openBalanceGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
 import { routeGateUpgradeClick } from '../motion/upgradeRouting';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
@@ -3328,6 +3329,19 @@ export function GateActionCard({
       }
     : undefined;
 
+  // The concurrency upgrade goes straight to the plans page, so the card itself picks the task back up: back from
+  // checkout, the account is refreshed, and once the plan really changed the interrupted request resumes.
+  const markConcurrencyCheckout = useCheckoutReturnRefresh('creative_studio', hookId ?? 'failure_card_concurrency', { studioId: 'game' }, { enabled: isConcurrency && !recovered });
+  const concurrencyUpgradeFromRef = useRef<string | null>(null);
+  const resumeAfterUpgradeRef = useRef(handleRecovered);
+  resumeAfterUpgradeRef.current = handleRecovered;
+  useEffect(() => {
+    const from = concurrencyUpgradeFromRef.current;
+    if (from == null || normalizedPlan == null || normalizedPlan === from) return;
+    concurrencyUpgradeFromRef.current = null;
+    void resumeAfterUpgradeRef.current?.();
+  }, [normalizedPlan]);
+
   if (recovered) {
     const recoveredTitle = t(
       isTopUp
@@ -3374,6 +3388,8 @@ export function GateActionCard({
       return;
     }
     if (isConcurrency) {
+      concurrencyUpgradeFromRef.current = normalizedPlan ?? null;
+      markConcurrencyCheckout(entryId);
       // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
       routeGateUpgradeClick('opengame_concurrency_gate', entryId, { locale, context: { studioId: 'game', modality: 'all' } });
       setEntryId(newCampaignEntryId());

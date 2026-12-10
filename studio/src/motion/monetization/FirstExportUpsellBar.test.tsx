@@ -65,7 +65,7 @@ describe('FirstExportUpsellBar', () => {
     // No intermediate gate dialog: the bar's entry id goes straight to the plans route, with Plus recommended.
     const viewedEntryId = mocks.reportEntitlementGateView.mock.calls[0][2].entry_id;
     expect(mocks.routeGateUpgradeClick).toHaveBeenCalledExactlyOnceWith(
-      'opengame_studio_free_gate',
+      'opengame_export_upsell',
       viewedEntryId,
       expect.objectContaining({ context: { studioId: 'motion', modality: 'all' }, recommendedPlan: 'plus', signedIn: true }),
     );

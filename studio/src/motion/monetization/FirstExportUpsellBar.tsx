@@ -10,6 +10,7 @@ import { useAccountSummary } from '../AccountSettings';
 import { newCampaignEntryId } from '../campaignAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { routeGateUpgradeClick } from '../upgradeRouting';
+import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -91,6 +92,8 @@ export function FirstExportUpsellBar({
 }: FirstExportUpsellBarProps) {
   const { t, locale } = useI18n();
   const { account } = useAccountSummary();
+  // Back from the plans page, refresh the account: an upgraded account no longer sees the bar.
+  const markCheckoutReturn = useCheckoutReturnRefresh(pageName, 'export_done_upsell', { studioId });
   const accountKey = accountDismissalKey(account);
   const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
   const [entryId, setEntryId] = useState(newCampaignEntryId);
@@ -128,7 +131,8 @@ export function FirstExportUpsellBar({
   function handleUpgrade() {
     const clickedId = entryId;
     // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
-    routeGateUpgradeClick('opengame_studio_free_gate', clickedId, {
+    markCheckoutReturn(clickedId);
+    routeGateUpgradeClick('opengame_export_upsell', clickedId, {
       locale,
       context: { studioId, modality: 'all' },
       recommendedPlan: 'plus',

@@ -194,6 +194,8 @@ export type CampaignEntrySource =
   | 'opengame_concurrency_gate'
   | 'opengame_resolution_gate'
   | 'opengame_studio_free_gate'
+  | 'opengame_model_picker'
+  | 'opengame_export_upsell'
   | 'opengame_agent_upgrade'
   | 'opengame_agent_tier_upgrade'
   | 'opengame_agent_billing_attention'
@@ -209,6 +211,8 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_concurrency_gate: 'concurrency_gate_upgrade',
   opengame_resolution_gate: 'studio_res_gate',
   opengame_studio_free_gate: 'studio_free_gate',
+  opengame_model_picker: 'model_picker_upgrade',
+  opengame_export_upsell: 'export_done_upsell',
   opengame_agent_upgrade: 'studio_free_gate',
   opengame_agent_tier_upgrade: 'failure_card_tier_upgrade',
   opengame_agent_billing_attention: 'failure_card_billing_attention',
@@ -225,6 +229,8 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_concurrency_gate: 'unknown',
   opengame_resolution_gate: 'unknown',
   opengame_studio_free_gate: 'assets',
+  opengame_model_picker: 'assets',
+  opengame_export_upsell: 'unknown',
   opengame_agent_upgrade: 'game',
   opengame_agent_tier_upgrade: 'game',
   opengame_agent_billing_attention: 'game',

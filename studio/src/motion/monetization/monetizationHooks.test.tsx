@@ -898,4 +898,46 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     setMotionSignedIn(undefined);
     resetPendingUpgradeSignIn();
   });
+
+  it('resumes the interrupted request once the account comes back upgraded from the plans page, and not before', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const { resetPendingUpgradeSignIn } = await import('../upgradeRouting');
+    const { GateActionCard, resetGateActionRecovered } = await import('../../super-agent/ExecutionTimeline');
+    resetGateActionRecovered();
+    setMotionSignedIn(true);
+    let plan = 'free';
+    vi.mocked(gatewayRequest).mockReset();
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => (
+      path === 'settings/account/subscription'
+        ? { url: 'https://open-design.ai/dashboard?billing=plan', opened: true }
+        : { state: 'signed-in', plan, balance: '0.00' }
+    ) as never);
+    const onResume = vi.fn().mockResolvedValue(undefined);
+    const card = { id: 'card-concurrency-2', kind: 'concurrency_limit' as const, activeCount: 2, limitCount: 2 };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={card} handoffKey="chat-1:turn-1:card-concurrency-2" onResume={onResume} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-primary]')!.click(); });
+
+    // Back without paying: nothing resumes.
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Back after upgrading: the refreshed account changes plan and the request resumes once.
+    plan = 'plus';
+    await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
+    setMotionSignedIn(undefined);
+    resetPendingUpgradeSignIn();
+    resetGateActionRecovered();
+  });
 });
