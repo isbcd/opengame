@@ -5,7 +5,8 @@ import { designCatalog } from '../../shared/design-catalog.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
-import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
+import { lookupCommunityShowcaseDetail } from '../../shared/community-games.ts';
+import { searchGameTemplateCards } from '../../shared/game-template-search.ts';
 import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
 import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
@@ -40,6 +41,23 @@ const CLOUD_GAME_SKILLS = Object.freeze([
     description: 'Unified OpenDesign Kernel v2 interface across Game, Design, and Motion studios.',
   },
 ]);
+
+// For sessions without a Prism skill package, serve the same game documents on demand.
+async function gameSkillDetail(skill: (typeof CLOUD_GAME_SKILLS)[number], referencePath?: string) {
+  if (skill.id !== 'game') return { studio: 'game', skill };
+  const file = referencePath ?? 'SKILL.md';
+  if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
+    throw new ToolInputError('Expected a game skill Markdown reference.', 'referencePath', 'invalid_format');
+  }
+  const url = new URL(`../../skills-v2/game/${file}`, import.meta.url);
+  try {
+    const content = await readFile(url, 'utf8');
+    return { studio: 'game', skill, ...(referencePath ? { referencePath } : {}), content };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new CloudError('NOT_FOUND', `Game skill file '${file}' not found`, { status: 404, applied: false });
+  }
+}
 
 let sharedGameTemplates: BuiltinTemplateGameSource | undefined;
 
@@ -234,21 +252,8 @@ export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
   return out;
 }
 
-function filterGameTemplates(games: readonly GameCard[], query?: string, category?: string): GameCard[] {
-  return games.filter(game => {
-    if (category?.startsWith('genre:') && galleryGenreId(game) !== category.slice(6)) return false;
-    if (!query?.trim()) return true;
-    return matchesQuery([
-      game.id,
-      game.title,
-      game.description,
-      game.genre,
-      game.style ?? undefined,
-      ...(game.tags ?? []),
-      ...taxonomySearchTerms(game),
-      ...Object.values(game.i18n ?? {}).flatMap(copy => [copy.title, copy.description]),
-    ], query);
-  });
+async function getGameTemplateCard(id: string) {
+  return await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
 }
 
 async function listOrSearchMotionTemplates(
@@ -461,7 +466,7 @@ export async function dispatchCloudCatalog(
         if (!found) {
           throw new CloudError('NOT_FOUND', `Game skill '${id}' not found`, { status: 404, applied: false });
         }
-        return { studio: 'game', skill: found };
+        return gameSkillDetail(found, referencePath);
       }
       const matched = CLOUD_GAME_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
       const page = sliceCatalogItems(matched, limit, cursor);
@@ -504,7 +509,7 @@ export async function dispatchCloudCatalog(
         return { studio: 'design', skill: designDetail };
       }
       const gameSkill = CLOUD_GAME_SKILLS.find(item => item.id === id);
-      if (gameSkill) return { studio: 'game', skill: gameSkill };
+      if (gameSkill) return gameSkillDetail(gameSkill, referencePath);
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Skill '${id}' not found`, { status: 404, applied: false });
       }
@@ -555,18 +560,17 @@ export async function dispatchCloudCatalog(
     }
 
     if (studio === 'game') {
-      const gameSource = getStatelessGameTemplateSource();
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for game template get.', 'id', 'missing');
-        const card = await gameSource.getCard(id);
+        const card = await getGameTemplateCard(id);
         if (!card) {
           throw new CloudError('NOT_FOUND', `Game template '${id}' not found`, { status: 404, applied: false });
         }
         return { studio: 'game', template: card };
       }
-      const catalog = await gameSource.catalog();
-      const filtered = filterGameTemplates(catalog.games, query, category);
-      const page = sliceCatalogItems(filtered, limit, cursor);
+      const catalog = await getStatelessGameTemplateSource().catalog();
+      const { matches } = searchGameTemplateCards(catalog.games, { query, category });
+      const page = sliceCatalogItems(matches, limit, cursor);
       return {
         kind: 'templates',
         studio: 'game',
@@ -593,7 +597,7 @@ export async function dispatchCloudCatalog(
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
       const designDetail = await readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
-      const gameCard = await getStatelessGameTemplateSource().getCard(id).catch(() => null);
+      const gameCard = await getGameTemplateCard(id).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameCard };
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Template '${id}' not found`, { status: 404, applied: false });
@@ -609,8 +613,8 @@ export async function dispatchCloudCatalog(
     ]);
     const designAll = design.templates({ scenario, q: query, limit: 200 });
     const designPage = design.templates({ scenario, q: query, limit: effectiveLimit, cursor });
-    const gameFiltered = filterGameTemplates(gameCatalog.games, query, category);
-    const gamePage = sliceCatalogItems(gameFiltered, effectiveLimit, cursor);
+    const { matches } = searchGameTemplateCards(gameCatalog.games, { query, category });
+    const gamePage = sliceCatalogItems(matches, effectiveLimit, cursor);
     return {
       kind: 'templates',
       ...(motionResult ? { motion: motionResult } : {}),

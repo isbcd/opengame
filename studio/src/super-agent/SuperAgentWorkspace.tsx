@@ -56,6 +56,7 @@ import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
@@ -2200,8 +2201,16 @@ export function SuperAgentWorkspace({
         });
       }
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
-      // The server refuses a send with one of a fixed set of sentences, which are translated here.
-      showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
+      const activeRunning = conversations.filter(item => item.state === 'running').length;
+      const gateHandled = handleMonetizationGateError(error, {
+        provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined,
+        pageName: activeChat ? 'creative_studio' : 'explore',
+        ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
+      });
+      if (!gateHandled) {
+        // The server refuses a send with one of a fixed set of sentences, which are translated here.
+        showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
+      }
       // `false` asks the composer to restore the draft, which must not land in another conversation's composer.
       return !scopeStillOwned();
     } finally {
