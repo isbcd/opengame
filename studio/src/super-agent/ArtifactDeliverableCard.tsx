@@ -463,7 +463,7 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
  * A game whose turn ended while it was still building and never produced a playable revision (OPEND-6782): the card
  * reports it as unfinished instead of offering the starter kit for play, publish, share or export.
  */
-export function isUnfinishedGameArtifact(artifact: SuperAgentArtifact): boolean {
+function isUnfinishedGameArtifact(artifact: SuperAgentArtifact): boolean {
   return artifact.kind === 'game-project' && artifact.buildPhase === 'building' && !artifact.playableRevision;
 }
 

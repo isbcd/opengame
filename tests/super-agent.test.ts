@@ -8266,7 +8266,7 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
   }
 }));
 
-test('a Pilot build stage card carries no starter revision, so a turn whose delivery fails stays unfinished (OPEND-6782)', () => fixture(async store => {
+test('a Pilot game whose delivery fails ends its turn unfinished: no starter or preview revision to play (OPEND-6782)', () => fixture(async store => {
   const games = gameProjectsFor(store.directory);
   const created = await games.create({ prompt: 'Missing Script', multiplayer: false, genre: 'casual' }, 'Missing Script');
   const gameId = created.game.id;
@@ -8303,13 +8303,28 @@ test('a Pilot build stage card carries no starter revision, so a turn whose deli
     assert.equal(stage?.buildPhase, 'building');
     assert.equal(stage?.playableRevision, undefined, 'the starter kit revision is not a playable delivery');
 
+    // A check that passed mid-turn turns the card into a playable preview of a revision that is never delivered.
+    Object.assign(stage!, { buildPhase: 'playable_preview', playableRevision: '1' });
+    (active.turnArtifactIds ??= new Set()).add(stage!.id);
+    // A version delivered in an earlier turn stays as it was.
+    const earlier = {
+      id: `game:${gameId}@0`, kind: 'game-project', title: 'Missing Script', projectId: gameId, buildPhase: 'ready',
+      playableRevision: '0', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=0`, createdAt: 1, updatedAt: 1,
+    } as (typeof loaded.artifacts)[number];
+    loaded.artifacts.unshift(earlier);
+
     active.deliveredGameRevisions = new Map([[gameId, '2']]);
     active.writtenGameCodeIds = new Set([gameId]);
     (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
     await service.stop(chat.id, undefined, 'idle');
     const finished = (await service.get(chat.id))!;
     const cards = finished.artifacts.filter(item => item.kind === 'game-project');
-    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [[`game:${gameId}`, 'building', undefined]]);
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}@0`, 'ready', '0'],
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=0`);
+    assert.doesNotMatch(cards[1]!.url ?? '', /[?&](?:revision|rev)=/, 'the unfinished card does not pin the starter kit');
   } finally {
     games.get = originalGet;
     games.promoteIfValid = originalPromote;

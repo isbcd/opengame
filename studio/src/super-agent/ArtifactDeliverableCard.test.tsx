@@ -272,7 +272,6 @@ describe('ArtifactDeliverableCard', () => {
     container.remove();
   });
 
-
   it('OPEND-6782: shows a game that ended its turn still building as unfinished, without play, publish, share or export', () => {
     const onOpenArtifactId = vi.fn();
     const unfinished: SuperAgentArtifact = {
@@ -312,6 +311,7 @@ describe('ArtifactDeliverableCard', () => {
     act(() => root.unmount());
     container.remove();
   });
+
   it('strips internal routing prefixes from model subtitles, frames portrait covers, and reflects active Viewer state', async () => {
     let allowManualError = false;
     const imgErrorSpy = vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, ev: Event) {

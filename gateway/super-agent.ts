@@ -4787,6 +4787,20 @@ export class SuperAgentConversations {
     }
   }
 
+  // A game that is still not ready when the turn ends keeps its cards from this turn as unfinished: they lose any
+  // playable revision and pinned play URL, so no card offers an undelivered revision for play, publish or export
+  // (OPEND-6782).
+  private markGameCardsUnfinished(active: ActiveSuperAgentChat, gameId: string) {
+    for (const item of active.chat.artifacts) {
+      if (item.id !== `game:${gameId}` && !item.id.startsWith(`game:${gameId}@`)) continue;
+      if (item.buildPhase !== 'building' && item.buildPhase !== 'playable_preview') continue;
+      if (item.presentedAt !== undefined && !active.turnArtifactIds?.has(item.id) && !active.presentedArtifactIds?.has(item.id)) continue;
+      item.buildPhase = 'building';
+      delete item.playableRevision;
+      if (item.url) item.url = item.url.replace(/([?&])(?:revision|rev)=[^&#]*&?/g, '$1').replace(/[?&](#|$)/, '$1');
+    }
+  }
+
   private upsertTurnArtifact(
     active: ActiveSuperAgentChat,
     artifact: SuperAgentArtifact,
@@ -12078,7 +12092,10 @@ export class SuperAgentConversations {
             deliveryUnreadable = true;
             return current;
           });
-          if (game.status !== 'ready' && game.status !== 'published') continue;
+          if (game.status !== 'ready' && game.status !== 'published') {
+            this.markGameCardsUnfinished(active, gameId);
+            continue;
+          }
         }
         const pinnedRevision = deliveredRevision ?? (
           game.source === 'mine' && game.shelfProjectId
@@ -12095,7 +12112,10 @@ export class SuperAgentConversations {
           gameReadyAfterTurn = true;
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
-        if (!isReady) continue;
+        if (!isReady) {
+          this.markGameCardsUnfinished(active, gameId);
+          continue;
+        }
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
         const previous = existing ?? latestForGame;
         const preservedTitle = previous?.title && previous.title !== 'Game Project' ? previous.title : undefined;
