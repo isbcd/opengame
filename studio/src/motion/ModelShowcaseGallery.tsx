@@ -35,6 +35,10 @@ export interface ModelShowcaseGalleryProps {
   emptyCta?: ReactNode;
   /** Displays the source model name chip on cards when blending multiple models. */
   showCardModelBadge?: boolean;
+  /** Silently autoplays first-fold direct video templates while visible without requiring hover. */
+  autoPlayFirstFold?: boolean;
+  /** Pauses ambient video playback when the parent view is hidden or inactive. */
+  active?: boolean;
   onRemix: (item: ShowcaseCaseEntry, promptText: string) => void;
   onToast?: (message: string, tone: 'info' | 'error') => void;
 }
@@ -85,20 +89,51 @@ export function aspectRatioLabel(ratio: number): string {
   return '16:9';
 }
 
-function ShowcaseHoverVideo({ src, poster }: { src: string; poster: string }) {
+function ShowcaseHoverVideo({ src, poster, ambient = false, active = true }: { src: string; poster: string; ambient?: boolean; active?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
+  const [inView, setInView] = useState(!ambient);
   useEffect(() => {
     setFailed(false);
   }, [src]);
   useEffect(() => {
+    if (!ambient) {
+      setInView(true);
+      return;
+    }
+    const video = ref.current;
+    if (!video || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        setInView(Boolean(entries[0]?.isIntersecting));
+      },
+      { threshold: 0.15 },
+    );
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [ambient, src]);
+  useEffect(() => {
     const video = ref.current;
     if (!video || failed || isXVideoUrl(src)) return;
-    void video.play().catch(() => { /* Static poster stays visible if autoplay is blocked. */ });
-    return () => {
-      video.pause();
+    const sync = () => {
+      video.defaultMuted = true;
+      video.muted = true;
+      if (active && inView && !document.hidden) {
+        void video.play?.()?.catch?.(() => { /* Static poster stays visible if autoplay is blocked. */ });
+      } else {
+        video.pause?.();
+      }
     };
-  }, [src, failed]);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      video.pause?.();
+    };
+  }, [src, failed, active, inView]);
   if (isXVideoUrl(src)) {
     return (
       <iframe
@@ -150,6 +185,8 @@ export function ModelShowcaseGallery({
   headerCta,
   emptyCta,
   showCardModelBadge = false,
+  autoPlayFirstFold = false,
+  active = true,
   onRemix,
   onToast,
 }: ModelShowcaseGalleryProps) {
@@ -370,14 +407,18 @@ export function ModelShowcaseGallery({
                   const isVideo = item.destination.scene.modality === 'video';
                   const kindLabel = t(isVideo ? 'Video template' : 'Image template');
                   const eagerPoster = rowIndex < 2;
+                  const ambientFirstFold = Boolean(
+                    autoPlayFirstFold && active && eagerPoster && isVideo && item.video && !isXVideoUrl(item.video) && !activeCaseId && !reducedMotion,
+                  );
                   const playingHoverVideo = Boolean(
                     isVideo && item.video && hoveredCaseId === item.id && !activeCaseId && !reducedMotion,
                   );
+                  const showPreviewVideo = Boolean(ambientFirstFold || playingHoverVideo);
                   return (
                     <div
                       key={item.id}
                       className="om-hub-showcase-card"
-                      data-playing={playingHoverVideo ? 'true' : undefined}
+                      data-playing={showPreviewVideo ? 'true' : undefined}
                       onMouseEnter={() => setHoveredCaseId(item.id)}
                       onMouseLeave={() => setHoveredCaseId(prev => (prev === item.id ? null : prev))}
                       onFocus={() => setHoveredCaseId(item.id)}
@@ -407,9 +448,9 @@ export function ModelShowcaseGallery({
                             <span className="om-hub-showcase-model-tag">{item.sourceModelLabel}</span>
                           )}
                         </Button>
-                        {playingHoverVideo && item.video && (
+                        {showPreviewVideo && item.video && (
                           <div className="om-hub-showcase-preview" aria-hidden="true">
-                            <ShowcaseHoverVideo src={item.video} poster={item.poster} />
+                            <ShowcaseHoverVideo src={item.video} poster={item.poster} ambient={!playingHoverVideo} active={active && !activeCaseId} />
                           </div>
                         )}
                         <div className="om-hub-showcase-overlay">

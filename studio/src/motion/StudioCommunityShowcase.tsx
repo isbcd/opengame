@@ -310,6 +310,8 @@ export function StudioCommunityShowcase({
         topSlot={modelSwitcher}
         headerPromo={headerPromo}
         showCardModelBadge={!selectedTarget}
+        autoPlayFirstFold={modality === 'video'}
+        active={visible}
         onToast={onToast}
         onRemix={(item, promptText) => {
           const itemHub = item.sourceHubId && isMediaShowcaseHubId(item.sourceHubId)
