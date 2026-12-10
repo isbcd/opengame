@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMediaFrontendClient } from '@opendesignai/media-sdk/browser';
+import { classifyMediaErrorCategory } from '@opendesignai/media-sdk';
+import { classifyMediaUiAction, createMediaFrontendClient } from '@opendesignai/media-sdk/browser';
 import type { Model } from '../../../shared/gateway';
 import { buildOpenGameEstimateRequest, formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
 import { detectMonetizationGateFromError } from './monetization/monetizationGateBus';
@@ -93,11 +94,17 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/motion-api/media-sdk/estimate');
   });
 
-  it('delegates monetization error classification to @opendesignai/media-sdk', () => {
+  it('aligns SDK error taxonomy & uiAction 1:1 with OpenGame monetization gate behavior', () => {
+    expect(classifyMediaErrorCategory({ code: 'concurrency_limit' })).toBe('tenant_concurrency');
+    expect(classifyMediaUiAction({ code: 'account_not_entitled' })).toBe('upgrade');
+    expect(classifyMediaUiAction({ code: 'billing_past_due' })).toBe('topup');
+    expect(classifyMediaUiAction({ code: 'balance_low' })).toBe('topup');
+
     expect(detectMonetizationGateFromError({ status: 402, code: 'insufficient_credits' })).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
     expect(detectMonetizationGateFromError({ code: 'quota_exceeded' })).toMatchObject({ kind: 'balance', reason: 'quota_exceeded' });
     expect(detectMonetizationGateFromError({ code: 'concurrency_limit' })).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
     expect(detectMonetizationGateFromError({ code: 'video_concurrency_limit_exceeded' })).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
+    expect(detectMonetizationGateFromError({ code: 'account_not_entitled' })).toMatchObject({ kind: 'plan', reason: 'plan_not_included' });
     expect(detectMonetizationGateFromError({ status: 503, message: 'insufficient balance' })).toBeNull();
     expect(detectMonetizationGateFromError({ status: 400, code: 'content_policy_violation' })).toBeNull();
   });

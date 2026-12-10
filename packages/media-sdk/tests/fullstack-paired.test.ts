@@ -17,7 +17,7 @@ import {
   prepareModelParameters,
 } from '../src/capabilities/index.ts';
 import { createMediaClient } from '../src/client.ts';
-import { MediaSdkError, isMediaSdkError } from '../src/errors.ts';
+import { classifyMediaErrorCategory, MediaSdkError, isMediaSdkError } from '../src/errors.ts';
 import { toNodeMediaHandler } from '../src/node/index.ts';
 import { classifyMediaUiAction, serializeMediaFrontendError } from '../src/protocol/index.ts';
 import { useMediaGenerator, type UseMediaGeneratorResult } from '../src/react/index.ts';
@@ -1090,4 +1090,76 @@ test('Dogfooding regressions: plain HTTP Error 403 preserves status/uiAction, lo
     inputImages: 1,
     quality: 'high',
   });
+});
+
+test('OpenGame seamless-parity regressions: concurrency_limit/billing taxonomy & onTaskSucceeded helpers zero extra RTT', async () => {
+  // 1. OpenGame monetization codes align 1:1 with SDK error category & uiAction
+  assert.equal(classifyMediaErrorCategory({ code: 'concurrency_limit' }), 'tenant_concurrency');
+  assert.equal(classifyMediaErrorCategory({ code: 'account_not_entitled' }), 'auth_or_billing');
+  assert.equal(classifyMediaErrorCategory({ code: 'balance_low' }), 'auth_or_billing');
+  assert.equal(classifyMediaUiAction({ code: 'concurrency_limit' }), 'wait_and_retry');
+  assert.equal(classifyMediaUiAction({ code: 'account_not_entitled' }), 'upgrade');
+  assert.equal(classifyMediaUiAction({ code: 'billing_past_due' }), 'topup');
+  assert.equal(classifyMediaUiAction({ code: 'balance_low' }), 'topup');
+
+  // 2. onTaskSucceeded receives resolved server-only sources + openOutputStream without a 2nd getTask RTT
+  let getTaskCount = 0;
+  const mockPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const client = createMediaClient({
+    baseUrl: 'https://amr-api.open-design.ai',
+    auth: 'tok-test',
+    fetcher: (async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+      if (url.pathname === '/api/v1/media/images/tasks/mit_helper_1') {
+        getTaskCount += 1;
+        return new Response(
+          JSON.stringify({
+            task_id: 'mit_helper_1',
+            model: 'seedream-5.5',
+            status: 'succeeded',
+            assets: [{ url: 'https://cdn.example.com/out.png', mime_type: 'image/png' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.href === 'https://cdn.example.com/out.png') {
+        return new Response(mockPng, { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch,
+  });
+
+  let deliveredBytes = 0;
+  let capturedSourceUrl = '';
+  const handler = createMediaServerHandler({
+    client,
+    basePath: '/api/media',
+    livePublicCatalog: false,
+    onTaskSucceeded: async (_ctx, _snapshot, _req, helpers) => {
+      assert.equal(helpers.sources.length, 1);
+      capturedSourceUrl = helpers.sources[0]!.url;
+      assert.equal(helpers.sources[0]!.authenticated, false);
+      const opened = await helpers.openOutputStream(0);
+      try {
+        const reader = opened.response.body!.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          deliveredBytes += value.byteLength;
+        }
+      } finally {
+        opened.cleanup();
+      }
+      return { bytes: deliveredBytes };
+    },
+  });
+
+  const res = await handler(new Request('http://localhost/api/media/tasks/image/mit_helper_1'));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { delivered?: { bytes: number }; outputs: Array<Record<string, unknown>> };
+  assert.equal(getTaskCount, 1, 'onTaskSucceeded must reuse resolved sources without a second getTask RTT');
+  assert.equal(capturedSourceUrl, 'https://cdn.example.com/out.png');
+  assert.equal(deliveredBytes, mockPng.byteLength);
+  assert.equal(body.delivered?.bytes, mockPng.byteLength);
+  assert.equal('url' in (body.outputs[0] ?? {}), false, 'browser snapshot must never leak signed upstream URL');
 });

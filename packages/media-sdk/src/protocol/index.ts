@@ -138,21 +138,31 @@ const SIGN_IN_CODES: ReadonlySet<string> = new Set([
 ]);
 
 const TOPUP_CODES: ReadonlySet<string> = new Set([
+  'balance_low',
   'insufficient_credits',
   'quota_exceeded',
   'credits_exhausted',
   'billing_past_due',
+  'subscription_past_due',
+  'payment_method_required',
   'payment_required',
   'balance_insufficient',
   'insufficient_balance',
 ]);
 
 const UPGRADE_CODES: ReadonlySet<string> = new Set([
+  'account_not_entitled',
+  'plan_not_entitled',
   'tier_model_not_entitled',
   'tier_request_kind_not_entitled',
   'model_not_entitled',
+  'model_access_denied',
+  'plan_required',
   'plan_upgrade_required',
+  'upgrade_required',
+  'media_not_included',
   'entitlement_required',
+  'plus_required',
   'forbidden',
 ]);
 

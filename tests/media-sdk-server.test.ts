@@ -32,6 +32,7 @@ test('OpenGame mounted /motion-api/media-sdk handler: auth 401 -> models -> voic
   const dir = await mkdtemp(path.join(os.tmpdir(), 'opengame-media-sdk-server-'));
   const store = new WorkspaceStore(dir);
   let signedIn = false;
+  let imageTaskPollCount = 0;
 
   const amrServer = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -83,6 +84,7 @@ test('OpenGame mounted /motion-api/media-sdk handler: auth 401 -> models -> voic
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/v1/media/images/tasks/mit_sdk_server_test_001') {
+      imageTaskPollCount += 1;
       const origin = `http://${req.headers.host}`;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
@@ -183,6 +185,8 @@ test('OpenGame mounted /motion-api/media-sdk handler: auth 401 -> models -> voic
     assert.equal(poll1.outputs[0]?.contentUrl, '/motion-api/media-sdk/tasks/image/mit_sdk_server_test_001/content?index=0');
     assert.equal(poll1.delivered?.assets.length, 1);
     const firstAssetId = poll1.delivered!.assets[0]!.assetId;
+    // Delivery must reuse helpers.sources directly without making a second getTask RTT.
+    assert.equal(imageTaskPollCount, 1);
 
     // 7. Second poll is idempotent (same assetId, no duplicate in AssetLibrary)
     const poll2Res = await fetch(`${bff.url}/motion-api/media-sdk/tasks/image/mit_sdk_server_test_001`);
@@ -197,6 +201,9 @@ test('OpenGame mounted /motion-api/media-sdk handler: auth 401 -> models -> voic
     assert.equal(listed.assets.length, 1);
     assert.equal(listed.assets[0]?.id, firstAssetId);
     assert.equal(listed.assets[0]?.modality, 'image');
+    assert.equal(listed.assets[0]?.versions[0]?.source, 'generated');
+    assert.equal(listed.assets[0]?.versions[0]?.model, 'account:seedream-5.5');
+    assert.equal(listed.assets[0]?.versions[0]?.prompt, 'A tiny red square');
   } finally {
     await bff.close();
     await amr.close();

@@ -56,6 +56,22 @@ export type MediaServerRequestContext = {
   readonly tenantId?: string;
 };
 
+export type MediaServerResolvedOutputSource = {
+  readonly output: MediaFrontendOutputItem;
+  readonly url: string;
+  readonly authenticated: boolean;
+};
+
+export type MediaServerTaskSuccessHelpers = {
+  /** Server-only resolved upstream download descriptors (never serialized to browser responses). */
+  readonly sources: readonly MediaServerResolvedOutputSource[];
+  /** Open a download stream for a succeeded output directly without a second `getTask` round-trip. */
+  readonly openOutputStream: (
+    outputOrIndex: MediaFrontendOutputItem | number,
+    options?: { readonly range?: string; readonly signal?: AbortSignal },
+  ) => ReturnType<MediaClient['openDownloadStream']>;
+};
+
 export type MediaServerHandlerOptions = {
   readonly client: MediaClient;
   /** URL mount prefix (default `'/api/media'`). */
@@ -79,13 +95,16 @@ export type MediaServerHandlerOptions = {
   ) => Promise<void> | void;
   /**
    * Optional hook invoked when a polled task reaches `succeeded` (e.g. persist into Asset Library).
-   * Returned value is attached as `snapshot.delivered`. If this hook throws, the response surfaces a
-   * `delivery_failed` error with `uiAction: 'recover_delivery'` while preserving `taskId` and `outputs`.
+   * Returned value is attached as `snapshot.delivered`. Receives server-only `helpers` with resolved
+   * upstream download sources so hosts never need a second `getTask` round-trip. If this hook throws,
+   * the response surfaces a `delivery_failed` error with `uiAction: 'recover_delivery'` while
+   * preserving `taskId` and `outputs`.
    */
   readonly onTaskSucceeded?: (
     ctx: MediaServerRequestContext,
     snapshot: MediaFrontendTaskSnapshot,
     request: Request,
+    helpers: MediaServerTaskSuccessHelpers,
   ) => Promise<unknown> | unknown;
   /** Whether catalog listing fetches live public schema (default `true`). */
   readonly livePublicCatalog?: boolean;
@@ -869,19 +888,33 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
     const controls = requestControlsFromContext(ctx, request.signal);
 
     let snapshot: MediaFrontendTaskSnapshot;
+    const resolvedSources: MediaServerResolvedOutputSource[] = [];
+    const mediaApiBase = client.config.mediaApiBase;
 
     if (modality === 'image') {
       const state = await client.images.getTask(taskId, controls);
       const status = normalizeTaskStatus(state.status);
       const outputs: MediaFrontendOutputItem[] =
         status === 'succeeded'
-          ? state.assets.map((asset, index) => ({
-              index,
-              kind: 'image',
-              ...(asset.asset_id ? { assetId: asset.asset_id } : {}),
-              ...(asset.mime_type ? { mimeType: asset.mime_type } : {}),
-              contentUrl: makeContentUrl(basePath, 'image', state.taskId, { index: String(index) }),
-            }))
+          ? state.assets.map((asset, index) => {
+              const item: MediaFrontendOutputItem = {
+                index,
+                kind: 'image',
+                ...(asset.asset_id ? { assetId: asset.asset_id } : {}),
+                ...(asset.mime_type ? { mimeType: asset.mime_type } : {}),
+                contentUrl: makeContentUrl(basePath, 'image', state.taskId, { index: String(index) }),
+              };
+              if (asset.url) {
+                resolvedSources.push({ output: item, url: asset.url, authenticated: asset.url.startsWith(`${mediaApiBase}/`) });
+              } else if (asset.asset_id) {
+                resolvedSources.push({
+                  output: item,
+                  url: `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`,
+                  authenticated: true,
+                });
+              }
+              return item;
+            })
           : [];
       snapshot = {
         taskId: state.taskId,
@@ -914,6 +947,13 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
               },
             ]
           : [];
+      if (outputs[0]) {
+        resolvedSources.push({
+          output: outputs[0],
+          url: `${mediaApiBase}/videos/tasks/${encodeURIComponent(state.taskId)}/content`,
+          authenticated: true,
+        });
+      }
       snapshot = {
         taskId: state.taskId,
         modality: 'video',
@@ -928,13 +968,25 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
       const status = normalizeTaskStatus(state.status);
       const outputs: MediaFrontendOutputItem[] =
         status === 'succeeded'
-          ? state.assets.map((asset, index) => ({
-              index,
-              kind: 'audio',
-              ...(asset.asset_id ? { assetId: asset.asset_id } : {}),
-              ...(asset.mime_type ? { mimeType: asset.mime_type } : {}),
-              contentUrl: makeContentUrl(basePath, 'audio', state.taskId, { index: String(index) }),
-            }))
+          ? state.assets.map((asset, index) => {
+              const item: MediaFrontendOutputItem = {
+                index,
+                kind: 'audio',
+                ...(asset.asset_id ? { assetId: asset.asset_id } : {}),
+                ...(asset.mime_type ? { mimeType: asset.mime_type } : {}),
+                contentUrl: makeContentUrl(basePath, 'audio', state.taskId, { index: String(index) }),
+              };
+              if (asset.url) {
+                resolvedSources.push({ output: item, url: asset.url, authenticated: asset.url.startsWith(`${mediaApiBase}/`) });
+              } else if (asset.asset_id) {
+                resolvedSources.push({
+                  output: item,
+                  url: `${mediaApiBase}/assets/${encodeURIComponent(asset.asset_id)}/content`,
+                  authenticated: true,
+                });
+              }
+              return item;
+            })
           : [];
       snapshot = {
         taskId: state.taskId,
@@ -953,6 +1005,22 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
       const status = normalizeTaskStatus(state.status);
       const outputs =
         status === 'succeeded' ? buildSpatialOutputs(basePath, modality, state.taskId, state.artifacts) : [];
+      if (status === 'succeeded') {
+        const prefix = modality === '3d' ? '3d' : 'worlds';
+        outputs.forEach((item, idx) => {
+          const artifact = state.artifacts[idx];
+          if (!artifact) return;
+          if (typeof artifact.url === 'string' && artifact.url) {
+            resolvedSources.push({ output: item, url: artifact.url, authenticated: artifact.url.startsWith(`${mediaApiBase}/`) });
+          } else if (artifact.name) {
+            resolvedSources.push({
+              output: item,
+              url: `${mediaApiBase}/${prefix}/tasks/${encodeURIComponent(state.taskId)}/artifacts/${encodeURIComponent(artifact.name)}`,
+              authenticated: true,
+            });
+          }
+        });
+      }
       snapshot = {
         taskId: state.taskId,
         modality,
@@ -965,8 +1033,29 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
     }
 
     if (snapshot.status === 'succeeded' && options.onTaskSucceeded) {
+      const helpers: MediaServerTaskSuccessHelpers = {
+        sources: resolvedSources,
+        openOutputStream: (outputOrIndex, streamOpts) => {
+          const idx = typeof outputOrIndex === 'number' ? outputOrIndex : outputOrIndex.index;
+          const found = resolvedSources.find(s => s.output.index === idx);
+          if (!found) {
+            throw new MediaSdkError(`Output index ${String(idx)} has no downloadable source`, {
+              code: 'not_found',
+              source: 'delivery',
+              status: 404,
+              taskId: snapshot.taskId,
+            });
+          }
+          return client.openDownloadStream(found.url, {
+            ...controls,
+            authenticated: found.authenticated,
+            ...(streamOpts?.range ? { range: streamOpts.range } : {}),
+            ...(streamOpts?.signal ? { signal: streamOpts.signal } : {}),
+          });
+        },
+      };
       try {
-        const delivered = await options.onTaskSucceeded(ctx, snapshot, request);
+        const delivered = await options.onTaskSucceeded(ctx, snapshot, request, helpers);
         snapshot = { ...snapshot, delivered };
       } catch (err) {
         const deliveryErr = isMediaSdkError(err)
