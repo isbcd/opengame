@@ -282,7 +282,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime"]' || '["runtime","rendering","transcript","export"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","packaging"]' || '["runtime","packaging","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
     defaults:
@@ -329,11 +329,11 @@ jobs:
           git lfs pull --include="docs/readme/**,library/**,examples/**" --exclude=""
           npm run media:pull
       - name: Select rendering package cache version
-        if: steps.scope.outputs.full == 'true'
+        if: steps.scope.outputs.full == 'true' && matrix.suite != 'packaging'
         id: rendering-cache
         run: echo "version=${ImageVersion:-$(date -u +%G-W%V)}" >> "$GITHUB_OUTPUT"
       - name: Restore rendering package downloads
-        if: steps.scope.outputs.full == 'true'
+        if: steps.scope.outputs.full == 'true' && matrix.suite != 'packaging'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/motion-rendering-apt/*.deb
@@ -343,7 +343,7 @@ jobs:
             rendering-apt-ubuntu24.04-${{ runner.arch }}-zip-unzip-ffmpeg-fonts-noto-core-v2-
             rendering-apt-ubuntu24.04-${{ runner.arch }}-zip-unzip-ffmpeg-fonts-noto-core-
       - name: Install rendering test tools
-        if: steps.scope.outputs.full == 'true'
+        if: steps.scope.outputs.full == 'true' && matrix.suite != 'packaging'
         run: |
           # The hosted Ubuntu image provides Chrome; Ubuntu's chromium package pulls a desktop snap.
           "$HYPERFRAMES_BROWSER_PATH" --version
@@ -371,7 +371,12 @@ jobs:
         if: steps.scope.outputs.full == 'true'
         run: |
           npm run build:studio
-          npm run build:tracking
+          if [[ "${{ matrix.suite }}" != "packaging" ]]; then
+            npm run build:tracking
+          fi
+      - name: Validate application package and desktop staging
+        if: steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'
+        run: node --test --test-concurrency=1 tests/package.test.ts desktop/tests/desktop.test.mjs
       - name: Validate tracking
         if: steps.scope.outputs.full == 'true' && matrix.suite == 'runtime'
         run: |
