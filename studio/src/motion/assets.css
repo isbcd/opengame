@@ -1330,7 +1330,7 @@
   box-sizing: border-box;
 }
 
-/* Vertical single-column menus for dock & strip popovers */
+/* Single-column menus for video controls and reference mentions. */
 .om-vertical-popover {
   width: 196px;
   max-width: calc(100vw - var(--motion-space-24));
@@ -1341,9 +1341,6 @@
   border: 1px solid var(--ea-border-strong, var(--motion-border));
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
-}
-.om-bg-vertical-popover {
-  width: 214px;
 }
 .om-vertical-popover-head {
   display: flex;
@@ -1375,22 +1372,6 @@
   color: var(--motion-text);
   text-align: start;
 }
-[data-motion-studio] .om-vertical-option-desc {
-  min-height: 44px;
-  padding: var(--motion-space-6) var(--motion-space-8);
-}
-.om-vertical-option-copy {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.om-vertical-option-sub {
-  font-size: var(--motion-text-step-10);
-  font-weight: var(--motion-weight-regular);
-  color: var(--motion-muted);
-  line-height: 1.25;
-}
 [data-motion-studio] .om-vertical-option:hover:not(:disabled) {
   background: var(--ea-card-hover, var(--motion-hover));
   color: var(--motion-strong);
@@ -1402,9 +1383,6 @@
 }
 [data-theme="paper"][data-motion-studio] .om-vertical-option[aria-pressed="true"] {
   color: var(--motion-accent);
-}
-[data-motion-studio] .om-vertical-option[aria-pressed="true"] .om-vertical-option-sub {
-  color: var(--motion-muted);
 }
 [data-motion-studio] .om-vertical-option > svg:last-child {
   margin-inline-start: auto;
@@ -2960,6 +2938,7 @@ video.om-step-output-art {
 }
 .om-assets-page[data-image-dock="true"] .om-canvas-deck[data-curated="true"] {
   --card-width: clamp(168px, min(19vw, 22vh), 240px);
+  margin-block-start: var(--motion-space-24);
 }
 .om-assets-page[data-image-dock="true"] .om-scene-comparison {
   inline-size: min(100%, 440px);
@@ -3338,17 +3317,15 @@ video.om-step-output-art {
 [data-motion-studio] .om-dock-add-btn {
   width: 32px;
   height: 32px;
-  min-height: 32px;
   flex: none;
-  border-radius: var(--motion-radius-lg);
-  background: var(--ea-card, var(--motion-raised));
-  border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  color: var(--motion-strong);
+  border-radius: var(--motion-radius-full);
+  border: 0;
+  background: transparent;
+  color: var(--motion-muted);
 }
 [data-motion-studio] .om-dock-add-btn:hover:not(:disabled) {
-  background: var(--ea-card-hover, var(--motion-hover));
-  border-color: var(--ea-border-strong, var(--motion-border-strong));
   color: var(--motion-strong);
+  background: var(--motion-hover);
 }
 :root[data-motion-ui][data-motion-studio] .om-dock-prompt-input,
 :root[data-motion-ui][data-motion-studio] .om-dock-prompt-input[data-form-control="embedded"] {
@@ -3372,7 +3349,7 @@ video.om-step-output-art {
   border: 0;
   box-shadow: none;
 }
-/* Per-Function Compact Control Pill Row (No Outer Wrapper Box — Each Function Has Its Own Crisp Small Box!) */
+/* Image composer toolbar */
 .om-dock-controls-row {
   display: flex;
   flex-wrap: nowrap;
@@ -3403,33 +3380,35 @@ video.om-step-output-art {
   min-width: 0;
 }
 .om-dock-params {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--motion-space-6);
-  flex: 1;
-  min-width: 0;
+  flex: none;
 }
 :root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill,
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-form-control="boxed"] {
-  width: auto;
-  min-width: 0;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 var(--motion-space-10);
-  border-radius: var(--motion-radius-lg);
-  border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  background: var(--ea-card, var(--motion-raised));
-  color: var(--motion-strong);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
+:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-image-settings-trigger {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--motion-space-6);
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 var(--motion-space-10);
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  box-shadow: none;
+  background: transparent;
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
   white-space: nowrap;
-  flex: none;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 5%, transparent);
-  transition: background-color var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill {
+  background: var(--motion-raised);
+  color: var(--motion-strong);
+}
+:root[data-motion-ui][data-motion-studio] .om-dock-controls-row :is(.om-dock-pill, .om-image-settings-trigger):is(:hover:enabled, [aria-expanded="true"]) {
+  background: var(--motion-hover);
+  color: var(--motion-strong);
 }
 .om-dock-controls-row .om-dock-pill .om-picker-trigger-label {
   max-width: 140px;
@@ -3437,62 +3416,94 @@ video.om-step-output-art {
 .om-dock-controls-row .om-dock-provider-pill .om-picker-trigger-label {
   max-width: 102px;
 }
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill:hover:not(:disabled),
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[aria-expanded="true"] {
-  background: var(--ea-card-hover, var(--motion-hover));
-  border-color: var(--ea-border-strong, var(--motion-border-strong));
+.om-image-setting-summary-part {
+  padding-inline-start: var(--motion-space-6);
+  border-inline-start: 1px solid var(--motion-border);
+  line-height: 1;
 }
-/* Slightly solid elevated Model button floating cleanly on the dock parameter bar */
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill,
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill[data-form-control="boxed"] {
-  background: var(--ea-card-hover, var(--motion-hover));
-  border: 1px solid var(--ea-border-strong, var(--motion-border));
+.om-image-settings-popover {
+  display: grid;
+  width: min(344px, calc(100vw - var(--motion-space-24)));
+  gap: var(--motion-space-12);
+  max-height: min(var(--available-height), 80dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--motion-space-16);
+  font-variant-numeric: tabular-nums;
+}
+.om-image-setting {
+  display: grid;
+  gap: var(--motion-space-6);
+}
+.om-image-setting-head, .om-image-settings-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  min-height: 24px;
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+}
+.om-image-setting-head strong {
+  margin-inline-end: auto;
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-strong);
+}
+[data-motion-studio] .om-image-setting-head button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+.om-image-setting :is(.om-generation-ratios, .om-option-pills) {
+  display: grid;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-4);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+}
+.om-image-setting .om-option-pills {
+  grid-template-columns: repeat(auto-fit, minmax(min(58px, 100%), 1fr));
+}
+[data-motion-studio] .om-image-setting :is(.om-option-pill, .om-option-tile) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-4);
+  min-width: 0;
+  min-height: 30px;
+  padding: var(--motion-space-2) var(--motion-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-md);
+  background: transparent;
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+}
+[data-motion-studio] .om-image-setting button[aria-pressed]:hover:enabled {
+  background: var(--motion-hover);
+  color: var(--motion-strong);
+}
+[data-motion-studio] .om-image-setting button[aria-pressed="true"] {
+  background: var(--motion-raised);
+  border-color: var(--motion-border);
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 12%, transparent), var(--motion-shadow-sm);
 }
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill:hover:not(:disabled),
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--motion-overlay-ink) 6%, var(--ea-card-hover, var(--motion-hover)));
-  border-color: var(--ea-border-strong, var(--motion-border-strong));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 16%, transparent), var(--motion-shadow-md);
+.om-image-settings-more {
+  border-top: 1px solid var(--motion-border-subtle);
+  padding-top: var(--motion-space-8);
 }
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-active="true"] {
-  border-color: var(--ea-border-strong, var(--motion-border));
-  background: var(--ea-card-hover, var(--motion-hover));
-  color: var(--motion-strong);
+.om-image-settings-more > summary {
+  justify-content: space-between;
+  cursor: pointer;
 }
-[data-theme="paper"]:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-active="true"] {
-  border-color: var(--motion-accent);
-  background: var(--motion-accent-soft);
-  color: var(--motion-accent);
-}
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-muted="true"] {
-  border-style: dashed;
-  border-color: var(--ea-border, var(--motion-border-subtle));
-  color: var(--motion-muted);
-  background: var(--ea-surface, var(--motion-panel));
-}
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-provider-pill,
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-provider-pill[data-form-control="boxed"] {
-  color: var(--motion-muted);
-  background: var(--ea-card, var(--motion-raised));
-  border-color: var(--ea-border, var(--motion-border-subtle));
-}
-.om-dock-pill-static {
-  cursor: default;
-}
-.om-fixed-ratio-popover {
-  width: 244px;
+.om-image-settings-more > summary::-webkit-details-marker { display: none; }
+.om-image-settings-more[open] > summary {
+  margin-bottom: var(--motion-space-8);
 }
 .om-fixed-ratio-copy {
   display: grid;
   gap: var(--motion-space-8);
   padding: var(--motion-space-4);
-}
-.om-fixed-ratio-copy strong {
-  font-size: var(--motion-text-sm);
-  color: var(--motion-strong);
 }
 .om-fixed-ratio-copy p {
   margin: 0;
@@ -3505,16 +3516,6 @@ video.om-step-output-art {
   gap: var(--motion-space-6);
   min-height: 30px;
   font-size: var(--motion-text-xs);
-}
-.om-dock-stepper {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  border-radius: var(--motion-radius-lg);
-  border: 1px solid var(--ea-border, var(--motion-border-subtle));
-  background: var(--ea-card, var(--motion-raised));
-  padding: 0 var(--motion-space-4);
-  gap: var(--motion-space-2);
 }
 [data-motion-studio] .om-dock-stepper-btn {
   width: 22px;
@@ -3686,6 +3687,9 @@ video.om-step-output-art {
 }
 
 @container asset-workspace (max-width: 680px) {
+  .om-assets-page[data-image-dock="true"] .om-canvas-deck[data-curated="true"] {
+    margin-block-start: var(--motion-space-12);
+  }
   .om-image-dock-shell {
     padding: 0 var(--motion-space-10) var(--motion-space-10);
   }
@@ -3699,17 +3703,14 @@ video.om-step-output-art {
     align-items: stretch;
     gap: var(--motion-space-8);
   }
-  .om-dock-controls-row,
-  .om-dock-params {
+  .om-dock-controls-row {
     flex-wrap: wrap;
     height: auto;
-  }
-  .om-dock-controls-row {
     padding-block: var(--motion-space-4);
   }
-  .om-creation-model.om-dock-model-slot {
-    padding-inline-end: 0;
-    border-inline-end: 0;
+  .om-creation-model.om-dock-model-slot,
+  .om-dock-model-pickers {
+    display: contents;
   }
   .om-dock-actions {
     width: 100%;

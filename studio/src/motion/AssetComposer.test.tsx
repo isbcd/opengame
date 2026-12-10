@@ -31,6 +31,14 @@ const props: ComponentProps<typeof AssetComposer> = {
 };
 beforeEach(async () => { await loadReportingTransport(); vi.clearAllMocks(); loadGateway.mockResolvedValue({ models: [model], status: { providers: [{ id: 'codex', available: true }], routes: {} } }); container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+async function openImageSettings() {
+  const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger')!;
+  if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
+  return trigger;
+}
+function imageOptions(group: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>(`.om-image-settings-popover [role="group"][aria-label="${group}"] button`)];
+}
 it('temporarily hides the Agent tab and keeps direct generation available when viewing a conversation', async () => {
   await act(async () => root.render(<AssetComposer {...props} mode="agent" />));
   expect(container.querySelector('button[aria-label="Agent conversation"]')).toBeNull();
@@ -1240,14 +1248,13 @@ it('removes a background with GPT Image 2.6 on either OpenDesign route, an optio
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   expect(optionNames()).toEqual(['GPT Image 2.6 Flare', 'GPT Image 2.6 Sunburst']);
   expect(container.querySelector('.om-scene-source')?.textContent).not.toContain('The result is a PNG with a transparent background.');
-  const qualityPill = container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!;
-  expect(qualityPill).toBeTruthy();
-  expect(container.querySelector('[aria-label="Background"]')?.textContent).toContain('Transparent');
-  await act(async () => qualityPill.click());
-  expect(document.querySelector('.om-vertical-popover')?.textContent).toContain('Quality');
+  const settings = await openImageSettings();
+  expect(imageOptions('Quality').length).toBeGreaterThan(0);
+  expect(document.querySelector('.om-image-settings-popover')?.textContent).toContain('Transparent');
+  expect(imageOptions('Background')).toHaveLength(0);
   const picker = container.querySelector('.om-creation-model')!;
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  expect(picker.compareDocumentPosition(qualityPill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(picker.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(picker.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(submit.disabled).toBe(false);
   generate.mockResolvedValue({ job: { id: 'job' } });
@@ -1279,7 +1286,8 @@ it('seeds GPT Image 2.6 studio generation to medium quality by default and forwa
     catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: studioDestination(findMediaStudio('design')!, 'text-to-image', flare.id),
   }} />));
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('medium');
+  await openImageSettings();
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('medium');
   generate.mockResolvedValue({ job: { id: 'gpt-medium' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -1287,22 +1295,23 @@ it('seeds GPT Image 2.6 studio generation to medium quality by default and forwa
     parameters: { quality: 'medium' },
   }));
 
-  // Selecting Quality high via dock vertical popover overrides the Studio medium default, and Reset returns to medium.
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!.click());
+  // The panel allows overriding and then restoring the Studio default.
+  await openImageSettings();
   expect(document.querySelector('.om-generation-popover textarea[aria-label="Model parameters"]')).toBeNull();
-  const highOption = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(opt => opt.textContent?.trim() === 'high')!;
+  const highOption = imageOptions('Quality').find(opt => opt.textContent?.trim() === 'high')!;
   await act(async () => highOption.click());
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('high');
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('high');
   generate.mockClear();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     model: flare.id,
     parameters: { quality: 'high' },
   }));
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!.click());
-  const resetButton = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-popover button')].find(btn => btn.textContent === 'Reset')!;
+  await openImageSettings();
+  const resetButton = document.querySelector<HTMLButtonElement>('.om-image-setting-head button[aria-label^="Reset"]')!;
   await act(async () => resetButton.click());
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('medium');
+  await openImageSettings();
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('medium');
 });
 
 it('relights one image with Seedream 5.5 by default and writes the chosen light into the prompt', async () => {
@@ -2210,15 +2219,13 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
       destination: mediaEditorDestination('text-to-image'),
     }}
   />));
-  const qualityTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!;
-  expect(qualityTrigger).toBeTruthy();
-  expect(qualityTrigger.textContent).toContain('medium');
+  await openImageSettings();
+  const qualityOptions = imageOptions('Quality');
+  expect(qualityOptions.map(node => node.textContent?.trim())).toEqual(['low', 'medium', 'high']);
+  expect(qualityOptions[1].getAttribute('aria-pressed')).toBe('true');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
-  await act(async () => qualityTrigger.click());
-  const qualityOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].map(node => node.textContent?.trim());
-  expect(qualityOptions).toEqual(['low', 'medium', 'high']);
-  await act(async () => document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')[2]!.click());
-  expect(qualityTrigger.textContent).toContain('high');
+  await act(async () => qualityOptions[2].click());
+  expect(qualityOptions[2].getAttribute('aria-pressed')).toBe('true');
   const imgUpdater = setImageDraft.mock.calls.at(-1)?.[0] as ((current: AssetDraft) => AssetDraft);
   const nextImageDraft = imgUpdater({ modality: 'image', prompt: 'Porcelain cup', references: [] });
   expect(nextImageDraft.parameters).toMatchObject({ quality: 'high' });
@@ -2436,15 +2443,14 @@ it('opens the 2K Pro gate and closes Generation settings when a Plus user re-cli
     }}
   />));
 
-  const resTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Resolution"]')!;
-  await act(async () => resTrigger.click());
-  const locked2k = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(el => el.textContent?.includes('2K'))!;
+  await openImageSettings();
+  const locked2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
   expect(locked2k).toBeTruthy();
   expect(locked2k.dataset.locked).toBe('true');
   await act(async () => locked2k.click());
 
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
-  expect(document.querySelector('.om-vertical-popover')).toBeNull();
+  expect(document.querySelector('.om-image-settings-popover')).toBeNull();
   expect(generate).not.toHaveBeenCalled();
   closeMonetizationGate();
 });
@@ -2531,7 +2537,7 @@ it('restores video task ratio into structured values so attaching a first frame 
   expect(generate.mock.calls[0][0].parameters).not.toHaveProperty('ratio');
 });
 
-it('shows Auto/Transparent vertical background menu, hides unsupported resolution on GPT Image 2.6, and switches to a multi-ratio model from Fixed ratio', async () => {
+it('shows Auto and Transparent in image settings, hides unsupported resolution on GPT Image 2.6, and switches to a multi-ratio model from Fixed ratio', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { generationOptions } = await import('../../../shared/generation-options');
   const flareBase: Model = {
@@ -2577,22 +2583,16 @@ it('shows Auto/Transparent vertical background menu, hides unsupported resolutio
   // Leading + reference trigger sits at the start of the compact control bar beneath the open prompt.
   expect(container.querySelector('.om-dock-controls-row .om-dock-add-btn')).not.toBeNull();
   expect(container.querySelector('.om-dock-prompt-row .om-dock-prompt-input')).not.toBeNull();
-  // GPT Image 2.6 Flare exposes Quality + Background (defaulting to Auto, not Transparent) and hides Resolution.
-  expect(container.querySelector('button[aria-label="Resolution"]')).toBeNull();
-  const bgTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Background"]')!;
-  expect(bgTrigger.textContent).toBe('Auto');
+  const settingsTrigger = await openImageSettings();
+  expect(imageOptions('Resolution')).toHaveLength(0);
+  expect(settingsTrigger.textContent).toContain('Fixed ratio');
   expect(container.querySelector('.om-dock-ref-tile')).toBeNull();
-  await act(async () => bgTrigger.click());
-  const bgOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')];
-  expect(bgOptions.map(node => node.querySelector('.om-vertical-option-label')?.textContent)).toEqual(['Auto', 'Transparent']);
-  expect(bgOptions.map(node => node.querySelector('.om-vertical-option-sub')?.textContent)).toEqual(['Default opaque background', 'Transparent PNG channel']);
+  const bgOptions = imageOptions('Background');
+  expect(bgOptions.map(node => node.textContent)).toEqual(['Auto', 'Transparent']);
+  expect(bgOptions[0].getAttribute('aria-pressed')).toBe('true');
   await act(async () => bgOptions[1].click());
-  expect(bgTrigger.textContent).toBe('Transparent');
+  expect(bgOptions[1].getAttribute('aria-pressed')).toBe('true');
 
-  // Fixed ratio capsule offers a 1-click switch to the multi-ratio model (Nano Banana 2).
-  const ratioTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Aspect ratio"]')!;
-  expect(ratioTrigger.textContent).toContain('Fixed ratio');
-  await act(async () => ratioTrigger.click());
   const switchBtn = document.querySelector<HTMLButtonElement>('.om-fixed-ratio-switch')!;
   expect(switchBtn).not.toBeNull();
   await act(async () => switchBtn.click());
@@ -2872,7 +2872,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
 
-  // Cloud gateway also hides Provider trigger in Image Dock and exposes 1..4 batch stepper.
+  // Cloud gateway also hides Provider trigger in Image Dock and exposes 1..4 output count choices.
   generate.mockReset();
   generate.mockResolvedValue({ job: { id: 'batch-job-image' } });
   onCreated.mockReset();
@@ -2888,10 +2888,11 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   />));
 
   expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
-  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
-  expect(imageBatch).not.toBeNull();
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  expect(imageBatch.textContent).toContain('2/4');
+  const settingsTrigger = await openImageSettings();
+  const counts = imageOptions('Output count');
+  expect(counts.map(option => option.textContent)).toEqual(['1', '2', '3', '4']);
+  await act(async () => counts[1].click());
+  expect(settingsTrigger.textContent).toContain('2×');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
@@ -3146,10 +3147,8 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
       destination: mediaEditorDestination('text-to-image', flare.id),
     }}
   />));
-  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
-  expect(imageBatch).not.toBeNull();
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
+  await openImageSettings();
+  await act(async () => imageOptions('Output count')[2].click());
   const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   await act(async () => submitBtn.click());
   expect(onCreated).toHaveBeenCalledTimes(1);
