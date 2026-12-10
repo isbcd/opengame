@@ -692,7 +692,7 @@ describe('GameFeedStage', () => {
       expect(parsed.searchParams.get('od_origin')).toBe(currentProductId());
       expect(parsed.searchParams.get('od_entry_source')).toBe('bf_banner');
       expect(parsed.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
-      expect(parsed.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
+      expect(parsed.searchParams.get('od_campaign_id')).toBe('year_end_2026');
       const entryParam = parsed.searchParams.get('od_entry_id')!;
       const rawUuid = currentProductId() === 'opengame' ? entryParam.slice('opengame-'.length) : entryParam;
       expect(entryParam).toBe(attributedEntryId(rawUuid));
