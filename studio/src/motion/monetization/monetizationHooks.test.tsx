@@ -930,9 +930,10 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(onResume).not.toHaveBeenCalled();
 
-    // Back after upgrading: the refreshed account changes plan and the request resumes once.
+    // Back again after upgrading: the account is read again, changes plan, and the request resumes once.
     plan = 'plus';
-    await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(onResume).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
