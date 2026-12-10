@@ -330,7 +330,8 @@ export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEME
   const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
     page: 'chat', area: 'entitlement_gate', ...v2Element,
-    ...(element === 'open_pricing' ? { nav_target: 'pricing' } : {}),
+    // Only an upgrade opens Pricing; a top-up (recharge) does not navigate there, as in the gate modal.
+    ...(v2Element.element === 'upgrade' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   }, { studio: 'game' });
 }
