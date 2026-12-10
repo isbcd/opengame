@@ -6,6 +6,7 @@
 import {
   normalizeBasePath,
   toMediaFrontendError,
+  type MediaFrontendCancelResponse,
   type MediaFrontendCatalogResponse,
   type MediaFrontendError,
   type MediaFrontendEstimateRequest,
@@ -84,6 +85,16 @@ export interface MediaFrontendClient {
     options?: { readonly signal?: AbortSignal },
   ): Promise<MediaFrontendTaskSnapshot>;
   getTask(
+    modality: MediaModality,
+    taskId: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<MediaFrontendTaskSnapshot>;
+  cancelTask(
+    modality: MediaModality,
+    taskId: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<MediaFrontendCancelResponse>;
+  recoverDelivery(
     modality: MediaModality,
     taskId: string,
     options?: { readonly signal?: AbortSignal },
@@ -296,6 +307,26 @@ export function createMediaFrontendClient(
         `/tasks/${encodeURIComponent(modality)}/${encodeURIComponent(taskId)}`,
         {
           method: 'GET',
+          signal: opts.signal,
+        },
+      );
+    },
+
+    async cancelTask(modality, taskId, opts = {}) {
+      return requestJson<MediaFrontendCancelResponse>(
+        `/tasks/${encodeURIComponent(modality)}/${encodeURIComponent(taskId)}`,
+        {
+          method: 'DELETE',
+          signal: opts.signal,
+        },
+      );
+    },
+
+    async recoverDelivery(modality, taskId, opts = {}) {
+      return requestJson<MediaFrontendTaskSnapshot>(
+        `/tasks/${encodeURIComponent(modality)}/${encodeURIComponent(taskId)}/recover`,
+        {
+          method: 'POST',
           signal: opts.signal,
         },
       );

@@ -25,8 +25,10 @@ export {
 } from './form-controller.ts';
 export {
   createMediaTaskController,
+  type MediaTaskCancelOptions,
   type MediaTaskController,
   type MediaTaskControllerOptions,
+  type MediaTaskEntry,
   type MediaTaskPhase,
   type MediaTaskState,
   type MediaTaskStorage,
