@@ -689,7 +689,13 @@ export class ExportService {
   }
 
   /** Fetch a single export job scoped strictly to `ctx.workspaceId`. */
+  /** The export record with its asset library save status. */
   async getExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
+    return (await this.withArchives(ctx.workspaceId, [await this.loadExport(ctx, jobId)]))[0];
+  }
+
+  /** The export record alone, for operations on the export itself (download, delete). */
+  private async loadExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
     if (!isUuid(jobId)) {
       throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found', { status: 404 });
     }
@@ -715,7 +721,7 @@ export class ExportService {
         auth: ctx,
       });
     }
-    return (await this.withArchives(ctx.workspaceId, [toExportJobRecord(rows[0])]))[0];
+    return toExportJobRecord(rows[0]);
   }
 
   /** Adds each completed export's library save status to the records. */
@@ -959,7 +965,7 @@ export class ExportService {
     if (!isUuid(jobId)) {
       throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found', { status: 404 });
     }
-    const existing = await this.getExport(ctx, jobId);
+    const existing = await this.loadExport(ctx, jobId);
     if (!TERMINAL_JOB_STATES.has(existing.state)) {
       throw new CloudError('EXPORT_BUSY', 'Cancel an active export before deleting it', { status: 409 });
     }
@@ -975,7 +981,7 @@ export class ExportService {
    * requests directly without issuing a GET-signed S3 redirect).
    */
   async getExportFileMetadata(ctx: AuthContext, jobId: string): Promise<ExportFileMetadata> {
-    const job = await this.getExport(ctx, jobId);
+    const job = await this.loadExport(ctx, jobId);
     if (job.state !== 'completed' || !job.s3Key || !job.sizeBytes || !job.sha256) {
       throw new CloudError('EXPORT_NOT_FOUND', 'Export output artifact is not available yet', { status: 404 });
     }
