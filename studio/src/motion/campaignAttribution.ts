@@ -15,6 +15,11 @@ import type { ExploreFilters } from './workspacePageRouting';
  * placed in the address.
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
+/**
+ * Campaign id for the Explore Year-End arcade hero: its exposure, clicks and Pricing link (`od_campaign_id`) are counted
+ * apart from Black Friday. AMR and the Pricing page only check the id's format, so a new campaign needs no allow-list.
+ */
+export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
  * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
@@ -241,6 +246,8 @@ export type CampaignPricingContext = {
   templateId?: string;
   at?: Date;
   campaign?: boolean;
+  /** A campaign that owns this entry; it is always sent and replaces the Black Friday window check. */
+  campaignId?: string;
 };
 
 export function newCampaignEntryId() {
@@ -258,7 +265,8 @@ export function campaignPricingUrl(
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
-  const campaign = campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime());
+  const campaignId = context?.campaignId ?? BLACK_FRIDAY_CAMPAIGN;
+  const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const active = readActiveTemplateAttribution();
   const gameId = validGameId(context?.gameId) ?? (!context?.templateId ? active?.gameId : undefined);
   const templateId = validTemplateId(context?.templateId) ?? (!gameId ? active?.templateId : undefined);
@@ -274,7 +282,7 @@ export function campaignPricingUrl(
       context?.studioId ?? defaultStudioForSource[source],
       context?.modality ?? 'all',
     ),
-    ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   }).toString();

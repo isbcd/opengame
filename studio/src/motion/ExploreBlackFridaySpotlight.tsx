@@ -5,8 +5,12 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
+import { reportHotGamesRailView } from './yearEndHeroTracking';
+import { postGameAudioState } from './game/gameAudioPref';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
 import type { GameGenre } from '../../../shared/game-contract';
+
+const HOVER_PREVIEW_MUTED_AUDIO = { muted: true, volume: 0 } as const;
 
 const track = (element: Parameters<typeof reportCreativeClick>[2], target: Parameters<typeof reportCreativeClick>[3]) =>
   reportCreativeClick('explore', 'explore_spotlight', element, target);
@@ -128,20 +132,42 @@ function FloatingGameHoverPreview({
 }) {
   const { t } = useI18n();
   const [liveUrl, setLiveUrl] = useState<string | null>(null);
-  const [frameReady, setFrameReady] = useState(false);
+  const [frameLoaded, setFrameLoaded] = useState(false);
+  const [startupState, setStartupState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const startupFailedRef = useRef(false);
+  const loadConfirmTimerRef = useRef<number | null>(null);
   const poster = coverUrl({ id: preview.pick.id, cover: preview.pick.cover }) ?? genreCovers[preview.pick.genre] ?? '';
+  const fallbackPoster = genreCovers[preview.pick.genre] ?? '';
+  const frameReady = Boolean(liveUrl) && frameLoaded && startupState !== 'loading' && startupState !== 'failed';
+
+  const markPreviewFailed = useCallback(() => {
+    startupFailedRef.current = true;
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
+      loadConfirmTimerRef.current = null;
+    }
+    setFrameLoaded(false);
+    setStartupState('failed');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     let frameReq: number | null = null;
+    startupFailedRef.current = false;
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
+      loadConfirmTimerRef.current = null;
+    }
     setLiveUrl(null);
-    setFrameReady(false);
+    setFrameLoaded(false);
+    setStartupState('idle');
     const id = preview.pick.id;
+    const playPath = `/motion-api/games/${encodeURIComponent(id)}/play/index.html?gameStartup=1&omViewportGuard=1&audioBridge=1&omMuted=1`;
     // Wait until the 220ms FLIP expand animation has completely settled before fetching/mounting the live iframe.
     const bootTimer = window.setTimeout(() => {
       prefetchGameFrameUrl(id, { warm: true });
-      void resolveGameFrameUrl(id, `/motion-api/games/${encodeURIComponent(id)}/play/index.html`).then(url => {
+      void resolveGameFrameUrl(id, playPath).then(url => {
         if (cancelled || !url) return;
         frameReq = window.requestAnimationFrame(() => {
           if (!cancelled) setLiveUrl(url);
@@ -152,14 +178,58 @@ function FloatingGameHoverPreview({
       cancelled = true;
       window.clearTimeout(bootTimer);
       if (frameReq !== null) window.cancelAnimationFrame(frameReq);
+      if (loadConfirmTimerRef.current !== null) {
+        window.clearTimeout(loadConfirmTimerRef.current);
+        loadConfirmTimerRef.current = null;
+      }
     };
   }, [preview.pick.id]);
 
+  useEffect(() => {
+    if (!liveUrl) return;
+    const onMessage = (event: MessageEvent) => {
+      const frame = frameRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      const data = event.data as { type?: unknown; state?: unknown } | null;
+      if (data?.type === 'opengame:startup') {
+        if (data.state === 'failed') {
+          markPreviewFailed();
+        } else if (data.state === 'loading' || data.state === 'ready') {
+          setStartupState(data.state);
+        }
+        return;
+      }
+      if (data?.type === 'vela:game-audio-ready' || data?.type === 'om:audio-guard-ready') {
+        postGameAudioState(frame, HOVER_PREVIEW_MUTED_AUDIO);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [liveUrl, markPreviewFailed]);
+
   const handleFrameLoad = () => {
-    setFrameReady(true);
+    if (startupFailedRef.current) return;
+    const frame = frameRef.current;
     try {
-      frameRef.current?.contentWindow?.postMessage({ type: 'om:audio-mute', muted: true }, '*');
+      const doc = frame?.contentDocument;
+      if (doc?.contentType && !/^text\/html\b/i.test(doc.contentType)) {
+        markPreviewFailed();
+        return;
+      }
+    } catch { /* cross-origin isolated frame cannot be inspected directly */ }
+    postGameAudioState(frame, HOVER_PREVIEW_MUTED_AUDIO);
+    try {
+      frame?.contentWindow?.postMessage({ type: 'om:audio-mute', muted: true }, '*');
     } catch { /* cross-origin sandboxed frame ignores postMessage safely */ }
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
+    }
+    // Defer one macrotask so any inline opengame:startup failure/loading postMessage
+    // queued during HTML parse (e.g. 503 template fetch error) lands before fading in the iframe.
+    loadConfirmTimerRef.current = window.setTimeout(() => {
+      loadConfirmTimerRef.current = null;
+      if (!startupFailedRef.current) setFrameLoaded(true);
+    }, 0);
   };
 
   if (typeof document === 'undefined') return null;
@@ -184,8 +254,19 @@ function FloatingGameHoverPreview({
       onClick={onOpen}
     >
       <div className="om-editorial-hover-media">
-        <img className="om-editorial-hover-poster" src={poster} alt="" draggable={false} decoding="sync" />
-        {liveUrl && (
+        <img
+          className="om-editorial-hover-poster"
+          src={poster}
+          alt=""
+          draggable={false}
+          decoding="sync"
+          onError={event => {
+            if (fallbackPoster && event.currentTarget.src !== fallbackPoster) {
+              event.currentTarget.src = fallbackPoster;
+            }
+          }}
+        />
+        {liveUrl && startupState !== 'failed' && (
           <iframe
             ref={frameRef}
             className="om-editorial-hover-frame"
@@ -196,6 +277,7 @@ function FloatingGameHoverPreview({
             tabIndex={-1}
             aria-hidden="true"
             onLoad={handleFrameLoad}
+            onError={markPreviewFailed}
           />
         )}
       </div>
@@ -219,6 +301,7 @@ function FloatingGameHoverPreview({
 }
 
 export function ExploreBlackFridaySpotlight({
+  active,
   onOpenGame,
 }: {
   active: boolean;
@@ -238,6 +321,31 @@ export function ExploreBlackFridaySpotlight({
   const hoverCloseTimerRef = useRef<number | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const railViewReportedRef = useRef(false);
+
+  // One rail view per mount, once the rail is at least half visible while Explore is the active page.
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!active || !section || railViewReportedRef.current) return;
+    const report = () => {
+      if (railViewReportedRef.current) return;
+      railViewReportedRef.current = true;
+      reportHotGamesRailView();
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      report();
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+        report();
+        observer.disconnect();
+      }
+    }, { threshold: 0.5 });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [active]);
 
   const clearHoverTimers = useCallback(() => {
     if (hoverOpenTimerRef.current !== null) {
@@ -429,6 +537,7 @@ export function ExploreBlackFridaySpotlight({
 
   return (
     <section
+      ref={sectionRef}
       className="om-editorial-picks"
       data-bf-spotlight="true"
       aria-label={t('Play Hot Games, Remix in 1 Click')}
@@ -471,7 +580,7 @@ export function ExploreBlackFridaySpotlight({
             clearHoverTimers();
             const target = hoverPreview;
             setHoverPreview(null);
-            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game' });
+            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game', expanded: true });
             onOpenGame?.(target.pick.id);
           }}
         />
