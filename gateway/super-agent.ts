@@ -6905,8 +6905,13 @@ export class SuperAgentConversations {
             : (update.stage || (state === 'queued' ? 'queued' : 'generating'));
 
       const normalizedPath = update.path?.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-      const resolvedPreviewUrl = update.previewUrl
+      const filePreviewUrl = update.previewUrl
         ?? (gameId && normalizedPath ? pilotGameAssetPlayUrl(gameId, normalizedPath) : undefined);
+      // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
+      // instead of the image the browser already loaded from the same URL (OPEND-6755).
+      const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
+        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        : filePreviewUrl;
 
       let artifactId: string | undefined;
       if (state === 'completed' && normalizedPath && resolvedPreviewUrl) {
