@@ -437,6 +437,70 @@ test('a conversation lists and opens its game files from Shelf, and the game API
   }
 }));
 
+// A conversation without a game reads what the Agent saved into its outputs project (OPEND-6755).
+test('a conversation reads its outputs project as its workspace and by sandbox path, and downloads files', () => fixture(async store => {
+  const { openTaskWorkspaceFile, resolveBrowsableRoots } = await import('../gateway/super-agent-workspace.ts');
+  const stored = new Map<string, Map<string, Buffer>>([
+    ['p-outputs', new Map([['assets/tree.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 1])]])],
+  ]);
+  const shelf = fakeShelf();
+  Object.assign(shelf.client, {
+    async list(input: { projectId: string }) {
+      const files = stored.get(input.projectId) ?? new Map();
+      return { revision: '1', entries: [...files].map(([file, body]) => ({ kind: 'file', path: file, size: body.length, etag: `"${file}"` })) };
+    },
+    async stat(input: { projectId: string; path: string }) {
+      const body = stored.get(input.projectId)?.get(input.path);
+      return body ? { path: input.path, size: body.length, etag: `"${input.path}"` } : null;
+    },
+    async read(input: { projectId: string; path: string }) {
+      const body = stored.get(input.projectId)?.get(input.path);
+      if (!body) throw Object.assign(new Error('missing'), { code: 'not_found' });
+      return { status: 'ok' as const, body, revision: '1', etag: '"e"' };
+    },
+  });
+  setGameShelfForTesting(shelf.client);
+  try {
+    const games = gameProjectsFor(store.directory);
+    const { game } = await games.create({ ...brief, requestId: 'og-first:outputs' });
+    stored.set('p-1', new Map([['src/main.js', Buffer.from('main')]]));
+    const chat = {
+      id: 'chat-outputs', workingDir: undefined, remote: { outputsShelfProjectId: 'p-outputs' },
+      artifacts: [{ id: `game:${game.id}`, kind: 'game-project' as const, projectId: game.id, title: game.title }],
+    };
+    const roots = await resolveBrowsableRoots(store.directory, chat as never);
+    assert.equal(roots.find(root => root.key === 'workspace:chat-outputs')?.shelfProjectId, 'p-outputs');
+
+    const byRoot = await openTaskWorkspaceFile(roots, 'workspace:chat-outputs', 'assets/tree.png');
+    assert.deepEqual([byRoot.rootKey, byRoot.path, byRoot.sizeBytes], ['workspace:chat-outputs', 'assets/tree.png', 5]);
+    await byRoot.handle.close();
+    const bySandbox = await openTaskWorkspaceFile(roots, '', '/workspace/projects/_outputs/assets/tree.png');
+    assert.deepEqual([bySandbox.rootKey, bySandbox.path], ['workspace:chat-outputs', 'assets/tree.png']);
+    await bySandbox.handle.close();
+    const gameFile = await openTaskWorkspaceFile(roots, '', `/workspace/projects/${game.id}/src/main.js`);
+    assert.deepEqual([gameFile.rootKey, gameFile.path], [`game:${game.id}`, 'src/main.js']);
+    await gameFile.handle.close();
+    await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/projects/_outputs/../secret.png'), /INVALID_FILE_PATH/);
+    await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/exports/tree.png'), /INVALID_FILE_PATH|FILE_NOT_FOUND/);
+
+    // Without an outputs project the conversation has no Shelf workspace root.
+    const plainRoots = await resolveBrowsableRoots(store.directory, { ...chat, remote: undefined } as never);
+    assert.equal(plainRoots.find(root => root.key === 'workspace:chat-outputs'), undefined);
+
+    const service = new SuperAgentConversations(store);
+    const stored2 = await service.create({ initialArtifact: { kind: 'game-project', projectId: game.id, title: game.title } });
+    const request = transport(store);
+    const query = new URLSearchParams({ chatId: stored2.id, rootKey: `game:${game.id}`, path: 'src/main.js', raw: '1', download: '1' });
+    const response = await request(`/motion-api/super-agent/file-content?${query}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-disposition') ?? '', /^attachment; filename="main\.js"/);
+    const inline = await request(`/motion-api/super-agent/file-content?${new URLSearchParams({ chatId: stored2.id, rootKey: `game:${game.id}`, path: 'src/main.js', raw: '1' })}`);
+    assert.equal(inline.headers.get('content-disposition'), null);
+  } finally {
+    setGameShelfForTesting(undefined);
+  }
+}));
+
 test('diskless cloud pods resolve Shelf game and design roots even when no local project directory exists (CTX-05)', () => fixture(async store => {
   const { listTaskWorkspaceEntries, openTaskWorkspaceFile, resolveBrowsableRoots } =
     await import('../gateway/super-agent-workspace.ts');

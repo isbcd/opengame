@@ -1485,3 +1485,9 @@ test('pilot client: onGameBound hook runs when a bound game is loaded and forwar
   assert.deepEqual(boundGames, ['g-1:Star Runner']);
   assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' });
 });
+
+test('the turn context names the outputs folder of a conversation without a writable project (OPEND-6755)', () => {
+  const block = formatTurnContext('super-agent', undefined, [], [], undefined, '/workspace/projects/_outputs/');
+  assert.match(block, /<outputs path="\/workspace\/projects\/_outputs\/">Save the images, audio, video and other files you make for the user in this folder/);
+  assert.doesNotMatch(formatTurnContext('super-agent', undefined, []), /<outputs/);
+});
