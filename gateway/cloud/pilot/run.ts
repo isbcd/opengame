@@ -585,7 +585,7 @@ export async function followPilotTurn(input: {
           return;
         }
         sseOutcome = 'error';
-        input.log('Pilot event stream ended early; subscribing again', { sessionId, after: cursor, error: (error as Error)?.message });
+        input.log('Pilot event stream ended early; subscribing again', { sessionId, after: cursor, error });
       } finally {
         endSseStream(sseOutcome);
       }
@@ -627,7 +627,7 @@ export async function followPilotTurn(input: {
         after = result.next;
       }
     } catch (error) {
-      if (!signal.aborted) input.log('Could not read the rest of the Pilot turn', { sessionId, error: (error as Error)?.message });
+      if (!signal.aborted) input.log('Could not read the rest of the Pilot turn', { sessionId, error });
     }
   }
   return { final, cursor };
@@ -692,7 +692,7 @@ function turnGuards(chat: SuperAgentChat, deps: Pick<PilotTurnDeps, 'signal' | '
         await deps.turnToken?.issuer.revoke(requestId);
       } catch (error) {
         // The turn check still rejects the tokens; the grant also expires on its own.
-        deps.log?.('Could not revoke the Pilot turn tokens', { chatId: chat.id, requestId, error: (error as Error)?.message });
+        deps.log?.('Could not revoke the Pilot turn tokens', { chatId: chat.id, requestId, error });
       }
     },
   };

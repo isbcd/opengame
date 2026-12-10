@@ -1,5 +1,5 @@
-// What may be logged or reported about a failure (OPEND-6849): plain IDs and codes as they are, credentials, e-mail
-// addresses, URLs and free text never.
+// What may be logged or reported about a failure (OPEND-6849): plain IDs and known codes as they are, credentials,
+// e-mail addresses, URLs and free text never.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -13,6 +13,7 @@ import {
   safeLogDetail,
   safeStackFrames,
 } from '../../src/observability/safe-fields.ts';
+import { PILOT_LOG_CODES } from '../../src/observability/pilot-log-codes.ts';
 
 const PROMPT = 'PRIVATE-PROMPT-6849 hide the key under level 3';
 const GRANT = `amr-grant-${'g'.repeat(43)}`;
@@ -73,6 +74,7 @@ describe('safe log and report fields (OPEND-6849)', () => {
       `    at withGrant (/app/src/grants.ts:3:4) ${GRANT}`,
       '    at node:internal/process/task_queues:95:5',
       '    at async persist (/app/gateway/super-agent.ts:20:7)',
+      '    at async Promise.all (index 0)',
     ].join('\n');
     assert.deepEqual(safeErrorSummary(error), { errorName: 'Error', errorCode: '23505' });
     assert.deepEqual(safeErrorSummary('just text'), {});
@@ -80,11 +82,59 @@ describe('safe log and report fields (OPEND-6849)', () => {
       '    at saveChat (file:///app/gateway/super-agent.ts:10:5)',
       '    at node:internal/process/task_queues:95:5',
       '    at async persist (/app/gateway/super-agent.ts:20:7)',
+      '    at async Promise.all (index 0)',
     ]);
     assert.deepEqual(safeStackFrames('not an error'), []);
   });
 
-  it('reduces a service log line to IDs, codes and redacted error text', () => {
+  it('keeps an error code only from a known set or when Node or PostgreSQL set it', () => {
+    const coded = (code: unknown, name = 'Error') => Object.assign(new Error('x'), { code, name });
+    assert.equal(safeErrorSummary(coded('ECONNRESET')).errorCode, 'econnreset');
+    assert.equal(safeErrorSummary(coded('UND_ERR_SOCKET')).errorCode, 'und_err_socket');
+    assert.equal(safeErrorSummary(coded('57P01')).errorCode, '57p01');
+    assert.equal(safeErrorSummary(coded('rate_limited', 'SdkError'), PILOT_LOG_CODES).errorCode, 'rate_limited');
+    assert.deepEqual(safeErrorSummary(coded('transport', 'SdkError'), PILOT_LOG_CODES), { errorName: 'SdkError', errorCode: 'transport' });
+    // A code is never kept for its shape: a remote service can answer any code.
+    for (const code of ['lilac_lighthouse', 'ELILAC', 'ERR_LILAC_LIGHTHOUSE', 'rate_limited', PROMPT, GRANT, 42]) {
+      assert.equal(safeErrorSummary(coded(code)).errorCode, 'other', String(code));
+    }
+    assert.equal(safeErrorSummary(coded('lilac_lighthouse', 'SdkError'), PILOT_LOG_CODES).errorCode, 'other');
+    assert.equal(safeErrorSummary(new Error('no code')).errorCode, undefined);
+  });
+
+  it('never takes a frame from the error message, even one that spans lines and starts with at', () => {
+    // The message's last line is a well-formed frame: only cutting the message off keeps it out.
+    const prompt = 'Build a space game\n  at dawn the silver comet rises\n    at fake (/app/PRIVATE-FRAME.ts:1:2)';
+    const native = new Error(`Failing row contains:\n${prompt}`);
+    const frames = safeStackFrames(native);
+    assert.ok(frames.length > 0, 'the frames of the code are kept');
+    assert.ok(frames.every(frame => /^ {4}at /.test(frame)));
+    assert.ok(frames.some(frame => frame.includes('safe-fields.test.ts')), 'the frame that built the error is kept');
+    for (const text of ['silver comet', 'PRIVATE-FRAME', 'space game']) {
+      assert.ok(!frames.join('\n').includes(text), text);
+    }
+
+    // The name was set after the stack was taken.
+    class StoreError extends Error {
+      constructor(message: string) { super(message); this.name = 'StoreError'; }
+    }
+    const renamed = new StoreError(`Failing row contains:\n${prompt}`);
+    for (const text of ['silver comet', 'PRIVATE-FRAME']) assert.ok(!safeStackFrames(renamed).join('\n').includes(text), text);
+
+    // The message was changed after the stack was taken: only the frames after the last line that is not a frame.
+    const changed = new Error(`Failing row contains (${prompt})\nend of row`);
+    changed.message = 'changed';
+    const kept = safeStackFrames(changed);
+    assert.ok(kept.length > 0);
+    for (const text of ['silver comet', 'PRIVATE-FRAME']) assert.ok(!kept.join('\n').includes(text), text);
+
+    // A frame V8 does not write is left out.
+    const odd = new Error('x');
+    odd.stack = ['Error: x', '    at dawn the silver comet rises', '    at f (relative/path.ts:1:2)', '    at g (/app/a.ts:1:2) trailing'].join('\n');
+    assert.deepEqual(safeStackFrames(odd), []);
+  });
+
+  it('reduces a service log line to IDs, known codes, error names and codes, never error text', () => {
     const detail = safeLogDetail({
       chatId: 'chat-1',
       requestId: `og-turn:chat-1:${GRANT}`,
@@ -99,7 +149,7 @@ describe('safe log and report fields (OPEND-6849)', () => {
       retried: true,
       nested: { prompt: PROMPT },
       missing: undefined,
-    });
+    }, PILOT_LOG_CODES);
     assert.equal(detail.chatId, 'chat-1');
     assert.equal(detail.requestId, redactedId(`og-turn:chat-1:${GRANT}`));
     assert.equal(detail.sessionId, 's-1');
@@ -107,11 +157,20 @@ describe('safe log and report fields (OPEND-6849)', () => {
     assert.deepEqual([detail.after, detail.attempt, detail.retried], ['12', 2, true]);
     assert.equal('nested' in detail, false);
     assert.equal('missing' in detail, false);
-    assert.match(String(detail.error), /^stream failed with Cookie: \[redacted\]/);
+    assert.match(String(detail.error), /^redacted:[0-9a-f]{16}$/, 'error text is only a hash');
     const text = JSON.stringify(detail);
-    for (const secret of [PROMPT, GRANT, 'COOKIE-6849', SIGNATURE]) assert.ok(!text.includes(secret), secret);
-    assert.equal(safeLogDetail({ reason: 'rate_limited' }).reason, 'rate_limited', 'a Pilot reason code is kept');
-    assert.deepEqual(safeLogDetail(undefined), {});
+    for (const secret of [PROMPT, GRANT, 'COOKIE-6849', SIGNATURE, 'stream failed']) assert.ok(!text.includes(secret), secret);
+
+    // A reason is kept only when Pilot is known to send it, whatever it looks like.
+    assert.equal(safeLogDetail({ reason: 'model_not_found' }, PILOT_LOG_CODES).reason, 'model_not_found');
+    assert.equal(safeLogDetail({ reason: 'lilac_lighthouse' }, PILOT_LOG_CODES).reason, 'other');
+    assert.equal(safeLogDetail({ code: 'lilac_lighthouse', state: 'lilac', cancel: 'lilac' }, PILOT_LOG_CODES).code, 'other');
+
+    // An error is logged as its name and code.
+    const streamError = Object.assign(new Error(`stream broke while answering ${PROMPT}`), { code: 'transport', name: 'SdkError' });
+    assert.deepEqual(safeLogDetail({ sessionId: 's-1', error: streamError }, PILOT_LOG_CODES), { sessionId: 's-1', errorName: 'SdkError', errorCode: 'transport' });
+    assert.deepEqual(safeLogDetail({ error: new TypeError(PROMPT) }, PILOT_LOG_CODES), { errorName: 'TypeError' });
+    assert.deepEqual(safeLogDetail(undefined, PILOT_LOG_CODES), {});
   });
 
   it('logs request and session IDs from Lens as they are unless they look like a credential (API and workers)', () => {

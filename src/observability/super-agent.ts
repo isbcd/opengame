@@ -22,6 +22,7 @@ import {
   type SuperAgentTurnOutcome,
   type SuperAgentTurnReason,
 } from './metrics.ts';
+import { PILOT_LOG_CODES } from './pilot-log-codes.ts';
 import { safeCode, safeCorrelationId, safeErrorSummary, safeStackFrames } from './safe-fields.ts';
 
 export interface SuperAgentObservabilityBinding {
@@ -139,7 +140,8 @@ function detailFields(detail: SuperAgentFailureDetail): Record<string, string> {
     errorDetail: safeCode(detail.errorDetail),
     errorSignature: safeCode(detail.errorSignature),
   };
-  const cause = safeErrorSummary(detail.cause);
+  // The original error may come from Pilot, whose codes are checked against what Pilot is known to send.
+  const cause = safeErrorSummary(detail.cause, PILOT_LOG_CODES);
   if (cause.errorName) fields.causeName = cause.errorName;
   if (cause.errorCode) fields.causeCode = cause.errorCode;
   return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));

@@ -4392,7 +4392,100 @@ test('turn metrics: a turn request ID that looks like a credential is logged and
   }
 }));
 
-test('turn metrics: a Pilot failure reason that is free text is logged as other, and a reason code as it is (OPEND-6849)', t => fixture(async store => {
+const SCENE = 'at dawn the silver comet rises';
+
+test('turn metrics: a failed save whose own multi-line message quotes the turn leaves no line of it in Lens captures or the OTLP export (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const collector = await otlpCollector(t);
+  const observed = observedApi(t, { otlpEndpoint: collector.url });
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  // Two lines; the second is indented and starts with "at", like a stack frame.
+  const prompt = `Make a night sky level\n    ${SCENE}`;
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      let storeDown = false;
+      // A plain Error quoting the turn, with the stack Node writes for it.
+      chats.save = (...args) => storeDown ? Promise.reject(new Error(`Failing row contains (${prompt})`)) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: prompt }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'The runner is ready.'));
+      pilot.finish(id, 'completed');
+      await service().waitForChat(chat.id);
+      storeDown = false;
+      await observed.lens.flush({ timeoutMs: 2000 });
+
+      const stacks = observed.captureError.mock.calls.map((call: { arguments: [Error] }) => String(call.arguments[0].stack));
+      assert.ok(stacks.length >= 1, 'the failed save is captured');
+      assert.ok(stacks.every(stack => stack.includes('cloud-pilot-control.test.ts')), 'the frames of the code that failed are kept');
+      const exported = JSON.stringify(collector.batches);
+      const exportedStacks = exported.match(/exception\.stacktrace/g) ?? [];
+      assert.equal(exportedStacks.length, stacks.length, 'every capture is exported with its stack');
+      for (const [where, text] of [
+        ['Lens captures', stacks.join('\n')],
+        ['the OTLP export', exported],
+        ['the API log', JSON.stringify(observed.lines)],
+        ['the console', printed.text()],
+      ] as Array<[string, string]>) {
+        for (const secret of [SCENE, 'night sky level']) assert.ok(!text.includes(secret), `"${secret}" reaches ${where}`);
+      }
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a Pilot event stream error that quotes the turn is logged as its name and code only (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  const sentence = 'Please build a calm garden where the fox naps beside the old well';
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const events = pilot.events.bind(pilot);
+      let failed = false;
+      pilot.events = (async function* (sessionId: string, options?: { after?: string | null; signal?: AbortSignal }) {
+        if (!failed) {
+          failed = true;
+          throw new Error(`stream closed while answering: ${sentence}`);
+        }
+        yield* events(sessionId, options);
+      }) as typeof pilot.events;
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: sentence }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => printed.find('Pilot event stream ended early').length >= 1, 'the stream fails');
+      pilot.emit(reply('1', 'The garden is ready.'));
+      pilot.finish(id, 'completed');
+      const ended = await service().waitForChat(chat.id);
+      assert.equal(ended.state, 'idle', 'the turn still completes');
+
+      const endedEarly = printed.find('Pilot event stream ended early');
+      assert.deepEqual(endedEarly.map(call => call.args[1]), [{ sessionId: 's-1', errorName: 'Error' }]);
+      const everything = [printed.text(), JSON.stringify(observed.lines)].join('\n');
+      assert.ok(!everything.includes('calm garden'), 'the turn is not in any service log');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+const UNKNOWN_REASON = 'lilac_lighthouse';
+
+test('turn metrics: a Pilot failure reason that is free text or unknown is logged as other, and a known reason as it is (OPEND-6849)', t => fixture(async store => {
   resetMetricsForTests();
   const observed = observedApi(t);
   const printed = consoleLines(t);
@@ -4400,8 +4493,8 @@ test('turn metrics: a Pilot failure reason that is free text is logged as other,
   try {
     await cloudService(store, pilot, async ({ service, runtime }) => {
       const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
-      const fail = async (requestId: string, reason: string) => {
-        await service().start(chat.id, { requestId, text: PRIVATE_PROMPT }, runtime);
+      const fail = async (requestId: string, reason: string, text = PRIVATE_PROMPT) => {
+        await service().start(chat.id, { requestId, text }, runtime);
         const id = pilotInputRequestId(chat.id, requestId);
         await until(() => pilot.inputs.has(id), 'Pilot holds the input');
         pilot.finish(id, 'failed', reason);
@@ -4410,15 +4503,20 @@ test('turn metrics: a Pilot failure reason that is free text is logged as other,
       const freeText = await fail('req-text', `could not answer ${PRIVATE_PROMPT} with ${SECRET_GRANT}`);
       assert.equal(freeText.state, 'failed');
       assert.equal(freeText.error, PILOT_MESSAGES.turnFailedRetry, 'what the person sees is unchanged');
-      await fail('req-code', 'model_not_found');
+      // A word from the turn that looks like a reason code, but is not one Pilot sends.
+      const word = await fail('req-word', UNKNOWN_REASON, UNKNOWN_REASON);
+      assert.equal(word.error, PILOT_MESSAGES.turnFailedRetry, 'what the person sees is unchanged');
+      const known = await fail('req-code', 'model_not_found');
+      assert.equal(known.error, PILOT_MESSAGES.modelUnavailable);
 
       const notCompleted = printed.find('Pilot did not complete the input');
       assert.deepEqual(notCompleted.map(call => call.args[1]), [
         { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-text'), sessionId: 's-1', state: 'failed', reason: 'other' },
+        { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-word'), sessionId: 's-1', state: 'failed', reason: 'other' },
         { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-code'), sessionId: 's-1', state: 'failed', reason: 'model_not_found' },
       ]);
       const everything = [JSON.stringify(observed.lines), JSON.stringify(observed.captureError.mock.calls.map((call: { arguments: unknown[] }) => call.arguments)), printed.text()].join('\n');
-      for (const secret of ['PRIVATE-PROMPT', SECRET_GRANT]) assert.ok(!everything.includes(secret), `${secret.slice(0, 16)}… is logged`);
+      for (const secret of ['PRIVATE-PROMPT', SECRET_GRANT, UNKNOWN_REASON]) assert.ok(!everything.includes(secret), `${secret.slice(0, 16)}… is logged`);
     });
   } finally {
     observed.unbind();

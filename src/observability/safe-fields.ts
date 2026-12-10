@@ -2,23 +2,33 @@
  * What may go into logs, Lens and metrics about a failure without carrying what a person typed, a credential or a
  * signed address (OPEND-6849).
  *
- * Free text is never kept as it is. An ID is kept when it looks like an ID and holds no credential, e-mail address or
- * URL; otherwise it becomes `redacted:` and the first 16 hex digits of its SHA-256, so the field still says one was
- * there and lines that carry the same value can be matched, without the value. A code is kept when it is a short
- * lower-case code. A stack frame is kept when it points at code, without query strings. Error messages are reduced to
- * the error's name and code.
+ * Free text is never kept, not even redacted: an error's message can quote the conversation. An ID is kept when it
+ * looks like an ID and holds no credential, e-mail address or URL; otherwise it becomes `redacted:` and the first 16
+ * hex digits of its SHA-256, so the field still says one was there and lines that carry the same value can be matched,
+ * without the value. A code is kept only when it is in a known set, or is one Node, undici or PostgreSQL set. A stack
+ * frame is rebuilt from the frame's function name and code location, and only from the part of the stack after the
+ * error's message. Errors are reduced to their name and code.
  */
 import { createHash } from 'node:crypto';
-import { redactDiagnostic } from '../../scripts/diagnostic-redaction.mjs';
-
-/** What replaces a credential found inside free text. */
-export const REDACTED = '[redacted]';
 
 const ID_PATTERN = /^[\w.:/-]{1,256}$/;
 const CODE_PATTERN = /^[a-z0-9_-]{1,64}$/;
 const ERROR_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const MAX_FRAMES = 30;
-const MAX_LOG_TEXT_CHARS = 300;
+/** Codes Node and undici set themselves on network, stream and file errors. */
+const SYSTEM_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ABORT_ERR', 'EACCES', 'EADDRINUSE', 'EADDRNOTAVAIL', 'EAI_AGAIN', 'EBUSY', 'ECANCELED', 'ECONNABORTED',
+  'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EHOSTUNREACH', 'EISDIR', 'EMFILE', 'ENETDOWN', 'ENETUNREACH', 'ENFILE',
+  'ENOENT', 'ENOSPC', 'ENOTDIR', 'ENOTEMPTY', 'ENOTFOUND', 'EPERM', 'EPIPE', 'EPROTO', 'ETIMEDOUT',
+  'ERR_SOCKET_CLOSED', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_PREMATURE_CLOSE', 'UND_ERR_ABORTED', 'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CLOSED', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_DESTROYED', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+/** PostgreSQL's five-character SQLSTATE codes (`23514`, `57P01`). */
+const SQLSTATE_PATTERN = /^[0-9][0-9A-Z]{4}$/;
+/** A V8 stack frame: `at [async |new ]<function> (<location>)` or `at <location>`. */
+const FRAME_PATTERN = /^\s*at (?:((?:async |new )?[\w$.<>[\]]{1,200}(?: \[as [\w$]{1,100}\])?) \(([^()]+)\)|([^()\s]+))$/;
+/** Where a frame points: a file, a `node:` module or an absolute path with line and column, or a V8 placeholder. */
+const LOCATION_PATTERN = /^(?:(?:file:\/\/\/|node:|\/|[A-Za-z]:\\)[\w$@%+=,~./\\-]{1,500}:\d{1,9}:\d{1,9}|<anonymous>|native|index \d{1,6})$/;
 
 /** Credential shapes: AMR grants and tickets, OpenMotion tokens, and common provider keys and JWTs. */
 const CREDENTIAL_SOURCE = [
@@ -36,7 +46,6 @@ const CREDENTIAL_SOURCE = [
   'eyj[a-z0-9_-]{4,}\\.[a-z0-9_-]{4,}',
 ].map(source => `(?<![a-z0-9])(?:${source})`).join('|');
 const CREDENTIAL_PATTERN = new RegExp(CREDENTIAL_SOURCE, 'i');
-const CREDENTIAL_REPLACE_PATTERN = new RegExp(CREDENTIAL_SOURCE, 'gi');
 const EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\//i;
 const AUTHORIZATION_PATTERN = /\b(?:bearer|basic)\s/i;
@@ -71,31 +80,69 @@ export function safeCorrelationId(value: unknown): string | undefined {
   return ID_PATTERN.test(value) && !looksSensitive(value) ? value : redactedId(value);
 }
 
-/** A short lower-case code (`model_error`, `57p01`, `econnreset`), or nothing. */
+/**
+ * A short lower-case code, or nothing. Only for values from OpenGame's own closed sets (Super Agent error codes and
+ * attribution, runtimes); a value from another service goes through a known set instead.
+ */
 export function safeCode(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const code = value.trim().toLowerCase();
   return CODE_PATTERN.test(code) && !CREDENTIAL_PATTERN.test(code) ? code : undefined;
 }
 
-/** The name and code of an error; never its message. */
-export function safeErrorSummary(error: unknown): { errorName?: string; errorCode?: string } {
+/**
+ * An error's code: as it is when it is in `knownCodes`; in lower case when Node, undici or PostgreSQL set it
+ * (`econnreset`, `57p01`); `other` when there is one but it is neither; nothing when there is none. Codes are never
+ * kept for their shape: an error from a remote service carries whatever code the service answered.
+ */
+function safeErrorCode(code: unknown, knownCodes?: ReadonlySet<string>): string | undefined {
+  if (code === undefined || code === null || code === '') return undefined;
+  if (typeof code !== 'string') return 'other';
+  if (knownCodes?.has(code)) return code;
+  return SYSTEM_ERROR_CODES.has(code) || SQLSTATE_PATTERN.test(code) ? code.toLowerCase() : 'other';
+}
+
+/**
+ * The name and code of an error; never its message. The code is kept when it is in `knownCodes` or is one Node,
+ * undici or PostgreSQL set (see {@link safeErrorCode}).
+ */
+export function safeErrorSummary(error: unknown, knownCodes?: ReadonlySet<string>): { errorName?: string; errorCode?: string } {
   const name = error instanceof Error && ERROR_NAME_PATTERN.test(error.name) ? error.name : undefined;
-  const code = error && typeof error === 'object' ? safeCode((error as { code?: unknown }).code) : undefined;
+  const code = error && typeof error === 'object' ? safeErrorCode((error as { code?: unknown }).code, knownCodes) : undefined;
   return { ...(name ? { errorName: name } : {}), ...(code ? { errorCode: code } : {}) };
 }
 
 /**
- * The frames of an error's stack that point at code: query strings are cut, and frames at a remote URL or holding a
- * credential or e-mail address are left out.
+ * The lines of an error's stack after its message. The message can span lines, some of them indented and starting
+ * with `at`, so it is cut off where it is found; when it is not found (it was changed after the stack was taken), only
+ * the frames after the last line that is not a frame are kept.
+ */
+function stackLinesAfterMessage(error: Error): string[] {
+  const stack = String(error.stack);
+  const message = typeof error.message === 'string' ? error.message : '';
+  const at = message ? stack.indexOf(message) : -1;
+  if (at >= 0) return stack.slice(at + message.length).split('\n');
+  const lines = stack.split('\n');
+  let start = lines.length;
+  while (start > 0 && FRAME_PATTERN.test(lines[start - 1].replace(/\?[^\s():]*/g, ''))) start -= 1;
+  return lines.slice(start);
+}
+
+/**
+ * The frames of an error's stack that point at code, rebuilt from their function name and location: query strings
+ * are cut, and frames at a remote URL, in a form V8 does not write, or holding a credential or e-mail address are left
+ * out. Nothing is copied from the error's message.
  */
 export function safeStackFrames(error: unknown): string[] {
   if (!(error instanceof Error) || typeof error.stack !== 'string') return [];
   const frames: string[] = [];
-  for (const line of error.stack.split('\n')) {
-    if (!/^\s+at\s/.test(line)) continue;
-    const frame = line.replace(/\?[^\s():]*/g, '');
-    if (URL_PATTERN.test(frame.replace(/\b(?:file|node):\/\//gi, ''))) continue;
+  for (const line of stackLinesAfterMessage(error)) {
+    const match = FRAME_PATTERN.exec(line.replace(/\?[^\s():]*/g, ''));
+    if (!match) continue;
+    const [, fn, wrapped, bare] = match;
+    const location = wrapped ?? bare;
+    if (!LOCATION_PATTERN.test(location)) continue;
+    const frame = fn ? `    at ${fn} (${location})` : `    at ${location}`;
     if (CREDENTIAL_PATTERN.test(frame) || EMAIL_PATTERN.test(frame) || AUTHORIZATION_PATTERN.test(frame)) continue;
     frames.push(frame);
     if (frames.length >= MAX_FRAMES) break;
@@ -103,30 +150,26 @@ export function safeStackFrames(error: unknown): string[] {
   return frames;
 }
 
-/** Free text for a service log: redacted as diagnostics are, credentials cut out, and kept short. */
-export function safeLogText(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  const text = redactDiagnostic(String(value), process.env).replace(CREDENTIAL_REPLACE_PATTERN, REDACTED);
-  return text.length > MAX_LOG_TEXT_CHARS ? `${text.slice(0, MAX_LOG_TEXT_CHARS)}…` : text;
-}
-
 const LOG_CODE_FIELDS = new Set(['reason', 'code', 'state', 'cancel', 'phase']);
-const LOG_TEXT_FIELDS = new Set(['error', 'message']);
+const LOG_ERROR_FIELDS = new Set(['error', 'message']);
 
 /**
- * The detail of a service log line with every field reduced to what may be logged: IDs and cursors through
- * {@link safeCorrelationId}, reasons, codes and states through {@link safeCode} (`other` when one was given but is not
- * a code), error text through {@link safeLogText}, any other text through {@link safeCorrelationId}. Numbers and
- * booleans are kept; objects are left out.
+ * The detail of a service log line with every field reduced to what may be logged: reasons, codes, states and stop
+ * outcomes as they are when they are in `knownCodes` and `other` otherwise; an error as its name and code (`errorName`,
+ * `errorCode`, the code checked against `knownCodes`); error text only as {@link redactedId}, never as text; IDs,
+ * cursors and any other text through {@link safeCorrelationId}. Numbers and booleans are kept; other objects are left
+ * out.
  */
-export function safeLogDetail(detail: Record<string, unknown> | undefined): Record<string, unknown> {
+export function safeLogDetail(detail: Record<string, unknown> | undefined, knownCodes: ReadonlySet<string>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(detail ?? {})) {
     if (value === undefined || value === null) continue;
     if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) safe[key] = value;
-    else if (typeof value === 'object') continue;
-    else if (LOG_CODE_FIELDS.has(key)) safe[key] = safeCode(value) ?? 'other';
-    else if (LOG_TEXT_FIELDS.has(key)) safe[key] = safeLogText(value);
+    else if (LOG_ERROR_FIELDS.has(key)) {
+      if (typeof value === 'object') Object.assign(safe, safeErrorSummary(value, knownCodes));
+      else if (value !== '') safe[key] = redactedId(String(value));
+    } else if (typeof value === 'object') continue;
+    else if (LOG_CODE_FIELDS.has(key)) safe[key] = typeof value === 'string' && knownCodes.has(value) ? value : 'other';
     else safe[key] = safeCorrelationId(value);
   }
   return safe;

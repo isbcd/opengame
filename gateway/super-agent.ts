@@ -304,6 +304,7 @@ import {
   type SuperAgentTurnContext,
 } from '../src/observability/super-agent.ts';
 import { safeCorrelationId, safeErrorSummary, safeLogDetail } from '../src/observability/safe-fields.ts';
+import { PILOT_LOG_CODES } from '../src/observability/pilot-log-codes.ts';
 import { resolveAssetPresentation, type AssetPresentationSource } from './asset-presentation.ts';
 import { acquireCatalogFile, catalogDimension, catalogQuery, getBuiltInKitMeta } from './model-catalog.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
@@ -4301,7 +4302,7 @@ export class SuperAgentConversations {
       client,
       clientRequestId,
       deadlineMs: this.options.pilotSettingsDeadlineMs,
-      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail, PILOT_LOG_CODES)),
       persist: async phase => {
         const liveHere = !active.stopped && !active.deleted && this.active.get(id) === active;
         if (liveHere) {
@@ -8028,7 +8029,7 @@ export class SuperAgentConversations {
       ...(turnToken ? { turnToken } : {}),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       // Request IDs come from the client and Pilot's reasons are free text: log only what is safe (OPEND-6849).
-      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail, PILOT_LOG_CODES)),
     };
   }
 
@@ -8515,7 +8516,7 @@ export class SuperAgentConversations {
         games: gameProjectsFor(this.store.directory),
         shelf: gameShelf(),
         signal: active.abortController?.signal,
-        log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
+        log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail, PILOT_LOG_CODES)),
         indexLibrary: libraryAccessFor(this.store.directory)?.index,
       }),
     ).catch(error => {
