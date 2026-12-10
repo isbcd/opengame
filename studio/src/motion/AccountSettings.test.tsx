@@ -617,6 +617,7 @@ it('opens the configured signup image and sends recharge to the hosted recharge 
   try {
     hooks.request.mockResolvedValue({
       authenticated: true, authMode: 'oidc', user: { id: 'test-new-user' },
+      activeWorkspace: { id: 'local-ws', slug: 'test', name: 'Test', role: 'owner', externalWorkspaceId: 'ws_amr_test' },
       billing: {
         plan: 'free', balanceUsd: '0.005', signupGrantUsage: {
           enabled: true, status: 'active', balanceUsd: '0.005', expiresAt: null, defaultImageModelId: 'image-rule',
@@ -636,6 +637,7 @@ it('opens the configured signup image and sends recharge to the hosted recharge 
     const url = new URL(String(openExternal.mock.calls[0]?.[0]));
     expect(url.pathname).toBe('/auth/upgrade-handoff');
     expect(url.searchParams.get('billing')).toBe('recharge');
+    expect(url.searchParams.get('expectedWorkspaceId')).toBe('ws_amr_test');
     expect(url.searchParams.get('targetPath')).toBe('/dashboard');
   } finally {
     await act(async () => root?.unmount());

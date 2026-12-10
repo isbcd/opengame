@@ -1,4 +1,4 @@
-import { openExternalUrl } from '../utils/platformHost';
+import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel, parseSignupGrantUsage, type SignupGrantUsage } from '../../../shared/signup-grant';
 import {
@@ -815,7 +815,13 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
   const signupGrant = activeSignupGrant(account?.signupGrantUsage);
   const grantImageModel = defaultSignupGrantImageModel(signupGrant);
   function openRecharge() {
-    const url = buildCloudSubscriptionUrl({ hookId: 'balance_gate_topup', entryId: newTrackingId() }, account, { requireAuth: true, billing: 'recharge' });
+    if (isDesktopApp() || account?.authMode === 'dev') {
+      toast.showToast(t('Unable to open billing'), 'error');
+      return;
+    }
+    const url = buildCloudSubscriptionUrl({ hookId: 'balance_gate_topup', entryId: newTrackingId() }, account, {
+      requireAuth: true, billing: 'recharge', expectedWorkspaceId: account?.activeWorkspace?.externalWorkspaceId,
+    });
     void openExternalUrl(url).catch(() => toast.showToast(t('Unable to open billing'), 'error'));
   }
   const accountKey = `${account?.userId ?? email ?? ''}:${account?.activeWorkspace?.id ?? ''}`;

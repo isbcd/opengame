@@ -237,6 +237,10 @@ function resolveSafeUpgradeTargetPath(
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+function isRechargeTarget(targetPath: string): boolean {
+  return new URL(targetPath, 'https://example.invalid').searchParams.get('billing') === 'recharge';
+}
+
 function resolveFallbackUpgradeRedirectUrl(targetPath: string, config: AppConfig): string | null {
   try {
     const parsedTarget = new URL(targetPath, 'https://example.invalid');
@@ -1703,11 +1707,13 @@ function renderAuthPopupCallbackResponse(options: {
       const prefersHtml = acceptHeader.includes('text/html') && !acceptHeader.includes('application/json');
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
       const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams);
+      const recharge = isRechargeTarget(targetPath);
+      const expectedWorkspaceId = c.req.query('expectedWorkspaceId')?.trim();
       const parsedReqUrl = new URL(c.req.url);
       const expectedAppUserIdParam = c.req.query('expectedAppUserId')?.trim() || null;
       const expectedSessionParam = c.req.query('expectedSession')?.trim() || null;
       const requireAuth =
-        c.req.query('requireAuth') === '1' ||
+        recharge || c.req.query('requireAuth') === '1' ||
         Boolean(expectedAppUserIdParam) ||
         Boolean(expectedSessionParam);
 
@@ -1893,6 +1899,7 @@ function renderAuthPopupCallbackResponse(options: {
 
       let authUserId: string | null = null;
       let appUserId: string | null = null;
+      let handoffTargetPath = targetPath;
 
       try {
         const resolved = await resolveBrowserSession(deps.store, rawSession, {
@@ -1911,6 +1918,18 @@ function renderAuthPopupCallbackResponse(options: {
         const enriched = await amrIdentity.verifyAndEnrichAuthContext(deps.store, resolved.auth);
         authUserId = enriched.authUserId ?? null;
         appUserId = enriched.appUserId ?? null;
+        if (recharge) {
+          const workspaceId = enriched.externalWorkspaceId;
+          if (!workspaceId || resolved.auth.externalWorkspaceId !== workspaceId
+            || (expectedWorkspaceId && workspaceId !== expectedWorkspaceId)) {
+            return accountMismatchResponse(
+              'Your OpenGame workspace could not be verified for recharge. Return to OpenGame and reopen billing from the intended workspace.',
+            );
+          }
+          const destination = new URL(targetPath, 'https://example.invalid');
+          destination.searchParams.set('workspaceId', workspaceId);
+          handoffTargetPath = `${destination.pathname}${destination.search}`;
+        }
         if (expectedAppUserIdParam && appUserId !== expectedAppUserIdParam) {
           return accountMismatchResponse(
             'Your signed-in account changed before retrying upgrade. Please reopen Pricing from the active account.',
@@ -1961,7 +1980,7 @@ function renderAuthPopupCallbackResponse(options: {
           authUserId,
           appUserId,
           sessionProof,
-          targetPath,
+          targetPath: handoffTargetPath,
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);
@@ -2006,6 +2025,24 @@ function renderAuthPopupCallbackResponse(options: {
 
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
       const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams);
+      if (isRechargeTarget(targetPath)) {
+        const message = 'Recharge is unavailable because this environment cannot verify the originating workspace. Return to OpenGame and reopen billing once the workspace is connected.';
+        const accept = c.req.header('accept') ?? '';
+        if (accept.includes('text/html') && !accept.includes('application/json')) {
+          return new Response(renderUpgradeHandoffNoticeHtml({
+            title: 'Recharge unavailable',
+            heading: 'Recharge unavailable',
+            message,
+            primaryHref: '/',
+            primaryLabel: 'Back to OpenGame',
+          }), {
+            status: 503,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+              'Content-Security-Policy': UPGRADE_NOTICE_CSP },
+          });
+        }
+        return c.json({ code: 'SERVICE_UNAVAILABLE', error: message }, 503);
+      }
       const fallbackUrl = resolveFallbackUpgradeRedirectUrl(targetPath, deps.config);
       if (fallbackUrl) {
         return c.redirect(fallbackUrl, 302);

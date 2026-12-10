@@ -599,6 +599,18 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       /^\/dashboard\?.*od_entry_source=openmotion_manage_subscription/,
     );
 
+    const billingHeaders = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
+    const rechargeUrl = '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=recharge';
+    const recharge = await app.request(`${rechargeUrl}&workspaceId=ws_untrusted`, { headers: billingHeaders });
+    assert.equal(recharge.status, 302);
+    assert.equal(capturedTicketBodies.at(-1)?.targetPath, '/dashboard?billing=recharge&workspaceId=ws_amr_upgrade');
+
+    const ticketsBeforeMismatch = capturedTicketBodies.length;
+    const wrongWorkspace = await app.request(`${rechargeUrl}&expectedWorkspaceId=ws_other`, { headers: billingHeaders });
+    assert.equal(wrongWorkspace.status, 409);
+    assert.equal(wrongWorkspace.headers.get('location'), null);
+    assert.equal(capturedTicketBodies.length, ticketsBeforeMismatch);
+
     // 3b. Authenticated header Pricing (/pricing and /zh/pricing) mints account-bound handoff tickets with aligned targets
     const okZhPricing = await app.request(
       '/auth/upgrade-handoff?targetPath=%2Fzh%2Fpricing&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&utm_medium=header',
@@ -2435,6 +2447,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
         fallbackDashboard.headers.get('location'),
         'https://open-design.ai/cloud/dashboard?billing=plan&od_origin=openmotion',
       );
+
+      const fallbackRecharge = await noAmrApp.request(
+        '/auth/upgrade-handoff?targetPath=%2Fdashboard&requireAuth=1&billing=recharge',
+        { headers: { Accept: 'text/html' } },
+      );
+      assert.equal(fallbackRecharge.status, 503);
+      assert.equal(fallbackRecharge.headers.get('location'), null);
+      assert.match(await fallbackRecharge.text(), /cannot verify the originating workspace/);
 
       // 4. OIDC deployment WITH OPENDESIGN_INTERNAL_API_TOKEN (AMR client present) but WITHOUT
       //    One Tap S2S env vars MUST also report upgradeHandoffEnabled: false and use the safe fallback redirect

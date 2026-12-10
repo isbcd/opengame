@@ -97,7 +97,7 @@ export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null
 export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; billing?: 'plan' | 'recharge' },
+  options?: { requireAuth?: boolean; billing?: 'plan' | 'recharge'; expectedWorkspaceId?: string | null },
 ): string {
   const params = new URLSearchParams({
     billing: options?.billing ?? 'plan',
@@ -122,6 +122,9 @@ export function buildCloudSubscriptionUrl(
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
     handoff.searchParams.set('targetPath', '/dashboard');
+    if (options?.billing === 'recharge' && options.expectedWorkspaceId) {
+      handoff.searchParams.set('expectedWorkspaceId', options.expectedWorkspaceId);
+    }
     if (options?.requireAuth || account?.state === 'signed-in') {
       handoff.searchParams.set('requireAuth', '1');
       if (account?.appUserId) {
