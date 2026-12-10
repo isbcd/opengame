@@ -48,8 +48,7 @@ it.each([
   cloud = true;
   const options = await openSourceMenu();
   expect(options.map(node => node.textContent)).toEqual(['All sources', 'AI generated', 'Local upload', 'From games', 'Rendered video']);
-  const option = options.find(node => node.textContent === label);
-  await act(async () => option!.click());
+  await act(async () => options.find(node => node.textContent === label)!.click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const lists = vi.mocked(assetRequest).mock.calls.map(([args]) => args).filter(args => args.action === 'list');
   expect(lists.at(-1)).toMatchObject({ source, trash: false });
