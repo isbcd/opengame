@@ -12,7 +12,6 @@ import {
 } from '../../src/services/export-archive.ts';
 
 const WID = '11111111-1111-4111-8111-111111111111';
-const PID = '22222222-2222-4222-8222-222222222222';
 const UID = '33333333-3333-4333-8333-333333333333';
 const EXPORT_V1 = '44444444-4444-4444-8444-444444444444';
 const EXPORT_V2 = '55555555-5555-4555-8555-555555555555';
@@ -96,13 +95,15 @@ describe('export archive: requestExportArchive', () => {
   it('records a queued archive job and queues the media worker under the derived job ID', async () => {
     const { db, inserts } = fakeDb([[archiveRow('queued')]]);
     const { queues, enqueued } = recordingQueue();
-    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
 
     assert.equal(status.state, 'queued');
     assert.equal(inserts.length, 1);
     const inserted = inserts[0] as Record<string, unknown>;
     assert.equal(inserted.id, exportArchiveJobId(EXPORT_V1));
     assert.equal(inserted.kind, 'media_ingest');
+    // Project pages list a project's queued media_ingest jobs as pending imports; the save must not appear there.
+    assert.equal(inserted.projectId, null);
     assert.deepEqual(inserted.inputPayload, { exportJobId: EXPORT_V1 });
     assert.deepEqual(enqueued, [{
       name: 'export_archive',
@@ -111,9 +112,12 @@ describe('export archive: requestExportArchive', () => {
   });
 
   it('reports a completed save without queueing it again', async () => {
-    const { db, updates } = fakeDb([[archiveRow('completed', { resultJson: { assetId: 'asset-1', versionId: 'version-1' } })]]);
+    const { db, updates } = fakeDb([
+      [archiveRow('completed', { resultJson: { assetId: 'asset-1', versionId: 'version-1' } })],
+      [{ id: 'version-1' }],
+    ]);
     const { queues, enqueued } = recordingQueue();
-    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
 
     assert.deepEqual({ state: status.state, assetId: status.assetId, versionId: status.versionId }, {
       state: 'completed',
@@ -124,11 +128,31 @@ describe('export archive: requestExportArchive', () => {
     assert.equal(updates.length, 0);
   });
 
+  it('saves again when the saved asset version was deleted from the library', async () => {
+    const { db, updates } = fakeDb(
+      [[archiveRow('completed', { resultJson: { assetId: 'asset-1', versionId: 'version-1' } })], []],
+      [archiveRow('queued')],
+    );
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
+
+    assert.equal(status.state, 'queued');
+    assert.equal((updates[0] as Record<string, unknown>).resultJson, null);
+    assert.equal(enqueued.length, 1);
+  });
+
+  it('reports the stored state when a concurrent request reset the failed save first', async () => {
+    const { db } = fakeDb([[archiveRow('failed')], [archiveRow('running')]], []);
+    const { queues } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
+    assert.equal(status.state, 'running');
+  });
+
   it('resets a failed save to queued, clears the error and queues it again', async () => {
     const failed = archiveRow('failed', { errorCode: 'STORAGE_ERROR', errorMessage: 'boom' });
     const { db, updates } = fakeDb([[failed]], [archiveRow('queued')]);
     const { queues, enqueued } = recordingQueue();
-    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
 
     assert.equal(status.state, 'queued');
     assert.equal(status.errorCode, undefined);
@@ -137,6 +161,17 @@ describe('export archive: requestExportArchive', () => {
     assert.equal(reset.errorCode, null);
     assert.equal(reset.errorMessage, null);
     assert.equal(enqueued.length, 1);
+  });
+
+  it('treats a completed save whose asset version was deleted as never saved', async () => {
+    const saved = (exportJobId: string, versionId: string) => ({
+      ...archiveRow('completed', { resultJson: { assetId: 'a', versionId } }),
+      id: exportArchiveJobId(exportJobId),
+    });
+    const { db } = fakeDb([[saved(EXPORT_V1, 'kept'), saved(EXPORT_V2, 'deleted')], [{ id: 'kept' }]]);
+    const statuses = await loadExportArchives(db, WID, [EXPORT_V1, EXPORT_V2]);
+    assert.equal(statuses.get(EXPORT_V1)?.versionId, 'kept');
+    assert.equal(statuses.has(EXPORT_V2), false);
   });
 
   it('maps archive rows back to their exports and omits exports never saved', async () => {

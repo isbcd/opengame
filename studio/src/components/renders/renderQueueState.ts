@@ -74,7 +74,8 @@ export function serverRenderJobs(value: unknown): RenderJob[] {
       lastCheckedAt: typeof record.lastCheckedAt === "number" ? record.lastCheckedAt : undefined,
       fileAvailable: typeof record.fileAvailable === "boolean" ? record.fileAvailable : undefined,
       settings: record.settings && typeof record.settings === "object" ? record.settings : undefined,
-      ...(readRenderArchive(record.archive) ? { archive: readRenderArchive(record.archive) } : {}),
+      // `archive: null` from the server means checked and never saved; an absent key means not reported.
+      ...(record.archive === null ? { archive: null } : readRenderArchive(record.archive) ? { archive: readRenderArchive(record.archive) } : {}),
     }];
   });
 }

@@ -49,8 +49,8 @@ export interface RenderJob {
   lastCheckedAt?: number;
   fileAvailable?: boolean;
   settings?: Record<string, unknown>;
-  /** Cloud only: whether the finished video was saved to Assets. */
-  archive?: RenderArchive;
+  /** Cloud only: whether the finished video was saved to Assets; null when the server reports it was never saved. */
+  archive?: RenderArchive | null;
 }
 
 // The CLI consumes this same source through @hyperframes/core's re-export.

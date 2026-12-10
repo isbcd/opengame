@@ -7,9 +7,10 @@ import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext"
 import { readRenderArchive, type RenderArchive } from "./renderQueueState";
 
 const POLL_MS = 4_000;
-const POLL_LIMIT = 150;
-/** A save still queued after this long has likely lost its queue job, so the user may request it again. */
-const STALE_QUEUED_MS = 10 * 60_000;
+/** Polls long enough for an unfinished save to become stale, so its retry action appears. */
+const POLL_LIMIT = 180;
+/** A save still queued or running after this long has likely lost its queue job, so the user may request it again. */
+const STALE_SAVE_MS = 10 * 60_000;
 
 /**
  * Whether a finished cloud export was saved to Assets (OPEND-6767). The server saves every completed export; this row
@@ -17,19 +18,20 @@ const STALE_QUEUED_MS = 10 * 60_000;
  */
 export function RenderArchiveStatus({ jobId, archive, onError }: {
   jobId: string;
-  archive?: RenderArchive;
+  /** Undefined when not reported yet; null when the server reported the video was never saved. */
+  archive?: RenderArchive | null;
   onError: (message: string) => void;
 }) {
   const { t } = useI18n();
   const cloud = useCloudDisklessMode();
   const chrome = useOptionalWorkspaceChrome();
-  const [current, setCurrent] = useState(archive);
-  const [checked, setChecked] = useState(Boolean(archive));
+  const [current, setCurrent] = useState(archive ?? undefined);
+  const [checked, setChecked] = useState(archive !== undefined);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (archive) {
-      setCurrent(archive);
+    if (archive !== undefined) {
+      setCurrent(archive ?? undefined);
       setChecked(true);
     }
   }, [archive]);
@@ -83,7 +85,7 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
   };
 
   const tooLarge = current?.state === "failed" && current.errorCode === "ASSET_TOO_LARGE";
-  const stale = current?.state === "queued" && Date.now() - current.updatedAt > STALE_QUEUED_MS;
+  const stale = (current?.state === "queued" || current?.state === "running") && Date.now() - current.updatedAt > STALE_SAVE_MS;
   const canSave = !current || (current.state === "failed" && !tooLarge) || stale;
   const message = !current
     ? "Not saved to Assets"

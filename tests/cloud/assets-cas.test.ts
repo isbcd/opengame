@@ -733,6 +733,34 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal((await app.request('http://localhost/?audioKind=unknown')).status, 400);
   });
 
+  it('lists saved exports under the render source with their source project and project version (OPEND-6767)', async () => {
+    const date = new Date();
+    const assetRows = [
+      { id: 'film', name: 'launch-film', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'film-v1' },
+      { id: 'clip', name: 'b-roll', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'clip-v1' },
+    ];
+    const versions = [
+      {
+        assetId: 'film', id: 'film-v1', source: 'render', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date,
+        sourceProjectId: PID_A, sourceProjectVersionId: 'project-version-3', exportJobId: JID_A,
+        sourceProjectTitle: 'Launch film', sourceProjectVersionNumber: 3,
+      },
+      { assetId: 'clip', id: 'clip-v1', source: 'upload', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date },
+    ];
+    const { db } = createScriptedDb({ selectQueue: [assetRows, versions, assetRows, versions] });
+    const assetService = new AssetLibraryService({ db, storage: new MemoryStorage(), queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const response = await app.request('http://localhost/?source=render');
+    assert.equal(response.status, 200);
+    const rendered = await response.json() as Awaited<ReturnType<AssetLibraryService['listAssets']>>;
+    assert.deepEqual(rendered.assets.map(asset => asset.id), ['film']);
+    assert.deepEqual(rendered.assets[0].versions[0].project, {
+      id: PID_A, versionId: 'project-version-3', exportJobId: JID_A, title: 'Launch film', versionNumber: 3,
+    });
+    const byProject = await (await app.request('http://localhost/?query=Launch%20film')).json() as typeof rendered;
+    assert.deepEqual(byProject.assets.map(asset => asset.id), ['film']);
+  });
+
   it('matches uploaded, chat-attachment, and game filenames strictly with Unicode NFC normalization without matching synthetic media.<ext> names', async () => {
     const date = new Date();
     const assetRows = [

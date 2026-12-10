@@ -35,6 +35,7 @@ describe("export library save status", () => {
     expect(job.archive).toEqual({ state: "completed", assetId: "a1", versionId: "v1", updatedAt: 5 });
     expect(readRenderArchive({ state: "unknown" })).toBeUndefined();
     expect(serverRenderJobs([{ id: "export-2", filename: "b.mp4" }])[0]).not.toHaveProperty("archive");
+    expect(serverRenderJobs([{ id: "export-3", filename: "c.mp4", status: "complete", archive: null }])[0].archive).toBeNull();
   });
 
   it("shows a completed save without offering to save again", () => {
@@ -62,10 +63,24 @@ describe("export library save status", () => {
     expect(button("Try again")).toBeUndefined();
   });
 
-  it("offers a manual retry for a save left queued for more than ten minutes", () => {
+  it("offers a manual retry for a save left queued or running for more than ten minutes", () => {
     vi.useFakeTimers();
     render({ state: "queued", updatedAt: Date.now() - 11 * 60_000 });
     expect(button("Try again")).toBeDefined();
+    render({ state: "running", updatedAt: Date.now() - 11 * 60_000 });
+    expect(button("Try again")).toBeDefined();
+    render({ state: "running", updatedAt: Date.now() });
+    expect(button("Try again")).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it("offers Save to Assets for a listed export that was never saved, without asking the server again", () => {
+    vi.useFakeTimers();
+    const fetch = vi.spyOn(globalThis, "fetch");
+    render(null);
+    vi.advanceTimersByTime(10_000);
+    expect(button("Save to Assets")).toBeDefined();
+    expect(fetch).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 

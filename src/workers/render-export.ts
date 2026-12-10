@@ -1676,7 +1676,7 @@ export async function processExportRenderJob(
     // The video is also saved to the asset library by the media worker. A failed request leaves the export complete;
     // the user or Agent can save it again from the export, without rendering again.
     if (deps.queues) {
-      await requestExportArchive({ db: deps.db, queues: deps.queues }, { workspaceId, exportJobId: jobId, projectId })
+      await requestExportArchive({ db: deps.db, queues: deps.queues }, { workspaceId, exportJobId: jobId })
         .catch((error: unknown) => {
           deps.logger.warn('Failed to request saving the export to the asset library', { jobId, workspaceId, error });
         });

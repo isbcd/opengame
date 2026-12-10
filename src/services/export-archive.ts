@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
+import { assetVersions } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import { deterministicUuid } from './shelf-asset-store.ts';
@@ -75,21 +76,42 @@ export async function loadExportArchives(
     .select(archiveColumns)
     .from(jobs)
     .where(and(eq(jobs.workspaceId, workspaceId), eq(jobs.kind, 'media_ingest'), inArray(jobs.id, [...byArchiveId.keys()])));
+  const present = await presentVersionIds(db, workspaceId, rows);
   for (const row of rows) {
     const exportJobId = byArchiveId.get(row.id);
-    if (exportJobId) statuses.set(exportJobId, toStatus(row));
+    if (!exportJobId) continue;
+    // A completed save whose asset version was deleted no longer counts as saved, so it can be saved again.
+    if (row.state === 'completed' && !present.has(savedVersionId(row) ?? '')) continue;
+    statuses.set(exportJobId, toStatus(row));
   }
   return statuses;
 }
 
+function savedVersionId(row: ArchiveJobRow): string | undefined {
+  const result = (row.resultJson ?? {}) as Record<string, unknown>;
+  return typeof result.versionId === 'string' ? result.versionId : undefined;
+}
+
+/** The saved asset versions of completed archive rows that still exist in the library. */
+async function presentVersionIds(db: Database, workspaceId: string, rows: readonly ArchiveJobRow[]): Promise<Set<string>> {
+  const ids = rows.filter((row) => row.state === 'completed').map(savedVersionId).filter((id): id is string => Boolean(id));
+  if (ids.length === 0) return new Set();
+  const found = await db
+    .select({ id: assetVersions.id })
+    .from(assetVersions)
+    .where(and(eq(assetVersions.workspaceId, workspaceId), inArray(assetVersions.id, ids)));
+  return new Set(found.map((row) => row.id));
+}
+
 /**
- * Starts saving a completed export to the library, or reports the save already done. A failed save starts again;
+ * Starts saving a completed export to the library, or reports the save already done. A failed save, or one whose
+ * saved asset version was since deleted, starts again;
  * a queued or running one is queued again under the same queue job ID, which the queue keeps to one run. The caller
  * checks that the export is completed and that the user may write.
  */
 export async function requestExportArchive(
   deps: { db: Database; queues: ExportArchiveQueue },
-  input: { workspaceId: string; exportJobId: string; projectId: string | null },
+  input: { workspaceId: string; exportJobId: string },
 ): Promise<ExportArchiveStatus> {
   const archiveJobId = exportArchiveJobId(input.exportJobId);
   const now = new Date();
@@ -99,7 +121,9 @@ export async function requestExportArchive(
       asInsert(jobs, {
         id: archiveJobId,
         workspaceId: input.workspaceId,
-        projectId: input.projectId,
+        // No projectId: project pages list a project's queued media_ingest jobs as pending imports, and this save is
+        // not an import into the project. The export link lives in inputPayload.
+        projectId: null,
         kind: 'media_ingest',
         state: 'queued',
         stage: 'export_archive',
@@ -117,10 +141,12 @@ export async function requestExportArchive(
     .where(and(eq(jobs.id, archiveJobId), eq(jobs.workspaceId, input.workspaceId)))
     .limit(1);
   if (!row) throw new Error(`Export archive job ${archiveJobId} is missing`);
-  if (row.state === 'completed') return toStatus(row);
+  const saved = row.state === 'completed' && (await presentVersionIds(deps.db, input.workspaceId, [row])).size > 0;
+  if (saved) return toStatus(row);
 
   let current: ArchiveJobRow = row;
-  if (row.state === 'failed' || row.state === 'cancelled') {
+  // A failed save, or a completed one whose asset version was deleted, starts again under the same IDs.
+  if (row.state === 'failed' || row.state === 'cancelled' || row.state === 'completed') {
     const [reset] = await deps.db
       .update(jobs)
       .set(
@@ -131,13 +157,24 @@ export async function requestExportArchive(
           failureStage: null,
           errorCode: null,
           errorMessage: null,
+          resultJson: null,
           terminalAt: null,
           updatedAt: now,
         }),
       )
       .where(and(eq(jobs.id, archiveJobId), eq(jobs.workspaceId, input.workspaceId), eq(jobs.state, row.state)))
       .returning(archiveColumns);
-    if (reset) current = reset;
+    if (reset) {
+      current = reset;
+    } else {
+      // Another request reset or finished it first; report what is stored now.
+      const [latest] = await deps.db
+        .select(archiveColumns)
+        .from(jobs)
+        .where(and(eq(jobs.id, archiveJobId), eq(jobs.workspaceId, input.workspaceId)))
+        .limit(1);
+      if (latest) current = latest;
+    }
   }
 
   await deps.queues.enqueueMediaIngest('export_archive', {
