@@ -7,6 +7,9 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
+import { startAccountLogin } from './accountLogin';
 import { useAccountSummary } from './AccountSettings';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
@@ -196,9 +199,16 @@ export function FableModelHubView({
 
   const openSignIn = (area: 'hub_hero' | 'hub_availability') => {
     const clickedId = newTrackingId();
-    setPendingAttribution('sign_in', 'model_hub_signin', clickedId);
     trackHub(area, 'sign_in', { hookId: 'model_hub_signin', entryId: clickedId });
-    onSettings('account');
+    const openAccountSettings = () => {
+      setPendingAttribution('sign_in', 'model_hub_signin', clickedId);
+      onSettings('account');
+    };
+    if (getCachedCloudDisklessMode() && !isDesktopApp()) {
+      void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId }).catch(openAccountSettings);
+      return;
+    }
+    openAccountSettings();
   };
 
   // Shown only to a signed-in account: opens the console plans dialog directly, falling back to Settings › Subscription.
