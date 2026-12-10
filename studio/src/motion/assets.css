@@ -3227,6 +3227,9 @@ video.om-step-output-art {
 .om-dock-above-tray:empty {
   display: none;
 }
+.om-dock-model-notice {
+  width: 100%;
+}
 
 /* Inline compact capability bar inside Image dock (e.g. Relight lighting controls) */
 .om-dock-capability-bar {
