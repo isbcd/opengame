@@ -68,6 +68,7 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
+  bundledGames,
   communityRemixPrompt,
   composeBrief,
   coverUrl,
@@ -1087,7 +1088,7 @@ export function ConversationStream({
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate;
+  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(-1);
     setSelectedStarterId(null);
@@ -1131,11 +1132,65 @@ export function ConversationStream({
 
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
+    if (starter.gameTemplateId) {
+      const matched = bundledGames.find(game => game.id === starter.gameTemplateId);
+      if (matched && !matched.multiplayer) {
+        const templateWithCover = starter.coverUrl ? { ...matched, cover: starter.coverUrl } : matched;
+        if (activeMode?.id !== 'game') {
+          setActiveModeId('game');
+        }
+        updateModeOptions({
+          gameTemplate: templateWithCover,
+          gameGenre: matched.genre,
+          gameOrientation: matched.orientation ?? 'portrait',
+        });
+        setGameExampleDraft(starter.prompt);
+        triggerRemixAttention();
+        requestAnimationFrame(focusModeComposer);
+        return;
+      }
+    }
+    if (starter.motionTemplateId) {
+      enterMode('motion');
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.motionTemplateId,
+        kind: 'motion-template',
+        title: starter.label,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
+    if (starter.designTemplate) {
+      enterMode('design', starter.designTemplate.scenario);
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.designTemplate.id,
+        kind: 'design-template',
+        title: starter.label,
+        subtitle: starter.designTemplate.scenario,
+        scenario: starter.designTemplate.scenario,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
     gameExampleDraftRef.current = starterStudio === 'game' ? starter.prompt : null;
     setText(starter.prompt);
     composerRef.current?.setPlainText(starter.prompt);
     composerRef.current?.focus();
-  }, [sending, scaffoldingGame, starterStudio]);
+  }, [activeMode?.id, enterMode, focusModeComposer, onAttachmentsChange, sending, scaffoldingGame, setGameExampleDraft, starterStudio, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -4040,6 +4095,7 @@ export function ConversationStream({
                 type="button"
                 variant="plain"
                 className="om-sa-prompt-starter-card"
+                title={starter.hint}
                 data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
                 onClick={() => applyStarterPrompt(starter, index + 1)}
               >
@@ -4047,14 +4103,11 @@ export function ConversationStream({
                   className="om-sa-prompt-starter-thumb"
                   src={starter.coverUrl}
                   alt=""
-                  width={40}
-                  height={40}
+                  width={28}
+                  height={28}
                   decoding="async"
                 />
-                <span className="om-sa-prompt-starter-copy">
-                  <strong className="om-sa-prompt-starter-title">{starter.label}</strong>
-                  <span className="om-sa-prompt-starter-hint">{starter.hint}</span>
-                </span>
+                <span className="om-sa-prompt-starter-title">{starter.label}</span>
                 {index === 0 && !starterHandDismissed && (
                   <span className="om-sa-starter-guide-hand" aria-hidden="true">
                     <img src={guideHandUrl} alt="" />

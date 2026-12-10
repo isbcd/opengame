@@ -16579,72 +16579,63 @@
   border-color: var(--motion-border-strong);
 }
 
-/* Visual quick-start prompt cards beneath idle composer */
+/* Lightweight quick-start template chips beneath inline idle composer */
 .om-sa-prompt-starters {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: var(--motion-space-8);
   margin-top: var(--motion-space-10);
 }
 
-@container sa-stream (max-width: 760px) {
-  .om-sa-prompt-starters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* Never show starter chips beneath floating/docked bottom composers */
+.om-sa-dock-slot:not([data-position='inline']) .om-sa-prompt-starters {
+  display: none;
 }
 
 .om-sa-prompt-starter-card {
   position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--motion-space-10);
-  min-width: 0;
-  padding: var(--motion-space-8);
+  gap: var(--motion-space-8);
+  max-width: 100%;
+  padding: 4px 12px 4px 4px;
   border-radius: var(--motion-radius-md);
-  border: 1px solid var(--motion-border);
+  border: none;
   background: var(--motion-panel);
   text-align: start;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.om-sa-prompt-starter-card:hover,
+.om-sa-prompt-starter-card:hover {
+  background: var(--motion-hover);
+  transform: translateY(-1px);
+}
+
 .om-sa-prompt-starter-card[data-active='true'] {
   background: var(--motion-hover);
-  border-color: var(--motion-border-strong);
+  box-shadow: inset 0 0 0 1px var(--motion-border-strong);
   transform: translateY(-1px);
 }
 
 .om-sa-prompt-starter-thumb {
-  flex: 0 0 48px;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--motion-radius-sm);
-  border: 1px solid var(--motion-border);
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   object-fit: cover;
   display: block;
-}
-
-.om-sa-prompt-starter-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
 }
 
 .om-sa-prompt-starter-title {
   color: var(--motion-text);
   font-size: var(--motion-text-xs);
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.om-sa-prompt-starter-hint {
-  color: var(--motion-muted);
-  font-size: 11px;
+  font-weight: 500;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
@@ -16653,14 +16644,14 @@
 
 .om-sa-starter-guide-hand {
   position: absolute;
-  inset-inline-end: -6px;
-  top: 56%;
+  inset-inline-end: -4px;
+  top: 52%;
   z-index: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 31px;
-  height: 40px;
+  width: 24px;
+  height: 31px;
   pointer-events: none;
   user-select: none;
   transform-origin: 20% 10%;
