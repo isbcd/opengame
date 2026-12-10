@@ -13,9 +13,17 @@ export function createOfferVisit(source: OfferSource) {
   const location = 'settingsSection' in source
     ? { page_name: 'settings', area: 'account', settings_section: source.settingsSection } as const
     : { page_name: 'creative_studio', area: 'asset_create', ...slugField('studio_id', source.studio), ...slugField('scene_id', source.scene) } as const;
-  return { fields: { ...location, offer_visit_id: newTrackingId() }, seen: new Set<string>() };
+  return { fields: { ...location, offer_visit_id: newTrackingId() }, seen: new Set<string>(), entries: new Map<string, string>() };
 }
 export type OfferVisit = ReturnType<typeof createOfferVisit>;
+
+/** One entry per named touchpoint in a visit, so its exposure, click and checkout return join on `entry_id`. */
+function touchpointEntry(visit: OfferVisit, kind: OfferKind, touchpoint: OfferTouchpoint) {
+  const key = `${kind}|${touchpoint.touchpoint_id}`;
+  let entryId = visit.entries.get(key);
+  if (!entryId) { entryId = newTrackingId(); visit.entries.set(key, entryId); }
+  return entryId;
+}
 
 export function useOfferImpression(visit: OfferVisit | undefined, kind: OfferKind, touchpoint?: OfferTouchpoint) {
   const card = useRef<HTMLElement>(null);
@@ -24,7 +32,8 @@ export function useOfferImpression(visit: OfferVisit | undefined, kind: OfferKin
   useCardImpressions(card, key, Boolean(visit && !visit.seen.has(key)), visit?.fields.offer_visit_id ?? '', () => {
     if (visit && !visit.seen.has(key)) {
       visit.seen.add(key);
-      send('surface_view', { ...visit.fields, element: 'card', offer_kind: kind, ...touchpoint });
+      send('surface_view', { ...visit.fields, element: 'card', offer_kind: kind,
+        ...(touchpoint ? { ...touchpoint, entry_id: touchpointEntry(visit, kind, touchpoint) } : {}) });
     }
     return true;
   }, 'data-generation-offer');
@@ -42,7 +51,7 @@ export function reportOfferClick(
   const signingIn = kind === 'sign_in';
   const attribution = settings
     ? consumePendingAttribution(signingIn ? 'sign_in' : 'subscription', signingIn ? 'settings_signin' : 'settings_subscription')
-    : { hookId: signingIn ? 'studio_generate' as const : 'studio_free_gate' as const, entryId: newTrackingId() };
+    : { hookId: signingIn ? 'studio_generate' as const : 'studio_free_gate' as const, entryId: touchpoint ? touchpointEntry(visit, kind, touchpoint) : newTrackingId() };
   const entryFrom = visit.fields.page_name === 'settings' ? settingsEntryFrom() : undefined;
   send('ui_click', { ...visit.fields, element, offer_kind: kind,
     entry_id: attribution.entryId, hook_id: attribution.hookId, ...modelFields(model), ...(entryFrom ? { entry_from: entryFrom } : {}), ...touchpoint });

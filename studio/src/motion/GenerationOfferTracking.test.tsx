@@ -177,6 +177,11 @@ it('hw_03: a HappyWan card naming options beyond Lite reports itself as hw_03 on
       expect(validProperties(studioEvents, event, props)).toBe(true);
     }
     expect(packets[1][1]).toMatchObject({ model_id: expect.stringContaining('happywan') });
+    // Exposure, click and the account request share one entry.
+    const entryId = (packets[0][1] as { entry_id?: string }).entry_id;
+    expect(entryId).toMatch(uuid);
+    expect((packets[1][1] as { entry_id: string }).entry_id).toBe(entryId);
+    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/subscription', 'POST', expect.objectContaining({ entryId }));
   } finally {
     await act(async () => root.unmount()); container.remove();
     vi.unstubAllGlobals(); vi.useRealTimers();
