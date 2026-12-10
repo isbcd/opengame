@@ -973,8 +973,7 @@
 [data-motion-studio] .om-canvas-card {
   position: relative;
   grid-area: 1 / 1;
-  width: var(--card-width);
-  max-width: 21%;
+  width: calc(min(var(--card-width), var(--card-width-limit, 21%)) * 0.9);
   aspect-ratio: 4 / 5;
   border-radius: var(--motion-radius-step-20);
   overflow: hidden;
@@ -1071,7 +1070,7 @@
 }
 @container asset-gallery (max-width: 640px) {
   [data-motion-studio] .om-canvas-card {
-    max-width: 34%;
+    --card-width-limit: 34%;
   }
   .om-canvas-card[data-rel="-2"],
   .om-canvas-card[data-rel="2"] {
