@@ -1,4 +1,4 @@
-import { captureReactBoundaryError, setBrowserRouteResolver } from '@openmotion/observability/browser';
+import { captureReactBoundaryError, safeBrowserErrorType, setBrowserRouteResolver } from '@openmotion/observability/browser';
 import { Button } from 'open-design-ui/button';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { matchRoutes, type RouteObject } from 'react-router';
@@ -31,12 +31,12 @@ export function describeStudioRoute(pathname: string): string | null {
 setBrowserRouteResolver(describeStudioRoute);
 
 /**
- * The error class name for a crash diagnostic, such as `TypeError`. The message is left out: diagnostics are sent
- * to the server, and a message may quote what the person typed or a credential (OPEND-6849).
+ * The error class name for a crash diagnostic, such as `TypeError`; names that are not a known class become `Error`.
+ * The message is left out: diagnostics are sent to the server, and a message, or a custom `Error.name`, may quote
+ * what the person typed or a credential (OPEND-6849).
  */
 export function diagnosticErrorType(error: unknown): string {
-  const name = (error as { name?: unknown } | null)?.name;
-  return typeof name === 'string' && /^[A-Z][A-Za-z0-9]{0,63}$/.test(name) ? name : 'Error';
+  return safeBrowserErrorType((error as { name?: unknown } | null)?.name);
 }
 
 /**

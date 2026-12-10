@@ -83,9 +83,11 @@ export interface CaptureExceptionContext {
   /** Groups events by a stable key instead of the stack trace of the reporting call. */
   readonly fingerprint?: readonly string[];
   /**
-   * The error text may quote what the person typed or a credential (OPEND-6849). The event keeps the error type,
-   * stack frames, the given tags and extras, and the route pattern of the page; it drops the error message (except
-   * well-known engine messages), the page path and query, the Referer, and breadcrumb text and query strings.
+   * The error text may quote what the person typed or a credential (OPEND-6849). The event keeps known error types
+   * (others become `Error`), stack frames, the given tags and extras, and the route pattern of the page. It drops the
+   * error message (well-known engine messages keep their wording without names), the page path and query, the
+   * Referer, breadcrumb text, and every request URL segment that is not a fixed route word. A thrown value that is
+   * not an `Error` is reported as an `Error` naming only its kind.
    */
   readonly strictPrivacy?: boolean;
 }
@@ -498,11 +500,14 @@ export function captureReactBoundaryError(
   context?: CaptureExceptionContext,
 ): string | undefined {
   if (!enabled) return undefined;
-  const strictContext = context ? prepareStrictPrivacy(error, context).context : undefined;
+  // React passes on whatever was thrown, which may be a string or a plain object despite the parameter type.
+  const prepared = context ? prepareStrictPrivacy(error, context) : undefined;
+  const reported = (prepared ? prepared.error : error) as Error;
+  const strictContext = prepared?.context;
   if (!activeSdk) {
     enqueueOperation({
       kind: 'react_boundary',
-      error,
+      error: reported,
       componentStack: info.componentStack ?? undefined,
       boundaryName,
       ...(strictContext ? { context: strictContext } : {}),
@@ -510,7 +515,7 @@ export function captureReactBoundaryError(
     return undefined;
   }
   try {
-    return captureBoundaryWithSdk(activeSdk, error, info.componentStack ?? undefined, boundaryName, strictContext);
+    return captureBoundaryWithSdk(activeSdk, reported, info.componentStack ?? undefined, boundaryName, strictContext);
   } catch {
     return undefined;
   }
@@ -545,24 +550,85 @@ function currentRoutePattern(): string {
   }
 }
 
-/** Marks a strict-privacy error for `beforeSend` and records the route pattern of the page it happened on. */
+/** Message of the `Error` reported in place of a thrown string, number or plain object. */
+export const NON_ERROR_THROWN_MESSAGE = 'Non-Error value thrown';
+
+function isErrorObject(value: unknown): value is Error {
+  return value instanceof Error || Object.prototype.toString.call(value) === '[object Error]';
+}
+
+function thrownValueKind(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+/**
+ * Marks a strict-privacy error for `beforeSend` and records the route pattern of the page it happened on. A thrown
+ * value that is not an `Error` is replaced by an `Error` that names only its kind: Sentry would otherwise send a
+ * thrown string as the message and a plain object's keys and values as extras.
+ */
 function prepareStrictPrivacy(
   error: unknown,
   context: CaptureExceptionContext,
 ): { readonly error: unknown; readonly context: CaptureExceptionContext } {
   if (!context.strictPrivacy) return { error, context };
-  const target = typeof error === 'object' && error !== null ? error : new Error('Non-object error value');
+  const target = isErrorObject(error) ? error : new Error(`${NON_ERROR_THROWN_MESSAGE} (${thrownValueKind(error)})`);
   strictPrivacyErrors.add(target);
   return { error: target, context: { ...context, tags: { ...(context.tags ?? {}), route: currentRoutePattern() } } };
 }
 
-/** Engine and React messages that name code, never data. Any other message is replaced. */
-const KNOWN_ERROR_MESSAGES = [
-  /^Cannot (?:read|set) propert(?:y|ies) of (?:undefined|null)(?: \((?:reading|setting) '[\w$]{1,64}'\))?$/,
-  /^(?:undefined|null) is not an object \(evaluating '[\w$.]{1,96}'\)$/,
-  /^[\w$.]{1,96} is not a function$/,
-  /^[\w$]{1,64} is not defined$/,
-  /^Maximum call stack size exceeded$/,
+/**
+ * Error class names reported as they are. `Error.name` can be set to anything, including what a person typed, so
+ * any other name is reported as `Error`.
+ */
+const KNOWN_ERROR_TYPES: ReadonlySet<string> = new Set([
+  // ECMAScript
+  'Error', 'AggregateError', 'EvalError', 'InternalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError',
+  'URIError',
+  // DOM
+  'DOMException', 'AbortError', 'DataCloneError', 'DataError', 'EncodingError', 'HierarchyRequestError',
+  'IndexSizeError', 'InvalidAccessError', 'InvalidCharacterError', 'InvalidStateError', 'NetworkError',
+  'NotAllowedError', 'NotFoundError', 'NotReadableError', 'NotSupportedError', 'OperationError', 'QuotaExceededError',
+  'SecurityError', 'TimeoutError', 'UnknownError',
+  // Fixed names set by bundlers, Sentry and this app
+  'ChunkLoadError', 'UnhandledRejection', 'SuperAgentFailure',
+]);
+/** Prefix of the error Sentry adds for the component stack of a React error boundary. */
+const REACT_BOUNDARY_ERROR_TYPE = 'React ErrorBoundary ';
+
+/** The error class name when it is a known one, else `Error`. Never returns free text. */
+export function safeBrowserErrorType(name: unknown): string {
+  return typeof name === 'string' && KNOWN_ERROR_TYPES.has(name) ? name : 'Error';
+}
+
+function strictErrorType(type: string): string {
+  return type.startsWith(REACT_BOUNDARY_ERROR_TYPE)
+    ? `${REACT_BOUNDARY_ERROR_TYPE}${safeBrowserErrorType(type.slice(REACT_BOUNDARY_ERROR_TYPE.length))}`
+    : safeBrowserErrorType(type);
+}
+
+/**
+ * Engine messages reduced to their fixed wording. Property, variable and expression names are replaced, because a
+ * property name can be data: reading a missing key that a person typed names that key in the message.
+ */
+const ENGINE_MESSAGES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) => string]> = [
+  [
+    /^Cannot (read|set) propert(?:y|ies) of (undefined|null)(?: \((reading|setting) [\s\S]*\))?$/,
+    match => `Cannot ${match[1]} properties of ${match[2]}${match[3] ? ` (${match[3]} [property])` : ''}`,
+  ],
+  [/^(undefined|null) is not an object \(evaluating [\s\S]*\)$/, match => `${match[1]} is not an object (evaluating [expression])`],
+  [/^can't access property [\s\S]*, [\s\S]* is (undefined|null)$/, match => `can't access property [property], [expression] is ${match[1]}`],
+  [/^[\s\S]+ is not (a function|a constructor|iterable|defined)$/, match => `[expression] is not ${match[1]}`],
+  [/^[\s\S]+ is (undefined|null)$/, match => `[expression] is ${match[1]}`],
+  [/^Can't find variable: [\s\S]*$/, () => "Can't find variable: [name]"],
+  [/^Cannot access [\s\S]* before initialization$/, () => 'Cannot access [name] before initialization'],
+  [/^Assignment to constant variable\.$/, () => 'Assignment to constant variable.'],
+  [/^(Maximum call stack size exceeded|too much recursion)\.?$/, match => match[1]!],
+  [
+    new RegExp(`^${escapeRegExp(NON_ERROR_THROWN_MESSAGE)} \\((string|number|bigint|boolean|symbol|undefined|null|object|array|function)\\)$`),
+    match => `${NON_ERROR_THROWN_MESSAGE} (${match[1]})`,
+  ],
 ];
 const MINIFIED_REACT_ERROR = /^Minified React error #(\d{1,4})\b/;
 /** Lazy chunk failures keep their fixed wording; the asset URL after it is dropped. */
@@ -570,16 +636,105 @@ const CHUNK_LOAD_ERROR =
   /^(Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS)\b/i;
 export const REDACTED_ERROR_MESSAGE = '[redacted]';
 
+/** Longer messages are not matched against the engine wordings, so matching stays cheap. */
+const MAX_MATCHED_MESSAGE_LENGTH = 2000;
+
 function strictErrorMessage(value: string): string {
+  if (value.length > MAX_MATCHED_MESSAGE_LENGTH) return REDACTED_ERROR_MESSAGE;
   const react = MINIFIED_REACT_ERROR.exec(value);
   if (react) return `Minified React error #${react[1]}`;
   const chunk = CHUNK_LOAD_ERROR.exec(value);
   if (chunk) return chunk[1] ?? REDACTED_ERROR_MESSAGE;
-  return KNOWN_ERROR_MESSAGES.some(pattern => pattern.test(value)) ? value : REDACTED_ERROR_MESSAGE;
+  for (const [pattern, format] of ENGINE_MESSAGES) {
+    const match = pattern.exec(value);
+    if (match) return format(match);
+  }
+  return REDACTED_ERROR_MESSAGE;
 }
 
 function stripQuery(url: string): string {
   return url.split(/[?#]/, 1)[0] ?? '';
+}
+
+/**
+ * Fixed path segments of this app's own API, page and asset URLs (collected from the client and server route
+ * strings). In request URLs of strict events every other segment, such as an ID or a file name, becomes `*`.
+ * Add a word here when a new route segment should stay readable; leaving one out only hides it.
+ */
+const REQUEST_PATH_WORDS: ReadonlySet<string> = new Set((
+  'account agent agent-runtimes agents annotations api approve archive artifacts asset-names assets auth '
+  + 'authorizations batch billing blob blocks brand-kits browser bundles call cancel catalog challenge chats '
+  + 'checkpoint claim clone close cloud-api commit community-feed community-follows comp compact complete-multipart '
+  + 'composition-filmstrip confirm connections content conversation conversations cover csp-report cutover-status '
+  + 'design diagnostics download draft duplicate duplicate-element duplicate-file edits embedded environment events '
+  + 'exchange export exports favicon feedback ffmpeg file file-content file-mutations file-source files fonts '
+  + 'freeze-frame game games generate generations global google grants gsap gsap-animations gsap-mutation '
+  + 'gsap-mutation-batch gsap-mutation-capabilities gsap-mutation-rollback gsap-mutations gsap-mutations-batch '
+  + 'handoff-ticket health history identity image-thumbnail import info insert-composition install integration '
+  + 'internal launch-host lint live loudness market-trends mcp media media-jobs messages metadata model models modes '
+  + 'motion motion-api normalize onboarding one-tap open open-in-desktop opengame parts patch-element '
+  + 'patch-element-batches patch-elements-batch peaks peek phase1 pilot pin play plugins poster preferences prepare '
+  + 'preview preview-annotations preview-bridge preview-display preview-snapshot preview-token probe-element '
+  + 'probe-elements progress project project-archives projects publish queue raw ready registry relink-split-halves '
+  + 'remove-background remove-element remove-elements render renders renew reset resolve-identity restore '
+  + 'review-comments reviews runtime scenarios security selection send sessions settings signature skills snapshot '
+  + 'split-batch split-element sprite sprite-sheet status step step-guarded stop summary super-agent t tasks '
+  + 'template-source templates text-edits thumbnail tickets timeline tokens tracking trailer transcripts trash '
+  + 'trend-board tuning turn undo unwrap-elements upload uploads v1 v2 vendor versions videos view waveform '
+  + 'web-publish webmcp wechat window work-rounds workspace workspaces wrap-elements'
+).split(' '));
+const MAX_REQUEST_PATH_SEGMENTS = 12;
+
+function pageOrigin(): string {
+  try {
+    const origin = typeof window === 'undefined' ? '' : window.location.origin;
+    return origin === 'null' ? '' : origin;
+  } catch {
+    return '';
+  }
+}
+
+function parseSameOriginUrl(url: string): URL | null {
+  const origin = pageOrigin();
+  if (!origin) return null;
+  try {
+    const parsed = new URL(url, `${origin}/`);
+    return parsed.origin === origin ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A same-origin request URL as a path template: fixed words stay, every other segment becomes `*`, and the query and
+ * fragment are dropped. Requests to other origins get no URL.
+ */
+function strictRequestUrl(url: string): string | undefined {
+  const parsed = parseSameOriginUrl(url);
+  if (!parsed) return undefined;
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const template: string[] = [];
+  for (const segment of segments.slice(0, MAX_REQUEST_PATH_SEGMENTS)) {
+    const kept = REQUEST_PATH_WORDS.has(segment) ? segment : '*';
+    if (kept === '*' && template[template.length - 1] === '*') continue;
+    template.push(kept);
+  }
+  if (segments.length > MAX_REQUEST_PATH_SEGMENTS && template[template.length - 1] !== '*') template.push('*');
+  return `/${template.join('/')}`;
+}
+
+const SCRIPT_FILE = /\.(?:[cm]?js|jsx|tsx?|css)$/i;
+
+/**
+ * A stack frame file without its query. A same-origin file that is not a script, such as the page itself for an
+ * inline script, is named by the route pattern; source maps need the other file paths as they are.
+ */
+function strictFrameUrl(url: string, route: string): string {
+  const stripped = stripQuery(url);
+  if (!/^(?:https?:)?\/\//i.test(stripped) && !stripped.startsWith('/')) return stripped;
+  const parsed = parseSameOriginUrl(stripped);
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || SCRIPT_FILE.test(parsed.pathname)) return stripped;
+  return `${parsed.origin}${route.startsWith('/') ? route : '/'}`;
 }
 
 function strictBreadcrumb(crumb: SentryBreadcrumb): SentryBreadcrumb {
@@ -592,7 +747,8 @@ function strictBreadcrumb(crumb: SentryBreadcrumb): SentryBreadcrumb {
     const kept: Record<string, unknown> = {};
     if (typeof data.method === 'string' && /^[A-Z]{3,7}$/.test(data.method)) kept.method = data.method;
     if (typeof data.status_code === 'number') kept.status_code = data.status_code;
-    if (typeof data.url === 'string') kept.url = stripQuery(data.url);
+    const url = typeof data.url === 'string' ? strictRequestUrl(data.url) : undefined;
+    if (url) kept.url = url;
     if (typeof data.from === 'string') kept.from = resolveRoutePattern(data.from);
     if (typeof data.to === 'string') kept.to = resolveRoutePattern(data.to);
     if (Object.keys(kept).length > 0) next.data = kept;
@@ -601,7 +757,7 @@ function strictBreadcrumb(crumb: SentryBreadcrumb): SentryBreadcrumb {
 }
 
 /**
- * `beforeSend` for errors reported with `strictPrivacy`: keeps the error type, stack frames, tags and extras;
+ * `beforeSend` for errors reported with `strictPrivacy`: keeps the known error type, stack frames, tags and extras;
  * replaces the message, page URL, transaction name and breadcrumbs with their text-free forms.
  */
 function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): SentryEvent | null {
@@ -618,6 +774,7 @@ function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): S
       ...next.exception,
       values: next.exception.values.map(value => ({
         ...value,
+        ...(typeof value.type === 'string' ? { type: strictErrorType(value.type) } : {}),
         ...(typeof value.value === 'string' ? { value: strictErrorMessage(value.value) } : {}),
         ...(value.stacktrace?.frames
           ? {
@@ -625,8 +782,8 @@ function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): S
                 ...value.stacktrace,
                 frames: value.stacktrace.frames.map(frame => ({
                   ...frame,
-                  ...(typeof frame.filename === 'string' ? { filename: stripQuery(frame.filename) } : {}),
-                  ...(typeof frame.abs_path === 'string' ? { abs_path: stripQuery(frame.abs_path) } : {}),
+                  ...(typeof frame.filename === 'string' ? { filename: strictFrameUrl(frame.filename, route) } : {}),
+                  ...(typeof frame.abs_path === 'string' ? { abs_path: strictFrameUrl(frame.abs_path, route) } : {}),
                 })),
               },
             }
@@ -635,15 +792,9 @@ function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): S
     };
   }
   if (next.request) {
-    let origin = '';
-    try {
-      origin = typeof window === 'undefined' ? '' : window.location.origin;
-    } catch {
-      origin = '';
-    }
     const userAgent = next.request.headers?.['User-Agent'];
     next.request = {
-      url: `${origin === 'null' ? '' : origin}${route.startsWith('/') ? route : '/'}`,
+      url: `${pageOrigin()}${route.startsWith('/') ? route : '/'}`,
       ...(userAgent ? { headers: { 'User-Agent': userAgent } } : {}),
     };
   }
