@@ -5235,10 +5235,10 @@ export class SuperAgentConversations {
         if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
           console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
           reportSuperAgentTurnSaveFailure({
-            context: this.turnObservabilityContext(active),
+            context: () => this.turnObservabilityContext(active),
             conflict: message === CHAT_SAVE_CONFLICT,
             attempts: attempt,
-            detail: { message: redactDiagnostic(message, process.env), cause: error },
+            detail: () => ({ message: redactDiagnostic(message, process.env), cause: error }),
           });
           return 'failed';
         }
@@ -12677,7 +12677,7 @@ export class SuperAgentConversations {
             turnLost: rawError === PILOT_MESSAGES.turnLost,
             endNotSaved: endSaved === 'failed',
           },
-          context: this.turnObservabilityContext(active),
+          context: () => this.turnObservabilityContext(active),
           durationMs: active.chat.lastTurnDurationMs ?? 0,
           detail: {
             errorCode: errorAttribution?.error_code,

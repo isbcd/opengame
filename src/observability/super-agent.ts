@@ -40,6 +40,8 @@ export function bindSuperAgentObservability(next: SuperAgentObservabilityBinding
 const MAX_MESSAGE_CHARS = 500;
 const ID_PATTERN = /^[\w.:@/-]{1,256}$/;
 const LABEL_PATTERN = /^[a-z0-9_-]{1,64}$/;
+/** Used when the caller's context could not be built: the report keeps its labels and drops the IDs. */
+const NO_CONTEXT: SuperAgentTurnContext = { chatId: '' };
 
 /** What the conversation service knows about how a turn ended. */
 export interface SuperAgentTurnEnd {
@@ -102,6 +104,20 @@ export interface SuperAgentFailureDetail {
   readonly message?: string;
   /** The original error, used only for its stack frames. */
   readonly cause?: unknown;
+}
+
+/**
+ * A report input given as a value, or as a function the report calls inside its own guard, so that building the input
+ * can never change how a turn ends.
+ */
+export type SuperAgentReportInput<T> = T | (() => T);
+
+function resolveInput<T extends object>(value: SuperAgentReportInput<T> | undefined, fallback: T): T {
+  try {
+    return (typeof value === 'function' ? value() : value) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function safeId(value: string | undefined): string | undefined {
@@ -198,21 +214,22 @@ function capture(
  */
 export function reportSuperAgentTurnEnd(input: {
   readonly end: SuperAgentTurnEnd;
-  readonly context: SuperAgentTurnContext;
+  readonly context: SuperAgentReportInput<SuperAgentTurnContext>;
   readonly durationMs: number;
-  readonly detail?: SuperAgentFailureDetail;
+  readonly detail?: SuperAgentReportInput<SuperAgentFailureDetail>;
 }): void {
   try {
     const labels = classifySuperAgentTurnEnd(input.end);
+    const context = resolveInput(input.context, NO_CONTEXT);
     const durationMs = Number.isFinite(input.durationMs) ? Math.max(0, Math.round(input.durationMs)) : 0;
     recordSuperAgentTurn({
-      studio: input.context.studio,
+      studio: context.studio,
       outcome: labels.outcome,
       reason: labels.reason,
       durationSeconds: durationMs / 1000,
     });
     if (labels.outcome === 'completed' || labels.outcome === 'cancelled' || labels.reason === 'end_not_saved') return;
-    capture('super_agent_turn_failed', 'Super Agent turn failed', labels, input.context, input.detail ?? {}, { durationMs });
+    capture('super_agent_turn_failed', 'Super Agent turn failed', labels, context, resolveInput(input.detail, {}), { durationMs });
   } catch {
     // Reporting must never change how a turn ends.
   }
@@ -220,17 +237,22 @@ export function reportSuperAgentTurnEnd(input: {
 
 /** Captures and logs a conversation save that failed after its retries while a turn was running or ending. */
 export function reportSuperAgentTurnSaveFailure(input: {
-  readonly context: SuperAgentTurnContext;
+  readonly context: SuperAgentReportInput<SuperAgentTurnContext>;
   readonly conflict: boolean;
   readonly attempts: number;
-  readonly detail?: SuperAgentFailureDetail;
+  readonly detail?: SuperAgentReportInput<SuperAgentFailureDetail>;
 }): void {
-  capture(
-    'super_agent_turn_save_failed',
-    'Super Agent conversation save failed',
-    { outcome: 'failed', reason: 'end_not_saved' },
-    input.context,
-    input.detail ?? {},
-    { conflict: input.conflict, attempts: Math.max(0, Math.round(input.attempts)) },
-  );
+  if (!binding) return;
+  try {
+    capture(
+      'super_agent_turn_save_failed',
+      'Super Agent conversation save failed',
+      { outcome: 'failed', reason: 'end_not_saved' },
+      resolveInput(input.context, NO_CONTEXT),
+      resolveInput(input.detail, {}),
+      { conflict: input.conflict, attempts: Number.isFinite(input.attempts) ? Math.max(0, Math.round(input.attempts)) : 0 },
+    );
+  } catch {
+    // Reporting must never change how a turn ends.
+  }
 }

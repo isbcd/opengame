@@ -92,7 +92,7 @@ describe('Super Agent turn metrics and failure reports (OPEND-6849)', () => {
     reportSuperAgentTurnEnd({ end: { state: 'failed', failed: true, errorCode: `${PROMPT}` }, context: { ...context, studio: undefined }, durationMs: Number.NaN });
 
     const turns = await metricValues('opengame_super_agent_turns_total');
-    assert.deepEqual(turns.map(entry => entry.labels).sort((a, b) => String(a.outcome + a.reason).localeCompare(String(b.outcome + b.reason))), [
+    assert.deepEqual(turns.map(entry => entry.labels).sort((a, b) => `${a.outcome}:${a.reason}`.localeCompare(`${b.outcome}:${b.reason}`)), [
       { studio: 'game', outcome: 'completed', reason: 'none' },
       { studio: 'none', outcome: 'failed', reason: 'network_error' },
       { studio: 'none', outcome: 'failed', reason: 'other' },
@@ -204,6 +204,34 @@ describe('Super Agent turn metrics and failure reports (OPEND-6849)', () => {
       assert.deepEqual({ conflict: logs[0].fields.conflict, attempts: logs[0].fields.attempts }, { conflict: false, attempts: 4 });
       const turns = await metricValues('opengame_super_agent_turns_total');
       assert.deepEqual(turns.map(entry => [entry.labels, entry.value]), [[{ studio: 'game', outcome: 'failed', reason: 'end_not_saved' }, 1]]);
+    } finally {
+      unbind();
+    }
+  });
+
+  it('builds its context and detail inside its own guard, so a failing caller still gets counted and never throws', async () => {
+    const { binding, captured, logs } = fakeBinding();
+    const unbind = bindSuperAgentObservability(binding);
+    try {
+      const broken = () => { throw new Error(`context failed ${TOKEN}`); };
+      assert.doesNotThrow(() => reportSuperAgentTurnEnd({
+        end: { state: 'failed', failed: true, errorCode: 'MODEL_ERROR' },
+        context: broken,
+        durationMs: 1,
+        detail: broken,
+      }));
+      assert.doesNotThrow(() => reportSuperAgentTurnSaveFailure({ context: broken, conflict: false, attempts: 4, detail: broken }));
+      reportSuperAgentTurnEnd({ end: { state: 'failed', failed: true, errorCode: 'NETWORK_ERROR' }, context: () => context, durationMs: 1, detail: () => ({ message: 'lazy detail' }) });
+      const turns = await metricValues('opengame_super_agent_turns_total');
+      assert.deepEqual(turns.map(entry => [entry.labels, entry.value]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), [
+        [{ studio: 'game', outcome: 'failed', reason: 'network_error' }, 1],
+        [{ studio: 'none', outcome: 'failed', reason: 'model_error' }, 1],
+      ]);
+      assert.equal(captured.length, 3, 'reports whose context failed are still captured, without IDs');
+      assert.equal(captured[0].context.extra.chatId, undefined);
+      assert.equal(captured[2].context.extra.chatId, context.chatId);
+      assert.equal(captured[2].error.message, 'lazy detail');
+      assert.ok(!JSON.stringify(logs).includes(TOKEN));
     } finally {
       unbind();
     }
