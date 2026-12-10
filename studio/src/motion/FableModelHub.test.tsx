@@ -13,6 +13,7 @@ const sent: { event: string; properties: Record<string, unknown> }[] = [];
 const mockState = vi.hoisted(() => ({
   account: { state: 'signed-out' as string, plan: undefined as string | undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' },
   cloudWeb: false,
+  desktop: false,
   startAccountLogin: vi.fn(async () => undefined),
   agents: [] as LocalAgent[],
   providers: [] as ProviderConnection[],
@@ -21,6 +22,10 @@ const mockState = vi.hoisted(() => ({
 vi.mock('../utils/cloudRuntime', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/cloudRuntime')>(),
   getCachedCloudDisklessMode: () => mockState.cloudWeb,
+}));
+vi.mock('../utils/platformHost', async importOriginal => ({
+  ...await importOriginal<typeof import('../utils/platformHost')>(),
+  isDesktopApp: () => mockState.desktop,
 }));
 vi.mock('./accountLogin', async importOriginal => ({
   ...await importOriginal<typeof import('./accountLogin')>(),
@@ -56,6 +61,7 @@ vi.mock('./useMediaCatalog', () => ({
 }));
 
 const { ModelHub } = await import('./ModelHub');
+const { consumePendingAttribution } = await import('./entitlementAttribution');
 const { findModelHub } = await import('./modelHubs');
 const { FableCollectionSpotlight, resetFableBannerImpressions } = await import('./FableShowcasePrimitives');
 const {
@@ -102,7 +108,9 @@ function makeClaudeAgent(models: LocalAgent['models']): LocalAgent {
 beforeEach(() => {
   sent.length = 0;
   mockState.cloudWeb = false;
-  mockState.startAccountLogin.mockClear();
+  mockState.desktop = false;
+  mockState.startAccountLogin.mockReset();
+  mockState.startAccountLogin.mockResolvedValue(undefined);
   closeMonetizationGate();
   resetFableBannerImpressions();
   mockState.account = { state: 'signed-in', plan: 'plus', billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
@@ -359,7 +367,12 @@ it('starts hosted web sign-in from the Fable hub without detouring through accou
     );
   });
   const signIn = container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!;
-  await act(async () => signIn.click());
+  await act(async () => {
+    signIn.click();
+    signIn.click();
+  });
+  expect(mockState.startAccountLogin).toHaveBeenCalledOnce();
+  expect(clicks().filter(c => c.element === 'sign_in')).toHaveLength(1);
   const signInClick = clicks().find(c => c.element === 'sign_in');
   expect(signInClick?.entry_id).toBeTruthy();
   expect(mockState.startAccountLogin).toHaveBeenCalledWith({
@@ -368,6 +381,37 @@ it('starts hosted web sign-in from the Fable hub without detouring through accou
   });
   expect(onSettings).not.toHaveBeenCalled();
   expect(onBuildGame).not.toHaveBeenCalled();
+});
+
+it.each(['desktop', 'rejection'] as const)('preserves account settings fallback for hosted %s sign-in', async fallback => {
+  const onSettings = vi.fn();
+  mockState.cloudWeb = true;
+  mockState.desktop = fallback === 'desktop';
+  mockState.account = { state: 'signed-out', plan: undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
+  mockState.agents = [];
+  if (fallback === 'rejection') mockState.startAccountLogin.mockRejectedValueOnce(new Error('Could not start sign-in'));
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub
+          id={FABLE_5_2_HUB_ID}
+          onExplore={() => {}}
+          onProvider={() => {}}
+          onModel={() => {}}
+          onUse={() => {}}
+          onSettings={onSettings}
+        />
+      </I18nProvider>,
+    );
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!.click());
+  const signInClick = clicks().find(c => c.element === 'sign_in');
+  expect(mockState.startAccountLogin).toHaveBeenCalledTimes(fallback === 'rejection' ? 1 : 0);
+  expect(onSettings).toHaveBeenCalledExactlyOnceWith('account');
+  expect(consumePendingAttribution('sign_in', 'settings_signin')).toMatchObject({
+    hookId: 'model_hub_signin',
+    entryId: signInClick?.entry_id,
+  });
 });
 
 it('adapts the Hero status bar and CTA dynamically across real account, plan, local Agent, and BYOK provider states', async () => {

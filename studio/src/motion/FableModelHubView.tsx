@@ -109,6 +109,7 @@ export function FableModelHubView({
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
+  const startingHostedSignIn = useRef(false);
   const [localBfEntryId, setLocalBfEntryId] = useState(newCampaignEntryId);
   const activeBfEntryId = bfEntryId ?? localBfEntryId;
   const rotateBfEntryId = onRotateBfEntryId ?? (() => setLocalBfEntryId(newCampaignEntryId()));
@@ -198,14 +199,19 @@ export function FableModelHubView({
   };
 
   const openSignIn = (area: 'hub_hero' | 'hub_availability') => {
+    const hostedWeb = getCachedCloudDisklessMode() && !isDesktopApp();
+    if (hostedWeb && startingHostedSignIn.current) return;
     const clickedId = newTrackingId();
     trackHub(area, 'sign_in', { hookId: 'model_hub_signin', entryId: clickedId });
     const openAccountSettings = () => {
       setPendingAttribution('sign_in', 'model_hub_signin', clickedId);
       onSettings('account');
     };
-    if (getCachedCloudDisklessMode() && !isDesktopApp()) {
-      void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId }).catch(openAccountSettings);
+    if (hostedWeb) {
+      startingHostedSignIn.current = true;
+      void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId })
+        .catch(openAccountSettings)
+        .finally(() => { startingHostedSignIn.current = false; });
       return;
     }
     openAccountSettings();
