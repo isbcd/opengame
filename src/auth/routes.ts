@@ -9,6 +9,7 @@ import { createLogger } from '../infra/logger.ts';
 import type { WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
+import { BILLING_RETURN_PATH_PARAM, billingReturnPath } from '../../shared/billing-return.ts';
 import {
   AUTH_POPUP_CHANNEL_NAME,
   AUTH_POPUP_MESSAGE_TYPE,
@@ -2258,12 +2259,40 @@ function renderAuthPopupCallbackResponse(options: {
       if (consoleTarget && externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
+      const returnPaths = parsedReqUrl.searchParams.getAll(BILLING_RETURN_PATH_PARAM);
+      const returnPath = deps.config.APP_PRODUCT === 'opengame' &&
+        ticketTarget.searchParams.has('workspaceId') &&
+        ['/dashboard', '/subscription', '/wallet'].includes(ticketTarget.pathname) &&
+        returnPaths.length === 1
+        ? billingReturnPath(returnPaths[0])
+        : undefined;
+      const publicOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN);
+      const absoluteReturn = returnPath && publicOrigin.protocol === 'https:'
+        ? new URL(returnPath, publicOrigin.origin).href
+        : undefined;
+      const returnTo = absoluteReturn && absoluteReturn.length <= 512 ? absoluteReturn : undefined;
+      const ticketInput = {
+        authUserId,
+        appUserId,
+        sessionProof,
+        targetPath: ticketTarget.pathname + ticketTarget.search,
+      };
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({
-          authUserId,
-          appUserId,
-          sessionProof,
-          targetPath: ticketTarget.pathname + ticketTarget.search,
+          ...ticketInput,
+          ...(returnTo ? { billingReturnTo: returnTo } : {}),
+        }).catch((error: unknown) => {
+          // An AMR deployment with an unconfigured origin can still open scoped billing.
+          // Never retry authentication, workspace, or ambiguous failures without context.
+          if (
+            returnTo &&
+            isAmrOneTapError(error) && error.status === 400 &&
+            error.code === 'CHALLENGE_INVALID' &&
+            error.message === 'Invalid billingReturnTo or billing workspace target.'
+          ) {
+            return amrIdentity.createOneTapHandoffTicket(ticketInput);
+          }
+          throw error;
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);

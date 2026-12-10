@@ -481,7 +481,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
   });
 
   it('redirects GET /auth/upgrade-handoff via AMR handoff-ticket and degrades safely to Pricing URL', async () => {
-    const config = makeConfig();
+    const config = makeConfig({ APP_PRODUCT: 'opengame' });
     const store = new InMemoryAuthStore();
     const cache = new InMemoryAuthCache();
 
@@ -501,7 +501,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     });
     await cache.set(oneTapSessionProofCacheKey(session.tokenHash), 'otsp_upgrade_proof_1', 3600);
 
-    let ticketMode: 'ok' | 'untrusted' | 'unavailable' = 'ok';
+    let ticketMode: 'ok' | 'untrusted' | 'unavailable' | 'returnNotAllowed' = 'ok';
     const capturedTicketBodies: Array<Record<string, unknown>> = [];
 
     const amrIdentity = new AmrIdentityClient({
@@ -538,6 +538,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           const parsedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
           assert.equal(parsedBody.sessionProof, 'otsp_upgrade_proof_1');
           capturedTicketBodies.push(parsedBody);
+          if (ticketMode === 'returnNotAllowed' && parsedBody.billingReturnTo) {
+            return Response.json({
+              code: 'CHALLENGE_INVALID',
+              message: 'Invalid billingReturnTo or billing workspace target.',
+            }, { status: 400 });
+          }
           if (ticketMode === 'unavailable') {
             return new Response('Service Unavailable', { status: 503 });
           }
@@ -613,6 +619,35 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       String(ticketBody?.targetPath),
       /^\/dashboard\?.*od_entry_source=openmotion_manage_subscription/,
     );
+
+    assert.equal(ticketBody?.billingReturnTo, undefined);
+
+    const returnRequest = (returnPath: string) => app.request(
+      '/auth/upgrade-handoff?' + new URLSearchParams({ targetPath: '/dashboard', billingReturnPath: returnPath }),
+      { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+    );
+    const fromTask = await returnRequest('/agent/project-123?task=turn_456&ignored=extra#local-anchor');
+    assert.equal(fromTask.status, 302);
+    const taskTicket = capturedTicketBodies.at(-1);
+    assert.equal(new URL(String(taskTicket?.targetPath), 'https://console.example').searchParams.get('workspaceId'), 'ws_amr_upgrade');
+    assert.equal(taskTicket?.billingReturnTo, new URL('/agent/project-123?task=turn_456', config.APP_PUBLIC_ORIGIN).href);
+
+    const fromSettings = await returnRequest('/settings/subscription');
+    assert.equal(fromSettings.status, 302);
+    assert.equal(capturedTicketBodies.at(-1)?.billingReturnTo, new URL('/settings/subscription', config.APP_PUBLIC_ORIGIN).href);
+
+    ticketMode = 'returnNotAllowed';
+    assert.equal((await returnRequest('/settings/subscription')).status, 302);
+    const [rejectedReturn, existingHandoff] = capturedTicketBodies.slice(-2);
+    assert.equal(rejectedReturn?.billingReturnTo, new URL('/settings/subscription', config.APP_PUBLIC_ORIGIN).href);
+    assert.equal(existingHandoff?.billingReturnTo, undefined);
+    assert.equal(existingHandoff?.targetPath, rejectedReturn?.targetPath);
+    ticketMode = 'ok';
+
+    for (const returnPath of ['//elsewhere.example/game', '/auth/login', '/game/sign-in']) {
+      assert.equal((await returnRequest(returnPath)).status, 302);
+      assert.equal(capturedTicketBodies.at(-1)?.billingReturnTo, undefined);
+    }
 
     // 3b. Authenticated header Pricing (/pricing and /zh/pricing) mints account-bound handoff tickets with aligned targets
     const okZhPricing = await app.request(

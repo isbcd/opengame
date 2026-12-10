@@ -88,6 +88,7 @@ export interface AmrOneTapHandoffTicketRequest {
   readonly appUserId: string;
   readonly sessionProof: string;
   readonly targetPath?: string;
+  readonly billingReturnTo?: string;
 }
 
 export interface AmrOneTapHandoffTicketResponse {
@@ -709,6 +710,7 @@ export class AmrIdentityClient {
         appUserId: input.appUserId,
         sessionProof: input.sessionProof,
         ...(input.targetPath ? { targetPath: input.targetPath } : {}),
+        ...(input.billingReturnTo ? { billingReturnTo: input.billingReturnTo } : {}),
       },
       'one-tap handoff ticket',
     );

@@ -1,5 +1,6 @@
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
+import { BILLING_RETURN_PATH_PARAM, billingReturnPath } from '../../../shared/billing-return';
 import { appendV2CheckoutParams } from './trackingV2';
 import type { EntryAttribution } from './entitlementAttribution';
 import { buildLoginUrl } from './accountLogin';
@@ -158,6 +159,10 @@ export function buildCloudSubscriptionUrl(
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
     handoff.searchParams.set('targetPath', '/dashboard');
+    if (currentProductId() === 'opengame' && typeof window !== 'undefined') {
+      const returnPath = billingReturnPath(window.location.pathname + window.location.search);
+      if (returnPath) handoff.searchParams.set(BILLING_RETURN_PATH_PARAM, returnPath);
+    }
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {
       handoff.searchParams.set('requireAuth', '1');

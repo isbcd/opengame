@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { attributedEntryId } from '../../../shared/product-identity';
 import { activeAccountOffer, buildCloudSubscriptionUrl, buildModelSubscriptionUrl, setHostedSubscriptionAccount, type AccountOffer } from './accountOffer';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -45,6 +45,21 @@ it('asks the cloud upgrade handoff to sign a guest in when the caller requires a
   expect(known.searchParams.get('requireAuth')).toBe('1');
   expect(known.searchParams.get('expectedAppUserId')).toBe('usr_1');
   expect(known.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
+});
+
+it('carries only OpenGame business state from the current page to the billing handoff', () => {
+  const originalUrl = window.location.href;
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  try {
+    window.history.replaceState(null, '', '/agent/project-123?task=turn456&utm_source=sample#local-anchor');
+    const handoff = new URL(buildCloudSubscriptionUrl({
+      hookId: 'header_pricing', entryId: '00000000-0000-4000-8000-000000000003',
+    }, { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_1' }));
+    expect(handoff.searchParams.get('billingReturnPath')).toBe('/agent/project-123?task=turn456');
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+    vi.unstubAllGlobals();
+  }
 });
 
 it('requests fresh sign-in for an authenticated upgrade landing after Studio sign-out', () => {
