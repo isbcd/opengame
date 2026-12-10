@@ -1,3 +1,4 @@
+import { currentTrackingContext } from '../../../tracking/browser-attribution';
 import { subscribePrivateSwrIdentity } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
@@ -54,12 +55,6 @@ function ensureGatewayInvalidationListener(): void {
   // billing must never survive the transition.
   window.addEventListener('motion:account-changed', invalidateGatewayCache);
   subscribePrivateSwrIdentity(invalidateGatewayCache);
-}
-
-function currentTrackingContext(): string | undefined {
-  if (typeof window === 'undefined') return undefined;
-  const value = new URLSearchParams(window.location.search).get('tracking_context');
-  return value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined;
 }
 
 export async function gatewayRequest<T>(
