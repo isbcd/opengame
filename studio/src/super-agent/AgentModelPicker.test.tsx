@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
