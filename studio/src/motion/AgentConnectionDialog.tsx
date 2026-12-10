@@ -75,7 +75,7 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
         </div>
       )}
       <p className="om-muted">{t('Choose your Agent, then paste the Streamable HTTP MCP connection instruction into its conversation.')}</p>
-      <div className="om-label"><span>{t('Agent client')}</span><Select label={t('Agent client')} value={host} onCommit={value => { const nextHost = integrationHost(value); setHost(nextHost); setSelectedClientId(mcpClients.find(item => item.host === nextHost)?.id ?? null); }} options={integrationHosts.map(value => ({ value, label: hostNames[value] }))} /></div>
+      <div className="om-label"><span>{t('Agent client')}</span><Select label={t('Agent client')} value={host} onCommit={value => { const nextHost = integrationHost(value); setHost(nextHost); const matches = mcpClients.filter(item => item.host === nextHost); setSelectedClientId(matches.length === 1 ? matches[0].id : null); }} options={integrationHosts.map(value => ({ value, label: hostNames[value] }))} /></div>
       {info && (
         <div className="om-settings-row">
           <div className="om-settings-tags">
