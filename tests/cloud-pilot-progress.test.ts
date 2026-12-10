@@ -124,6 +124,50 @@ test('pilot progress: media saved into the conversation outputs project gets a c
   assert.equal(completed[0].previewUrl, '/outputs/assets/tree.png');
 });
 
+test('pilot progress: opendesign media jobs saved into the conversation outputs project get a card and a file preview (OPEND-6755)', async () => {
+  const events: AgentRunEvent[] = [];
+  const jobs: PilotMediaJobUpdate[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-od', undefined, {
+    outputsFileUrl: path => `/outputs/${path}`,
+    onMediaJobs: updates => { jobs.push(...updates); },
+  });
+  // The job record Pilot reports once a mounted-project save completes: the sandbox path plus the project-relative path.
+  const job = (id: string, state: string, file?: string) => ({
+    id, requestId: `req-${id}`, state, phase: state, modality: 'image', capabilityId: 'text-to-image',
+    ...(file ? { path: `/workspace/projects/_outputs/${file}`, projectPath: file, bytes: 115229, mimeType: 'image/jpeg' } : {}),
+  });
+  await translator.apply({ kind: 'settled', event: assistant('1', '', [
+    { id: 'c-run', name: 'opendesign_capability_run', arguments: { requestId: 'req-tree', capabilityId: 'text-to-image', filename: 'assets/pixel_tree.jpg' } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('2', {
+    type: 'tool', entryId: 2, callId: 'c-run', name: 'opendesign_capability_run', outcome: 'ok', text: JSON.stringify({ ok: true, job: job('tree', 'queued') }),
+  }) });
+  const progress = { kind: 'media_job_progress', jobs: [job('tree', 'completed', 'assets/pixel_tree.jpg')] };
+  await translator.apply({ kind: 'draft', text: '', reset: false, tools: [
+    { callId: 'c-wait', name: 'opendesign_job_read', status: 'running', text: JSON.stringify(progress), details: progress },
+  ] } as StreamUpdate);
+  await translator.apply({ kind: 'settled', event: assistant('3', '', [
+    { id: 'c-wait', name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: ['tree', 'escape'] } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('4', {
+    type: 'tool', entryId: 4, callId: 'c-wait', name: 'opendesign_job_read', outcome: 'ok',
+    text: JSON.stringify({ ok: true, jobs: [job('tree', 'completed', 'assets/pixel_tree.jpg'), job('escape', 'completed', '../secret.jpg')] }),
+  }) });
+
+  const live = jobs.filter(update => update.id === 'tree' && update.state === 'completed');
+  assert.ok(live.length > 0, 'the completed job reaches the conversation');
+  for (const update of live) {
+    assert.equal(update.path, 'assets/pixel_tree.jpg');
+    assert.equal(update.previewUrl, '/outputs/assets/pixel_tree.jpg');
+  }
+  const escaped = jobs.filter(update => update.id === 'escape');
+  assert.ok(escaped.every(update => update.path === undefined && update.previewUrl === undefined));
+  const waited = events.find(event => event.type === 'tool.finished' && event.callId === 'c-wait') as Extract<AgentRunEvent, { type: 'tool.finished' }>;
+  assert.deepEqual(waited.fileOp, {
+    action: 'create', path: 'assets/pixel_tree.jpg', binary: true, sizeBytes: 115229, previewUrl: '/outputs/assets/pixel_tree.jpg',
+  });
+});
+
 test('pilot media policy: only denied media tool results with recognized codes are blocked (OPEND-6792)', async () => {
   const events: AgentRunEvent[] = [];
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');

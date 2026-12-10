@@ -2439,6 +2439,9 @@ function WorkspaceFileArtifactView({
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
   const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
+  // `assets_name.png` (OPEND-6755).
+  const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
 
   const handleCopyText = async (value: string, markCopied = false) => {
     try {
@@ -2515,7 +2518,7 @@ function WorkspaceFileArtifactView({
               <a
                 className="motion-icon-button"
                 href={downloadHref}
-                download={artifact.title}
+                download={downloadName}
                 aria-label={t('Download')}
               >
                 <RemixIcon name="download-2-line" size={14} />
@@ -2591,7 +2594,7 @@ function WorkspaceFileArtifactView({
               {[data?.mimeType || artifact.mimeType, sizeLabel].filter(Boolean).join(' · ')}
             </p>
             {downloadHref && (
-              <a className="om-button" href={downloadHref} download={artifact.title}>
+              <a className="om-button" href={downloadHref} download={downloadName}>
                 {t('Download')}
               </a>
             )}

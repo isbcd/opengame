@@ -1768,4 +1768,28 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('downloads a file opened from a chat path link under its own file name (OPEND-6755)', async () => {
+    const previewUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fpixel_tree.jpg&raw=1';
+    const linked: SuperAgentArtifact = {
+      id: 'file:ref:/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      kind: 'workspace-file',
+      title: 'assets/pixel_tree.jpg',
+      filePath: '/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.mocked(fetch).mockImplementation(async input => {
+      if (String(input).includes('/file-content?')) {
+        return Response.json({ path: 'assets/pixel_tree.jpg', binary: true, sizeBytes: 115229, mimeType: 'image/jpeg', previewUrl });
+      }
+      return Response.json({ games: [] });
+    });
+
+    await renderViewer([linked]);
+
+    const download = container.querySelector<HTMLAnchorElement>('a[aria-label="Download"]');
+    expect(download?.getAttribute('href')).toBe(previewUrl);
+    expect(download?.getAttribute('download')).toBe('pixel_tree.jpg');
+  });
 });
