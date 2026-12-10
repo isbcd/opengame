@@ -2802,20 +2802,13 @@ it('swaps first and end frames, shows @1/@2 reference indices, and filters video
   const indices = [...container.querySelectorAll('.om-video-ref-index')].map(node => node.textContent);
   expect(indices).toEqual(['@1', '@2']);
 
-  // Model picker displays capability tags and filters to end-frame models only.
+  // Model picker lists models cleanly without capability filter pills or secondary capability tags.
   const modelTrigger = container.querySelector<HTMLButtonElement>('.om-hero-model-trigger')!;
   await act(async () => modelTrigger.click());
-  const capTags = [...document.querySelectorAll('.om-picker-cap-tag')].map(node => node.textContent);
-  expect(capTags).toContain('First & end frames');
-  expect(capTags).toContain('Audio');
-  expect(capTags).toContain('4–5s');
-  const filterBtns = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-cap-filter')];
-  const endFrameFilter = filterBtns.find(btn => btn.textContent === 'First & end frames')!;
-  expect(endFrameFilter).not.toBeNull();
-  await act(async () => endFrameFilter.click());
-  const filteredOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].map(node => node.textContent ?? '');
-  expect(filteredOptions).toHaveLength(1);
-  expect(filteredOptions[0]).toContain('Magi-2');
+  expect(document.querySelectorAll('.om-picker-cap-filter')).toHaveLength(0);
+  expect(document.querySelectorAll('.om-picker-cap-tag')).toHaveLength(0);
+  const optionNames = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"] strong')].map(node => node.textContent);
+  expect(optionNames).toEqual(['Magi-2', 'Wan 2.7']);
 });
 
 it('hides Provider picker on unified cloud gateway and dispatches parallel batch jobs for image and video studios', async () => {
@@ -3052,7 +3045,24 @@ it('omits empty dock above-tray when notices are absent and supports collapsing 
     destination: mediaEditorDestination('text-to-image', flare.id),
   };
 
-  // Locked unified cloud plan renders subscription notice in the model slot without mounting an empty above-tray.
+  // Unlocked unified cloud plan mounts no empty above-tray when notices and references are absent.
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
+    canCollapseDock
+    dockCollapsed={false}
+    onDockCollapsedChange={onDockCollapsedChange}
+    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
+    studio={{
+      ...baseStudio,
+      catalog: { catalog: { models: [flare], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    }}
+  />));
+  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
+  expect(container.querySelector('.om-dock-model-slot')).not.toBeNull();
+  expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
+
+  // Locked unified cloud plan lifts StudioFreeGateCard into the full-width above-tray (never squished into .om-dock-model-slot).
   await act(async () => root.render(<AssetComposer
     {...props}
     dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
@@ -3062,8 +3072,9 @@ it('omits empty dock above-tray when notices are absent and supports collapsing 
     draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
     studio={baseStudio}
   />));
-  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
-  expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
+  expect(container.querySelector('.om-dock-above-tray [data-testid="studio-free-gate"]')).not.toBeNull();
+  expect(container.querySelector('.om-dock-model-slot')).toBeNull();
+  expect(container.querySelector<HTMLButtonElement>('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')?.disabled).toBe(true);
 
   // Clicking the collapse button requests collapsing the dock.
   const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse composer"]')!;
@@ -3091,4 +3102,57 @@ it('omits empty dock above-tray when notices are absent and supports collapsing 
   expect(container.querySelector('.om-image-dock-card')).toBeNull();
   await act(async () => pill.click());
   expect(onDockCollapsedChange).toHaveBeenCalledWith(false);
+});
+
+it('opens MonetizationGateModal when a parallel batch submission hits a partial concurrency limit error', async () => {
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  closeMonetizationGate();
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const unifiedCloudProvider: ProviderState = {
+    id: 'opendesign',
+    label: 'OpenDesign',
+    available: true,
+    credentialSource: 'environment',
+  };
+  let callIndex = 0;
+  generate.mockReset();
+  generate.mockImplementation(async () => {
+    callIndex++;
+    if (callIndex === 1) return { job: { id: 'job-batch-ok', status: 'queued', modality: 'image', model: flare.id, prompt: 'Neon glass', createdAt: 10 } };
+    if (callIndex === 2) throw Object.assign(new Error('Upstream gateway temporarily unavailable'), { status: 503 });
+    throw Object.assign(new Error('Too many concurrent tasks for your plan'), { status: 429, code: 'CONCURRENCY_LIMIT_EXCEEDED' });
+  });
+  const onCreated = vi.fn();
+  const onError = vi.fn();
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    onCreated={onCreated}
+    onError={onError}
+    draft={{ modality: 'image', prompt: 'Neon glass', references: [] }}
+    studio={{
+      catalog: { catalog: { models: [flare], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('text-to-image', flare.id),
+    }}
+  />));
+  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
+  expect(imageBatch).not.toBeNull();
+  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
+  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  await act(async () => submitBtn.click());
+  expect(onCreated).toHaveBeenCalledTimes(1);
+  expect(getMonetizationGateSnapshot()?.kind).toBe('concurrency');
+  expect(onError).not.toHaveBeenCalled();
+  closeMonetizationGate();
 });
