@@ -11,6 +11,7 @@ import { transcriptsFor } from '../gateway/transcription.ts';
 import { triggersFor } from '../gateway/triggers.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
+import { startServer } from '../server.ts';
 import type { GenerationJob } from '../shared/gateway.ts';
 import type { TranscriptionJob } from '../shared/transcript.ts';
 import { fixture } from './fixtures.ts';
@@ -139,6 +140,17 @@ for (const kernel of [false, true]) {
             const response = await callTool(automationCall(kernel, kind, { command: 'list' }));
             assert.equal(Boolean(response.result?.isError), false, JSON.stringify(response));
           }
+          const beforeDrafts = submissions;
+          for (const [kind, input] of [
+            ['batch', { command: 'create', ...batchInput, autoStart: false }],
+            ['trigger', { command: 'create', kind: 'schedule', name: 'Fixture draft', target, enabled: false }],
+            ['trigger', { command: 'update', triggerId: manual.trigger.id, enabled: false }],
+            ['trigger', { command: 'update', triggerId: manual.trigger.id, name: 'Fixture renamed' }],
+          ] as const) {
+            const response = await callTool(automationCall(kernel, kind, input));
+            assert.equal(Boolean(response.result?.isError), false, JSON.stringify(response));
+          }
+          assert.equal(submissions, beforeDrafts);
           await onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Finished fixture.' }] } });
         },
       });
@@ -172,7 +184,7 @@ for (const kernel of [false, true]) {
   }
 }
 
-test('Headless child conversations use the launch authorization and live workspace policy without waiting', async t => fixture(async store => {
+test('Headless child conversations use the launch authorization and live workspace policy without waiting', () => fixture(async store => {
   const manager = superAgentConversations(store);
   const origin = () => 'http://127.0.0.1:4173';
   let submissions = 0;
@@ -216,5 +228,47 @@ test('Headless child conversations use the launch authorization and live workspa
     }
   } finally {
     await manager.close();
+  }
+}));
+
+test('Webhook runs follow workspace policy; manual launches authorize only their current execution', async t => fixture(async store => {
+  const running = await startServer(store, 0, { editor: false });
+  const origin = `http://127.0.0.1:${(running.server.address() as { port: number }).port}`;
+  const manager = superAgentConversations(store);
+  const gateway = gatewayFor(store);
+  const submit = t.mock.method(gateway, 'submit', async () => ({
+    id: randomUUID(), state: 'queued', phase: 'Queued', modality: 'image', model: { id: 'fixture:image' },
+  } as GenerationJob));
+  try {
+    const { trigger, webhookSecret } = await triggersFor(store).create({
+      name: 'Fixture webhook',
+      kind: 'webhook',
+      target: {
+        kind: 'mcp-tool', tool: 'openmotion_assets_use',
+        arguments: { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'Fixture illustration', requestId: 'fixture-webhook' },
+      },
+    });
+    assert.ok(webhookSecret);
+    for (const [policy, manual, allowed] of [
+      ['forbid', false, false],
+      ['forbid', true, false],
+      ['ask', false, false],
+      ['ask', true, true],
+      ['auto', false, true],
+    ] as const) {
+      await manager.updatePreferences({ paidGenerationPolicy: policy });
+      const before = submit.mock.callCount();
+      const response = await fetch(`${origin}/motion-api/triggers/${trigger.id}/fire`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(manual ? { Origin: origin } : { Authorization: `Bearer ${webhookSecret}` }) },
+        body: JSON.stringify({ wait: true }),
+      });
+      assert.equal(response.status, 200);
+      const { run } = await response.json() as any;
+      assert.equal(run.state, allowed ? 'completed' : 'failed', run.error);
+      assert.equal(submit.mock.callCount() - before, allowed ? 1 : 0);
+    }
+  } finally {
+    await running.close();
   }
 }));

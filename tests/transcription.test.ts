@@ -355,7 +355,10 @@ test('forbid policy prevents new transcription submissions and queued provider r
     const queued = await service.submit(input);
     await writeSettings(preferences, { autoMultimodalGeneration: false, paidGenerationPolicy: 'forbid' });
     await assert.rejects(service.submit({ ...input, requestId: 'blocked' }), /PAID_GENERATION_FORBIDDEN/);
+    await assert.rejects(service.submit({ ...input, requestId: 'blocked-unconfigured', sourcePath: 'missing.wav', model: 'missing:model' }), /PAID_GENERATION_FORBIDDEN/);
     assert.equal((await service.submit(input)).id, queued.id, 'A replay must not create another paid job');
+    await rm(path.join(service.root, 'requests'), { recursive: true });
+    assert.equal((await service.submit(input)).id, queued.id, 'An interrupted receipt remains recoverable without another paid job');
     await service.tick();
     const done = await service.job(store.projectId, queued.id);
     assert.equal(done.state, 'failed');

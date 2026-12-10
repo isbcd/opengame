@@ -99,8 +99,31 @@ export class TranscriptionService {
   async submit(input: { projectId: string; sourcePath: string; requestId: string; model?: string; language?: string; parameters?: Record<string, unknown> }) {
     requestId(input.requestId); this.store.forProject(input.projectId);
     const fingerprint = hash(input), receipt = path.join(this.root, 'requests', hash(input.requestId) + '.json');
-    const previous = await readSettings<{ hash: string; jobId: string } | null>(receipt, null);
-    if (previous) { if (previous.hash !== fingerprint) throw new Error('REQUEST_ID_CONFLICT'); return this.job(input.projectId, previous.jobId); }
+    const replay = async (recoverOrphan: boolean) => {
+      const previous = await readSettings<{ hash: string; jobId: string } | null>(receipt, null);
+      if (previous) { if (previous.hash !== fingerprint) throw new Error('REQUEST_ID_CONFLICT'); return this.job(input.projectId, previous.jobId); }
+      // Recover an interrupted receipt write without resubmitting paid work.
+      if (recoverOrphan) {
+        for (const jobId of await this.ids('jobs')) {
+          const saved = await readSettings<TranscriptionJob | null>(this.jobFile(jobId), null);
+          if (saved?.requestId !== input.requestId) continue;
+          if (saved.requestHash !== fingerprint) throw new Error('REQUEST_ID_CONFLICT');
+          await writeSettings(receipt, { hash: fingerprint, jobId }); return saved;
+        }
+      }
+      return null;
+    };
+    const previous = await replay(false);
+    if (previous) return previous;
+    if (await readWorkspacePaidGenerationPolicy(this.store.directory) === 'forbid') {
+      // Existing jobs remain replayable; do not probe models, media or sources
+      // for a forbidden new request.
+      return this.store.lock(async () => {
+        const existing = await replay(true);
+        if (existing) return existing;
+        throw paidGenerationForbiddenError();
+      });
+    }
     if (input.language !== undefined && !/^(auto|[a-z]{2,3})$/.test(input.language)) throw new Error('Choose an ISO language code or auto');
     const catalog = await this.models(), model = catalog.models.find(item => item.id === (input.model ?? catalog.defaultModel));
     if (!model) throw new Error('Configure an enabled transcription model in Settings > Model providers');
@@ -110,15 +133,8 @@ export class TranscriptionService {
     const { prepared, source } = await this.snapshot(input.projectId, input.sourcePath);
     try {
       return await this.store.lock(async () => {
-        const existing = await readSettings<{ hash: string; jobId: string } | null>(receipt, null);
-        if (existing) { if (existing.hash !== fingerprint) throw new Error('REQUEST_ID_CONFLICT'); return this.job(input.projectId, existing.jobId); }
-        // Recover an interrupted receipt write without resubmitting paid work.
-        for (const jobId of await this.ids('jobs')) {
-          const saved = await readSettings<TranscriptionJob | null>(this.jobFile(jobId), null);
-          if (saved?.requestId !== input.requestId) continue;
-          if (saved.requestHash !== fingerprint) throw new Error('REQUEST_ID_CONFLICT');
-          await writeSettings(receipt, { hash: fingerprint, jobId }); return saved;
-        }
+        const existing = await replay(true);
+        if (existing) return existing;
         if (await readWorkspacePaidGenerationPolicy(this.store.directory) === 'forbid') {
           throw paidGenerationForbiddenError();
         }

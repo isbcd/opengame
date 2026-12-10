@@ -945,13 +945,6 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-        paidRunApproved: true,
-      });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
         return json(res, 200, await triggers.list());
       }
@@ -990,6 +983,15 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
           }
           const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
+          // A webhook authenticates an unattended trigger, not an interactive
+          // paid-media approval. Only a manual launch grants this execution.
+          const automationHost = createAutomationHost({
+            store: store.workspaceStore ?? store,
+            origin: () => originUrl,
+            phase1: () => ensurePhase1(store, context, originUrl),
+            runtimeRoot: context.runtimeRoot,
+            paidRunApproved: source === 'manual',
+          });
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
