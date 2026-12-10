@@ -131,11 +131,11 @@ it('shows all cloud Streamable HTTP MCP clients including ChatGPT when hosted tr
     name: 'OpenGame',
     deployment: { type: 'cloud' as const },
     version: '1.2.3',
-    previewUrl: 'https://opengame-cloud.powerformer.net',
+    previewUrl: 'https://studio.example.com',
     dataDirectory: '/cloud/data',
     transport: {
       type: 'streamable-http' as const,
-      url: 'https://opengame-cloud.powerformer.net/mcp',
+      url: 'https://studio.example.com/mcp',
       auth: { mode: 'oidc' as const, oauth2: true, pat: true },
     },
     tools: [],
