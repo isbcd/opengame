@@ -22,6 +22,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
+import { isHappyWanModel } from './happyWanModel';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
@@ -312,6 +313,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign });
   // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
   const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
+  // hw_06: a HappyWan row the account cannot run names what Plus gives; it shares the locked rows' entry.
+  const happyWanFields = yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign, targetTier: 'plus' });
+  const happyWanNote = (model: Model, state: TierBadgeState) => model.modality === 'video' && (state.locked || Boolean(accountPrompt))
+    && isHappyWanModel(model.id, model.modelId, label(model));
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
@@ -375,8 +380,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
                 const targetTier = tierState.kind;
                 // Reported once the destination is known, like the other upgrade clicks.
+                const tierFields = happyWanNote(model, tierState) ? happyWanFields : yearEnd;
                 const reportTierClick = (destination: 'amr_plans' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
-                  ...yearEnd, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
+                  ...tierFields, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
                   ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
                 });
                 const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
@@ -395,12 +401,15 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
             <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span className="om-picker-option-copy">
               <strong>{label(model)}</strong>
+              {happyWanNote(model, tierState) && <small data-testid="happywan-picker-note">{t('Up to 1080p and 30s · Plus and above')}</small>}
             </span>
             {rowBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
             {chosen && <RemixIcon name="check-line" size={15} />}
           </Button>;
         })}
       </div>
+      {open && visibleModels.some(model => happyWanNote(model, modelTierState(model))) && <YearEndExposure exposureKey={yearEndExposureKey(happyWanFields, `happywan_note|${tierEntryId}`)} report={() =>
+        reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...happyWanFields, hook_id: 'studio_generate', entry_id: tierEntryId, modality: 'video' })} />}
       {open && visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `tier_badge|${tierEntryId}`)} report={() =>
         reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', entry_id: tierEntryId, modality: pickerModality })} />}
       {yearEndFooter}

@@ -225,7 +225,7 @@ export const entitlementHookIds = [
   'bf_modal_image', 'bf_modal_discount',
   // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): Explore card, model hub, a generating job and a
   // finished video. hw_03 (options beyond HappyWan Lite) reports through the composer's existing offer cards.
-  'happywan_card', 'happywan_hub', 'happywan_generating', 'happywan_result',
+  'happywan_card', 'happywan_hub', 'happywan_generating', 'happywan_result', 'happywan_params',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.
@@ -236,7 +236,7 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
 // hw_01–hw_05: the HappyWan video touchpoints, reported on the same funnel (studio/src/motion/HappyWanOffer.tsx).
 export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12',
-  'hw_01', 'hw_02', 'hw_03', 'hw_04', 'hw_05'] as const;
+  'hw_01', 'hw_02', 'hw_03', 'hw_04', 'hw_05', 'hw_06', 'hw_07'] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
   plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],

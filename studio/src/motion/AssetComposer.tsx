@@ -6,7 +6,7 @@ import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type Libra
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
-import { happyWanUpgradeOptions, isHappyWanModel } from './HappyWanOffer';
+import { HAPPYWAN_PARAMETER_KEYS, HappyWanParamsOffer, happyWanBeyondLite, happyWanUpgradeOptions, isHappyWanModel, useHappyWanCheckoutReturn } from './HappyWanOffer';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -170,6 +170,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(mediaWorkspace && attachableReferences > 1);
+  // hw_07's checkout follower lives here: its line sits in a popover that closes on the click.
+  const happyWanParamsReturn = useHappyWanCheckoutReturn('hw_07', 'cinema');
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
     if (draft.references.some(item => item.reference.role === 'first_frame' || item.reference.role === 'last_frame')) return 'frames';
     if (draft.references.some(item => item.reference.role === 'reference')) return 'reference';
@@ -907,6 +909,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {modelPickerNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const happyWanParams = Boolean(accountGuide && draft.modality === 'video' && parameterModel && isHappyWanModel(parameterModel.id, parameterModel.label));
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const showStudioBatch = !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
@@ -916,6 +919,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
     onSwitchRatioModel={switchToMultiRatioModel}
+    // hw_07: guests and plans without video see what Plus adds on HappyWan's options; nothing is blocked here.
+    optionMark={happyWanParams ? (key, value) => happyWanBeyondLite(key, value) ? 'Plus' : undefined : undefined}
+    fieldFooter={happyWanParams ? key => HAPPYWAN_PARAMETER_KEYS.includes(key) ? <HappyWanParamsOffer studioId="cinema" checkoutReturn={happyWanParamsReturn} /> : null : undefined}
     onLockedResolutionClick={(value, labelText, entryId) => {
       if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });

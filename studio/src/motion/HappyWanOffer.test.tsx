@@ -8,7 +8,7 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
-  HappyWanGeneratingOffer, HappyWanHubOffer, HappyWanResultOffer,
+  HappyWanGeneratingOffer, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer, happyWanBeyondLite,
   canSwitchToAnnual, happyWanAudience, happyWanUpgradeOptions, isHappyWanModel, useHappyWanCardOffer,
 } from './HappyWanOffer';
 import { trackMotion } from './tracking';
@@ -189,4 +189,38 @@ it('hw_04: a follower owned by the history receives the clicked entry, so checko
   await clickCta();
   const click = calls().find(([name]) => name === 'ui_click')?.[1];
   expect(follower).toHaveBeenCalledWith(click?.entry_id);
+});
+
+it('hw_07: marks only the options HappyWan Lite cannot make', () => {
+  expect(happyWanBeyondLite('resolution', '480p')).toBe(false);
+  expect(happyWanBeyondLite('resolution', '1080p')).toBe(true);
+  expect(happyWanBeyondLite('duration', 5)).toBe(false);
+  expect(happyWanBeyondLite('duration', 30)).toBe(true);
+  expect(happyWanBeyondLite('duration', -1)).toBe(true);
+  expect(happyWanBeyondLite('aspect_ratio', '9:16')).toBe(false);
+  expect(happyWanBeyondLite('aspect_ratio', '21:9')).toBe(true);
+  expect(happyWanBeyondLite('aspect_ratio', 'adaptive')).toBe(false);
+  expect(happyWanBeyondLite('seed', 1)).toBe(false);
+});
+
+it('hw_07: the parameter line speaks to guests and plans without video, and its click hands its entry to the follower', async () => {
+  const follower = vi.fn();
+  account(FREE);
+  await render(<HappyWanParamsOffer key="free" studioId="cinema" checkoutReturn={follower} />);
+  expect(container.textContent).toContain('Plus and above unlock HappyWan 1080p, 30s and 7 aspect ratios');
+  await clickCta();
+  expectValid();
+  const view = calls().find(([name]) => name === 'surface_view')?.[1];
+  const click = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(view).toMatchObject({ touchpoint_id: 'hw_07', offer_variant: 'needs_plus', hook_id: 'happywan_params' });
+  expect(click?.entry_id).toBe(view?.entry_id);
+  expect(follower).toHaveBeenCalledWith(click?.entry_id);
+
+  account(GUEST);
+  await render(<HappyWanParamsOffer key="guest" studioId="cinema" />);
+  expect(container.textContent).toContain('View plans');
+
+  account(PLUS_MONTHLY);
+  await render(<HappyWanParamsOffer key="plus" studioId="cinema" />);
+  expect(container.textContent).not.toContain('Plus and above unlock');
 });

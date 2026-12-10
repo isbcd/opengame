@@ -29,6 +29,20 @@ export { isHappyWanModel } from './happyWanModel';
 /** HappyWan Lite's whole range (catalogue `account:happywan-lite`): anything beyond it is a full-HappyWan option. */
 const LITE = { resolutions: ['480p'], durations: [5], ratios: ['16:9', '9:16', '1:1'], references: 1 } as const;
 
+/** Whether one parameter value is beyond what HappyWan Lite makes (hw_07 marks such options in the parameter popovers). */
+export function happyWanBeyondLite(key: string, value: unknown): boolean {
+  if (key === 'resolution') return typeof value === 'string' && !(LITE.resolutions as readonly string[]).includes(value.trim().toLowerCase());
+  if (key === 'aspect_ratio' || key === 'ratio') return typeof value === 'string' && value !== 'adaptive' && !(LITE.ratios as readonly string[]).includes(value.trim());
+  if (key === 'duration') {
+    const seconds = Number(value);
+    return value !== undefined && value !== null && value !== '' && (!Number.isFinite(seconds) || seconds <= 0 || !(LITE.durations as readonly number[]).includes(Math.round(seconds)));
+  }
+  return false;
+}
+
+/** The parameter popovers hw_07 speaks in. */
+export const HAPPYWAN_PARAMETER_KEYS: readonly string[] = ['resolution', 'duration', 'aspect_ratio', 'ratio'];
+
 export type HappyWanSelection = { resolution?: unknown; duration?: unknown; ratio?: unknown; references?: number };
 
 /** The chosen options that HappyWan Lite cannot make, as short labels in the order the composer shows them. */
@@ -80,15 +94,16 @@ function audienceForTier(tier: NonNullable<ReturnType<typeof normalizePlanTier>>
   return 'unknown';
 }
 
-export type HappyWanTouchpoint = 'hw_02' | 'hw_04' | 'hw_05';
+export type HappyWanTouchpoint = 'hw_02' | 'hw_04' | 'hw_05' | 'hw_07';
 export type HappyWanVariant = 'sign_in_first' | 'needs_plus' | 'go_annual' | 'high_speed_queue';
 
 const SOURCE: Record<HappyWanTouchpoint, CampaignEntrySource> = {
   hw_02: 'opengame_happywan_hub',
   hw_04: 'opengame_happywan_generating',
   hw_05: 'opengame_happywan_result',
+  hw_07: 'opengame_happywan_params',
 };
-const HOOK = { hw_02: 'happywan_hub', hw_04: 'happywan_generating', hw_05: 'happywan_result' } as const;
+const HOOK = { hw_02: 'happywan_hub', hw_04: 'happywan_generating', hw_05: 'happywan_result', hw_07: 'happywan_params' } as const;
 const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'month' | 'year' }> = {
   sign_in_first: { tier: 'plus' },
   needs_plus: { tier: 'plus' },
@@ -98,7 +113,7 @@ const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'mo
 
 type OfferPage = 'explore' | 'model_hub' | 'creative_studio';
 
-export function happyWanOfferFields(touchpoint: 'hw_01' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
+export function happyWanOfferFields(touchpoint: 'hw_01' | 'hw_06' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
   const target = TARGET[variant];
   return {
     ...yearEndFields(touchpoint, { account, campaign, ...(target.tier ? { targetTier: target.tier } : {}), ...(target.interval ? { targetInterval: target.interval } : {}) }),
@@ -114,7 +129,7 @@ export function happyWanOfferFields(touchpoint: 'hw_01' | HappyWanTouchpoint, va
  * The checkout-return follower for a touchpoint whose line can disappear while checkout is open (a job finishes, the
  * lightbox closes). Call it in a component that stays mounted and pass the result as `checkoutReturn`.
  */
-export function useHappyWanCheckoutReturn(touchpoint: 'hw_04' | 'hw_05', studioId: string) {
+export function useHappyWanCheckoutReturn(touchpoint: 'hw_04' | 'hw_05' | 'hw_07', studioId: string) {
   return useCheckoutReturnRefresh('creative_studio', HOOK[touchpoint], { studioId, modality: 'video' });
 }
 
@@ -172,6 +187,21 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
 }
 
 /** hw_02 · Model Hub: HappyWan's capabilities, then what this viewer's plan needs to use them. */
+/**
+ * hw_07: under a HappyWan parameter popover, for guests and plans without video, what Plus unlocks. Options beyond Lite
+ * carry a Plus mark beside it; nothing is blocked here (the composer's own card still gates generation).
+ */
+export function HappyWanParamsOffer({ studioId, checkoutReturn }: { studioId: string; checkoutReturn?: (entryId: string) => void }) {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const { audience } = happyWanAudience(account);
+  if (audience !== 'guest' && audience !== 'needs_plus') return null;
+  const variant = audience === 'guest' ? 'sign_in_first' as const : 'needs_plus' as const;
+  return <HappyWanOffer touchpoint="hw_07" variant={variant} page="creative_studio" studioId={studioId} account={account} campaign={campaign}
+    testId="happywan-params-offer" checkoutReturn={checkoutReturn} copy={t('Plus and above unlock HappyWan 1080p, 30s and 7 aspect ratios')} cta={audience === 'guest' ? t('View plans') : t('Upgrade')} />;
+}
+
 export function HappyWanHubOffer() {
   const { t } = useI18n();
   const { account } = useAccountSummary();
