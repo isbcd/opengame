@@ -692,7 +692,7 @@ export function ExploreYearEndArcadeHero({
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, YEAR_END_PRICING);
     routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
-      pricingSurface: 'other',
+      pricingSurface: 'other', campaignActive: true,
       report: destination => void trackMotion('ui_click', {
         page_name: 'explore',
         area: 'campaign_banner',

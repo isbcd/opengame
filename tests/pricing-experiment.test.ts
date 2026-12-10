@@ -163,14 +163,20 @@ test('records only a local guest read through the account HTTP route and honors 
         assert.deepEqual(await (await http(query)).json(), guest);
         await tracking.flush();
         assert.equal(events.at(-1)?.properties.pricing_surface, surface);
+        assert.equal(events.at(-1)?.properties.pricing_campaign_state, 'inactive');
       }
       await http(path + '&pricing_surface=header&pricing_surface=sidebar&pricing_campaign_state=inactive');
       await tracking.flush();
       assert.equal(events.at(-1)?.properties.pricing_surface, 'unknown');
-      const before = events.length;
-      await http(path + '&pricing_hook_id=header_pricing');
+      await http(path + '&pricing_surface=header&pricing_campaign_state=inactive&pricing_campaign_state=preview');
       await tracking.flush();
-      assert.equal(events.length, before);
+      assert.equal(events.at(-1)?.properties.pricing_campaign_state, 'unknown');
+      const before = events.length;
+      for (const duplicate of ['&pricing_hook_id=header_pricing', '&pricing_entry_id=' + input.entryId]) {
+        assert.deepEqual(await (await http(path + duplicate)).json(), guest);
+        await tracking.flush();
+        assert.equal(events.length, before);
+      }
     } finally { tracking.close(); }
   });
 });

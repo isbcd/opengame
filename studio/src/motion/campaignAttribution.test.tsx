@@ -535,6 +535,16 @@ it('sends component-owned permanent surfaces on the real header and sidebar link
       }
       expect(params(links()[index]!.href).get('od_entry_id')).not.toBe(original.get('od_entry_id'));
     }
+    // A collapsed sidebar card remains the sidebar surface, not the header.
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-sidebar-upgrade-control]')!.click(); });
+    expect(container.querySelector('section')?.getAttribute('data-collapsed')).toBe('true');
+    setMotionSignedIn(false);
+    fetcher.mockClear();
+    await act(async () => {
+      links()[2]!.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('pricing_surface=sidebar&pricing_campaign_state=inactive'))).toBe(true);
     localStorage.setItem(YEAR_END_CAMPAIGN_PREVIEW_KEY, '1');
     setMotionSignedIn(false);
     fetcher.mockClear();
