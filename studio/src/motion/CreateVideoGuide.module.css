@@ -1,5 +1,4 @@
 :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
-  --guide-canvas: var(--motion-neutral-n11);
   --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
   --guide-control: color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
   --guide-action: color-mix(in srgb, var(--color-black) 55%, transparent);
@@ -8,10 +7,8 @@
   container-type: size;
   display: flex;
   flex-direction: column;
-  background: var(--guide-canvas);
 }
 :global([data-theme="paper"] .om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
-  --guide-canvas: var(--motion-neutral-n2);
   --guide-control: var(--motion-editor-menu-bg);
   --guide-action: var(--motion-panel);
   --guide-action-hover: var(--motion-nav-hover);
@@ -68,7 +65,7 @@
   flex-direction: column;
   padding: clamp(8px, 1.2cqw, 16px);
   border-radius: clamp(12px, 1.6cqw, 20px);
-  background: color-mix(in srgb, var(--color-black) 50%, transparent);
+  background: var(--create-video-card-fill);
   -webkit-backdrop-filter: var(--motion-glass-backdrop);
   backdrop-filter: var(--motion-glass-backdrop);
 }

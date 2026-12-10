@@ -450,9 +450,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         <div className="om-hero-model-stage" aria-hidden="true">
           <HeroStageMedia visual={heroVisual} active={active} />
           <div className="om-hero-model-scrim" />
-          <span className="om-hero-model-corner" data-corner="tl" />
-          <span className="om-hero-model-corner" data-corner="tr" />
-          <span className="om-hero-model-corner" data-corner="br" />
           <div className="om-hero-model-caption">
             <div className="om-hero-model-headline">
               <span className="om-hero-model-dot" />

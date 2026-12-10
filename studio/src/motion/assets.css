@@ -1591,6 +1591,16 @@
   margin-bottom: var(--motion-space-8);
 }
 
+.om-assets-page[data-scene="text-to-video"] {
+  --create-video-card-fill: color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
+}
+.om-assets-page[data-scene="text-to-video"] :is(.om-creator-pane, .om-assets-main, .om-video-sidebar-composer) {
+  background-color: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
+}
+.om-assets-page[data-scene="text-to-video"] :is(.om-hero-model-card, .om-video-media-card, .om-video-prompt-card, .om-video-param-card) {
+  background-color: var(--create-video-card-fill);
+}
+
 /* Sculpted Video Hero Model Card */
 .om-hero-model-wrap {
   display: grid;
@@ -1652,31 +1662,6 @@ video.om-hero-model-art {
       color-mix(in srgb, var(--motion-neutral-n11) 52%, transparent) 100%
     );
   pointer-events: none;
-}
-.om-hero-model-corner {
-  position: absolute;
-  width: 9px;
-  height: 9px;
-  pointer-events: none;
-  border-color: color-mix(in srgb, var(--motion-overlay-ink) 24%, transparent);
-}
-.om-hero-model-corner[data-corner="tl"] {
-  top: var(--motion-space-8);
-  left: var(--motion-space-8);
-  border-top: 1.5px solid;
-  border-left: 1.5px solid;
-}
-.om-hero-model-corner[data-corner="tr"] {
-  top: var(--motion-space-8);
-  right: var(--motion-space-8);
-  border-top: 1.5px solid;
-  border-right: 1.5px solid;
-}
-.om-hero-model-corner[data-corner="br"] {
-  bottom: var(--motion-space-8);
-  right: var(--motion-space-8);
-  border-bottom: 1.5px solid;
-  border-right: 1.5px solid;
 }
 .om-hero-model-hud {
   position: absolute;
