@@ -956,26 +956,6 @@
 /* Example gallery and image creation heading. */
 .om-canvas-ideas { position: relative; isolation: isolate; margin: auto; max-width: 680px; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; justify-items: center; text-align: center; gap: var(--motion-space-10); padding-block: var(--motion-space-16); }
 .om-canvas-ideas[data-curated="true"] { max-width: 1120px; gap: var(--motion-space-20); padding: var(--motion-space-12) var(--motion-space-12) var(--motion-space-24); }
-.om-canvas-ideas[data-curated="true"]::before {
-  content: '';
-  position: absolute;
-  inset: -32px -24px auto -24px;
-  height: 240px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse 64% 78% at 50% 0%,
-    color-mix(in srgb, var(--motion-overlay-ink) 3%, transparent) 0%,
-    transparent 76%
-  );
-}
-[data-theme="paper"] .om-canvas-ideas[data-curated="true"]::before {
-  background: radial-gradient(
-    ellipse 64% 78% at 50% 0%,
-    color-mix(in srgb, var(--motion-accent) 6%, transparent) 0%,
-    transparent 76%
-  );
-}
 .om-canvas-head {
   display: grid;
   justify-items: center;
@@ -2960,6 +2940,9 @@ video.om-step-output-art {
 .om-assets-page[data-image-dock="true"] .om-assets-main {
   position: relative;
   padding: var(--motion-space-12) var(--motion-space-20) 320px;
+}
+
+.om-assets-page[data-image-dock="true"] .om-assets-main:not(:has(.om-image-guide)) {
   background-image: radial-gradient(
     ellipse 58% 240px at 50% 0%,
     color-mix(in srgb, var(--motion-overlay-ink) 3%, transparent) 0%,
@@ -2999,7 +2982,7 @@ video.om-step-output-art {
   width: 56px;
   height: 40px;
 }
-[data-theme="paper"] .om-assets-page[data-image-dock="true"] .om-assets-main {
+[data-theme="paper"] .om-assets-page[data-image-dock="true"] .om-assets-main:not(:has(.om-image-guide)) {
   background-image: radial-gradient(
     ellipse 58% 220px at 50% 0%,
     color-mix(in srgb, var(--motion-accent) 5%, transparent) 0%,
@@ -3189,10 +3172,9 @@ video.om-step-output-art {
 }
 [data-motion-studio] .om-dock-scene-tab[aria-current="page"] {
   background: var(--ea-card-hover, var(--motion-raised));
-  border: 1px solid var(--ea-border-strong, var(--motion-border));
+  border: 0;
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
-  box-shadow: var(--motion-shadow-xs);
 }
 
 /* Optional notices and capability controls above the composer. */
@@ -3435,7 +3417,7 @@ video.om-step-output-art {
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
 }
-:root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-model-pill {
+:root[data-motion-ui][data-motion-studio] .om-dock-controls-row :is(.om-dock-model-pill, .om-relight-trigger) {
   background: var(--motion-raised);
   color: var(--motion-strong);
 }
