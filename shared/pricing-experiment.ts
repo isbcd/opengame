@@ -15,3 +15,7 @@ export const pricingSurfaces = ['header', 'sidebar', 'other', 'unknown'] as cons
 export type PricingSurface = typeof pricingSurfaces[number];
 export const pricingCampaignStates = ['inactive', 'active', 'preview', 'unknown'] as const;
 export type PricingCampaignState = typeof pricingCampaignStates[number];
+
+export const pricingRolloutStates = ['config_unavailable', 'remote_off', 'local_off', 'entry_ineligible', 'before_window', 'after_window',
+  'version_unknown', 'version_excluded', 'device_unknown', 'out_of_rollout', 'assigned'] as const;
+export type PricingRolloutState = typeof pricingRolloutStates[number];
