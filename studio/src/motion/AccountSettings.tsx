@@ -14,7 +14,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
+import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import { startAccountLogin } from './accountLogin';
 export { buildLoginUrl } from './accountLogin';
@@ -653,6 +653,14 @@ export function markHostedAccountSignedOut(): void {
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
 
+subscribeRemoteAccountChange(change => {
+  if (change !== 'signed-out') return;
+  suppressOneTapAfterConfirmedLogout();
+  markAuthenticatedSession(false);
+  markHostedAccountSignedOut();
+  resetMotionTrackingIdentity();
+});
+
 /**
  * Sign out of the hosted cloud session via `/auth/logout` and clear all client-side
  * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
@@ -663,7 +671,6 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   suppressOneTapAfterConfirmedLogout();
   markAuthenticatedSession(false);
   markHostedAccountSignedOut();
-  clearPrivateSwrCache();
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();

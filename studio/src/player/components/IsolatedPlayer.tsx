@@ -348,7 +348,12 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
           restoreRetry();
         }
         deadline = setTimeout(() => fail("The composition preview did not become ready."), 15_000);
-      }, fail, initialLease.current);
+      }, fail, initialLease.current, () => {
+        // A retained iframe must not keep rendering a document granted to the previous account.
+        bridge = undefined;
+        iframe.src = "about:blank";
+        fail("The active account changed.");
+      });
       return () => {
         setParked.current = null;
         clearTimeout(editorGrace);

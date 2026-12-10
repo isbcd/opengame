@@ -247,7 +247,7 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
-    await inflightA;
+    await expect(inflightA).rejects.toMatchObject({ name: 'AbortError' });
     expect(
       getCachedGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', 'r1', 'project'),
     ).toContain('om_gpt_fresh_2.sig');

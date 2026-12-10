@@ -1488,7 +1488,7 @@ export function SuperAgentWorkspace({
   const resetForOwnerChange = useEffectEvent((previousOwner: string, nextOwner: string) => {
     // On cold identity bootstrap, preserve only the layout choice, not the previous
     // snapshot or artifact content. Restore its selected tab after the new scoped read.
-    const canRestoreViewer = previousOwner === 'cloud:' && nextOwner.startsWith('cloud:') && nextOwner !== 'cloud:'
+    const canRestoreViewer = previousOwner.startsWith('cloud:|') && nextOwner.startsWith('cloud:') && !nextOwner.startsWith('cloud:|')
       && !cloudGuest && active && chatId && latestSnapshot.current?.id === chatId && viewerOpen;
     cancelPendingViewerRestore();
     pendingViewerRestore.current = canRestoreViewer

@@ -1,0 +1,200 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  peekCachedAssetHistory, peekCachedAssetList, runCachedAssetHistory, runCachedAssetList, saveCachedAssetHistory,
+} from './assetCache';
+import {
+  clearPrivateSwrCache, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
+} from './swrCache';
+import { signOutHostedAccount } from './AccountSettings';
+import {
+  acquireSharedPreviewGrant, bindPreviewLease, preparePreviewLease,
+} from '../player/lib/previewLease';
+import {
+  listSuperAgentChats, peekCachedSuperAgentChatList, peekCachedSuperAgentExternalTasks, seedCachedSuperAgentChat,
+  peekCachedSuperAgentChat,
+} from '../super-agent/superAgentClient';
+import { setCachedCloudDisklessMode, setCloudAuthHint, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
+import type { GenerationJob } from '../../../shared/gateway';
+import type { SuperAgentChat, SuperAgentChatSummary } from '../../../shared/super-agent';
+
+const origin = 'https://preview.example.test';
+const list = { assets: [], total: 1, nextOffset: null };
+const history = { jobs: [{ id: 'job-a' } as GenerationJob], conversations: [] };
+const chat = { id: 'chat-a', updatedAt: 1, title: 'Sample', state: 'idle', messages: [] } as unknown as SuperAgentChat;
+const summary = { id: chat.id, updatedAt: 1, state: 'idle', title: 'Sample' } as SuperAgentChatSummary;
+const newSignal = () => new AbortController().signal;
+const fetchMock = vi.fn();
+let grants = 0;
+
+function fetchResponse(input: RequestInfo | URL) {
+  if (String(input).includes('/preview-token')) {
+    grants++;
+    return Response.json({
+      previewOrigin: origin, expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      token: `fake-preview-${grants}`, assetLease: `fake-lease-${grants}`,
+    });
+  }
+  if (String(input).endsWith('/chats')) return Response.json({ conversations: [summary], externalTasks: [] });
+  return Response.json({});
+}
+
+async function populate() {
+  await runCachedAssetList({}, async () => list);
+  saveCachedAssetHistory(history);
+  await listSuperAgentChats();
+  seedCachedSuperAgentChat(chat);
+  writeSwrCache('private', 'sample', { value: 'private' });
+  writeSwrCache('public', 'sample', { value: 'public' });
+  return acquireSharedPreviewGrant('project-a', origin, newSignal());
+}
+
+function expectRetired() {
+  expect(peekCachedAssetList({})).toBeUndefined();
+  expect(peekCachedAssetHistory()).toBeUndefined();
+  expect(peekCachedSuperAgentChatList()).toBeUndefined();
+  expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  expect(peekCachedSuperAgentChat(chat.id)).toBeUndefined();
+  expect(readSwrCache('private', 'sample')).toBeNull();
+  expect(readSwrCache('public', 'sample')).toEqual({ value: 'public' });
+}
+
+describe('private account cache invalidation', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearPrivateSwrCache();
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    setClientCacheOverrideForTest(true);
+    setSwrCacheEnabledForTests(true);
+    grants = 0;
+    fetchMock.mockReset().mockImplementation(async input => fetchResponse(input));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    clearPrivateSwrCache();
+    localStorage.clear();
+    setClientCacheOverrideForTest(null);
+    setSwrCacheEnabledForTests(null);
+    setCachedCloudDisklessMode(null);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each(['account event', 'owner change', 'confirmed logout'])('clears private caches on %s without reusing a preview grant', async transition => {
+    const initial = await populate();
+    expect(peekCachedAssetList({})).toEqual(list);
+    expect(peekCachedAssetHistory()).toEqual(history);
+    expect(peekCachedSuperAgentChatList()).toEqual([summary]);
+    expect(peekCachedSuperAgentExternalTasks()).toEqual([]);
+    expect(await acquireSharedPreviewGrant('project-a', origin, newSignal())).toEqual(initial);
+
+    if (transition === 'account event') window.dispatchEvent(new Event('motion:account-changed'));
+    else if (transition === 'owner change') setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    else await signOutHostedAccount({ skipProviderRefresh: true });
+    expectRetired();
+
+    const next = await acquireSharedPreviewGrant('project-a', origin, newSignal());
+    expect(next.token).not.toBe(initial.token);
+    expect(next.assetLease).not.toBe(initial.assetLease);
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ assetLease: true });
+  });
+
+  it('checks the external task cache owner even when it is the first cache read', async () => {
+    setCachedCloudDisklessMode(false);
+    const externalTask = { studio: 'game', projectId: 'fixture-project' };
+    fetchMock.mockResolvedValueOnce(Response.json({ conversations: [], externalTasks: [externalTask] }));
+    await listSuperAgentChats();
+    expect(peekCachedSuperAgentExternalTasks()).toEqual([externalTask]);
+
+    setCachedCloudDisklessMode(true);
+    expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  });
+
+  it('expires list, history and task peek values without refreshing the TTL', async () => {
+    vi.useFakeTimers();
+    await populate();
+    vi.advanceTimersByTime(10_000);
+    expect(peekCachedAssetHistory()).toBeUndefined();
+    expect(peekCachedAssetList({})).toEqual(list);
+    vi.advanceTimersByTime(5_000);
+    expect(peekCachedSuperAgentChatList()).toBeUndefined();
+    expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+    vi.advanceTimersByTime(5_000);
+    expect(peekCachedAssetList({})).toBeUndefined();
+    vi.advanceTimersByTime(10_000);
+    expect(peekCachedSuperAgentChat(chat.id)).toBeUndefined();
+  });
+
+  it('rejects pending account reads and prepared preview grants after invalidation', async () => {
+    let resolveList!: (value: typeof list) => void;
+    let resolveHistory!: (value: typeof history) => void;
+    let resolveGrant!: (value: Response) => void;
+    let resolveTasks!: (value: Response) => void;
+    const assetRequest = runCachedAssetList({}, () => new Promise(resolve => { resolveList = resolve; }));
+    runCachedAssetHistory(() => new Promise(resolve => { resolveHistory = resolve; }));
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveGrant = resolve; }));
+    const prepared = preparePreviewLease('project-a', origin, newSignal());
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveTasks = resolve; }));
+    const tasks = listSuperAgentChats();
+    const rejectedAsset = expect(assetRequest).rejects.toMatchObject({ name: 'AbortError' });
+    const rejectedTasks = expect(tasks).rejects.toMatchObject({ name: 'AbortError' });
+    window.dispatchEvent(new Event('motion:account-changed'));
+    resolveList(list);
+    resolveHistory(history);
+    resolveGrant(fetchResponse('/preview-token'));
+    resolveTasks(fetchResponse('/chats'));
+    await rejectedAsset;
+    await rejectedTasks;
+    expect(prepared.takeInitial()).toBeUndefined();
+    expect(peekCachedAssetList({})).toBeUndefined();
+    expect(peekCachedAssetHistory()).toBeUndefined();
+    expect(peekCachedSuperAgentChatList()).toBeUndefined();
+    await acquireSharedPreviewGrant('project-a', origin, newSignal());
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ assetLease: true });
+  });
+
+  it('retires a live preview binding and prevents its renewal after an account change', async () => {
+    vi.useFakeTimers();
+    const navigate = vi.fn();
+    const retired = vi.fn();
+    const binding = bindPreviewLease(new URL('https://studio.example.test/api/projects/project-a/preview/index.html'), origin,
+      navigate, vi.fn(), undefined, retired);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(navigate).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('motion:account-changed'));
+      expect(retired).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      await binding.retry();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      binding.dispose();
+    }
+  });
+
+  it('adopts a remote identity and clears in-memory caches on remote account events without echoing', async () => {
+    await populate();
+    const scopeKey = 'om:swr:v1:private-scope';
+    const changeKey = 'om:account-change';
+    const sendStorage = (key: string, value: string | null) => {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: value, storageArea: localStorage }));
+    };
+    sendStorage(scopeKey, 'user-b:workspace-b');
+    expect(getPrivateSwrIdentity()).toBe('user-b:workspace-b');
+    expectRetired();
+    await populate();
+    sendStorage(scopeKey, null);
+    const logout = JSON.stringify({ revision: 'remote-logout', signedOut: true });
+    sendStorage(changeKey, logout);
+    expect(getPrivateSwrIdentity()).toBeNull();
+    expect(isKnownCloudGuest()).toBe(true);
+    expectRetired();
+    expect(localStorage.getItem(changeKey)).toBe(logout);
+  });
+});

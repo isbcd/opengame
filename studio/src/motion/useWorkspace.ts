@@ -17,7 +17,7 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, readSwrCache, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, getPrivateCacheEpoch, readSwrCache, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 
@@ -52,6 +52,7 @@ export type MotionApiRequestInit = RequestInit & {
 };
 
 export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
+  const accountEpoch = getPrivateCacheEpoch();
   const { suppressAuthRecovery, ...fetchInit } = init ?? {};
   const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
   const response = await diagnosticFetch(endpoint
@@ -64,7 +65,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     // Non-JSON error body.
   }
   if (!response.ok) {
-    if (response.status === 401) clearPrivateSwrCache();
+    if (response.status === 401 && accountEpoch === getPrivateCacheEpoch()) clearPrivateSwrCache();
     const message = typeof data.error === 'string' && data.error.trim() ? data.error : typeof data.message === 'string' && data.message.trim() ? data.message : 'Workspace connection failed';
     const error: MotionApiError = new Error(message);
     error.status = response.status;
@@ -247,6 +248,7 @@ export function useWorkspace(
     const openedAt = Date.now();
     const refreshCatalog = watchWorkspaceRead(controller.signal, async () => {
       if (isKnownCloudGuest()) return Infinity;
+      const accountEpoch = getPrivateCacheEpoch();
       let catalog: ProjectCatalog;
       try {
         catalog = await motionApi<ProjectCatalog>('/projects', { signal: controller.signal, priority: editingProject ? 'low' : 'auto' });
@@ -263,6 +265,7 @@ export function useWorkspace(
         throw err;
       }
       if (controller.signal.aborted) return Infinity;
+      if (accountEpoch !== getPrivateCacheEpoch()) return 0;
       setAuthRequired(false);
       setCatalogLoaded(true);
       updateCatalog(catalog);
@@ -300,6 +303,7 @@ export function useWorkspace(
     const controller = new AbortController();
     const refreshStatus = watchWorkspaceRead(controller.signal, async () => {
       if (isKnownCloudGuest()) return Infinity;
+      const accountEpoch = getPrivateCacheEpoch();
       let data: WorkspaceStatus;
       try {
         data = await request<WorkspaceStatus>(workspaceStatusPath, { signal: controller.signal });
@@ -328,6 +332,7 @@ export function useWorkspace(
         throw err;
       }
       if (controller.signal.aborted) return Infinity;
+      if (accountEpoch !== getPrivateCacheEpoch()) return 0;
       if (effectiveProjectId && data.projectId !== effectiveProjectId && !acting.current && !allowUnscopedStatusFallbackRef.current) {
         throw new Error('项目状态与当前页面不匹配，请重新打开对应项目。');
       }

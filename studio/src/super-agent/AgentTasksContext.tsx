@@ -64,7 +64,7 @@ export function useBackgroundTasksPolling(
       const outcomes = await Promise.allSettled(
         getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })),
       );
-      if (cancelled) return;
+      if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
       const latestById = new Map<string, SuperAgentChat>();
       for (const outcome of outcomes) {
         if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
@@ -156,14 +156,14 @@ export function AgentTasksProvider({
     if (!hasLoadedRef.current) setLoading(true);
     void listSuperAgentChats(undefined, options)
       .then(result => {
-        if (ownerRef.current !== requestOwner || refreshSeqRef.current !== seq) return;
+        if (superAgentCacheOwner() !== requestOwner || refreshSeqRef.current !== seq) return;
         hasLoadedRef.current = true;
         setConversations(Array.isArray(result?.conversations) ? result.conversations : []);
         setExternalTasks(Array.isArray(result?.externalTasks) ? result.externalTasks : []);
       })
       .catch(() => { /* Non-blocking sidebar refresh */ })
       .finally(() => {
-        if (ownerRef.current === requestOwner && refreshSeqRef.current === seq) {
+        if (superAgentCacheOwner() === requestOwner && refreshSeqRef.current === seq) {
           setLoading(false);
         }
       });
@@ -184,6 +184,7 @@ export function AgentTasksProvider({
       const cached = peekCachedSuperAgentChatList();
       hasLoadedRef.current = Boolean(cached);
       setConversations(cached ?? []);
+      setExternalTasks(peekCachedSuperAgentExternalTasks() ?? []);
       setLoading(!cached);
       setViewedChatState(null);
     }
@@ -229,14 +230,16 @@ export function AgentTasksProvider({
   }, []);
 
   const dismissExternalTask = useCallback(async (studio: 'game', projectId: string) => {
+    const opOwner = superAgentCacheOwner();
     await dismissExternalSuperAgentTask(studio, projectId);
+    if (superAgentCacheOwner() !== opOwner) return;
     setExternalTasks(previous => previous.filter(item => !(item.studio === studio && item.projectId === projectId)));
   }, []);
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
     const opOwner = ownerRef.current;
     const updated = await updateSuperAgentChat(id, { pinned });
-    if (ownerRef.current === opOwner) {
+    if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
     }
     return updated.conversation;
@@ -245,7 +248,7 @@ export function AgentTasksProvider({
   const rename = useCallback(async (id: string, title: string) => {
     const opOwner = ownerRef.current;
     const updated = await updateSuperAgentChat(id, { title });
-    if (ownerRef.current === opOwner) {
+    if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
     }
     return updated.conversation;
@@ -254,7 +257,7 @@ export function AgentTasksProvider({
   const remove = useCallback(async (id: string) => {
     const opOwner = ownerRef.current;
     await deleteSuperAgentChat(id);
-    if (ownerRef.current === opOwner) {
+    if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => previous.filter(item => item.id !== id));
     }
   }, []);

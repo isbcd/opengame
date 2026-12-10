@@ -19,6 +19,7 @@ import {
   invalidateAssetHistoryCache,
   invalidateAssetListCache,
   peekCachedAssetList,
+  peekCachedAssetHistory,
   prefetchAssetList,
 } from '../motion/assetClient';
 import { gatewayRequest, invalidateGatewayCache, peekCachedGateway, prefetchGateway } from '../motion/gatewayClient';
@@ -251,6 +252,26 @@ describe('top-bar & chat tab prefetch caches', () => {
 
     await assetRequest({ action: 'delete', assetId: 'asset-img-1' });
     expect(peekCachedAssetList(listArgs)).toBeUndefined();
+  });
+
+  it('purges prefetched asset lists and history before the Assets route mounts after an account event', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+      if (parsed.arguments?.action === 'list') return jsonResponse({ assets: [sampleAsset], total: 1, nextOffset: null });
+      if (parsed.arguments?.action === 'jobs') return jsonResponse({ jobs: [{ id: 'job-a' }] });
+      return jsonResponse({ conversations: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    prefetchStudioTarget('assets');
+    await flushMicrotasks();
+    expect(peekCachedAssetList({})?.assets).toEqual([sampleAsset]);
+    expect(peekCachedAssetHistory()?.jobs).toHaveLength(1);
+
+    window.dispatchEvent(new Event('motion:account-changed'));
+    expect(peekCachedAssetList({})).toBeUndefined();
+    expect(peekCachedAssetHistory()).toBeUndefined();
+    const hook = mountHook(() => useAssetBrowser({ kind: 'all', active: false }));
+    expect(hook.snapshots[0]?.data).toBeUndefined();
   });
 
   it('caches Design Studio templates and skills via prefetchDesignScene', async () => {

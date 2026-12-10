@@ -34,6 +34,7 @@ import { AssetHoverVideo } from './AssetHoverVideo';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import { SettingsDialog } from './settingsPrimitives';
 import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { assetRequest } from './assetClient';
 import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
@@ -140,13 +141,11 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   const [authRequired, setAuthRequired] = useState(() => cloudGuest);
   useEffect(() => {
     const onAccountChanged = () => {
-      invalidateAssetListCache();
       setResult(undefined);
       setAuthRequired(false);
       setRetry(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
   // Keep the last settled collection visible while a new filter or tab request
   // is in flight. Skeleton cards are reserved for the initial load, so tab
@@ -164,6 +163,8 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
       return;
     }
     let cancelled = false;
+    const epoch = getPrivateCacheEpoch();
+    const isCurrent = () => !cancelled && epoch === getPrivateCacheEpoch();
     const cached = !query && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
     if (cached) {
       setResult({ ...cached, key: requestKey, fromCache: true });
@@ -183,12 +184,12 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
         { force: revision > 0 || retry > 0 },
       )
         .then(result => {
-          if (cancelled) return;
+          if (!isCurrent()) return;
           setAuthRequired(false);
           setResult({ ...result, key: requestKey, fromCache: !fetchedFromNetwork });
         })
         .catch((failure: unknown) => {
-          if (cancelled) return;
+          if (!isCurrent()) return;
           if ((failure as { status?: number } | null)?.status === 401) {
             invalidateAssetListCache();
             setResult(undefined);
@@ -198,7 +199,7 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
             setError(true);
           }
         })
-        .finally(() => { if (!cancelled) setLoading(false); });
+        .finally(() => { if (isCurrent()) setLoading(false); });
     }, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [active, cloudGuest, listArgs, query, revision, retry, requestKey]);
