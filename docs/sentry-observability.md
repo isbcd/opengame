@@ -15,7 +15,7 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
   - Sentry v11 automatic PII collection (`userInfo`, `cookies`, `httpHeaders`, `httpBodies`, `urlQueryParams`) is explicitly disabled.
   - Only opaque IDs (`user.id`, `workspace_id`, `project_id`) are attached — never emails, display names, or session cookies.
   - `beforeSend` / `beforeSendTransaction` / `beforeBreadcrumb` redact `preview_token`, S3 `X-Amz-*` signatures, OAuth `code`/`state`, tokens, and emails, and strip `request.cookies` / `request.data`.
-  - By default, Studio propagates trace headers on same-origin `/api/` and `/motion-api/` business requests. Asset delivery routes that can redirect to presigned storage are excluded even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket.
+  - By default, Studio propagates trace headers on same-origin `/api/`, `/motion-api/` and `/cloud-api/` business requests (`/cloud-api/` carries Super Agent and the other migrated API groups). Asset delivery routes that can redirect to presigned storage are excluded under all three prefixes, even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket. The Super Agent conversation stream uses `EventSource`, which carries no trace header.
   - Untrusted project previews on `PREVIEW_PUBLIC_ORIGIN` never receive the Studio bootstrap script and errors originating from `PREVIEW_PUBLIC_ORIGIN` or `/api/projects/*/preview` are dropped.
 
 ---
@@ -153,8 +153,24 @@ find studio/build -type f -name '*.map' -delete
 ### Errors & Crash Boundaries
 - Unhandled `window` errors and unhandled Promise rejections (including early-boot errors buffered while the lazy Sentry chunk downloads).
 - React ErrorBoundary crashes via `StudioErrorBoundary` (`error_boundary: StudioErrorBoundary` + `componentStack`).
+- Page and Settings render failures caught by `RouteErrorBoundary` and `SettingsSurfaceBoundary`, which recover in place. Their events carry `error_boundary` and a `route` tag on that event only, so later events are not attributed to a boundary that already recovered. The route keeps the first path segment and lowercase words; IDs and other segments become `:id`, and the query string and fragment are dropped (for example `/agent/:id`).
 - React 19 root `onUncaughtError` / `onRecoverableError` (intentionally omitting `onCaughtError` to prevent duplicate ErrorBoundary reports).
 - Per-session cap of **50** error events to prevent runaway render loops from exhausting quota.
+
+### Super Agent Failure Reports
+The Super Agent page reports failures the server cannot see as handled `SuperAgentFailure` events (`area: super_agent`), grouped by `['super-agent', <failure>, <error code>]`:
+
+| `super_agent_failure` | When | Level |
+| --- | --- | --- |
+| `send_failed` | A send, steer, queue or send-queued-now request fails (`AbortError` excluded). | `warning` for 4xx, otherwise `error` |
+| `stream_reconnect_exhausted` | Reopening the conversation stream backs off to its 30-second cap (`retry_budget`), or stops on 401/403/404 (`access_lost`). Once per outage; retrying continues. | `error` |
+| `turn_failed` | The conversation on screen changes to `failed` while it is open. Conversations already failed when opened are not reported. | `error` |
+| `preview_load_failed` | The signed game preview URL cannot be resolved, or the game reports a failed startup or does not start within 120 seconds. Once per preview URL or frame. | `error` |
+| `stream_stalled` | A running turn (not waiting for approval) streams no change for 60 seconds. Once per turn; never after the turn ends. | `warning` |
+
+- Tags: `super_agent_failure`, `super_agent_error_code` (a server `code`, `http_<status>`, `network_error`, a closed turn code such as `TIMEOUT` or `MODEL_ERROR`, `turn_limit`, or `unknown`), `super_agent_stage`, `super_agent_engine`, `http_status`, `conversation_id`, `turn_id`. For a failed send, `turn_id` is the send's request ID, from which the server derives the turn.
+- Extras: `request_id`, `thread_id`, `project_id`, `artifact_id`, `error_name`, `waited_seconds`, `reconnects`.
+- These events never contain user input, the error message or server response text, URLs, headers, cookies or tokens. The message is fixed per failure, and every field must match a strict ID or code pattern or it is dropped (codes become `invalid`). The details stay on the server; correlate through `conversation_id`, `turn_id` and the event's trace context.
 
 ### Filtered Noise (Dropped Automatically)
 - `ResizeObserver loop` browser warnings.
@@ -164,7 +180,7 @@ find studio/build -type f -name '*.map' -delete
 - Errors originating from `PREVIEW_PUBLIC_ORIGIN` or `/api/projects/*/preview`.
 
 ### Performance Tracing & Editor Metrics
-- Automatic `browserTracingIntegration`: Page load, SPA navigations, Web Vitals (LCP / INP / CLS / TTFB / FCP), Long Tasks, Long Animation Frames, and `/api/*` + `/motion-api/*` fetch spans.
+- Automatic `browserTracingIntegration`: Page load, SPA navigations, Web Vitals (LCP / INP / CLS / TTFB / FCP), Long Tasks, Long Animation Frames, and `/api/*`, `/motion-api/*` and `/cloud-api/*` fetch spans.
 - Custom distribution metrics (`Sentry.metrics.distribution`):
   - `openmotion.studio.load_ms` — Studio editor initial mount duration (`embedded`, `project_scope`).
   - `openmotion.preview.first_frame_ms` — Composition preview first-frame paint latency (`clip_count`, `media_clip_count`).

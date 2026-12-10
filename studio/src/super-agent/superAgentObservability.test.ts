@@ -180,7 +180,7 @@ describe('SuperAgentTurnWatch', () => {
     const watch = new SuperAgentTurnWatch();
     watch.observe(chat());
     watch.noteStreamError('chat-1');
-    const failed = chat({ state: 'failed', updatedAt: 20, errorCode: 'MODEL_STREAM_CLOSED' as SuperAgentChat['errorCode'], error: `Model said ${BEARER} about ${PROMPT}` });
+    const failed = chat({ state: 'failed', updatedAt: 20, errorCode: 'MODEL_ERROR', error: `Model said ${BEARER} about ${PROMPT}` });
     watch.observe(failed);
     watch.observe({ ...failed, updatedAt: 21 });
     expect(sdk.captureException).toHaveBeenCalledTimes(1);
@@ -188,7 +188,7 @@ describe('SuperAgentTurnWatch', () => {
     expect(error.message).toBe('Super Agent turn failed');
     expect(context.tags).toMatchObject({
       super_agent_failure: 'turn_failed',
-      super_agent_error_code: 'MODEL_STREAM_CLOSED',
+      super_agent_error_code: 'MODEL_ERROR',
       conversation_id: 'chat-1',
       turn_id: 'turn-1',
       super_agent_engine: 'pilot',
@@ -201,7 +201,7 @@ describe('SuperAgentTurnWatch', () => {
   it('does not report a conversation that was already failed when it appeared, but reports its next failed turn', () => {
     const report = vi.fn();
     const watch = new SuperAgentTurnWatch({ report });
-    watch.observe(chat({ state: 'failed', errorCode: 'TURN_FAILED' as SuperAgentChat['errorCode'] }));
+    watch.observe(chat({ state: 'failed', errorCode: 'TURN_FAILED' }));
     expect(report).not.toHaveBeenCalled();
     const retry = chat({
       updatedAt: 30,

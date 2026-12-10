@@ -275,7 +275,7 @@ it('reports a turn that ends failed on the open stream once, without its error t
     ...running,
     state: 'failed' as const,
     updatedAt: 4000,
-    errorCode: 'MODEL_STREAM_CLOSED',
+    errorCode: 'MODEL_ERROR',
     error: `Model echoed ${PROMPT} with Bearer ${FAKE_TOKEN}`,
     messages: [running.messages[0]!, { ...running.messages[1]!, status: 'completed' as const }],
   } as SuperAgentChat;
@@ -288,7 +288,7 @@ it('reports a turn that ends failed on the open stream once, without its error t
   expect(captures[0]![0].message).toBe('Super Agent turn failed');
   expect(captures[0]![1].tags).toMatchObject({
     super_agent_failure: 'turn_failed',
-    super_agent_error_code: 'MODEL_STREAM_CLOSED',
+    super_agent_error_code: 'MODEL_ERROR',
     conversation_id: CHAT_ID,
     turn_id: 'turn-6849',
   });
