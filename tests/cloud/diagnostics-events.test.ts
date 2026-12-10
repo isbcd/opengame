@@ -14,6 +14,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { createCloudNodeLens, lensLogContextProvider } from '../../src/infra/node-lens.ts';
 import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
+import { redactedId } from '../../src/observability/safe-fields.ts';
 import {
   DIAGNOSTIC_EVENTS_MAX_BATCH,
   diagnosticKindLabel,
@@ -115,6 +116,25 @@ describe('cloud browser diagnostics intake (OPEND-6849)', () => {
     assert.ok(!everything.includes('Render failed') && !everything.includes('Composer'), 'message and stack text are not logged');
     assert.ok(!everything.includes('<script>'), 'unknown kinds are reduced to a fixed label');
     assert.equal(await crashCount('react_crash'), 1);
+  });
+
+  it('logs a request or session ID header that looks like a credential only as a hash, and plain ones as they are', async () => {
+    const { post, diagnostics, lines } = await api();
+    const crash = JSON.stringify({ errors: [{ time: '2026-12-10T11:00:00.000Z', kind: 'react_crash', message: 'boom', stack: '' }] });
+    const jwt = `eyJ${'a'.repeat(20)}.${'b'.repeat(20)}.${'c'.repeat(20)}`;
+
+    assert.equal((await post(crash, { 'x-request-id': TOKEN, 'x-tracert-session-id': jwt })).status, 202);
+    const [redacted] = diagnostics();
+    assert.equal(redacted.request_id, redactedId(TOKEN), 'a grant in x-request-id is logged as redacted:<sha256 16>');
+    assert.match(redacted.request_id, /^redacted:[0-9a-f]{16}$/);
+    assert.equal(redacted.session_id, redactedId(jwt));
+    assert.equal(redacted.trace_id, TRACE_ID, 'the trace still correlates');
+    assert.ok(!JSON.stringify(lines).includes(TOKEN) && !JSON.stringify(lines).includes(jwt), 'no log line of the request carries them');
+
+    const plain = 'og-turn:7d1c2a90-4a0e-4b7c-9f1e-2c3d4e5f6a7b:req-1';
+    assert.equal((await post(crash, { 'x-request-id': plain, 'x-tracert-session-id': 'sess_6849' })).status, 202);
+    const [, kept] = diagnostics();
+    assert.deepEqual([kept.request_id, kept.session_id], [plain, 'sess_6849'], 'plain IDs, with colons, are kept as they are');
   });
 
   it('rejects an oversized batch with 400 without logging or counting it', async () => {

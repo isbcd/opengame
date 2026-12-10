@@ -303,6 +303,7 @@ import {
   reportSuperAgentTurnSaveFailure,
   type SuperAgentTurnContext,
 } from '../src/observability/super-agent.ts';
+import { safeCorrelationId, safeErrorSummary, safeLogDetail } from '../src/observability/safe-fields.ts';
 import { resolveAssetPresentation, type AssetPresentationSource } from './asset-presentation.ts';
 import { acquireCatalogFile, catalogDimension, catalogQuery, getBuiltInKitMeta } from './model-catalog.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
@@ -4254,7 +4255,7 @@ export class SuperAgentConversations {
       client,
       clientRequestId,
       deadlineMs: this.options.pilotSettingsDeadlineMs,
-      log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
       persist: async phase => {
         const liveHere = !active.stopped && !active.deleted && this.active.get(id) === active;
         if (liveHere) {
@@ -5232,17 +5233,19 @@ export class SuperAgentConversations {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // Conflicts are retried by saveTurnChat; only a failing store is retried here.
+        // A store error can quote the saved conversation, so only its name and code are logged (OPEND-6849).
+        const saveError = { chatId: safeCorrelationId(active.chat.id), attempt, conflict: message === CHAT_SAVE_CONFLICT, ...safeErrorSummary(error) };
         if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
-          console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
+          console.error('[super-agent] Failed to persist chat', saveError);
           reportSuperAgentTurnSaveFailure({
             context: () => this.turnObservabilityContext(active),
             conflict: message === CHAT_SAVE_CONFLICT,
             attempts: attempt,
-            detail: () => ({ message: redactDiagnostic(message, process.env), cause: error }),
+            detail: { cause: error },
           });
           return 'failed';
         }
-        console.warn('[super-agent] Retrying a failed conversation save', { chatId: active.chat.id, attempt, error: message });
+        console.warn('[super-agent] Retrying a failed conversation save', saveError);
         await delay((this.options.turnSaveRetryMs ?? TURN_SAVE_RETRY_MS) * 2 ** (attempt - 1));
       }
     }
@@ -7949,7 +7952,8 @@ export class SuperAgentConversations {
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
       stopConfirmMs: this.options.pilotStopConfirmMs,
-      log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+      // Request IDs come from the client and Pilot's reasons are free text: log only what is safe (OPEND-6849).
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
     };
   }
 
@@ -8436,7 +8440,7 @@ export class SuperAgentConversations {
         games: gameProjectsFor(this.store.directory),
         shelf: gameShelf(),
         signal: active.abortController?.signal,
-        log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+        log: (message, detail) => console.warn(`[super-agent] ${message}`, safeLogDetail(detail)),
         indexLibrary: libraryAccessFor(this.store.directory)?.index,
       }),
     ).catch(error => {
@@ -12684,7 +12688,6 @@ export class SuperAgentConversations {
             errorDomain: errorAttribution?.error_domain,
             errorDetail: errorAttribution?.error_detail,
             errorSignature,
-            message: error,
             cause: failure,
           },
         });

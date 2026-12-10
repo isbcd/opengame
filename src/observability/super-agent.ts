@@ -8,8 +8,9 @@
  * session and trace IDs.
  *
  * The api app binds its Lens client and logger at start-up. Without a binding (local Studio, tests) only the counters
- * are kept. Reports carry IDs, closed codes and the failure text the person already sees, redacted by the caller; they
- * never carry the person's message, attachments, tokens or cookies.
+ * are kept. Reports carry IDs, closed codes, the failed error's name and code, and its stack frames that point at code.
+ * They carry no free text: not the failure text, not the error's message (a store or upstream error can quote what the
+ * person typed, a grant or a cookie), and no ID that holds a credential, e-mail address or URL (see `safe-fields.ts`).
  */
 import type { NodeLensClient } from '@powerformer/lens/node';
 import type { Logger } from '../infra/logger.ts';
@@ -21,6 +22,7 @@ import {
   type SuperAgentTurnOutcome,
   type SuperAgentTurnReason,
 } from './metrics.ts';
+import { safeCode, safeCorrelationId, safeErrorSummary, safeStackFrames } from './safe-fields.ts';
 
 export interface SuperAgentObservabilityBinding {
   readonly lens: Pick<NodeLensClient, 'captureError' | 'startSpan'>;
@@ -37,10 +39,6 @@ export function bindSuperAgentObservability(next: SuperAgentObservabilityBinding
   };
 }
 
-/** Longest failure text kept in a report. */
-const MAX_MESSAGE_CHARS = 500;
-const ID_PATTERN = /^[\w.:@/-]{1,256}$/;
-const LABEL_PATTERN = /^[a-z0-9_-]{1,64}$/;
 /** Used when the caller's context could not be built: the report keeps its labels and drops the IDs. */
 const NO_CONTEXT: SuperAgentTurnContext = { chatId: '' };
 
@@ -103,9 +101,7 @@ export interface SuperAgentFailureDetail {
   readonly errorDomain?: string;
   readonly errorDetail?: string;
   readonly errorSignature?: string;
-  /** The failure text the person sees, already redacted by the caller. */
-  readonly message?: string;
-  /** The original error, used only for its stack frames. */
+  /** The original error, used only for its name, its code and the stack frames that point at code. */
   readonly cause?: unknown;
 }
 
@@ -123,23 +119,14 @@ function resolveInput<T extends object>(value: SuperAgentReportInput<T> | undefi
   }
 }
 
-function safeId(value: string | undefined): string | undefined {
-  return typeof value === 'string' && ID_PATTERN.test(value) ? value : undefined;
-}
-
-function safeLabel(value: string | undefined): string | undefined {
-  const lower = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return LABEL_PATTERN.test(lower) ? lower : undefined;
-}
-
 function contextFields(context: SuperAgentTurnContext): Record<string, string> {
   const fields: Record<string, string | undefined> = {
-    chatId: safeId(context.chatId),
-    turnId: safeId(context.turnId),
-    pilotInputId: safeId(context.pilotInputId),
-    pilotSessionId: safeId(context.pilotSessionId),
-    trackingTraceId: safeId(context.trackingTraceId),
-    runtime: safeLabel(context.runtime),
+    chatId: safeCorrelationId(context.chatId),
+    turnId: safeCorrelationId(context.turnId),
+    pilotInputId: safeCorrelationId(context.pilotInputId),
+    pilotSessionId: safeCorrelationId(context.pilotSessionId),
+    trackingTraceId: safeCorrelationId(context.trackingTraceId),
+    runtime: safeCode(context.runtime),
     studio: normalizeSuperAgentTurnStudio(context.studio),
   };
   return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -147,23 +134,26 @@ function contextFields(context: SuperAgentTurnContext): Record<string, string> {
 
 function detailFields(detail: SuperAgentFailureDetail): Record<string, string> {
   const fields: Record<string, string | undefined> = {
-    errorCode: safeLabel(detail.errorCode),
-    errorDomain: safeLabel(detail.errorDomain),
-    errorDetail: safeLabel(detail.errorDetail),
-    errorSignature: safeLabel(detail.errorSignature),
+    errorCode: safeCode(detail.errorCode),
+    errorDomain: safeCode(detail.errorDomain),
+    errorDetail: safeCode(detail.errorDetail),
+    errorSignature: safeCode(detail.errorSignature),
   };
+  const cause = safeErrorSummary(detail.cause);
+  if (cause.errorName) fields.causeName = cause.errorName;
+  if (cause.errorCode) fields.causeCode = cause.errorCode;
   return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
-/** An error carrying only the redacted failure text and, when there is one, the original stack frames. */
-function failureError(name: string, message: string | undefined, cause: unknown): Error {
-  const text = (message ?? '').slice(0, MAX_MESSAGE_CHARS) || name;
+/**
+ * An error whose message is fixed by what failed and why (`Super Agent turn timeout: turn_limit`), so reports group
+ * by cause and never carry free text; its stack is the original error's frames that point at code.
+ */
+function failureError(name: string, text: string, cause: unknown): Error {
   const error = new Error(text);
   error.name = name;
-  const frames = cause instanceof Error && typeof cause.stack === 'string'
-    ? cause.stack.split('\n').filter(line => /^\s+at\s/.test(line))
-    : [];
-  if (frames.length) error.stack = [`${name}: ${text}`, ...frames].join('\n');
+  const frames = safeStackFrames(cause);
+  error.stack = [`${name}: ${text}`, ...frames].join('\n');
   return error;
 }
 
@@ -182,7 +172,9 @@ function capture(
     const codes = detailFields(detail);
     const error = failureError(
       event === 'super_agent_turn_failed' ? 'SuperAgentTurnFailure' : 'SuperAgentTurnSaveFailure',
-      detail.message,
+      event === 'super_agent_turn_failed'
+        ? `Super Agent turn ${labels.outcome}: ${labels.reason}`
+        : `Super Agent conversation save failed: ${labels.reason}`,
       detail.cause,
     );
     // A span of its own: the turn request's span has usually ended by now, and Lens ignores errors on ended spans.
