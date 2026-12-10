@@ -18,8 +18,8 @@ describe('commercialization gate tracking v2', () => {
   it('reports an Agent gate card exposure under its normalized hook with the card entry_id', () => {
     reportAgentGateViewV2('failure_card_concurrency', ENTRY);
     expect(v2.viewed).toHaveBeenCalledExactlyOnceWith(
-      { page: 'studio', area: 'card', element: 'gate', hook_id: 'plan_tier_gate', entry_id: ENTRY },
-      { studio: 'game', workType: 'game', viewKey: ENTRY },
+      { page: 'chat', area: 'entitlement_gate', element: 'gate', hook_id: 'plan_tier_gate', entry_id: ENTRY },
+      { studio: 'game', viewKey: ENTRY },
     );
   });
 
@@ -32,8 +32,8 @@ describe('commercialization gate tracking v2', () => {
   ] as const)('maps a %s click on %s to its v2 element', (element, hookId, options, expected) => {
     reportAgentGateClickV2(element, hookId, ENTRY, options);
     expect(v2.clicked).toHaveBeenCalledExactlyOnceWith(
-      { page: 'studio', area: 'card', entry_id: ENTRY, ...expected },
-      { studio: 'game', workType: 'game' },
+      { page: 'chat', area: 'entitlement_gate', entry_id: ENTRY, ...expected },
+      { studio: 'game' },
     );
   });
 

@@ -1348,7 +1348,7 @@ describe('SoundStudioWorkspace', () => {
       expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toContain('This task’s model is unavailable');
       await act(async () => submit().click());
-      expect(modal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'guest', hookId: 'studio_generate' }));
+      expect(modal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'guest', hookId: 'studio_generate', preferPopup: true }));
       expect(assetRequestMock).toHaveBeenCalledTimes(1);
     } finally {
       unsubscribe();
@@ -1447,6 +1447,58 @@ describe('SoundStudioWorkspace', () => {
     await act(async () => { checkPlanBtn.click(); });
     expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(1);
     expect(host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+  });
+
+  it('hides the Model gateway and Model providers setup actions in cloud empty states when modelProviders is disabled (OPEND-6658)', async () => {
+    const soundStudio = findMediaStudio('sound')!;
+    const emptyUnifiedStudio: StudioCreation = {
+      destination: studioDestination(soundStudio, 'music', null),
+      soundTab: 'music',
+      catalog: {
+        catalog: {
+          models: [],
+          status: {
+            providers: [
+              {
+                id: 'opendesign',
+                label: 'OpenDesign',
+                enabled: true,
+                configured: true,
+                available: true,
+                credentialSource: 'environment',
+                verification: 'verified',
+                mediaEntitlement: 'included',
+              },
+            ],
+            agents: [],
+            routes: {},
+            capabilities: [],
+          },
+          mode: 'opendesign',
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+    };
+    const buttonLabels = () => [...host.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '');
+
+    await renderSound(emptyUnifiedStudio, { assets: [] });
+    expect(host.textContent).toContain('No models available');
+    expect(buttonLabels()).toContain('Model gateway');
+
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    await renderSound(emptyUnifiedStudio, { assets: [] });
+    expect(host.textContent).toContain('No models available');
+    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model providers');
+
+    // The BYOK setup notice keeps its guidance but drops the provider settings entry.
+    await renderSound(makeStudio('music', null, [], []), { assets: [] });
+    expect(host.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(buttonLabels()).not.toContain('Model providers');
+    expect(buttonLabels()).not.toContain('Model gateway');
   });
 
   it('shows low-balance composer warning and failed-row Top up balance action without Check original task', async () => {

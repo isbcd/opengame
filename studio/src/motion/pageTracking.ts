@@ -315,23 +315,24 @@ const V2_GATE_CLICK_ELEMENTS = {
 } as const;
 /**
  * v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry.
- * Reported under area `card` so it stays distinct from the entitlement gate modal the card opens with the same entry.
+ * Same page / area as the Execution timeline cards (`chat` / `entitlement_gate`); page `chat` keeps the cards apart
+ * from the entitlement gate modal (page `studio`) they open with the same entry.
  */
 export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string | undefined) {
   trackV2ElementViewed({
-    page: 'studio', area: 'card', element: 'gate',
+    page: 'chat', area: 'entitlement_gate', element: 'gate',
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game', workType: 'game', viewKey: entryId });
+  }, { studio: 'game', viewKey: entryId });
 }
 /** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
 export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
   entryId: string | undefined, options: { recharge?: boolean } = {}) {
   const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
-    page: 'studio', area: 'card', ...v2Element,
+    page: 'chat', area: 'entitlement_gate', ...v2Element,
     ...(element === 'open_pricing' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game', workType: 'game' });
+  }, { studio: 'game' });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,

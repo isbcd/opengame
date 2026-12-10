@@ -8,6 +8,8 @@ import { loadReportingTransport } from './reporting';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
@@ -3038,4 +3040,206 @@ it('passes frames upload target on drop and paste in video frames mode and submi
       { assetId: 'frame-2', versionId: 'v1', role: 'last_frame' },
     ],
   }));
+});
+
+it('hides the Model providers settings gear icon in cloud-diskless mode when modelProviders is disabled (OPEND-6658)', async () => {
+  setCachedCloudDisklessMode(true);
+  const { studioDestination } = await import('./creativeStudios');
+  const openDesignModel: Model = {
+    id: 'opendesign:gpt-image-2',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2.0',
+    modality: 'image',
+    source: 'live',
+    mode: 'text-to-image',
+  };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', openDesignModel.id);
+  try {
+    await act(async () => root.render(
+      <AssetComposer
+        {...props}
+        composerLayout="sidebar"
+        draft={{ modality: 'image', prompt: '', model: openDesignModel.id, references: [] }}
+        studio={{
+          catalog: {
+            catalog: {
+              models: [openDesignModel],
+              capabilities: defaultCapabilities,
+              status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] },
+            },
+            failed: false,
+            retry: vi.fn(),
+          },
+          chooseModel: vi.fn(),
+          remember: vi.fn(),
+          destination,
+        }}
+      />,
+    ));
+
+    expect(container.querySelector('button[aria-label="Model providers"]')).toBeNull();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides the Model providers setup action in the empty model state when modelProviders is disabled (OPEND-6658)', async () => {
+  const falImage: Model = { ...model, id: 'fal:image', provider: 'fal' };
+  loadGateway.mockResolvedValue({ models: [falImage], status: { providers: [{ id: 'fal', available: false }], routes: {} } });
+  const emptyDraft = { ...props.draft, model: falImage.id };
+  const setupActions = () => [...container.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '');
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).toContain('Model providers');
+
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    await act(async () => root.render(<AssetComposer key="gated" {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).not.toContain('Model providers');
+    expect(setupActions()).not.toContain('Model gateway');
+  } finally {
+    setCloudFeatureOverridesForTest(null);
+  }
+});
+
+it('omits empty dock above-tray for signed-out cloud guests and supports collapsing and expanding the Image dock', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare', modality: 'image', mode: 'text-to-image', source: 'live',
+    supportsImageReference: true, maxInputImages: 5,
+  };
+  const onDockCollapsedChange = vi.fn();
+  const lockedCloudProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    available: false,
+    mediaEntitlement: 'not-included',
+  };
+  const guestStudio = {
+    catalog: {
+      catalog: { models: [flare], mode: 'opendesign' as const, status: { routes: {}, providers: [lockedCloudProvider], agents: [], capabilities: [] } },
+      failed: false, retry: vi.fn(),
+    },
+    chooseModel: vi.fn(), remember: vi.fn(),
+    destination: mediaEditorDestination('text-to-image', flare.id),
+    guestPreview: true,
+  };
+
+  // Signed-out cloud guest with unavailable provider must not render an empty above-tray bar.
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
+    canCollapseDock
+    dockCollapsed={false}
+    onDockCollapsedChange={onDockCollapsedChange}
+    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
+    studio={guestStudio}
+  />));
+  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
+  expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
+
+  // Clicking the collapse button requests collapsing the dock.
+  const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse composer"]')!;
+  expect(collapseBtn).not.toBeNull();
+  await act(async () => collapseBtn.click());
+  expect(onDockCollapsedChange).toHaveBeenCalledWith(true);
+
+  // Collapsed state renders the compact floating pill and expands when clicked.
+  onDockCollapsedChange.mockClear();
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
+    canCollapseDock
+    dockCollapsed
+    onDockCollapsedChange={onDockCollapsedChange}
+    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
+    studio={{
+      ...guestStudio,
+      guestPreview: false,
+      catalog: { catalog: { models: [flare], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    }}
+  />));
+  const pill = container.querySelector<HTMLButtonElement>('.om-image-dock-pill')!;
+  expect(pill).not.toBeNull();
+  expect(pill.textContent).toContain('Emerald monolith');
+  expect(container.querySelector('.om-image-dock-card')).toBeNull();
+  await act(async () => pill.click());
+  expect(onDockCollapsedChange).toHaveBeenCalledWith(false);
+});
+
+it.each([
+  ['active', true, undefined],
+  ['none', false, 'No active signup gift remains.'],
+  ['expired', false, 'Your signup gift has expired.'],
+  ['unknown', false, 'Signup gift status is unavailable.'],
+  ['not-covered', false, 'This signup gift does not cover Nano Banana 3 Lite.'],
+] as const)('uses the scoped live NB3 Lite model for a Free hub draft only when the gift is %s', async (state, runnable, message) => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite: Model = { ...preview, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantState: state === 'not-covered' ? 'active' : state, signupGrantCoversLite: state !== 'not-covered', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    entitledModelIds: runnable ? [lite.id] : [],
+  };
+  const draft: AssetDraft = { modality: 'image', prompt: 'A glass orchid', preferredModel: 'hub:nano-banana-3', references: [], shotPreferences: { aspect: '4:3' } };
+  generate.mockResolvedValue({ job: { id: 'nb3-job' } });
+  await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+    catalog: { catalog: { models: [lite], mode: 'opendesign', status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
+  }} />));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Nano Banana 3 Lite');
+  const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(submit.disabled).toBe(!runnable);
+  if (message) expect(container.textContent).toContain(message);
+  await act(async () => submit.click());
+  if (runnable) {
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: lite.id, prompt: 'A glass orchid' }));
+    const parameters = generate.mock.calls[0][0].parameters;
+    expect(JSON.stringify(parameters)).toContain('1K');
+    expect(JSON.stringify(parameters)).toContain('4:3');
+    expect(parameters).not.toHaveProperty('quality');
+  } else expect(generate).not.toHaveBeenCalled();
+});
+
+it('consumes a restored NB3 hub auto-submit once, after its live signup gift is confirmed', async () => {
+  const { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit } = await import('./authRecoveryStore');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite: Model = { ...preview, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantState: 'active', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    entitledModelIds: [lite.id],
+  };
+  const draftKey = 'nb3-test-draft';
+  const restoredDraft: AssetDraft = {
+    modality: 'image', prompt: 'Restored guest idea', preferredModel: 'hub:nano-banana-3',
+    references: [], parameters: { aspect_ratio: '3:2', resolution: '1K', quality: 'low' },
+  };
+  const renderCatalog = (models: Model[], providers: ProviderState[]) => root.render(<AssetComposer {...props} draft={restoredDraft} studio={{
+    draftKey, catalog: { catalog: { models, mode: 'opendesign', status: { routes: {}, providers, agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
+  }} />);
+  generate.mockResolvedValue({ job: { id: 'restored-job' } });
+  armGuestStudioAutoSubmit(draftKey);
+  try {
+    // Public preview cannot submit, despite having the same ID and complete parameter controls.
+    await act(async () => renderCatalog([preview], []));
+    expect(generate).not.toHaveBeenCalled();
+    await act(async () => renderCatalog([lite], [provider]));
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: lite.id, prompt: restoredDraft.prompt }));
+    const parameters = generate.mock.calls[0][0].parameters;
+    expect(JSON.stringify(parameters)).toContain('3:2');
+    expect(JSON.stringify(parameters)).toContain('1K');
+    expect(parameters).not.toHaveProperty('quality');
+    await act(async () => renderCatalog([lite], [provider]));
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    clearGuestStudioAutoSubmit(draftKey);
+  }
 });

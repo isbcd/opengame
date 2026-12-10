@@ -1,5 +1,5 @@
 import type { GameAdsManifest } from '../../packages/opengame-sdk/src/modules/ads/types.ts';
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { GameGenre, GameStyle } from '../../shared/game-contract.ts';
 import type {
@@ -145,6 +145,7 @@ export interface GameTemplateCatalogPort {
 
 export interface GameProjectRecord {
   readonly playableAd?: boolean;
+  readonly ads?: GameAdsManifest;
   readonly controls?: string;
   readonly id: string;
   readonly workspaceId: string;
@@ -200,6 +201,7 @@ export function canReadGameDraft(
   policy: GameDraftVisibilityPolicy = 'workspace-member',
 ): boolean {
   if (!auth) return false;
+  if (!hasScope(auth, 'projects:read')) return false;
   if (auth.workspaceId !== project.workspaceId) return false;
   if (policy === 'owner-only') {
     return auth.userId === project.ownerUserId;
