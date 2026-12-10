@@ -5,7 +5,7 @@ import { StudioComingSoon } from './StudioComingSoon';
 import { studioComingSoon } from './creativeStudios';
 import { Button } from 'open-design-ui/button';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkspaceResourceActions } from './WorkspaceResourceActions';
@@ -42,6 +42,8 @@ export type StudioCreation = {
   openCreate?: (prompt?: string, scene?: StudioScene['id'] | 'sfx') => void;
   /** Scene switcher rendered directly above the floating dock in Image Studio. */
   dockSceneSwitcher?: ReactNode;
+  /** Optional portal host inside the top studio bar for Video Studio view tabs. */
+  barTabsContainer?: HTMLElement | null;
 };
 
 export function CreativeWorkspace({ destination, soundTab, studioTab, communityHub, communityHubArrival, onSelectStudioTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
@@ -59,6 +61,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
 }) {
   const { t, locale } = useI18n();
   const landingTabsRef = useRef<HTMLElement>(null);
+  const [videoBarTabsHost, setVideoBarTabsHost] = useState<HTMLDivElement | null>(null);
   const comingSoon = studioComingSoon(destination?.studio);
   const catalog = useMediaCatalog(active && Boolean(destination) && !comingSoon,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
@@ -187,11 +190,12 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
         reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
         onNavigate(next);
       }}>{t(item.label)}</Button>)}{studio.id === 'design' && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}</nav>}
+      {isVideoStudio && <div ref={setVideoBarTabsHost} className="om-studio-bar-views" />}
       {onOpenBrandKit && <div className="om-control-row om-studio-library-link"><WorkspaceResourceActions onBrandKit={onOpenBrandKit} /></div>}
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;

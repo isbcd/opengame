@@ -502,6 +502,152 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const defaultVideoHint = isVideoSidebar && !promptOptional && (scene?.id === 'text-to-video' || scene?.id === 'image-to-video')
     ? 'Describe subject motion, camera movement, and mood. Type @ to reference media…'
     : undefined;
+  const dockComposerRef = useRef<HTMLElement>(null);
+  const dockRectRef = useRef<{ width: number; height: number } | null>(null);
+  const prevDockCollapsedRef = useRef(dockCollapsed);
+  const dockAnimsRef = useRef<Animation[]>([]);
+  const captureDockSurfaceRect = () => {
+    const surface = dockComposerRef.current?.querySelector<HTMLElement>('.om-image-dock-pill, .om-image-dock-card');
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    if (rect.width >= 8 && rect.height >= 8) {
+      dockRectRef.current = { width: rect.width, height: rect.height };
+    }
+  };
+  useLayoutEffect(() => {
+    if (!isDock) {
+      prevDockCollapsedRef.current = dockCollapsed;
+      dockRectRef.current = null;
+      return;
+    }
+    const composer = dockComposerRef.current;
+    const surface = composer?.querySelector<HTMLElement>(dockCollapsed ? '.om-image-dock-pill' : '.om-image-dock-card') ?? null;
+    if (!composer || !surface) {
+      prevDockCollapsedRef.current = dockCollapsed;
+      return;
+    }
+    const prevCollapsed = prevDockCollapsedRef.current;
+    prevDockCollapsedRef.current = dockCollapsed;
+    for (const anim of dockAnimsRef.current) anim.cancel();
+    dockAnimsRef.current = [];
+    const prevRect = dockRectRef.current;
+    const nextRect = surface.getBoundingClientRect();
+    const reduceMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shouldAnimate = prevCollapsed !== dockCollapsed
+      && !reduceMotion
+      && typeof surface.animate === 'function'
+      && Boolean(prevRect && prevRect.width >= 8 && prevRect.height >= 8 && nextRect.width >= 8 && nextRect.height >= 8);
+    if (shouldAnimate && prevRect) {
+      const anims: Animation[] = [];
+      const prevOverflow = surface.style.overflow;
+      surface.style.overflow = 'hidden';
+      const maxMorphWidth = Math.max(prevRect.width, nextRect.width);
+      const computed = getComputedStyle(surface);
+      const cardRadius = dockCollapsed ? '18px' : (computed.borderRadius || '18px');
+      const targetPadTop = computed.paddingTop || '12px';
+      const targetPadBottom = computed.paddingBottom || '12px';
+      const surfaceAnim = dockCollapsed
+        ? surface.animate([
+            {
+              width: `${prevRect.width}px`,
+              maxWidth: `${maxMorphWidth}px`,
+              height: `${prevRect.height}px`,
+              borderRadius: cardRadius,
+              opacity: 0.96,
+            },
+            {
+              width: `${nextRect.width}px`,
+              maxWidth: `${maxMorphWidth}px`,
+              height: `${nextRect.height}px`,
+              borderRadius: '999px',
+              opacity: 1,
+            },
+          ], { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+        : surface.animate([
+            {
+              width: `${prevRect.width}px`,
+              height: `${prevRect.height}px`,
+              borderRadius: '999px',
+              paddingTop: '0px',
+              paddingBottom: '0px',
+              transform: 'translateY(2px)',
+            },
+            {
+              width: `${nextRect.width}px`,
+              height: `${nextRect.height}px`,
+              borderRadius: cardRadius,
+              paddingTop: targetPadTop,
+              paddingBottom: targetPadBottom,
+              transform: 'translateY(0)',
+            },
+          ], { duration: 380, easing: 'cubic-bezier(0.18, 0.95, 0.3, 1)' });
+      const restoreOverflow = () => { surface.style.overflow = prevOverflow; };
+      surfaceAnim.onfinish = restoreOverflow;
+      surfaceAnim.oncancel = restoreOverflow;
+      anims.push(surfaceAnim);
+
+      const inner = composer.querySelector<HTMLElement>(dockCollapsed ? '.om-dock-pill-inner' : '.om-dock-body');
+      if (inner && typeof inner.animate === 'function') {
+        anims.push(inner.animate(
+          dockCollapsed
+            ? [
+                { opacity: 0, transform: 'translateY(4px) scale(0.92)' },
+                { opacity: 1, transform: 'translateY(0) scale(1)' },
+              ]
+            : [
+                { opacity: 0, transform: 'translateY(10px) scale(0.98)' },
+                { opacity: 1, transform: 'translateY(0) scale(1)' },
+              ],
+          {
+            duration: dockCollapsed ? 240 : 280,
+            delay: dockCollapsed ? 75 : 70,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'backwards',
+          },
+        ));
+      }
+
+      if (!dockCollapsed) {
+        const floatingRails = composer.querySelectorAll<HTMLElement>('.om-image-dock-scenes, .om-dock-above-tray');
+        floatingRails.forEach((rail, idx) => {
+          if (typeof rail.animate !== 'function') return;
+          anims.push(rail.animate([
+            { opacity: 0, transform: 'translateY(18px) scale(0.94)' },
+            { opacity: 1, transform: 'translateY(0) scale(1)' },
+          ], {
+            duration: 320,
+            delay: 75 + idx * 25,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'backwards',
+          }));
+        });
+      }
+      dockAnimsRef.current = anims;
+    }
+    if (nextRect.width >= 8 && nextRect.height >= 8) {
+      dockRectRef.current = { width: nextRect.width, height: nextRect.height };
+    }
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        for (const anim of dockAnimsRef.current) anim.cancel();
+        dockAnimsRef.current = [];
+      };
+    }
+    const ro = new ResizeObserver(() => {
+      const r = surface.getBoundingClientRect();
+      if (r.width >= 8 && r.height >= 8) {
+        dockRectRef.current = { width: r.width, height: r.height };
+      }
+    });
+    ro.observe(surface);
+    return () => {
+      ro.disconnect();
+      for (const anim of dockAnimsRef.current) anim.cancel();
+      dockAnimsRef.current = [];
+    };
+  }, [isDock, dockCollapsed]);
   // Auto-grow the floating Image dock prompt upward as the user types multi-line descriptions.
   useLayoutEffect(() => {
     const el = promptRef.current;
@@ -1055,10 +1201,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (dockCollapsed) {
       const pillPreview = draft.prompt.trim() || t(scene?.label ?? 'Create image');
       const pillModel = parameterModel ? modelFamilyLabel(parameterModel) : undefined;
-      return <aside className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
+      return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
         data-collapsed="true" data-form-surface="subtle" aria-label={t('Create asset')}
         onDragEnter={event => {
-          if (hasFileTransfer(event.dataTransfer)) onDockCollapsedChange?.(false);
+          if (hasFileTransfer(event.dataTransfer)) {
+            captureDockSurfaceRect();
+            onDockCollapsedChange?.(false);
+          }
         }}
         onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
         <Button
@@ -1066,18 +1215,21 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           className="om-image-dock-pill"
           aria-label={t('Expand composer')}
           onClick={() => {
+            captureDockSurfaceRect();
             onDockCollapsedChange?.(false);
-            window.requestAnimationFrame(() => promptRef.current?.focus());
+            window.requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }));
           }}
         >
-          <RemixIcon name="sparkling-line" size={15} className="om-dock-pill-spark" />
-          <span className="om-dock-pill-text">{pillPreview}</span>
-          {draft.references.length > 0 && (
-            <span className="om-dock-pill-refs" aria-hidden="true">@{draft.references.length}</span>
-          )}
-          {pillModel && <span className="om-dock-pill-model">{pillModel}</span>}
-          <span className="om-dock-pill-expand" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={16} />
+          <span className="om-dock-pill-inner">
+            <RemixIcon name="sparkling-line" size={15} className="om-dock-pill-spark" />
+            <span className="om-dock-pill-text">{pillPreview}</span>
+            {draft.references.length > 0 && (
+              <span className="om-dock-pill-refs" aria-hidden="true">@{draft.references.length}</span>
+            )}
+            {pillModel && <span className="om-dock-pill-model">{pillModel}</span>}
+            <span className="om-dock-pill-expand" aria-hidden="true">
+              <RemixIcon name="arrow-down-s-line" size={16} />
+            </span>
           </span>
         </Button>
       </aside>;
@@ -1097,7 +1249,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
-    return <aside className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
+    return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
       {(dockHeader || showCollapseHandle) && (
@@ -1110,7 +1262,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 className="om-dock-collapse-btn"
                 aria-label={t('Collapse composer')}
                 icon={<RemixIcon name="arrow-down-s-line" size={16} />}
-                onClick={() => onDockCollapsedChange?.(true)}
+                onClick={() => {
+                  captureDockSurfaceRect();
+                  onDockCollapsedChange?.(true);
+                }}
               />
             </Tooltip>
           )}
