@@ -127,6 +127,27 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
   lastSignedInIdentity = next;
 }
 
+let lastAccountSummary: AccountSummary | null = null;
+const accountSummaryListeners = new Set<(value: AccountSummary) => void>();
+function publishAccountSummary(value: AccountSummary) {
+  lastAccountSummary = value;
+  for (const listener of accountSummaryListeners) listener(value);
+}
+
+/**
+ * The account summary most recently read by any `useAccountSummary` (the header chrome reads it on load). Never sends
+ * a request itself, so passive surfaces such as upgrade nudges can follow the account without adding reads.
+ */
+export function useLastAccountSummary() {
+  const [account, setAccount] = useState<AccountSummary | null>(lastAccountSummary);
+  useEffect(() => {
+    setAccount(lastAccountSummary);
+    accountSummaryListeners.add(setAccount);
+    return () => { accountSummaryListeners.delete(setAccount); };
+  }, []);
+  return account;
+}
+
 /** Coalesces simultaneous cold-start `settings/account` reads without caching settled responses. */
 export function fetchAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<AccountSummary> {
   if (options?.billing) {
@@ -150,7 +171,7 @@ export function useAccountSummary(options?: { eager?: boolean }) {
   const eager = options?.eager ?? true;
   const [account, updateAccount] = useState<AccountSummary | null>(null), [error, setError] = useState(false);
   const request = useRef(0);
-  const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, []);
+  const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); publishAccountSummary(value); setError(false); }, []);
   const refresh = useCallback(async (billing = false, coalesce = false) => {
     const current = ++request.current;
     try {
@@ -158,7 +179,7 @@ export function useAccountSummary(options?: { eager?: boolean }) {
       if (current !== request.current) return;
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
-      updateAccount(value); setError(false);
+      updateAccount(value); publishAccountSummary(value); setError(false);
       return value;
     } catch { if (current === request.current) setError(true); }
   }, []);

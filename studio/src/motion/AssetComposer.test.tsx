@@ -730,8 +730,9 @@ it('offers only OpenDesign providers for feature entries and keeps the prompt wh
   expect(names()).toEqual(['Seedream 5.5']);
   await render('relight', [flux], [{ id: 'opendesign', label: 'OpenDesign Cloud', available: false }, { id: 'fal', label: 'fal.ai', available: true }, { id: 'account', label: 'OpenDesign', available: false }]);
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  expect(submit.textContent).toBe('Relight');
-  expect(submit.disabled).toBe(true);
+  // Touchpoint ig_03: a signed-out image page turns the generate button into the sign-in entry.
+  expect(submit.textContent).toBe('Sign in to generate');
+  expect(submit.disabled).toBe(false);
   await act(async () => submit.click());
   expect(chrome.openProviderSettings).not.toHaveBeenCalled();
   expect(container.querySelector<HTMLTextAreaElement>('.om-media-prompt')!.value).toBe('Neon skyline');
@@ -1006,10 +1007,11 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   await act(async () => provider.click());
   expect(container.querySelector('[aria-label="Generation model"] .om-account-offer')?.textContent).toBe('Plus and above');
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  expect(submit().disabled).toBe(true);
+  expect(submit().disabled).toBe(false);
+  expect(submit().textContent).toMatch(/^Sign in to generate/);
   const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
+  expect(card.querySelector('h3')?.textContent).toBe('Sign in to generate images for free');
+  expect(card.querySelector('p')?.textContent).toMatch(/^Free after sign-in: /);
   expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
   expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
@@ -1074,11 +1076,14 @@ it.each([
     );
     expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
     const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
+    // Touchpoint ig_01: signed-out image pages name the models a free account can use instead of the paid pitch.
+    const imageGuest = modality === 'image' && state === 'guest';
     expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
-    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+      .toBe(imageGuest ? 'Sign in to generate images for free' : modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
+    if (imageGuest) expect(offer.querySelector('p')?.textContent).toMatch(/^Free after sign-in: /);
+    else expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? 'Year-End · Up to 60% off · Go from $7/mo' : '10 flagships up to 365 days unlimited · Go from $7/mo');
+    // Touchpoint ig_03: the signed-out image generate button starts sign-in; other gates keep submission disabled.
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(!imageGuest);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
     await click(picker('Provider'));
@@ -2213,7 +2218,10 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
   const qualityTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!;
   expect(qualityTrigger).toBeTruthy();
   expect(qualityTrigger.textContent).toContain('medium');
-  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+  // Submission stays gated: the signed-out button starts sign-in (touchpoint ig_03) rather than generating.
+  const imageSubmit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  if (state === 'guest') expect(imageSubmit.textContent).toMatch(/^Sign in to generate/);
+  else expect(imageSubmit.disabled).toBe(true);
   await act(async () => qualityTrigger.click());
   const qualityOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].map(node => node.textContent?.trim());
   expect(qualityOptions).toEqual(['low', 'medium', 'high']);

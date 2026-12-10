@@ -373,10 +373,16 @@ export function MonetizationGateModal() {
   const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
-  const title = presentation.title;
+  // The image page names what the visitor is making instead of the game-asset list.
+  const imageGate = gate.modality === 'image';
+  const title = imageGate && isBalance && !isPastDue && !isPlanNotIncluded ? t('Keep generating images') : presentation.title;
   const description = isUltraTopUpOnly
-    ? t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.')
-    : presentation.description;
+    ? t(imageGate ? 'Your available credits or weekly quota are depleted. Add credits to keep generating images.' : 'Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.')
+    : imageGate && isPlanNotIncluded
+      ? t('Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.')
+      : imageGate && isBalance && !isPastDue
+        ? t('Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.')
+        : presentation.description;
 
   function handleDismiss() {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {

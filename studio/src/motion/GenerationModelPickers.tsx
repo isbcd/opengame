@@ -21,6 +21,7 @@ import { openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
+import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
@@ -167,6 +168,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
 
   type TierBadgeState =
     | { kind: 'free'; label: string; locked: false }
+    | { kind: 'sign-in-free'; label: string; locked: false }
     | { kind: 'plus' | 'pro'; label: string; locked: true }
     | { kind: 'legacy-locked'; label: string; locked: true }
     | { kind: 'none'; locked: false };
@@ -189,6 +191,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'plus', label: 'Plus', locked: true };
       }
     }
+    // Touchpoint ig_02: signed out, the models a Free account can use say so instead of the Plus lock.
+    if (accountPrompt === 'sign-in' && !signedInAccount && imageTier === 'free') {
+      return { kind: 'sign-in-free', label: t('Free after sign-in'), locked: false };
+    }
     if (accountPrompt && model.provider === 'account' && !isModelRunnableOnProvider(model, providers) && lockedLabel) {
       return { kind: 'legacy-locked', label: lockedLabel, locked: true };
     }
@@ -198,6 +204,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const renderTierBadge = (state: TierBadgeState, testIdPrefix: string) => {
     if (state.kind === 'free') {
       return <span className="om-picker-free-badge" data-testid={`${testIdPrefix}-free-badge`}>{state.label}</span>;
+    }
+    if (state.kind === 'sign-in-free') {
+      return <span className="om-picker-free-badge" data-testid={`${testIdPrefix}-sign-in-free-badge`}>{state.label}</span>;
     }
     if (state.kind === 'plus' || state.kind === 'pro') {
       return (
@@ -311,6 +320,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign });
   // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
   const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
+  // Touchpoint ig_02: one entry per picker opening for the free-after-sign-in badges and the sign-in they start.
+  const signInFields = { ...yearEndFields('ig_02', { account, campaign }),
+    ...(accountPrompt === 'sign-in' && !signedInAccount ? { plan_tier: 'guest' as const } : {}) };
+  const [signInEntryId, setSignInEntryId] = useState(newCampaignEntryId);
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
@@ -320,6 +333,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     pickerWasOpen.current = false;
     setCampaignEntryId(newCampaignEntryId());
     setTierEntryId(newCampaignEntryId());
+    setSignInEntryId(newCampaignEntryId());
   }, [open]);
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
@@ -366,7 +380,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           const tierState = modelTierState(model);
           const rowBadge = renderTierBadge(tierState, 'picker-option');
           return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
-            onClick={() => {
+            onClick={event => {
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = tierEntryId;
@@ -390,6 +404,11 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 return;
               }
               if (!chosen) onChoose(model.id);
+              if (tierState.kind === 'sign-in-free') {
+                const entryId = signInEntryId;
+                signInFromTouchpoint(event, { area: 'model_picker', modality: 'image' }, signInFields, entryId, () => onConfigureProvider?.('account'));
+                window.setTimeout(() => setSignInEntryId(newCampaignEntryId()), 0);
+              }
             }}>
             <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span className="om-picker-option-copy">
@@ -400,6 +419,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           </Button>;
         })}
       </div>
+      {open && visibleModels.some(model => modelTierState(model).kind === 'sign-in-free') && <TouchpointExposure fields={signInFields}
+        place={{ area: 'model_picker', modality: 'image' }} element="tier_badge" hookId="studio_generate" entryId={signInEntryId} />}
       {open && visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `tier_badge|${tierEntryId}`)} report={() =>
         reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', entry_id: tierEntryId, modality: pickerModality })} />}
       {yearEndFooter}

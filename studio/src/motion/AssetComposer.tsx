@@ -38,7 +38,14 @@ import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
+import { useLastAccountSummary } from './AccountSettings';
+import { quotaShare } from './BalanceEntry';
+import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { TouchpointExposure, TouchpointHint, freeAfterSignInModelNames, signInFromTouchpoint } from './imageTouchpoints';
+import { isFreeAfterSignInImageModel } from './imageMenuModels';
+import { normalizePlanTier } from './yearEndFlagships';
+import { interactionMethod, reportYearEndClick, yearEndFields } from './yearEndTracking';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -57,6 +64,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
 }) {
   const { t, locale } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
+  const account = useLastAccountSummary();
+  const campaign = useBlackFridayActive();
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
   const scene = studio?.destination.scene;
@@ -830,8 +839,37 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   let providerNotice;
   let setup;
   const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
+  // Image page touchpoints (ig_*): sign-in perks for visitors (01, 03) and a low-quota nudge for paying accounts (05).
+  const imageTouchpoints = Boolean(studio && scene?.modality === 'image');
+  const touchpointPlace = { area: 'asset_create' as const, modality: 'image' as const, studioId: effectiveStudioId };
+  const freeModelNames = useMemo(() => freeAfterSignInModelNames(compatible), [compatible]);
+  const guestGenerate = imageTouchpoints && accountGuide === 'sign-in';
+  const guestGenerateFree = Boolean(preferred && isFreeAfterSignInImageModel(preferred));
+  const [guestGenerateEntryId, setGuestGenerateEntryId] = useState(newCampaignEntryId);
+  const lowQuotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
+  const viewerTier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;
+  const lowQuota = imageTouchpoints && !accountNotIncluded && viewerTier !== undefined && viewerTier !== 'ultra'
+    && lowQuotaPercent !== null && lowQuotaPercent <= 0.25;
+  const [lowQuotaEntryId, setLowQuotaEntryId] = useState(newCampaignEntryId);
+  const guestFields = yearEndFields('ig_03', { account, campaign });
+  const lowQuotaFields = { ...yearEndFields('ig_05', { account, campaign }), offer_variant: 'low_quota' as const };
+  const lowQuotaHint = lowQuota ? <TouchpointHint testId="image-low-quota-hint"
+    text={campaign
+      ? t('Only {percent}% of your quota left · Year-End annual plans up to 60% off', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })
+      : t('Only {percent}% of your quota left · Upgrade to keep generating', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })}
+    cta={t('Upgrade')}
+    onClick={event => {
+      const entryId = lowQuotaEntryId;
+      reportYearEndClick(trackingPage, 'asset_create', 'open_upgrade', { ...lowQuotaFields, hook_id: 'balance_gate_topup', entry_id: entryId,
+        interaction_method: interactionMethod(event), modality: 'image', studio_id: effectiveStudioId });
+      // The unified upgrade modal (touchpoint 11) reports the gate view, Pricing click and checkout return under this entry.
+      openBalanceGate({ reason: 'quota_exceeded', pageName: trackingPage, studioId: effectiveStudioId, modality: 'image', entryId, hookId: 'balance_gate_topup' });
+      window.setTimeout(() => setLowQuotaEntryId(newCampaignEntryId()), 0);
+    }}>
+    <TouchpointExposure fields={lowQuotaFields} place={touchpointPlace} element="upgrade" hookId="balance_gate_topup" entryId={lowQuotaEntryId} />
+  </TouchpointHint> : null;
   if (studio && accountGuide === 'sign-in') {
-    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} />;
+    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} freeModels={imageTouchpoints ? freeModelNames : undefined} />;
   } else if (studio && accountGuide === 'upgrade') {
     setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} />;
   } else setup = <>
@@ -896,7 +934,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
-  const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  const generate = guestGenerate ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
+    data-testid="image-guest-generate" disabled={busy}
+    onClick={event => {
+      const entryId = guestGenerateEntryId;
+      rememberAccountModel();
+      signInFromTouchpoint(event, touchpointPlace, guestFields, entryId, () => (openAccountSettings ?? openModelSettings)());
+      window.setTimeout(() => setGuestGenerateEntryId(newCampaignEntryId()), 0);
+    }}>
+    <TouchpointExposure fields={guestFields} place={touchpointPlace} element="sign_in" hookId="studio_generate" entryId={guestGenerateEntryId} variant={guestGenerateFree ? 'free' : 'standard'} />
+    <RemixIcon name="login-box-line" size={emeraldPrimary ? 16 : 19} />{t(guestGenerateFree ? 'Sign in to generate for free' : 'Sign in to generate')}
+  </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
     disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
@@ -1268,7 +1316,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable)
       )),
     );
-    const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
+    const hasDockNotices = Boolean(providerNotice || lowQuotaHint || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
@@ -1298,6 +1346,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
           {showDockReferenceStrip && renderReferenceSection()}
           {providerNotice}
+          {lowQuotaHint}
           {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
           {(unknownReferences || cloudModelMissing) && modelNotice}

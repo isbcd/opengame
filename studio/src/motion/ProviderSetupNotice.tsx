@@ -11,6 +11,9 @@ import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { reportOfferClick, type OfferKind, type OfferVisit } from './offerTracking';
 import { useSubscriptionOpener } from './useSubscriptionOpener';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useGuestSignInHandler } from './imageTouchpoints';
+import { useBlackFridayActive } from './campaignAttribution';
+import { yearEndFields } from './yearEndTracking';
 import styles from './GenerationOffer.module.css';
 
 export function ProviderSetupNotice({ message, children }: {
@@ -66,12 +69,25 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
   />;
 }
 
-export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void }) {
+/**
+ * Signed-out composer card. On the image page with free-after-sign-in models it states the sign-in perk (touchpoint
+ * ig_01) instead of the paid Year-End pitch, and it runs sign-ins started by the other image touchpoints.
+ */
+export function GenerationSignInNotice({ destination, onSignIn, visit, freeModels = [] }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; freeModels?: string[] }) {
   const { t } = useI18n(), toast = useToast();
+  const campaign = useBlackFridayActive();
   const { state, busy, action, trackBrowserSignIn } = useAccountSignIn(destination, toast.showToast);
   const retry = !state.account && state.error;
-  const { title, details } = generationOfferCopy(destination, 'sign_in');
-  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? visit : undefined} title={t(title)} details={t(details)}>
+  const signInPerks = destination.scene.modality === 'image' && freeModels.length > 0;
+  const offerCopy = generationOfferCopy(destination, 'sign_in');
+  const title = signInPerks ? t('Sign in to generate images for free') : t(offerCopy.title);
+  const details = signInPerks ? t('Free after sign-in: {models}', { models: freeModels.join(' · ') }) : t(offerCopy.details);
+  const signedOut = state.account?.state === 'signed-out';
+  useGuestSignInHandler(signedOut ? attribution => { onSignIn(); void action('login', attribution); } : null);
+  const perksVisit = visit && signInPerks
+    ? { ...visit, fields: { ...visit.fields, ...yearEndFields('ig_01', { account: state.account, campaign }), modality: 'image' as const } }
+    : visit;
+  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? perksVisit : undefined} title={title} details={details}>
     <Button variant="plain" className={styles.signInButton} disabled={state.account ? busy : !state.error} onClick={onClick}>
       {t(retry ? 'Retry' : 'Sign in now')}
       <RemixIcon name={retry ? 'refresh-line' : 'arrow-right-up-line'} size={12} />
@@ -80,7 +96,7 @@ export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit
   return <>
     {state.account ? <AccountStatus account={state.account} busy={busy} showToast={toast.showToast} onOpenBrowserSignIn={trackBrowserSignIn} renderSignIn={() => signInCard(() => {
         onSignIn();
-        void action('login', visit && reportOfferClick(visit, 'sign_in', destination.model));
+        void action('login', perksVisit && reportOfferClick(perksVisit, 'sign_in', destination.model));
       })}
       action={name => { if (name === 'login') onSignIn(); return action(name); }} />
       : signInCard(() => void state.refresh())}

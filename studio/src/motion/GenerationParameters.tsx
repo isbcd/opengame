@@ -393,7 +393,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   );
 
   const renderLockedResolutionHint = (field: GenerationOption, options: ReadonlyArray<{ value: string | number | boolean; label: string }>) => {
-    if (!campaign || field.key !== 'resolution' || !onLockedResolutionClick) return null;
+    // Shown whenever a resolution is locked; inside the Year-End window it carries the campaign offer.
+    if (field.key !== 'resolution' || !onLockedResolutionClick) return null;
     const lockedResolutions = options.filter(option => typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value)));
     const highestLocked = lockedResolutions[lockedResolutions.length - 1];
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
@@ -417,7 +418,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
           reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
-          {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+          {campaign
+            ? t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })
+            : t('Upgrade to Pro · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
         </span>
         <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
       </Button>

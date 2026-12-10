@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -369,8 +369,10 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
   </div>;
 }
 
-export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample }: {
+export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample, notice }: {
   destination: StudioDestination;
+  /** A short line under the hero subtitle, such as the image page's sign-in perk (touchpoint ig_04). */
+  notice?: ReactNode;
   onPrompt: (prompt: string) => void;
   active?: boolean;
   modelName?: string;
@@ -578,6 +580,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         <span className="om-canvas-kicker">{t('Curated visual studio')}</span>
         <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
         <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
+        {notice}
       </header>
     )}
     <div className="om-canvas-deck" data-curated={curatedDeck || undefined} role="group" aria-label={t('Try an idea')}>{options.map((item, index) => {
@@ -616,6 +619,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
     {!curatedDeck && <>
       <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
       <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
+      {notice}
     </>}
     {curatedDeck ? (
       <div className="om-canvas-prompt-bar">
