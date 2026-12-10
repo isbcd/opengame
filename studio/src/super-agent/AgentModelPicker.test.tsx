@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -151,10 +152,14 @@ it('shows the Year-End upgrade bar during the campaign and hides it for Ultra su
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   try {
+    setCachedCloudDisklessMode(true);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
     await mount({});
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(document.querySelector('.om-sa-model-yearend-bar')).not.toBeNull();
+    const bar = document.querySelector<HTMLAnchorElement>('.om-sa-model-yearend-bar');
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute('target')).toBe('_blank');
+    expect(bar?.getAttribute('rel')).toBe('noopener noreferrer');
 
     act(() => root.unmount());
     document.body.innerHTML = '';
@@ -163,6 +168,7 @@ it('shows the Year-End upgrade bar during the campaign and hides it for Ultra su
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(document.querySelector('.om-sa-model-yearend-bar')).toBeNull();
   } finally {
+    setCachedCloudDisklessMode(false);
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }

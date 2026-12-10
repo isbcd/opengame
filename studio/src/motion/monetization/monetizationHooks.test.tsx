@@ -108,7 +108,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_failed_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_post_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_telegram_signin', publish_target: 'game', studio_id: 'game' }],
-      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'black_friday_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
+      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'year_end_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
       ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'explore_bf_hero', campaign_id: 'black_friday_2026', entry_id: id }],
       ['surface_view', { page_name: 'settings', area: 'provider_detail', element: 'gate_card', hook_id: 'balance_gate_topup', signed_in: true }],
       ['ui_click', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'open_pricing', hook_id: 'game_publish_unlisted_upgrade', entry_id: id, publish_target: 'game', studio_id: 'game' }],

@@ -29,7 +29,7 @@ import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
 import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPromoPillViewV2 } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
@@ -320,7 +320,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       area: 'hub_header',
       element: 'banner',
       hook_id: 'model_hub_bf_pill',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      campaign_id: YEAR_END_CAMPAIGN,
       entry_id: impressionEntryId,
       ...slugField('hub_id', hub.id),
       signed_in: signedIn,
@@ -502,7 +502,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, { report: destination => track('hub_header', 'claim_offer', {
       hookId: 'model_hub_bf_pill',
       entryId: clickedId,
-      campaignId: BLACK_FRIDAY_CAMPAIGN,
+      campaignId: YEAR_END_CAMPAIGN,
       destination,
     }) });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -545,7 +545,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     const clickedEntryId = entryId;
     markBfPillCheckoutReturn(clickedEntryId);
     track('hub_header', 'claim_offer', {
-      campaignId: BLACK_FRIDAY_CAMPAIGN,
+      campaignId: YEAR_END_CAMPAIGN,
       hookId: 'model_hub_bf_pill',
       entryId: clickedEntryId,
       interactionMethod: event.detail === 0 ? 'keyboard' : 'pointer',

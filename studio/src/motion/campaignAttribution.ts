@@ -17,6 +17,12 @@ import type { ExploreFilters } from './workspacePageRouting';
  * placed in the address.
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
+/**
+ * Campaign id of the Year-End window below (`blackFridayActive`): the tracking `campaign_id` of touchpoints 02–12,
+ * the Explore Year-End arcade hero and the other entries gated by that window, and the `od_campaign_id` their Pricing
+ * links carry by default.
+ */
+export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
  * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
@@ -248,6 +254,7 @@ export type CampaignPricingContext = {
   recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
+  campaignId?: string;
   persistAuthContext?: boolean;
 };
 
@@ -266,7 +273,8 @@ export function campaignPricingUrl(
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
-  const campaign = campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime());
+  const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
+  const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   const url = new URL((locale ?? '').startsWith('zh') ? 'https://open-design.ai/zh/pricing/' : 'https://open-design.ai/pricing/');
   const searchParams = new URLSearchParams({
@@ -280,7 +288,7 @@ export function campaignPricingUrl(
       context?.studioId ?? defaultStudioForSource[source],
       context?.modality ?? 'all',
     ),
-    ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),

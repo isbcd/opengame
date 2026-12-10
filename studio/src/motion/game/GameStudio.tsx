@@ -24,7 +24,7 @@ import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '.
 import { currentReturnToPath } from '../authRecoveryStore';
 import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -2025,7 +2025,7 @@ function GameGuestGateCard({
       studio_id: 'game',
       modality: 'all',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
     });
   }, [entryId, campaign]);
 
@@ -2050,7 +2050,7 @@ function GameGuestGateCard({
         studio_id: 'game',
         modality: 'all',
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -2083,7 +2083,7 @@ function GameGuestGateCard({
               entry_id: entryId,
               studio_id: 'game',
               modality: 'all',
-              ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
             });
             onSignIn();
           }}
@@ -2140,7 +2140,7 @@ function GameAuthModal({
     studio_id: 'game' as const,
     entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
+    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
   };
 
   const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
