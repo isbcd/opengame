@@ -1,6 +1,7 @@
 import { isModelRunnableOnProvider, modelReferenceLimit, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { providerRank } from '../motion/imageMenuModels';
+import { applyGenerationOptionChange } from '../motion/parameterLinkage';
 import {
   classifyParameterTier,
   compatibleImageResolutions,
@@ -276,23 +277,10 @@ export function applyModelParamChange(
   nextValue: unknown,
   hasInputImage = false,
 ): Record<string, unknown> {
-  const next = { ...currentValues };
-  if (nextValue === undefined || nextValue === '') {
-    delete next[field.key];
-  } else {
-    next[field.key] = nextValue;
-    const chosen = field.choices?.find(choice => choice.value === nextValue);
-    if (chosen?.requires) {
-      Object.assign(next, chosen.requires);
-    }
-  }
-  if (field.key === 'aspect_ratio' && model) {
-    const allowed = compatibleImageResolutions(model, nextValue ?? model.defaults?.aspect_ratio, hasInputImage);
-    if (allowed && typeof next.resolution === 'string' && !allowed.includes(next.resolution)) {
-      delete next.resolution;
-    }
-  }
-  return next;
+  return applyGenerationOptionChange(model, currentValues, field, nextValue, {
+    hasInputImage,
+    treatEmptyStringAsUnset: true,
+  });
 }
 
 function coerceValueForField(

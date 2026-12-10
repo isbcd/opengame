@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, mediaType } from '../../gateway/network.ts';
+import type { MediaErrorCategory } from '@powerformer-internal/media-sdk';
 import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
@@ -82,6 +83,7 @@ export interface GatewaySubmitInput {
   readonly prompt: string;
   readonly parameters: Record<string, unknown>;
   readonly inputs: readonly GatewayUploadedInput[];
+  readonly model?: Model;
 }
 
 export interface GatewayTaskOutput {
@@ -103,6 +105,7 @@ export interface GatewayTaskPollResult {
     readonly message: string;
     readonly retryable?: boolean;
     readonly outcomeUnknown?: boolean;
+    readonly category?: MediaErrorCategory;
   };
 }
 
@@ -406,6 +409,7 @@ export function classifyMediaGenerationFailure(
   rawCode?: string,
   stage?: string,
   savePending = false,
+  category?: MediaErrorCategory,
 ): {
   failureStage: V2GenerationFailureStage;
   failureCode: V2GenerationFailureCode;
@@ -422,6 +426,32 @@ export function classifyMediaGenerationFailure(
           : stage === 'enqueue' || stage === 'queue'
             ? 'queue'
             : 'upstream';
+
+  if (category === 'policy_blocked') {
+    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  }
+  if (category === 'tenant_concurrency') {
+    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
+  }
+  if (category === 'provider_capacity') {
+    return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'upstream' };
+  }
+  if (category === 'delivery_failed') {
+    return {
+      failureStage: mappedStage === 'save' ? 'save' : 'download',
+      failureCode: mappedStage === 'save' ? 'storage_failed' : 'download_failed',
+      failureCategory: 'infra',
+    };
+  }
+  if (category === 'auth_or_billing') {
+    if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+    }
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (category === 'user_input') {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
+  }
 
   if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
     return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
@@ -443,6 +473,7 @@ export function classifyMediaGenerationFailure(
   if (
     code.includes('RATE_LIMIT') ||
     code.includes('TOO_MANY') ||
+    code.includes('CONCURRENCY') ||
     code.includes('CONCURRENCY_LIMIT') ||
     code.includes('CONCURRENCY_EXCEEDED') ||
     code.includes('TIER_LIMIT') ||
@@ -505,16 +536,17 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const classifyGenerationFailure = (
     rawCode?: string,
     stage?: string,
+    category?: MediaErrorCategory,
   ): {
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => classifyMediaGenerationFailure(rawCode, stage, savePending);
+  } => classifyMediaGenerationFailure(rawCode, stage, savePending, category);
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
-    failure?: { errorCode?: string; stage?: string },
+    failure?: { errorCode?: string; stage?: string; category?: MediaErrorCategory },
   ) => {
     if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
     terminalResultTracked = true;
@@ -523,7 +555,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       jobState === 'completed' ? 'success' : jobState === 'cancelled' ? 'cancelled' : 'failure';
     const failInfo =
       outcome === 'failure'
-        ? classifyGenerationFailure(failure?.errorCode, failure?.stage)
+        ? classifyGenerationFailure(failure?.errorCode, failure?.stage, failure?.category)
         : undefined;
     const createdAtMs = claimedJob?.createdAt ? claimedJob.createdAt.getTime() : startedRunMs;
     const queueMs = Math.max(0, Math.round(startedRunMs - createdAtMs));
@@ -877,6 +909,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           emitMediaResult('failed', 0, {
             errorCode,
             stage: outcomeUnknown && savePending ? 'saving' : 'upstream',
+            category: pollResult.error?.category,
           });
         }
         terminalHandled = true;
@@ -1211,6 +1244,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           emitMediaResult('cancelled', 0);
           return { jobId, state: 'cancelled' };
         }
+        const errorCategory =
+          error instanceof Error && 'category' in error && typeof (error as { category?: unknown }).category === 'string'
+            ? (error as { category: MediaErrorCategory }).category
+            : undefined;
         if (finalizedState === 'failed') {
           await publishProgress('failed', 'failed', 0, {
             errorCode,
@@ -1220,6 +1257,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           emitMediaResult('failed', 0, {
             errorCode,
             stage: savePending ? 'saving' : 'upstream',
+            category: errorCategory,
           });
         }
       }

@@ -6,6 +6,7 @@
  * Pure module: zero UI, zero DOM, zero IO — shared directly by gateway, server, Super Agent, and Studio.
  */
 import type { Model, ProviderState } from './gateway.ts';
+import { classifyMediaUiAction } from '@powerformer-internal/media-sdk/browser';
 
 export type MonetizationGateKind = 'plan' | 'balance' | 'concurrency' | 'resolution';
 
@@ -213,14 +214,19 @@ export function classifyMonetizationGateError(
   if (status !== undefined && (status >= 500 || status === 401)) return null;
 
   // 2. Authoritative structured error codes take strict precedence over HTTP status and free text.
-  if (code && PLAN_GATE_ERROR_CODES.has(code)) {
-    return { kind: 'plan', reason: 'plan_not_included' };
-  }
-  if (code && BALANCE_GATE_ERROR_CODES.has(code)) {
-    return { kind: 'balance', reason: resolveBalanceReason(code, message) };
-  }
-  if (code && CONCURRENCY_GATE_ERROR_CODES.has(code)) {
-    return { kind: 'concurrency', reason: 'concurrency_limit' };
+  // Delegate canonical error-to-action classification to `@powerformer-internal/media-sdk` while preserving
+  // OpenGame's strict non-gate code boundary (e.g. generic `forbidden` never opens a plan paywall).
+  if (code && code !== 'rate_limited') {
+    const sdkAction = classifyMediaUiAction({ code });
+    if (sdkAction === 'upgrade' && PLAN_GATE_ERROR_CODES.has(code)) {
+      return { kind: 'plan', reason: 'plan_not_included' };
+    }
+    if (sdkAction === 'topup' && BALANCE_GATE_ERROR_CODES.has(code)) {
+      return { kind: 'balance', reason: resolveBalanceReason(code, message) };
+    }
+    if ((sdkAction === 'concurrency_limit' || CONCURRENCY_GATE_ERROR_CODES.has(code)) && CONCURRENCY_GATE_ERROR_CODES.has(code)) {
+      return { kind: 'concurrency', reason: 'concurrency_limit' };
+    }
   }
   // Telemetry normalizes tier/video concurrency rejections to `RATE_LIMITED` on saved async jobs;
   // map `RATE_LIMITED` to a concurrency gate only when the error text explicitly cites concurrency.

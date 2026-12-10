@@ -71,10 +71,13 @@ function workflowMusicDurationField(model: Model | undefined) {
     && (model.provider === 'account' || model.provider === 'opendesign')) {
     const account = model.provider === 'account';
     const unit = account ? 1 : 1000;
+    const sdkDuration = generationOptions(model)?.fields.find(f => f.key === 'duration');
+    const minSeconds = typeof sdkDuration?.min === 'number' && sdkDuration.min > 0 ? sdkDuration.min : 3;
+    const maxSeconds = Math.min(60, typeof sdkDuration?.max === 'number' && sdkDuration.max >= minSeconds ? sdkDuration.max : 60);
     // Cover the workflow's short-film durations without exposing long music results that the current account path cannot save.
     return {
       unit,
-      field: { key: account ? 'duration' : 'music_length_ms', label: 'Duration (seconds)', kind: 'number', min: 3 * unit, max: 60 * unit, step: unit, default: 3 * unit } as const,
+      field: { key: account ? 'duration' : 'music_length_ms', label: 'Duration (seconds)', kind: 'number', min: minSeconds * unit, max: maxSeconds * unit, step: unit, default: minSeconds * unit } as const,
     };
   }
 }

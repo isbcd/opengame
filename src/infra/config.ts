@@ -167,6 +167,8 @@ const rawConfigSchema = z.object({
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,
   OPENDESIGN_INTERNAL_API_TOKEN: optionalNonEmptyString,
   OPENDESIGN_S2S_API_KEY: optionalNonEmptyString,
+  /** Strictly dev-only Bearer token for local cloud testing against real AMR (`NODE_ENV=development` + `AUTH_MODE=dev` only). */
+  OPENDESIGN_DEV_BEARER_TOKEN: optionalNonEmptyString,
   AMR_IDENTITY_CACHE_TTL_SEC: z.coerce.number().int().min(1).max(60).default(60),
   OPENDESIGN_ASR_URL: optionalUrl,
   OPENDESIGN_BILLING_SYNC_ENABLED: booleanEnv.default(true),
@@ -316,6 +318,9 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (config.MODEL_GATEWAY_MODE === 'mock') {
       throw new Error('INVALID_CONFIG: MODEL_GATEWAY_MODE=mock cannot be used in production cloud mode.');
     }
+    if (config.OPENDESIGN_DEV_BEARER_TOKEN) {
+      throw new Error('INVALID_CONFIG: OPENDESIGN_DEV_BEARER_TOKEN cannot be used in production cloud mode.');
+    }
     if (config.APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE === true) {
       throw new Error('INVALID_CONFIG: APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE cannot be enabled in production cloud mode.');
     }
@@ -367,12 +372,22 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  if (
+    config.OPENDESIGN_DEV_BEARER_TOKEN &&
+    (config.NODE_ENV === 'production' || config.AUTH_MODE !== 'dev')
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: OPENDESIGN_DEV_BEARER_TOKEN is only permitted with NODE_ENV=development and AUTH_MODE=dev.',
+    );
+  }
+
   // OpenDesign internal token requirement when live gateway mode is active on api or media worker.
   if (
     (config.WORKER_ROLE === 'api' || config.WORKER_ROLE === 'media') &&
     config.MODEL_GATEWAY_MODE === 'opendesign' &&
     !config.OPENDESIGN_INTERNAL_API_TOKEN &&
-    !config.OPENDESIGN_S2S_API_KEY
+    !config.OPENDESIGN_S2S_API_KEY &&
+    !config.OPENDESIGN_DEV_BEARER_TOKEN
   ) {
     throw new Error(
       'INVALID_CONFIG: MODEL_GATEWAY_MODE=opendesign requires OPENDESIGN_INTERNAL_API_TOKEN (or OPENDESIGN_S2S_API_KEY; set MODEL_GATEWAY_MODE=mock for local dev/tests).',
