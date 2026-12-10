@@ -164,6 +164,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const audioStudio = studio?.openCreate ? studio : undefined;
   const isImageDockStudio = Boolean(studio && studio.destination.studio.id === 'design' && studio.destination.scene.modality === 'image');
   const isVideoStudio = Boolean(studio && studio.destination.studio.id === 'cinema' && studio.destination.scene.modality === 'video');
+  const videoPanels = Boolean(studio?.setSceneTabsHost && creating && !selected && !narrowWorkspace);
   const hasCommunity = isImageDockStudio || isVideoStudio;
   const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || draft.guideExample);
   const activeStudioTab: StudioRouteTab = hasCommunity && studioTab === 'community'
@@ -1046,7 +1047,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       document.querySelector<HTMLTextAreaElement>('.om-assets-page textarea')?.focus();
     });
   };
-  return <div ref={pageRef} className="om-assets-page" data-scene-layout={layout} data-image-dock={isImageDockStudio && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-community={communityView ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
+  return <div ref={pageRef} className="om-assets-page" data-scene-layout={layout} data-image-dock={isImageDockStudio && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined} data-video-panels={videoPanels || undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-community={communityView ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
     {selected ? <AssetDetailWorkspace asset={selected} versionId={versionId} active={active} uploading={uploading} saving={updatingAssets.has(selected.id)} editor={creating ? composer : undefined} taskControls={mediaGenerations || soundWorkbench ? undefined : taskMenu}
       backLabel={soundWorkbench ? t('Audio') : backLabel}
       modelDisplayName={detailModelLabel}
@@ -1108,7 +1109,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       <Button variant="plain" className="om-nav-item" aria-pressed={mobileView === 'create'} onClick={() => setMobileView('create')}>{t('AI Create')}</Button>
     </div></div>}
     <div className="om-assets-library">
-    {creating && studio && !isImageDockStudio && <ResizablePane className="om-creator-pane" storageKey="motion-studio-controls-width" initial={isVideoStudio ? 328 : 378} min={isVideoStudio ? 296 : 310} max={isVideoStudio ? 520 : 650} edge="right" label={t('Resize creator')}>{composer}</ResizablePane>}
+    {creating && studio && !isImageDockStudio && <ResizablePane className="om-creator-pane" storageKey="motion-studio-controls-width" initial={studio.setSceneTabsHost ? 312 : isVideoStudio ? 328 : 378} min={isVideoStudio ? 296 : 310} max={isVideoStudio ? 520 : 650} edge="right" label={t('Resize creator')}>
+      {videoPanels && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
+      {composer}
+    </ResizablePane>}
     <main ref={gallery} className="om-assets-main" onDragOver={e => { if (!mediaGenerations && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (!mediaGenerations && e.dataTransfer.files.length) { e.preventDefault(); void importFiles(Array.from(e.dataTransfer.files), false, 'library_drop'); } }}>
       {audioStudio?.openCreate ? <AudioStudioLanding destination={audioStudio.destination} active={active} onPrompt={audioStudio.openCreate} onCreate={() => audioStudio.openCreate?.()} /> : (() => {
       const studioHeadingTabs = studio && (hasGuide || hasCommunity) ? (
@@ -1118,10 +1122,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           {hasCommunity && <Button variant="plain" className="om-nav-item" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;
-      const portalVideoTabs = Boolean(isVideoStudio && studio?.barTabsContainer && studioHeadingTabs && !selected);
+      const portalVideoTabs = Boolean(isVideoStudio && !videoPanels && studio?.barTabsContainer && studioHeadingTabs && !selected);
       return <>
       {portalVideoTabs && studio?.barTabsContainer ? createPortal(studioHeadingTabs, studio.barTabsContainer) : null}
-      {studio ? !portalVideoTabs && <header className="om-assets-heading">{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
+      {studio ? !portalVideoTabs && <header className={videoPanels ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <Suspense fallback={<div className="om-studio-community-loading"><Skeleton className="om-featured-template-skeleton" /></div>}>

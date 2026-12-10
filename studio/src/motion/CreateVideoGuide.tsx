@@ -59,7 +59,6 @@ export function CreateVideoGuide({ active, onPrompt }: {
       </GuideStep>
     </ol>
     <Button variant="plain" className={styles.remix} onClick={() => onPrompt(prompt)}>
-      <img src={references} width="54" height="38" alt="" />
       {t('Recreate this shot')}<RemixIcon name="arrow-right-line" />
     </Button>
   </section>;

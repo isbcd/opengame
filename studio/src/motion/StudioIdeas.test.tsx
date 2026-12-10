@@ -78,6 +78,7 @@ it('shows one Create Video walkthrough and copies its illustrated prompt into th
   expect(player.getAttribute('poster')).toContain('create-video-poster.webp');
   const remix = container.querySelector<HTMLButtonElement>('button')!;
   expect(remix.textContent).toBe('Recreate this shot');
+  expect(remix.querySelector('img')).toBeNull();
   await act(async () => remix.click());
   expect(onPrompt).toHaveBeenCalledExactlyOnceWith(prompt.textContent);
 });

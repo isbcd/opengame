@@ -1542,6 +1542,55 @@
   gap: var(--motion-space-10);
 }
 
+/* The Create Video workspace keeps each navigation group with its own panel. */
+.om-assets-page[data-video-panels] .om-assets-library {
+  padding: var(--motion-space-12) var(--motion-space-14) var(--motion-space-14);
+  gap: var(--motion-space-16);
+  background: var(--motion-scrim-solid);
+}
+.om-assets-page[data-video-panels] .om-assets-library > :is(.om-creator-pane, .om-assets-main) {
+  border: 1px solid var(--motion-border-subtle);
+  border-radius: 22px;
+}
+.om-assets-page[data-video-panels] .om-creator-pane {
+  flex-direction: column;
+  background: var(--motion-bg);
+}
+.om-video-panel-modes {
+  flex: none;
+  padding: var(--motion-space-10) var(--motion-space-10) 0;
+}
+.om-video-panel-modes .om-asset-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: var(--motion-space-4);
+}
+.om-video-panel-modes .om-nav-item {
+  flex: none;
+  min-height: 32px;
+  padding: var(--motion-space-4) var(--motion-space-10);
+  font-size: var(--motion-text-md);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.om-assets-page[data-video-panels] .om-creator-pane .om-video-sidebar-composer {
+  min-height: 0;
+  padding: var(--motion-space-10);
+  gap: var(--motion-space-8);
+  border: 0;
+  border-radius: 0 0 22px 22px;
+  background: transparent;
+  box-shadow: none;
+}
+.om-assets-page[data-video-panels] .om-hero-model-stage { height: 94px; }
+.om-assets-page[data-video-panels] .om-video-sidebar-stack .om-creation-model { gap: var(--motion-space-10); }
+.om-assets-page[data-video-panels] .om-studio-bar-views {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  margin-bottom: var(--motion-space-8);
+}
+
 /* Sculpted Video Hero Model Card */
 .om-hero-model-wrap {
   display: grid;
