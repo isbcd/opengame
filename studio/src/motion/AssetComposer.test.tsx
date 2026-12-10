@@ -3173,17 +3173,20 @@ it.each([
   ['active', true, undefined],
   ['none', false, 'No active signup gift remains.'],
   ['expired', false, 'Your signup gift has expired.'],
-  ['unknown', false, 'Signup gift status is unavailable.'],
+  ['unknown', true, undefined],
+  ['billing-unavailable', true, undefined],
   ['not-covered', false, 'This signup gift does not cover Nano Banana 3 Lite.'],
-] as const)('uses the scoped live NB3 Lite model for a Free hub draft only when the gift is %s', async (state, runnable, message) => {
+] as const)('handles a scoped live NB3 Lite model for a Free hub draft with gift state %s', async (state, runnable, message) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
   const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
-  const lite: Model = { ...preview, source: 'live' };
+  const lite: Model = { ...preview, source: 'live', supportsImageReference: true, maxInputImages: 5 };
   const provider: ProviderState = {
-    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
-    signupGrantState: state === 'not-covered' ? 'active' : state, signupGrantCoversLite: state !== 'not-covered', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    entitledModelIds: runnable ? [lite.id] : [],
+    ...unifiedCloudProvider, plan: state === 'billing-unavailable' ? undefined : 'free',
+    mediaEntitlement: state === 'billing-unavailable' ? 'unknown' : 'not-included',
+    signupGrantState: state === 'not-covered' ? 'active' : state === 'billing-unavailable' ? 'unknown' : state,
+    ...(state === 'active' || state === 'not-covered' ? { signupGrantCoversLite: state === 'active', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString() } : {}),
+    entitledModelIds: state === 'active' ? [lite.id] : [],
   };
   const draft: AssetDraft = { modality: 'image', prompt: 'A glass orchid', preferredModel: 'hub:nano-banana-3', references: [], shotPreferences: { aspect: '4:3' } };
   generate.mockResolvedValue({ job: { id: 'nb3-job' } });
@@ -3195,6 +3198,10 @@ it.each([
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit.disabled).toBe(!runnable);
   if (message) expect(container.textContent).toContain(message);
+  else {
+    expect(container.textContent).not.toContain('Signup gift status is unavailable.');
+    expect(container.textContent).not.toContain('Sync models');
+  }
   await act(async () => submit.click());
   if (runnable) {
     expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: lite.id, prompt: 'A glass orchid' }));
@@ -3205,7 +3212,7 @@ it.each([
   } else expect(generate).not.toHaveBeenCalled();
 });
 
-it('consumes a restored NB3 hub auto-submit once, after its live signup gift is confirmed', async () => {
+it.each(['active', 'unknown'] as const)('handles a restored NB3 hub auto-submit when the live gift is %s', async grantState => {
   const { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit } = await import('./authRecoveryStore');
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
@@ -3213,8 +3220,9 @@ it('consumes a restored NB3 hub auto-submit once, after its live signup gift is 
   const lite: Model = { ...preview, source: 'live' };
   const provider: ProviderState = {
     ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
-    signupGrantState: 'active', signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    entitledModelIds: [lite.id],
+    signupGrantState: grantState,
+    ...(grantState === 'active' ? { signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString() } : {}),
+    entitledModelIds: grantState === 'active' ? [lite.id] : [],
   };
   const draftKey = 'nb3-test-draft';
   const restoredDraft: AssetDraft = {
@@ -3232,6 +3240,10 @@ it('consumes a restored NB3 hub auto-submit once, after its live signup gift is 
     await act(async () => renderCatalog([preview], []));
     expect(generate).not.toHaveBeenCalled();
     await act(async () => renderCatalog([lite], [provider]));
+    if (grantState === 'unknown') {
+      expect(generate).not.toHaveBeenCalled();
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    }
     expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: lite.id, prompt: restoredDraft.prompt }));
     const parameters = generate.mock.calls[0][0].parameters;
     expect(JSON.stringify(parameters)).toContain('3:2');
