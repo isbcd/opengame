@@ -206,10 +206,15 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
   assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
-  const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
-  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
+  const prSuites = JSON.parse(matrix[1]);
+  const fullSuites = JSON.parse(matrix[2]);
+  assert.deepEqual(prSuites, ['runtime', 'runtime-core']);
+  assert.deepEqual(fullSuites, ['runtime', 'rendering', 'transcript', 'export']);
+  const suites = new Set([...prSuites, ...fullSuites]);
+  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.has(suite), `Unknown suite: ${suite}`);
+  assert(stepBody(distribution, 'OpenGame runtime regression').includes(
+    "if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')",
+  ));
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
   assert(stepBody(distribution, 'Workspace, wrapper and session regression').includes("matrix.suite == 'runtime'"));
