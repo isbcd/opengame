@@ -3,8 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
+const account = vi.hoisted(() => ({ state: 'signed-out' as string | null, plan: undefined as string | undefined }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state, ...(account.plan ? { plan: account.plan } : {}) }, error: false }) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] } }, failed: false, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { ModelHub } from './ModelHub';
@@ -12,6 +12,7 @@ import { findModelHub } from './modelHubs';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces } from '../i18n/messages';
 import modelHubUi from '../i18n/model-hub-ui.json';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -267,10 +268,138 @@ it('only mounts showcase card video playback on hover/focus and stops when leavi
   }
 });
 
+it('localizes the Nano Banana 3 workbench and template controls in German', async () => {
+  await ensureLocaleNamespaces('de', ['model-hub', 'game']);
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="de">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  expect(container.querySelector('.om-nb3-core-title')?.textContent).toBe('Kernfunktionen');
+  expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.placeholder).toBe('Bildvorlagen suchen …');
+  expect(container.querySelector('.om-nb3-more-btn')?.textContent).toBe('Mehr laden (noch 243)');
+  const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.some(button => button.textContent === 'Architektur')).toBe(true);
+  const inpaint = tabs.find(button => button.textContent === 'Lokale Bildkorrektur');
+  expect(inpaint).toBeDefined();
+  await act(async () => inpaint!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Vergleichen');
+  expect(container.querySelector('[aria-label="Vergleichsregler für die lokale Bildkorrektur"]')).not.toBeNull();
+
+  const upscale = tabs.find(button => button.textContent === '8K-Hochskalierung');
+  expect(upscale).toBeDefined();
+  await act(async () => upscale!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Zoom');
+  expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
+});
+
+it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
+  const { modelHubs } = await import('./modelHubs');
+  expect(modelHubs[0].id).toBe('nano-banana-3');
+  expect(modelHubs[1].id).toBe('happywan');
+
+  // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={vi.fn()} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
+  expect(container.querySelector('.om-nb3-hero-banner')).toBeNull();
+  expect(container.textContent).not.toMatch(/注册即赠送|100 Free Generations/i);
+  expect(container.querySelector('.om-nb3-core')).not.toBeNull();
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  // Happywan uses the showcase masonry hub with lightbox duration remix handoff and empty-state fallback.
+  for (const hubId of ['happywan'] as const) {
+    const hub = findModelHub(hubId)!;
+    expect(hub.cases!.length).toBeGreaterThan(0);
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    expect(container.querySelector('h1')?.textContent).toBe(hub.latestModel);
+    const cards = container.querySelectorAll<HTMLElement>('.om-hub-showcase-card');
+    expect(cards.length).toBe(hub.cases!.length);
+    const kindBadge = cards[0].querySelector<HTMLElement>('.om-hub-showcase-kind')!;
+    const expectedModality = hubId === 'nano-banana-3' ? 'image' : 'video';
+    expect(kindBadge.dataset.kind).toBe(expectedModality);
+
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const promptField = dialog.querySelector<HTMLElement>('.om-hub-lightbox-prompt-field')!;
+    expect(promptField).not.toBeNull();
+    const promptBox = promptField.querySelector<HTMLTextAreaElement>('textarea.om-hub-lightbox-prompt')!;
+    expect(promptBox).not.toBeNull();
+    expect(promptBox.value.length).toBeGreaterThan(0);
+    await act(async () => {
+      promptField.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(promptBox);
+    if (hubId === 'happywan') {
+      const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
+      expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('video');
+      expect(draft).toMatchObject({
+        modality: 'video',
+        prompt: promptBox.value,
+        references: [],
+        shotPreferences: { duration: expectedDuration },
+      });
+    } else {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('image');
+      expect(draft).toMatchObject({ modality: 'image', prompt: promptBox.value, references: [] });
+    }
+
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+
+    // Empty showcase array still stays on the showcase layout with a clean empty state instead of falling back to Gemini 4.
+    const originalCases = hub.cases;
+    hub.cases = [];
+    try {
+      container = document.createElement('div'); document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+        </I18nProvider>,
+      ));
+      expect(container.querySelector('.om-model-hub-showcase')).not.toBeNull();
+      expect(container.querySelector('.om-hub-showcase-empty')?.textContent).toContain('模板持续上新中');
+    } finally {
+      hub.cases = originalCases;
+    }
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+  }
+});
+
 it('keeps the BF pill impression entry_id aligned with the first click when account status resolves afterwards', async () => {
   await loadReportingTransport();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in' })));
   vi.mocked(trackMotion).mockClear();
   const prevState = account.state;
@@ -325,6 +454,35 @@ it('keeps the BF pill impression entry_id aligned with the first click when acco
   } finally {
     account.state = prevState;
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('hides the Model Hub Year-End discount pill and skips its impression for Ultra subscribers', async () => {
+  await loadReportingTransport();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.mocked(trackMotion).mockClear();
+  const prevState = account.state;
+  const prevPlan = account.plan;
+  try {
+    account.state = 'signed-in';
+    account.plan = 'ultra';
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+    expect(container.querySelector('.om-hub-promo-pill')).toBeNull();
+    const impressions = vi.mocked(trackMotion).mock.calls.filter(([event, properties]) =>
+      event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'model_hub_bf_pill',
+    );
+    expect(impressions).toHaveLength(0);
+  } finally {
+    account.state = prevState;
+    account.plan = prevPlan;
     vi.useRealTimers();
   }
 });

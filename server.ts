@@ -2,6 +2,8 @@ import { gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
+import { extractDegradedVisualErrorFields } from './shared/visual-verification.ts';
+import { isStructuredGateErrorCode } from './shared/monetization-gate.ts';
 import { transcriptsFor, closeTranscripts } from './gateway/transcription.ts';
 import { projectArchiveHttp } from './gateway/project-archive-http.ts';
 import { modelMetadata } from './gateway/model-metadata.ts';
@@ -10,6 +12,7 @@ import { agentRuntimesFor, deploymentMode, isHostAllowed, isLocalDirectEnabled, 
 import { renderBridgeInstallPowerShellScript, renderBridgeInstallShellScript, renderStandaloneBridgeScript } from './gateway/agent-bridge-script.ts';
 import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
+import { readGithubStars } from './gateway/github-stars.ts';
 import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
@@ -413,7 +416,7 @@ async function invokePhase1WithTracking(
   store: WorkspaceStore,
   context: Service,
   originUrl: string,
-  data: { name: string; arguments?: any; trackingHost?: unknown; trackingContext?: string; channel?: unknown; callerSurface?: unknown },
+  data: { name: string; arguments?: any; trackingHost?: unknown; trackingContext?: string; channel?: unknown; callerSurface?: unknown; readOnly?: boolean },
   emitUpgradeLinkResult = true,
 ) {
   if (!context.runtimeRoot) throw new Error('RUNTIME_NOT_READY');
@@ -424,6 +427,9 @@ async function invokePhase1WithTracking(
   const mcpChannel: 'mcp_stdio' | 'mcp_http' = data.channel === 'mcp_http' ? 'mcp_http' : 'mcp_stdio';
   const callerSurface = normalizeMcpCallerSurface(data.callerSurface)
     ?? (channel === 'gui' || host.mcp_client_name === 'openmotion_super_agent' ? 'studio_super_agent' : 'external_mcp');
+  const trackingContext = typeof data.trackingContext === 'string' && data.trackingContext.trim()
+    ? data.trackingContext.trim()
+    : undefined;
   let result;
   try {
     result = isKernelToolName(data.name)
@@ -433,6 +439,8 @@ async function invokePhase1WithTracking(
           mcpChannel,
           callerSurface,
           emitUpgradeLinkResult,
+          ...(data.readOnly === true ? { readOnly: true } : {}),
+          ...(trackingContext ? { trackingContext } : {}),
         })
       : await phase1.call(data.name, data.arguments ?? {}, host, {
           attributeEntry: Object.hasOwn(data, 'trackingHost'),
@@ -440,6 +448,8 @@ async function invokePhase1WithTracking(
           mcpChannel,
           callerSurface,
           emitUpgradeLinkResult,
+          ...(data.readOnly === true ? { readOnly: true } : {}),
+          ...(trackingContext ? { trackingContext } : {}),
         });
   } finally {
     touchServerActivity(context);
@@ -746,6 +756,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
     }
+    if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
+      const stars = await readGithubStars();
+      if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return json(res, 200, stars);
+    }
     if (motionRequest && url.pathname.startsWith('/api/agent-runtimes')) {
       const runtimeDir = (store.workspaceStore ?? store).directory;
       const registry = agentRuntimesFor(runtimeDir);
@@ -883,6 +899,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
@@ -929,12 +946,6 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-      });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
         return json(res, 200, await triggers.list());
       }
@@ -973,6 +984,15 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
           }
           const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
+          // A webhook authenticates an unattended trigger, not an interactive
+          // paid-media approval. Only a manual launch grants this execution.
+          const automationHost = createAutomationHost({
+            store: store.workspaceStore ?? store,
+            origin: () => originUrl,
+            phase1: () => ensurePhase1(store, context, originUrl),
+            runtimeRoot: context.runtimeRoot,
+            paidRunApproved: source === 'manual',
+          });
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
@@ -1624,6 +1644,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const { error_code, invalid_field, validation_rule } = toolFailureFields(error);
         const settingsHandoff = (error as { settingsHandoff?: unknown })?.settingsHandoff;
         const codexRecovery = (error as { codexRecovery?: unknown })?.codexRecovery;
+        const degradedVisual = extractDegradedVisualErrorFields(error);
         const availableAnimations = (error as { availableAnimations?: string[] })?.availableAnimations;
         const expectedSchema = (error as { expectedSchema?: unknown })?.expectedSchema;
         const requiredLockFields = (error as { requiredLockFields?: unknown })?.requiredLockFields;
@@ -1650,7 +1671,13 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           || message.startsWith('ASSET_MEDIA_RUNTIME_NOT_READY:')
           ? 409
           : 400;
-        return json(res, status, { error: message, ...(error_code !== 'TOOL_FAILED' ? { code: error_code } : {}),
+        const rawStructuredCode = (error as { code?: unknown })?.code;
+        const responseCode = error_code !== 'TOOL_FAILED'
+          ? error_code
+          : typeof rawStructuredCode === 'string' && isStructuredGateErrorCode(rawStructuredCode)
+            ? rawStructuredCode
+            : undefined;
+        return json(res, status, { error: message, ...(responseCode ? { code: responseCode } : {}),
           ...(availableAnimations ? { availableAnimations } : {}),
           ...(expectedSchema ? { expectedSchema } : {}),
           ...(requiredLockFields ? { requiredLockFields } : {}),
@@ -1662,6 +1689,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           ...(invalid_field ? { invalid_field, validation_rule } : {}),
           ...(settingsHandoff ? { settingsHandoff } : {}),
           ...(codexRecovery ? { codexRecovery } : {}),
+          ...(degradedVisual ?? {}),
           applied: (error as any)?.applied === false || /^(OPENDESIGN_SIGN_IN_REQUIRED|CODEX_IMAGE_CIRCUIT_OPEN|ACCOUNT_NOT_ENTITLED|ACCOUNT_SIGNED_OUT|NATIVE_RUNTIME_NOT_READY|ASSET_MEDIA_RUNTIME_NOT_READY|OPTIONS_INVALID|INVALID_|GAME_|VERSION_CONFLICT|VERSION_NOT_RESTORABLE|VERSION_NOT_FOUND|PROJECT_NOT_|PROJECT_SESSION_|PROJECT_TRASHED|PROJECT_VALIDATION_FAILED|REQUEST_ID_CONFLICT|REQUEST_IN_PROGRESS|SESSION_NOT_FOUND|MCP_TOOL_NOT_EXPOSED|EXPORT_NOT_|TEMPLATE_NOT_|WORK_CLOSED|WORK_VERSION_MISMATCH|WORK_GENERATION_UNTRACKED|WORK_ID_CONFLICT|WORK_NOT_FOUND|GENERATION_CONTENT_UNCHANGED|GENERATION_ARTIFACT_INVALID|DUPLICATE_ITEM_ID|ITEM_ID_CONFLICT|DUPLICATE_FILE_PATH|CONFLICTING_FILE_PATHS|SOURCE_BATCH_TOO_LARGE|REVIEW_VERSION_MISMATCH|REVIEW_OBJECT_MISMATCH|PREVIEW_TARGET_MISMATCH|DESTRUCTIVE_DELETE_NOT_ALLOWED|UNKNOWN_STUDIO_ACTION|VERSIONING_NOT_SUPPORTED)(?::|$)/.test(error_code !== 'TOOL_FAILED' ? error_code : message) ? false : 'unknown' });
       }
     }
@@ -1831,8 +1859,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const refresh = url.searchParams.get('refresh') === 'true';
         const offsetParam = url.searchParams.get('offset');
         const limitParam = url.searchParams.get('limit');
+        const refCountParam = url.searchParams.get('referenceCount');
         const offset = offsetParam !== null ? Number(offsetParam) : undefined;
         const limit = limitParam !== null ? Number(limitParam) : undefined;
+        const referenceCount = refCountParam === null
+          ? undefined
+          : (/^\d+$/.test(refCountParam) ? Number.parseInt(refCountParam, 10) : Number.NaN);
         if (action === 'catalog') {
           if (refresh) await syncCapabilityRemoteConfig(store).catch(() => {});
           return json(res, 200, { capabilities: await loadCapabilityCatalog(store) });
@@ -1843,9 +1875,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           await capabilityDiscover(
             store,
             action === 'quote' && capabilityId
-              ? { action: 'quote', capabilityId, model: url.searchParams.get('model') ?? undefined }
+              ? { action: 'quote', capabilityId, model: url.searchParams.get('model') ?? undefined, ...(referenceCount !== undefined ? { referenceCount } : {}) }
               : capabilityId
-                ? { action: 'describe', capabilityId, refresh }
+                ? { action: 'describe', capabilityId, refresh, ...(referenceCount !== undefined ? { referenceCount } : {}) }
                 : { action: 'list', modality, includeComingSoon, refresh, ...(offset !== undefined ? { offset } : {}), ...(limit !== undefined ? { limit } : {}) },
             context.tracking,
             'gui',
@@ -2139,7 +2171,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         error: message,
         ...(error instanceof ToolInputError
           ? { code: error.code, invalid_field: error.invalid_field, validation_rule: error.validation_rule }
-          : structuredErrorCode === 'ACCOUNT_NOT_ENTITLED' || structuredErrorCode === 'ACCOUNT_SIGNED_OUT'
+          : typeof structuredErrorCode === 'string' && isStructuredGateErrorCode(structuredErrorCode)
             ? { code: structuredErrorCode }
             : {}),
         ...(runtimeErrorCode

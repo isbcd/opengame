@@ -82,6 +82,16 @@ async function render(target = card, strict = false, handoffKey?: string) {
 }
 
 describe('AccountHandoffCard', () => {
+  it('keeps a local storage error visible with retry and does not resume', async () => {
+    loginResult = { state: 'signed-out', consoleUrl: '', errorCode: 'local_storage_unavailable',
+      error: "Couldn't save your sign-in locally because a file is in use. Close any other app using the account files, then retry." };
+    await render();
+    await click('Sign in & continue');
+    expect(status()).toBe('failed');
+    expect(container.textContent).toContain(loginResult.error);
+    expect(container.textContent).toContain('Retry');
+    expect(onResume).not.toHaveBeenCalled();
+  });
   it('starts attributed sign-in, shows browser details, and resumes Plus exactly once', async () => {
     await render();
     await click('Sign in & continue');
@@ -187,7 +197,8 @@ describe('AccountHandoffCard', () => {
     const target = { ...card, kind };
     account = { state: 'signed-in', plan: kind === 'upgrade_go' ? 'go' : 'free', consoleUrl: '' };
     await render(target);
-    expect(reportEntitlementGateView).toHaveBeenCalledWith('creative_studio', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String) });
+    expect(reportEntitlementGateView).toHaveBeenCalledWith('creative_studio', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String),
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
     await click('Use my own API key');
     expect(onOpenSettings).toHaveBeenCalledWith(target, 'api_key');
     await openPlansLink('Upgrade to Plus');
@@ -202,8 +213,9 @@ describe('AccountHandoffCard', () => {
     blackFriday = true;
     account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
     await render({ ...card, kind: 'upgrade_free' });
-    await openPlansLink('Upgrade · 50% OFF');
-    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'black_friday_2026' });
+    await openPlansLink('Upgrade · 60% OFF');
+    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'year_end_2026',
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
     expect(status()).toBe('awaiting_upgrade');
     // "Continue in browser" reopens the plans dialog through the local service with the same entry, not Pricing.
     const opened = request.mock.calls.filter(call => call[0] === 'settings/account/subscription');
@@ -211,7 +223,8 @@ describe('AccountHandoffCard', () => {
     const reopened = request.mock.calls.filter(call => call[0] === 'settings/account/subscription');
     expect(reopened).toHaveLength(opened.length + 1);
     expect(reopened.at(-1)![2]).toEqual(opened.at(-1)![2]);
-    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: (opened.at(-1)![2] as { entryId: string }).entryId, destination: 'amr_plans', campaign_id: 'black_friday_2026' });
+    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: (opened.at(-1)![2] as { entryId: string }).entryId, destination: 'amr_plans', campaign_id: 'year_end_2026',
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
   });
   it('signs a signed-out upgrade card in locally before offering plans', async () => {
     await render({ ...card, kind: 'upgrade_free' });
@@ -330,15 +343,23 @@ describe('AccountHandoffCard', () => {
     expect(opened).toContain(reported!);
     expect(onResume).toHaveBeenCalledTimes(1);
   });
-  it('times out sign-in, cancels the connector, and permits retry', async () => {
+  it('waits 16 minutes for sign-in, times out without cancelling, and permits retry', async () => {
     await render();
     await click('Sign in & continue');
     await tick(5 * 60_000);
+    expect(status()).toBe('authorizing');
+    await tick(11 * 60_000 - 1);
+    expect(status()).toBe('authorizing');
+    expect(request).not.toHaveBeenCalledWith('settings/account/cancel', 'POST');
+    await tick(1);
     expect(status()).toBe('failed');
     expect(container.textContent).toContain('Sign-in timed out.');
-    expect(request).toHaveBeenCalledWith('settings/account/cancel', 'POST');
+    expect(request).not.toHaveBeenCalledWith('settings/account/cancel', 'POST');
+    // The connector owns expiry and may settle just after the card's deadline.
+    account = { state: 'signed-out', consoleUrl: '', errorCode: 'authorization_expired' };
     await click('Retry');
     expect(status()).toBe('authorizing');
+    expect(request.mock.calls.filter(call => call[0] === 'settings/account/login')).toHaveLength(2);
     expect(onResume).not.toHaveBeenCalled();
   });
   it('checks for payment after checkout times out without cancelling or reopening plans', async () => {
@@ -427,6 +448,7 @@ describe('AccountHandoffCard', () => {
     await click('Cancel');
     await act(async () => resolve({ state: 'signed-in', plan: 'plus', consoleUrl: '' }));
     expect(status()).toBe('idle');
+    expect(request.mock.calls.filter(call => call[0] === 'settings/account/cancel')).toEqual([['settings/account/cancel', 'POST']]);
     expect(onResume).not.toHaveBeenCalled();
   });
   it.each([{ plan: 'free' }, { plan: 'go' }])('skips login for an existing signed-in account: %j', async value => {
@@ -538,7 +560,8 @@ describe('AccountHandoffCard — publish sign-in', () => {
     await click('Sign in & publish');
     expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'start_sign_in', 'game_publish_signin', { studio_id: 'game', entry_id: viewEntry, publish_target: 'game' });
     expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: viewEntry });
-    await tick(5 * 60_000);
+    await tick(16 * 60_000);
+    account = { state: 'signed-out', consoleUrl: '', errorCode: 'authorization_expired' };
     await click('Retry');
     // A retry is a new attempt: click and login share a fresh entry_id.
     const retryEntry = vi.mocked(reportEntitlementGateClick).mock.lastCall![3]!.entry_id;
@@ -558,14 +581,15 @@ describe('AccountHandoffCard — publish sign-in', () => {
     expect(request).not.toHaveBeenCalledWith('settings/account/login', expect.anything(), expect.anything());
     expect(onResume).toHaveBeenCalledExactlyOnceWith(gameCard, { plan: 'free', key: gameCard.id });
   });
-  it('times out publish sign-in, cancels the connector, and republishes after retry', async () => {
+  it('times out publish sign-in without cancelling and republishes after retry', async () => {
     await render(gameCard);
     await click('Sign in & publish');
-    await tick(5 * 60_000);
+    await tick(16 * 60_000);
     expect(status()).toBe('failed');
     expect(container.textContent).toContain('Sign-in timed out.');
-    expect(request).toHaveBeenCalledWith('settings/account/cancel', 'POST');
+    expect(request).not.toHaveBeenCalledWith('settings/account/cancel', 'POST');
     expect(onResume).not.toHaveBeenCalled();
+    // Retrying while the connector is still authorizing can rejoin the existing attempt.
     await click('Retry');
     expect(status()).toBe('authorizing');
     account = { state: 'signed-in', plan: 'go', consoleUrl: '' };

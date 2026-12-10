@@ -2,6 +2,7 @@
 // Motion landing and model overview). They follow the page_name + area + element convention of the
 // other page reporters. Destinations are catalogue ids only; prompts, example copy and model labels never leave the browser.
 import type { GameCard } from '../../../shared/game-contract';
+import type { YearEndFields } from './yearEndTracking';
 import type { StudioDestination } from './creativeStudios';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
@@ -62,7 +63,7 @@ function pageNavLayout(page: string, community: string | null | undefined, mediu
   if (typeof window === 'undefined' || window.innerWidth < 768) return NAV_LAYOUT;
   const path = window.location.pathname.replace(/\/$/, '');
   if (page === 'explore' && !community && (!medium || medium === 'all')) return 'top';
-  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path === '/explore/community') return 'top';
+  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path.startsWith('/plugins') || path === '/explore/community') return 'top';
   return NAV_LAYOUT;
 }
 
@@ -91,13 +92,15 @@ export function reportExploreCollectionBannerView(collectionId: string) {
 type HubArea = Extract<Click['area'], `hub_${string}`>;
 /** A model hub click. Video titles, creators and search text never become fields; a scene filter is sent as a stable id. */
 export function reportHubClick(hub: string, area: HubArea, element: Click['element'],
-  fields: { video?: string; position?: number; model?: string; signedIn?: boolean; filter?: string; action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string; campaignId?: Click['campaign_id']; collection?: string; game?: GameCard | null; destination?: Click['destination'] } = {}) {
-  const { video, position, model, signedIn, filter, action, hookId, entryId, campaignId, collection, game, destination } = fields;
+  fields: { video?: string; position?: number; model?: string; signedIn?: boolean; filter?: string; action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string; campaignId?: Click['campaign_id']; collection?: string; game?: GameCard | null; destination?: Click['destination'];
+    /** Year-End touchpoint fields (yearEndTracking.ts); they carry their own campaign_id. */
+    yearEnd?: YearEndFields } = {}) {
+  const { video, position, model, signedIn, filter, action, hookId, entryId, campaignId, collection, game, destination, yearEnd } = fields;
   const filterId = filter === undefined ? {} : optionId(filter);
   send('ui_click', { page_name: 'model_hub', area, element, ...slugField('hub_id', hub), ...slugField('collection_id', collection), ...slugField('hub_video_id', video), ...modelFields(model),
     ...(game ? gameFields(game) : {}),
     ...(position === undefined ? {} : { position }), ...(signedIn === undefined ? {} : { signed_in: signedIn }), ...filterId, ...(action ? { template_action: action } : {}),
-    ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}), ...(destination ? { destination } : {}) });
+    ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}), ...(destination ? { destination } : {}), ...yearEnd });
 }
 export function reportHubPageView(hub: string, hasProject: boolean, signedIn: boolean) {
   send('page_view', { page_name: 'model_hub', view_id: newTrackingId(), embedded: embeddedView(), has_project: hasProject, ...slugField('hub_id', hub), signed_in: signedIn });

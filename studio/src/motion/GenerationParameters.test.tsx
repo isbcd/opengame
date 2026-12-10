@@ -9,7 +9,10 @@ import type { Model } from '../../../shared/gateway';
 import { toastErrorMessage } from '../components/ui/toastErrorMessage';
 import { languages, translate } from '../i18n/messages';
 import { ResizablePane, readPaneWidth } from './ResizablePane';
+import { BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+const sentEvents = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>);
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sentEvents.push([event, properties]); return 'queued'; }) }));
 it('merges advanced JSON and explicit typed controls, preserving native booleans and numbers', () => {
   expect(requestParameters({ advanced: '{"duration":8,"generate_audio":false,"seed":42}', values: { duration: 5 } })).toEqual({ duration: 5, generate_audio: false, seed: 42 });
   expect(() => requestParameters({ advanced: '[]', values: {} })).toThrow();
@@ -379,5 +382,35 @@ it('clears stale popover state when a quick picker field disappears and later re
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it('passes the Year-End resolution hint entry from its exposure through its click to the resolution gate', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  sentEvents.length = 0;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  try {
+    await act(async () => root.render(
+      <GenerationParameters model={gptImage2ProfiledModel} draft={emptyParameters} appearance="boxed"
+        isLockedResolution={value => value === '2k'} onLockedResolutionClick={onLocked} onChange={vi.fn()} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
+    expect(hint).not.toBeNull();
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')?.[1];
+    expect(view).toMatchObject({ area: 'generation_params', element: 'upgrade', hook_id: 'studio_res_gate', entry_id: expect.any(String) });
+    await act(async () => hint!.click());
+    const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')?.[1];
+    expect(click).toMatchObject({ element: 'open_upgrade', entry_id: view!.entry_id });
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
   }
 });

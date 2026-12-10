@@ -54,10 +54,13 @@ export type ProviderDirectory = {
   defaults: Partial<Record<ModelKind, string>>;
 };
 /** Why the latest sign-in attempt ended without an account session. */
-export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'interrupted' | 'authorization_expired' | 'credentials_rejected';
+export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'interrupted' | 'authorization_expired' | 'credentials_rejected' | 'local_storage_unavailable';
+export const accountStorageFailureReasons = ['local_storage_permission_denied', 'local_storage_file_busy', 'local_storage_disk_full', 'local_storage_invalid_path', 'local_storage_unknown'] as const;
+export type AccountStorageFailureReason = typeof accountStorageFailureReasons[number];
 /** Non-secret progress of one connector sign-in: stages are `stage:result[:errorKind]`. */
 export type AccountAttempt = {
   id: string; stages: string[]; persisted: boolean; createRetries?: number; pollRetries?: number; interruption?: 'process_signal' | 'connector_exit_130' | 'client_deadline'; receipt?: 'accepted' | 'rejected'; exitCode?: number | null; httpStatus?: number; networkReason?: 'dns' | 'connection_refused' | 'connection_reset' | 'timeout';
+  storageFailureReason?: AccountStorageFailureReason;
   /** Confirms credentials an interrupted attempt had already saved; the connector shows no activation link for it. */
   resumed?: boolean;
 };
@@ -71,6 +74,8 @@ export type AccountSummary = {
   /** While authorizing: the browser approved the sign-in and the account is being set up locally. */
   syncing?: boolean;
   plan?: string; balance?: string | null; billingUnavailable?: boolean;
+  /** Current subscription billing cadence when reported by the account service ('month' or 'year'). */
+  billingInterval?: 'month' | 'year';
   /** Design Plan quota left in the tightest window (5-hour or 7-day), from the workspace billing snapshot. Absent when the plan has none or it could not be read. */
   quota?: { kind: '5h' | '7d'; remainingPercent: number; resetsAt: string | null };
   /** Service rejection behind `billingUnavailable`, when the connector reported one. */

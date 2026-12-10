@@ -44,6 +44,7 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../super-agent/gameShareGuide.css",
     "../super-agent/gameRemixPanel.css",
     "../super-agent/gameTuning.css",
+    "../super-agent/choiceCard.css",
     "../../../packages/design-system/studio/formFields.css",
     "../../../packages/design-system/studio/menuPanels.css",
     "../../../packages/design-system/studio/propertyPanelControls.css",
@@ -55,6 +56,9 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../motion/fableSpotlight.css",
     "../motion/appSidebar.css",
     "../motion/homeLanding.css",
+    "../motion/PluginsPage.css",
+    "../motion/siteFooter.css",
+    "../motion/nanoBananaHub.css",
   ];
   const css = compiled.build(candidates) + hostStyles.map(file => readFileSync(path.join(STYLES_DIR, file), "utf8")).join("\n");
   const selectors = new Set<string>();

@@ -1,7 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { GenerationJob, MediaModalityLimit, MediaModelLimits, Model } from '../shared/gateway.ts';
+import { videoReferenceRoles, type AssetReferenceRole } from '../shared/asset-library.ts';
+import { modelReferenceLimit, type GenerationJob, type MediaModalityLimit, type MediaModelLimits, type Model } from '../shared/gateway.ts';
 import { isSfxModel, isSpeechModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
@@ -11,7 +12,7 @@ import {
   getAmrSpatialParameters,
   type AmrSpatialParameter,
 } from '../shared/amr-media-contract.ts';
-import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, isPreConnectNetworkError, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import type { ProviderAdapter, ProviderContext } from './providers.ts';
 import {
@@ -224,6 +225,7 @@ export type Cloud3dModelEntry = {
   recommendedCapabilities?: string[];
   tier?: 'flagship' | 'balanced' | 'fast';
   bestFor?: string[];
+  defaultRank?: number;
 };
 
 function filterSpatialEntries(
@@ -238,6 +240,14 @@ function filterSpatialEntries(
       const limits = parseMediaModelLimits(row.limits);
       const operations = extractSpatialOperations(row);
       const parameters = getAmrSpatialParameters(row.model);
+      const rawDefaultRank = typeof row.default_rank === 'number'
+        ? row.default_rank
+        : typeof row.defaultRank === 'number'
+          ? row.defaultRank
+          : undefined;
+      const defaultRank = typeof rawDefaultRank === 'number' && Number.isFinite(rawDefaultRank)
+        ? rawDefaultRank
+        : undefined;
       return {
         modelId: row.model,
         label: publishedDisplayName(row) ?? getAmrSpatialFallbackLabel(row.model) ?? row.model,
@@ -246,6 +256,7 @@ function filterSpatialEntries(
         ...(operations ? { operations } : {}),
         ...(limits ? { limits } : {}),
         ...(parameters?.length ? { parameters } : {}),
+        ...(defaultRank !== undefined ? { defaultRank } : {}),
       };
     });
 }
@@ -287,8 +298,7 @@ function inputImages(row: any, provider: 'opendesign' | 'account' = 'opendesign'
     const cap = max ?? (provider === 'opendesign' ? openDesignImageReferenceCap(row.model) ?? 1 : undefined);
     return { nativeOptions: capabilities, supportsImageReference: true, ...(cap !== undefined ? { maxInputImages: cap } : {}) };
   }
-  // Only the first-frame role is implemented; the provider maximum stays visible in nativeOptions.
-  if (row.kind === 'video' && max) return { nativeOptions: capabilities, maxInputImages: 1 };
+  if (row.kind === 'video' && max) return { nativeOptions: capabilities, maxInputImages: max };
   return { nativeOptions: capabilities, ...(provider === 'opendesign' && row.kind === 'image' && capabilities.edits === false ? { supportsImageReference: false } : {}) };
 }
 
@@ -297,6 +307,7 @@ export function buildOpenDesignMediaRequest(
   job: Pick<GenerationJob, 'modality' | 'model' | 'prompt'>,
   parameters: Record<string, unknown>,
   uploadedIds: string[],
+  referenceRoles?: readonly (AssetReferenceRole | undefined)[],
 ): { endpoint: string; payload: Record<string, unknown> } {
   const audio = job.modality === 'audio';
   const speech = audio && isSpeechModel(job.model);
@@ -332,7 +343,22 @@ export function buildOpenDesignMediaRequest(
       payload: { ...wireParameters, model: job.model.modelId, prompt: job.prompt, ...(uploadedIds.length ? { images: uploadedIds } : {}) },
     };
   }
-  const images = uploadedIds.length ? { images: [{ asset_id: uploadedIds[0], role: 'first_frame' }] } : {};
+  const singleVideoInputOnly = modelReferenceLimit(job.model) <= 1;
+  const images = uploadedIds.length
+    ? {
+        images: uploadedIds.map((asset_id, index) => {
+          const explicitRole = referenceRoles?.[index];
+          const role: AssetReferenceRole = singleVideoInputOnly
+            ? 'first_frame'
+            : explicitRole && videoReferenceRoles.includes(explicitRole)
+              ? explicitRole
+              : uploadedIds.length === 1
+                ? 'first_frame'
+                : 'reference';
+          return { asset_id, role };
+        }),
+      }
+    : {};
   return {
     endpoint: '/videos/tasks',
     payload: { ...parameters, model: job.model.modelId, prompt: job.prompt, ...images },
@@ -393,16 +419,44 @@ export async function uploadInputs(
       transport: {
         uploadAttempt: async (prepared, keySuffix) => {
           await ctx.progress('uploading');
-          // Do not auto-retry POST /uploads: AMR allocates a fresh asset_id on every call rather than replaying Idempotency-Key.
-          const created = await apiJson(fetcher, api + '/uploads', {
-            method: 'POST',
-            headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
-            body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
-            signal: ctx.signal,
-          });
+          // AMR allocates a fresh asset_id on every POST /uploads call rather than replaying Idempotency-Key.
+          // Only retry pre-connect network failures (where no TCP/TLS connection reached AMR) — never
+          // post-connect drops or HTTP responses.
+          const maxCreateAttempts = 3;
+          let created!: Record<string, unknown>;
+          for (let createAttempt = 1; ; createAttempt++) {
+            try {
+              if (createAttempt > 1) {
+                await ctx.progress('uploading');
+                await retryOptions?.verifyBeforeRetry?.();
+              }
+              created = await apiJson(
+                fetcher,
+                api + '/uploads',
+                {
+                  method: 'POST',
+                  headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
+                  body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
+                  signal: ctx.signal,
+                },
+                { timeoutMs: 45_000 },
+              );
+              break;
+            } catch (error) {
+              if (ctx.signal.aborted || !isPreConnectNetworkError(error) || createAttempt >= maxCreateAttempts) {
+                throw error;
+              }
+              await ctx.progress('reconnecting');
+              ctx.signal.throwIfAborted();
+              const baseDelayMs = retryOptions?.baseDelayMs ?? 2000;
+              await delay(Math.min(baseDelayMs * createAttempt, 10_000), undefined, { signal: ctx.signal });
+            }
+          }
           if (typeof created.asset_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(created.asset_id) || typeof created.upload_url !== 'string' || !created.upload_url.startsWith('https://')) {
             throw new Error('OpenDesign Cloud did not return an upload target');
           }
+          const createdAssetId = created.asset_id;
+          const uploadUrl = created.upload_url;
           // Presigned storage PUT is idempotent: retry transient network drops and 5xx/429, never 4xx (e.g. 413/403).
           let putAttempt = 0;
           await retryRead(
@@ -412,7 +466,7 @@ export async function uploadInputs(
                 await ctx.progress('uploading');
                 await retryOptions?.verifyBeforeRetry?.();
               }
-              const put = await fetcher(created.upload_url, {
+              const put = await fetcher(uploadUrl, {
                 method: 'PUT',
                 headers: { 'Content-Type': prepared.mimeType, 'Content-Length': String(prepared.bytes.length) },
                 body: prepared.bytes as unknown as BodyInit,
@@ -440,7 +494,7 @@ export async function uploadInputs(
                 await ctx.progress('uploading');
                 await retryOptions?.verifyBeforeRetry?.();
               }
-              return apiJson(fetcher, api + `/uploads/${created.asset_id}/commit`, {
+              return apiJson(fetcher, api + `/uploads/${createdAssetId}/commit`, {
                 method: 'POST',
                 headers: { ...headers, 'Idempotency-Key': `${jobId}-commit-${index}${keySuffix}` },
                 body: '{}',
@@ -455,7 +509,7 @@ export async function uploadInputs(
             },
           );
           if (committed.status !== 'ready') throw new Error('OpenDesign Cloud did not accept the reference image');
-          return created.asset_id;
+          return createdAssetId;
         },
       },
     });
@@ -492,7 +546,7 @@ export const opendesign: ProviderAdapter = {
         resolveOpenDesignUploadConstraints(job, parameters),
       );
       await ctx.progress('submitting');
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs);
+      const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs, ctx.references?.map(item => item.role));
       // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key`,
       // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
       // the original task ID without double-charging. Custom third-party origins are never auto-retried.

@@ -215,13 +215,15 @@ describe('GamePublish right-panel consolidation', () => {
     });
 
     expect(handoff).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('Get a Mini Game AppID');
-    expect(host.querySelector('.om-gp-step-actions-row a.om-gp-primary')?.textContent).toContain('Open Douyin developer console');
-    const nextBtn = [...host.querySelectorAll('.om-gp-step-actions-row button.om-gp-secondary')].find(btn => btn.textContent === 'Next step');
-    expect(nextBtn).toBeTruthy();
-    await act(async () => nextBtn!.click());
+    expect(host.textContent).toContain('Configure Douyin ad unit IDs');
+    const buildBtn = [...host.querySelectorAll('button.om-gp-primary')].find(btn => btn.textContent?.includes('Build package')) as HTMLButtonElement | undefined;
+    expect(buildBtn).toBeTruthy();
+    await act(async () => {
+      buildBtn!.click();
+      await settle();
+    });
     expect(gamePublishSessionFor('game:dy')?.stepIndex).toBe(1);
-    expect(host.textContent).toContain('Create the project in Douyin DevTools and upload');
+    expect(host.textContent).toContain('Download the Douyin Mini Game package');
     expect(handoff).not.toHaveBeenCalled();
   });
 
@@ -333,6 +335,75 @@ describe('GamePublish right-panel consolidation', () => {
     expect(step3Buttons[0]?.textContent).toContain('Create the preview code');
     expect(step3Buttons[1]?.className).toContain('om-gp-primary');
     expect(step3Buttons[1]?.textContent).toContain('Upload version 1.0.0');
+    // Collapsible ad-unit section starts collapsed for ad-free games
+    const adsDetails = host.querySelector('details.om-gp-wx-ads-box') as HTMLDetailsElement | null;
+    expect(adsDetails).toBeTruthy();
+    expect(adsDetails?.open).toBe(false);
+    expect(host.textContent).toContain('Ad unit IDs (optional)');
+    expect(host.textContent).toContain('Ad-free test');
+  });
+
+  it('auto-opens WeChat Step 3 ad unit IDs when placements exist and forwards them on preview', async () => {
+    const step3Status = {
+      gameId: 'wx-ads',
+      appid: 'wx1234567890abcdef',
+      hasKey: true,
+      keyRejected: false,
+      project: { exists: true, hasGameJs: true, hasGameJson: true, totalBytes: 12000, mainPackageLimitBytes: 4194304, portReady: true },
+      steps: [
+        'account', 'appid', 'key', 'ip', 'port', 'preview', 'upload', 'testers', 'category', 'review', 'filing', 'release',
+      ].map(key => ({
+        key,
+        status: ['account', 'appid', 'key', 'ip', 'port'].includes(key) ? 'done' : 'todo',
+        later: ['category', 'review', 'filing', 'release'].includes(key),
+      })),
+      current: 'preview',
+      ipCheck: { allowed: true, checkedAt: 'now' },
+      preview: null,
+      upload: null,
+      uploadedVersion: null,
+      nextVersion: '1.0.0',
+      adsConfig: {
+        rewardedUnitId: 'adunit-wx-saved',
+        declaredPlacements: [{ id: 'revive', kind: 'rewarded' }],
+      },
+    };
+    wx.state.mockResolvedValue(step3Status);
+    wx.preview.mockResolvedValue({
+      ...step3Status,
+      current: 'upload',
+      preview: { createdAt: 'now', qrcodeUrl: '/motion-api/publish/wechat/preview-image/abc' },
+    });
+
+    gamePublishActions.open({ artifactId: 'game:wx-ads', chatId: 'chat-1', gameId: 'wx-ads', gameTitle: 'Ad Runner' });
+    gamePublishActions.setLinkToo('game:wx-ads', false);
+    gamePublishActions.choose('game:wx-ads', 'wechat', { signedIn: false });
+    await settle();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:wx-ads" />
+        </I18nProvider>,
+      );
+    });
+
+    const adsDetails = host.querySelector('details.om-gp-wx-ads-box') as HTMLDetailsElement | null;
+    expect(adsDetails?.open).toBe(true);
+    expect(host.textContent).toContain('1 configured');
+    expect(host.textContent).toContain('revive');
+
+    const previewBtn = [...host.querySelectorAll('.om-gp-step-actions-row button')].find(btn => btn.textContent?.includes('Create the preview code')) as HTMLButtonElement | undefined;
+    expect(previewBtn).toBeTruthy();
+    await act(async () => {
+      previewBtn!.click();
+      await settle();
+    });
+    expect(wx.preview).toHaveBeenCalledWith('wx-ads', {
+      rewardedUnitId: 'adunit-wx-saved',
+      interstitialUnitId: '',
+      bannerUnitId: '',
+    });
   });
 
   it('lets users upload the WeChat .key file before entering AppID, auto-fills AppID from filename, and advances on Next step', async () => {
@@ -1084,7 +1155,8 @@ describe('GamePublish right-panel consolidation', () => {
     });
     const cleanBanner = host.querySelector('[data-testid="game-publish-compliance-banner"]') as HTMLElement | null;
     expect(cleanBanner?.dataset.tone).toBe('success');
-    expect(cleanBanner?.textContent).toContain('已通过上架版权与合规检测');
+    expect(cleanBanner?.textContent).toContain('基础版权与技术检测已通过');
+    expect(cleanBanner?.textContent).toContain('国内渠道将另检健康忠告与适龄提示');
 
     // Exact backend rule IDs (`cocos-runtime-dir` + `unauthorized-external-cdn-or-sdk`) prioritize template risk
     auditPayload = { status: 'template-risk', passed: false, checksPassed: 6, checksTotal: 8, reasons: ['cocos-runtime-dir', 'unauthorized-external-cdn-or-sdk'] };
@@ -1173,6 +1245,157 @@ describe('GamePublish right-panel consolidation', () => {
       expect(cnLabels[0]).toBe('微信小游戏');
     } finally {
       delete (globalThis as { __OM_IP_COUNTRY__?: unknown }).__OM_IP_COUNTRY__;
+    }
+  });
+
+  it('surfaces concrete compliance issue chips and separates base overview checks from China-store checks', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/compliance-audit')) {
+        if (url.includes('chinaStore=1')) {
+          return Response.json({
+            status: 'needs-compliance',
+            passed: false,
+            checksPassed: 7,
+            checksTotal: 9,
+            reasons: ['missing-health-game-notice', 'missing-cadpa-age-rating'],
+          });
+        }
+        return Response.json({
+          status: 'clean',
+          passed: true,
+          checksPassed: 8,
+          checksTotal: 8,
+          reasons: [],
+        });
+      }
+      return new Response('missing', { status: 404 });
+    }));
+
+    gamePublishActions.open({ artifactId: 'game:garden', chatId: 'chat-1', gameId: 'garden', gameTitle: 'Garden' });
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:garden" />
+        </I18nProvider>,
+      );
+      await settle();
+    });
+
+    const overviewBanner = host.querySelector('[data-testid="game-publish-compliance-banner"]');
+    expect(overviewBanner?.getAttribute('data-tone')).toBe('success');
+    expect(overviewBanner?.textContent).toContain('Base copyright & technical check passed');
+    expect(overviewBanner?.textContent).toContain('China channels also check splash notice & age rating');
+
+    await act(async () => {
+      gamePublishActions.choose('game:garden', 'wechat', { signedIn: true });
+      await settle();
+    });
+
+    const chinaBanner = host.querySelector('[data-testid="game-publish-compliance-banner"]');
+    expect(chinaBanner?.getAttribute('data-tone')).toBe('warning');
+    expect(chinaBanner?.textContent).toContain('China Store Compliance');
+    const chips = [...host.querySelectorAll('.om-gp-compliance-reason-chip')].map(el => el.textContent);
+    expect(chips).toEqual(['Missing Health Game Notice', 'Missing CADPA age rating']);
+    expect(chinaBanner?.querySelector('.om-gp-compliance-btn')?.textContent).toContain('Auto-fix compliance items');
+  });
+
+  it('shows raw-emoji technical chip and triggers technical auto-fix CTA', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/compliance-audit')) {
+        return Response.json({
+          revision: '14',
+          status: 'needs-compliance',
+          passed: false,
+          checksPassed: 7,
+          checksTotal: 8,
+          reasons: ['raw-emoji-sprite-slop'],
+        });
+      }
+      return new Response('missing', { status: 404 });
+    }));
+
+    gamePublishActions.open({ artifactId: 'game:emoji', chatId: 'chat-1', gameId: 'emoji', gameTitle: 'My Garden' });
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:emoji" />
+        </I18nProvider>,
+      );
+      await settle();
+    });
+
+    const banner = host.querySelector('[data-testid="game-publish-compliance-banner"]');
+    expect(banner?.getAttribute('data-tone')).toBe('warning');
+    const chips = [...host.querySelectorAll('.om-gp-compliance-reason-chip')].map(el => el.textContent);
+    expect(chips).toEqual(['Raw emoji icons in scripts']);
+    const fixBtn = banner?.querySelector('.om-gp-compliance-btn') as HTMLButtonElement | null;
+    expect(fixBtn?.textContent).toContain('Auto-fix technical issues');
+
+    await act(async () => {
+      fixBtn?.click();
+      await settle();
+    });
+    expect(handoff).toHaveBeenCalledTimes(1);
+    expect(handoff.mock.calls[0]?.[0]?.prompt).toContain('Raw emoji icons in scripts');
+  });
+
+  it('derives accurate China headlines for non-splash WeChat/China rules and mixed failures', async () => {
+    const cases: Array<{ id: string; reasons: string[]; expectedHeadline: string; expectedChips: string[] }> = [
+      {
+        id: 'wechat-4mb',
+        reasons: ['wechat-package-exceeds-4mb'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Package exceeds 4 MB limit'],
+      },
+      {
+        id: 'cn-ui',
+        reasons: ['insufficient-simplified-chinese-ui'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Non-Simplified Chinese UI'],
+      },
+      {
+        id: 'wx-lifecycle',
+        reasons: ['wechat-missing-hide-show-lifecycle'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['WeChat Mini Game lifecycle gaps'],
+      },
+      {
+        id: 'mixed-cn-tech',
+        reasons: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+        expectedHeadline: 'China store compliance issues found',
+        expectedChips: ['Missing Health Game Notice', 'Raw emoji icons in scripts'],
+      },
+    ];
+
+    for (const tc of cases) {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url.includes('/compliance-audit')) {
+          return Response.json({
+            revision: '2',
+            status: 'needs-compliance',
+            passed: false,
+            checksPassed: 7,
+            checksTotal: 9,
+            reasons: tc.reasons,
+          });
+        }
+        return new Response('missing', { status: 404 });
+      }));
+      const artifactId = `game:${tc.id}`;
+      gamePublishActions.open({ artifactId, chatId: 'chat-1', gameId: tc.id, gameTitle: tc.id });
+      gamePublishActions.choose(artifactId, 'wechat', { signedIn: true });
+      await act(async () => {
+        root.render(
+          <I18nProvider key={tc.id} initialLocale="en">
+            <GamePublishPanel artifactId={artifactId} />
+          </I18nProvider>,
+        );
+        await settle();
+      });
+      const banner = host.querySelector('[data-testid="game-publish-compliance-banner"]');
+      expect(banner?.querySelector('.om-gp-compliance-msg')?.textContent).toBe(tc.expectedHeadline);
+      const chips = [...host.querySelectorAll('.om-gp-compliance-reason-chip')].map(el => el.textContent);
+      expect(chips).toEqual(tc.expectedChips);
     }
   });
 });

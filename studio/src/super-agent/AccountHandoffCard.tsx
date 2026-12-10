@@ -3,7 +3,8 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
@@ -35,7 +36,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   // Publish cards also carry publish_target, like the publish popover's own sign-in gate.
   const campaign = useBlackFridayActive();
   const campaignFields = {
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}),
+    // Touchpoint 12 covers the upgrade handoff card (offering Plus); sign-in cards keep only the campaign id.
+    ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
   const viewed = useRef(false);
@@ -45,14 +47,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game', entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
+      ...campaignFields,
     });
   }, [entryId, hookId, campaign, publish, card.targetKind]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) =>
     reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
   const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' }) : undefined;
-  const upgradeLabel = campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus');
+  const upgradeLabel = campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus');
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
   const reopenPlans = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -164,7 +165,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         : state.reason === 'connector_unavailable' ? "The OpenDesign sign-in component isn't available on this device."
         : state.reason === 'plan_open_failed' ? "Couldn't open your browser."
         : state.reason === 'continue_failed' ? (publish ? "Signed in, but couldn't publish again." : "Signed in, but couldn't continue your request.") : 'Sign-in failed.');
-      description = state.reason === 'unknown' || state.reason === 'start_failed' || state.reason === 'continue_failed' ? state.message || '' : '';
+      description = state.reason === 'local_storage_unavailable' ? t(state.message || '')
+        : state.reason === 'unknown' || state.reason === 'start_failed' || state.reason === 'continue_failed' ? state.message || '' : '';
       label = t('Retry'); action = retryAction;
       if (state.phase === 'upgrade' && state.reason === 'timeout') {
         title = t("We haven't detected your upgrade yet.");
@@ -193,7 +195,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
             : signIn && !isPaidCard
               ? ''
               : campaign
-                ? t('50% OFF')
+                ? t('60% OFF')
                 : card.kind === 'upgrade_go'
                   ? 'Go → Plus'
                   : 'Free → Plus';
@@ -274,15 +276,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
-              </svg>
+              <RemixIcon name="flashlight-line" size={15} />
             </span>
             <strong>{title}</strong>
           </div>
-          {statusTag && <span className="om-sa-action-card-tag">{statusTag}</span>}
+          {statusTag && <span className="om-sa-action-card-tag" data-tone={campaign && statusTag === t('60% OFF') ? 'yearend' : undefined}>{statusTag}</span>}
         </div>
-        {(description || kvRows.length > 0) && (
+        {(description || kvRows.length > 0 || (campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed')) && (
           <div className="om-sa-action-card-body om-sa-action-card-copy" aria-live="polite">
             {description && <p id={descriptionId}>{description}</p>}
             {kvRows.length > 0 && (
@@ -293,6 +293,15 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
                     <strong>{row.value}</strong>
                   </div>
                 ))}
+              </div>
+            )}
+            {campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
+              <div className="om-sa-action-card-promo">
+                <span className="om-sa-action-card-promo-copy">
+                  <RemixIcon name="flashlight-fill" size={12} />
+                  <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                </span>
+                <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>
             )}
           </div>
