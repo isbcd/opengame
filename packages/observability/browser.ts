@@ -84,10 +84,13 @@ export interface CaptureExceptionContext {
   readonly fingerprint?: readonly string[];
   /**
    * The error text may quote what the person typed or a credential (OPEND-6849). The event keeps known error types
-   * (others become `Error`), stack frames, the given tags and extras, and the route pattern of the page. It drops the
-   * error message (well-known engine messages keep their wording without names), the page path and query, the
-   * Referer, breadcrumb text, and every request URL segment that is not a fixed route word. A thrown value that is
-   * not an `Error` is reported as an `Error` naming only its kind.
+   * (others become `Error`), the given tags and extras, and the route pattern of the page. Stack frames keep only
+   * line, column, `in_app` and a file named safely: a built Studio asset keeps its path for source maps, another
+   * same-origin script becomes `<origin>/*`, another origin `<external>`, and function names and source lines are
+   * dropped. It drops the error message (well-known engine messages keep their wording without names), the page path
+   * and query, the Referer and breadcrumb text. A same-origin request URL becomes a known route template with `*` for
+   * every parameter, or only its prefix and first word; other URLs are dropped. A thrown value that is not an
+   * `Error` is reported as an `Error` naming only its kind.
    */
   readonly strictPrivacy?: boolean;
 }
@@ -656,34 +659,77 @@ function stripQuery(url: string): string {
   return url.split(/[?#]/, 1)[0] ?? '';
 }
 
+/** API prefixes; every API route is served under each of them (`shared/api-paths.ts`). */
+const API_PREFIXES: ReadonlySet<string> = new Set(['api', 'cloud-api', 'motion-api']);
 /**
- * Fixed path segments of this app's own API, page and asset URLs (collected from the client and server route
- * strings). In request URLs of strict events every other segment, such as an ID or a file name, becomes `*`.
- * Add a word here when a new route segment should stay readable; leaving one out only hides it.
+ * First segments of API routes after the prefix (collected from the client and server route strings). A route is
+ * always rooted at one of these fixed words, so this position never holds data.
  */
-const REQUEST_PATH_WORDS: ReadonlySet<string> = new Set((
-  'account agent agent-runtimes agents annotations api approve archive artifacts asset-names assets auth '
-  + 'authorizations batch billing blob blocks brand-kits browser bundles call cancel catalog challenge chats '
-  + 'checkpoint claim clone close cloud-api commit community-feed community-follows comp compact complete-multipart '
-  + 'composition-filmstrip confirm connections content conversation conversations cover csp-report cutover-status '
-  + 'design diagnostics download draft duplicate duplicate-element duplicate-file edits embedded environment events '
-  + 'exchange export exports favicon feedback ffmpeg file file-content file-mutations file-source files fonts '
-  + 'freeze-frame game games generate generations global google grants gsap gsap-animations gsap-mutation '
-  + 'gsap-mutation-batch gsap-mutation-capabilities gsap-mutation-rollback gsap-mutations gsap-mutations-batch '
-  + 'handoff-ticket health history identity image-thumbnail import info insert-composition install integration '
-  + 'internal launch-host lint live loudness market-trends mcp media media-jobs messages metadata model models modes '
-  + 'motion motion-api normalize onboarding one-tap open open-in-desktop opengame parts patch-element '
-  + 'patch-element-batches patch-elements-batch peaks peek phase1 pilot pin play plugins poster preferences prepare '
-  + 'preview preview-annotations preview-bridge preview-display preview-snapshot preview-token probe-element '
-  + 'probe-elements progress project project-archives projects publish queue raw ready registry relink-split-halves '
-  + 'remove-background remove-element remove-elements render renders renew reset resolve-identity restore '
-  + 'review-comments reviews runtime scenarios security selection send sessions settings signature skills snapshot '
-  + 'split-batch split-element sprite sprite-sheet status step step-guarded stop summary super-agent t tasks '
-  + 'template-source templates text-edits thumbnail tickets timeline tokens tracking trailer transcripts trash '
-  + 'trend-board tuning turn undo unwrap-elements upload uploads v1 v2 vendor versions videos view waveform '
-  + 'web-publish webmcp wechat window work-rounds workspace workspaces wrap-elements'
+const API_COLLECTIONS: ReadonlySet<string> = new Set((
+  'account agent-runtimes assets brand-kits connections cutover-status design diagnostics environment events exports '
+  + 'feedback fonts games generations health integration internal launch-host media media-jobs models modes onboarding '
+  + 'open-in-desktop phase1 preview preview-bridge project project-archives projects publish registry render '
+  + 'review-comments runtime scenarios security sessions settings super-agent template-source templates tokens '
+  + 'tracking transcripts v1 vendor web-publish'
 ).split(' '));
-const MAX_REQUEST_PATH_SEGMENTS = 12;
+/** Fixed first segments of other same-origin request paths: built assets and the telemetry endpoint. */
+const PAGE_PATH_ROOTS: ReadonlySet<string> = new Set(['editor-assets', 't']);
+
+/**
+ * API routes whose shape is kept in strict events, written after the prefix. `:id` stands for one segment and `**`
+ * for the rest of the path, such as a project file path; both are reported as `*`. `{a,b}` lists fixed words. A
+ * parameter position never has a fixed-word sibling here, so a value equal to a route word is still hidden.
+ */
+const API_ROUTE_TEMPLATES: readonly string[] = [
+  'super-agent/chats',
+  'super-agent/chats/:id',
+  'super-agent/chats/:id/{annotations,approve,browser,compact,events,export,model,preview-snapshot,queue,stop,turn}',
+  'super-agent/chats/:id/browser/:id',
+  'super-agent/chats/:id/queue/:id',
+  'super-agent/chats/:id/queue/:id/send',
+  'super-agent/{agents,browser,file-content,files,preferences,preview-annotations,resources,uploads}',
+  'super-agent/{agents,browser,file-content,files,preferences,preview-annotations,resources,uploads}/**',
+  'projects',
+  'projects/:id',
+  'projects/:id/{duplicate-file,edits,file-source,files,history,preview,preview-token,selection,thumbnail,upload}',
+  'projects/:id/{files,preview,thumbnail,waveform}/**',
+  'games/:id/preview-url',
+  'render/:id',
+  'render/:id/{cancel,download,file,progress,view}',
+  'exports',
+  'exports/:id',
+  'exports/:id/{archive,download,file,view}',
+  'agent-runtimes',
+  'models',
+  'diagnostics/events',
+];
+
+type RouteToken =
+  | { readonly kind: 'param' }
+  | { readonly kind: 'rest' }
+  | { readonly kind: 'words'; readonly words: ReadonlySet<string> };
+
+const PARSED_API_ROUTES: readonly (readonly RouteToken[])[] = API_ROUTE_TEMPLATES.map(template =>
+  template.split('/').map((part): RouteToken => {
+    if (part === ':id') return { kind: 'param' };
+    if (part === '**') return { kind: 'rest' };
+    const words = part.startsWith('{') ? part.slice(1, -1).split(',') : [part];
+    return { kind: 'words', words: new Set(words) };
+  }));
+
+function matchApiRoute(segments: readonly string[], tokens: readonly RouteToken[]): string[] | null {
+  const rendered: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    const segment = segments[index];
+    if (token.kind === 'rest') return segments.length > index ? [...rendered, '*'] : null;
+    if (segment === undefined) return null;
+    if (token.kind === 'param') rendered.push('*');
+    else if (token.words.has(segment)) rendered.push(segment);
+    else return null;
+  }
+  return segments.length === tokens.length ? rendered : null;
+}
 
 function pageOrigin(): string {
   try {
@@ -706,35 +752,79 @@ function parseSameOriginUrl(url: string): URL | null {
 }
 
 /**
- * A same-origin request URL as a path template: fixed words stay, every other segment becomes `*`, and the query and
- * fragment are dropped. Requests to other origins get no URL.
+ * A same-origin request URL as a route template without query or fragment. A known API route keeps its fixed words
+ * and reports each parameter, and the rest of a file path, as `*`; another API route keeps only its prefix and first
+ * word, such as `/motion-api/games/*`. Other paths keep a known first word only. Requests to other origins, and
+ * paths whose first word is unknown, get no URL.
  */
 function strictRequestUrl(url: string): string | undefined {
   const parsed = parseSameOriginUrl(url);
   if (!parsed) return undefined;
   const segments = parsed.pathname.split('/').filter(Boolean);
-  const template: string[] = [];
-  for (const segment of segments.slice(0, MAX_REQUEST_PATH_SEGMENTS)) {
-    const kept = REQUEST_PATH_WORDS.has(segment) ? segment : '*';
-    if (kept === '*' && template[template.length - 1] === '*') continue;
-    template.push(kept);
+  const [first, ...rest] = segments;
+  if (first === undefined) return '/';
+  if (!API_PREFIXES.has(first)) {
+    if (!PAGE_PATH_ROOTS.has(first)) return undefined;
+    return rest.length > 0 ? `/${first}/*` : `/${first}`;
   }
-  if (segments.length > MAX_REQUEST_PATH_SEGMENTS && template[template.length - 1] !== '*') template.push('*');
-  return `/${template.join('/')}`;
+  for (const tokens of PARSED_API_ROUTES) {
+    const rendered = matchApiRoute(rest, tokens);
+    if (rendered) return `/${first}/${rendered.join('/')}`;
+  }
+  const [collection, ...tail] = rest;
+  if (collection === undefined) return `/${first}`;
+  if (!API_COLLECTIONS.has(collection)) return `/${first}/*`;
+  return tail.length > 0 ? `/${first}/${collection}/*` : `/${first}/${collection}`;
 }
 
+/** A file emitted by the Studio build (`studio/vite.config.ts`): a fixed chunk name and an 8-character hash. */
+const BUILT_ASSET_PATH = /(?:^|\/)editor-assets\/[A-Za-z0-9_.-]{1,160}-[A-Za-z0-9_-]{8}\.(?:m?js|css)$/;
 const SCRIPT_FILE = /\.(?:[cm]?js|jsx|tsx?|css)$/i;
+/** Reported for a frame file on another origin that is not a built Studio asset; its host may be anything. */
+const EXTERNAL_FRAME_FILE = '<external>';
+/** Frame files that name no place: the engine's own markers. */
+const ENGINE_FRAME_FILE = /^(?:<[A-Za-z ]{1,40}>|native|\[native code\])$/;
 
 /**
- * A stack frame file without its query. A same-origin file that is not a script, such as the page itself for an
- * inline script, is named by the route pattern; source maps need the other file paths as they are.
+ * A stack frame file. Built Studio assets on this origin or the first-party CDN keep their path, so source maps
+ * still resolve them by file, line and column. The page itself (an inline script) is named by the route pattern.
+ * Another same-origin file, whose path may be dynamic, keeps only the origin; a file on another origin becomes
+ * `<external>`, and a non-HTTP one keeps only its scheme.
  */
 function strictFrameUrl(url: string, route: string): string {
   const stripped = stripQuery(url);
-  if (!/^(?:https?:)?\/\//i.test(stripped) && !stripped.startsWith('/')) return stripped;
-  const parsed = parseSameOriginUrl(stripped);
-  if (!parsed || !/^https?:$/.test(parsed.protocol) || SCRIPT_FILE.test(parsed.pathname)) return stripped;
-  return `${parsed.origin}${route.startsWith('/') ? route : '/'}`;
+  if (ENGINE_FRAME_FILE.test(stripped)) return stripped;
+  const isUrl = /^(?:https?:)?\/\//i.test(stripped) || stripped.startsWith('/');
+  if (!isUrl) {
+    const scheme = /^([a-z][a-z0-9+.-]{0,30}):/i.exec(stripped)?.[1];
+    return scheme ? `${scheme.toLowerCase()}:` : '<redacted>';
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(stripped, `${pageOrigin() || 'http://invalid.invalid'}/`);
+  } catch {
+    return '<redacted>';
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return `${parsed.protocol}`;
+  const sameOrigin = parsed.origin === pageOrigin();
+  if ((sameOrigin || parsed.origin === FIRST_PARTY_CDN_ORIGIN) && BUILT_ASSET_PATH.test(parsed.pathname)) {
+    return `${parsed.origin}${parsed.pathname}`;
+  }
+  if (!sameOrigin) return EXTERNAL_FRAME_FILE;
+  return SCRIPT_FILE.test(parsed.pathname) ? `${parsed.origin}/*` : `${parsed.origin}${route.startsWith('/') ? route : '/'}`;
+}
+
+/** Stack frame fields kept in strict events. Function names are dropped: a computed method name can be data. */
+const STRICT_FRAME_FIELDS = ['lineno', 'colno', 'in_app'] as const;
+
+function strictFrame<T extends Record<string, unknown>>(frame: T, route: string): T {
+  const next: Record<string, unknown> = {};
+  for (const key of STRICT_FRAME_FIELDS) {
+    if (frame[key] !== undefined) next[key] = frame[key];
+  }
+  if (typeof frame.filename === 'string') next.filename = strictFrameUrl(frame.filename, route);
+  if (typeof frame.abs_path === 'string') next.abs_path = strictFrameUrl(frame.abs_path, route);
+  return next as T;
 }
 
 function strictBreadcrumb(crumb: SentryBreadcrumb): SentryBreadcrumb {
@@ -775,20 +865,30 @@ function redactStrictPrivacyEvent(event: SentryEvent, hint?: SentryEventHint): S
       values: next.exception.values.map(value => ({
         ...value,
         ...(typeof value.type === 'string' ? { type: strictErrorType(value.type) } : {}),
+        // Instrumented handlers name the wrapped function in `mechanism.data`.
+        ...(value.mechanism ? { mechanism: { ...value.mechanism, data: undefined } } : {}),
         ...(typeof value.value === 'string' ? { value: strictErrorMessage(value.value) } : {}),
         ...(value.stacktrace?.frames
           ? {
               stacktrace: {
                 ...value.stacktrace,
-                frames: value.stacktrace.frames.map(frame => ({
-                  ...frame,
-                  ...(typeof frame.filename === 'string' ? { filename: strictFrameUrl(frame.filename, route) } : {}),
-                  ...(typeof frame.abs_path === 'string' ? { abs_path: strictFrameUrl(frame.abs_path, route) } : {}),
-                })),
+                frames: value.stacktrace.frames.map(frame => strictFrame(frame, route)),
               },
             }
           : {}),
       })),
+    };
+  }
+  // Debug ID images name the frame files they map, so they follow the frame file rules.
+  const images = (next as { debug_meta?: { images?: unknown } }).debug_meta?.images;
+  if (Array.isArray(images)) {
+    (next as { debug_meta?: unknown }).debug_meta = {
+      ...(next as { debug_meta: object }).debug_meta,
+      images: images.map(image => {
+        if (typeof image !== 'object' || image === null) return image;
+        const codeFile = (image as { code_file?: unknown }).code_file;
+        return typeof codeFile === 'string' ? { ...image, code_file: strictFrameUrl(codeFile, route) } : image;
+      }),
     };
   }
   if (next.request) {
