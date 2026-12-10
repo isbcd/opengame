@@ -55,6 +55,15 @@ export interface SourceUpdateApplyResponse {
 
 const MAX_DISMISSED_TOKENS = 8;
 
+// Touching localStorage/sessionStorage can throw (SecurityError) when site storage is blocked.
+function getStorage(kind: 'localStorage' | 'sessionStorage'): Storage | undefined {
+  try {
+    return typeof window !== 'undefined' ? window[kind] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readStorage(storage: Storage | undefined): string[] {
   try {
     const raw = storage?.getItem(DISMISSED_COMMIT_SESSION_KEY);
@@ -70,17 +79,16 @@ function readStorage(storage: Storage | undefined): string[] {
 // Dismissals persist per commit across reloads and tabs (localStorage), so a notice the
 // user closed does not come back on every refresh; a newer commit produces a new token.
 function readDismissedTokens(): string[] {
-  const local = typeof localStorage !== 'undefined' ? localStorage : undefined;
-  const session = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined;
-  return Array.from(new Set([...readStorage(local), ...readStorage(session)]));
+  return Array.from(new Set([
+    ...readStorage(getStorage('localStorage')),
+    ...readStorage(getStorage('sessionStorage')),
+  ]));
 }
 
 function writeDismissedTokens(tokens: string[]): string[] {
   const next = Array.from(new Set([...tokens, ...readDismissedTokens()])).slice(0, MAX_DISMISSED_TOKENS);
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(DISMISSED_COMMIT_SESSION_KEY, JSON.stringify(next));
-    }
+    getStorage('localStorage')?.setItem(DISMISSED_COMMIT_SESSION_KEY, JSON.stringify(next));
   } catch {
     /* ignore storage errors */
   }
