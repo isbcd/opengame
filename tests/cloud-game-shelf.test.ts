@@ -555,7 +555,19 @@ test('a conversation reads its outputs project as its workspace and by sandbox p
     const onlyOutputs = await openTaskWorkspaceFile(roots, '', 'assets/tree-only.png').catch(error => (error as Error).message);
     assert.equal(onlyOutputs, 'FILE_NOT_FOUND');
     await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/projects/_outputs/../secret.png'), /INVALID_FILE_PATH/);
-    await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/exports/tree.png'), /INVALID_FILE_PATH|FILE_NOT_FOUND/);
+    await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/exports/tree.png'), /INVALID_FILE_PATH/);
+
+    // With only its outputs project to browse, any other absolute path has no root, as before outputs existed.
+    const outputsOnly = await resolveBrowsableRoots(store.directory, { ...chat, artifacts: [] } as never);
+    assert.deepEqual(outputsOnly.map(root => root.key), ['workspace:chat-outputs']);
+    await assert.rejects(openTaskWorkspaceFile(outputsOnly, '', '/workspace/exports/tree.png'), /FILE_ROOT_NOT_FOUND/);
+    await assert.rejects(openTaskWorkspaceFile(outputsOnly, '', '/workspace/projects/_outputs/../secret.png'), /FILE_ROOT_NOT_FOUND/);
+    const ownFile = await openTaskWorkspaceFile(outputsOnly, '', '/workspace/projects/_outputs/assets/tree.png');
+    assert.equal(ownFile.path, 'assets/tree.png');
+    await ownFile.handle.close();
+    const relative = await openTaskWorkspaceFile(outputsOnly, '', 'assets/tree.png');
+    assert.equal(relative.rootKey, 'workspace:chat-outputs');
+    await relative.handle.close();
 
     // Without an outputs project the conversation has no Shelf workspace root.
     const plainRoots = await resolveBrowsableRoots(store.directory, { ...chat, remote: undefined } as never);

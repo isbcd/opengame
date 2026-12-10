@@ -1571,6 +1571,9 @@ export async function openTaskWorkspaceFile(
   if (sandboxFile) return openShelfFile(sandboxFile.root, sandboxFile.path);
 
   if (path.isAbsolute(trimmedRaw)) {
+    // A conversation that can browse only its outputs project has no root for any other absolute path, as before the
+    // outputs project existed (OPEND-6755).
+    if (roots.every(isOutputsRoot)) throw new Error('FILE_ROOT_NOT_FOUND');
     if (trimmedRaw.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
       throw new Error('INVALID_FILE_PATH');
     }
