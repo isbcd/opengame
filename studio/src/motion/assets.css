@@ -2942,6 +2942,24 @@ video.om-step-output-art {
   padding: var(--motion-space-12) var(--motion-space-20) 320px;
 }
 
+@media (forced-colors: none) {
+  .om-assets-page[data-image-dock="true"] .om-assets-main:has(> .om-image-guide) {
+    --guide-silver: color-mix(in srgb, var(--motion-creation-home-video-glow) 76%, var(--motion-creative-video));
+    background-image:
+      radial-gradient(ellipse 25% 70% at 102% 0%,
+        color-mix(in srgb, var(--guide-silver) 48%, transparent),
+        color-mix(in srgb, var(--guide-silver) 16%, transparent) 52%, transparent),
+      linear-gradient(to bottom, transparent, var(--ea-canvas) 62%),
+      linear-gradient(112deg, transparent 7%,
+        color-mix(in srgb, var(--motion-creative-video) 8%, transparent) 22%,
+        color-mix(in srgb, var(--guide-silver) 21%, transparent) 35%, transparent 51%);
+  }
+
+  .om-assets-main:has(> .om-image-guide) + .om-image-dock-shell {
+    --image-dock-shadow: 0 3px 28px 4px color-mix(in srgb, var(--motion-attribution-link) 32%, transparent), var(--motion-shadow-lg);
+  }
+}
+
 .om-assets-page[data-image-dock="true"] .om-assets-main:not(:has(.om-image-guide)) {
   background-image: radial-gradient(
     ellipse 58% 240px at 50% 0%,
@@ -3255,7 +3273,7 @@ video.om-step-output-art {
   border-radius: var(--motion-radius-step-18);
   background: var(--ea-canvas, var(--motion-bg));
   border: 1px solid var(--ea-border-strong, var(--motion-border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 8%, transparent), var(--motion-shadow-lg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 8%, transparent), var(--image-dock-shadow, var(--motion-shadow-lg));
   padding: var(--motion-space-12) var(--motion-space-14);
   display: grid;
   gap: var(--motion-space-8);
