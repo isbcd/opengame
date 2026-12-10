@@ -32,6 +32,8 @@ export interface ModelShowcaseGalleryProps {
   topSlot?: ReactNode;
   headerPromo?: ReactNode;
   headerCta?: ReactNode;
+  /** Shown under the summary: a model's own capabilities and plan offer. */
+  headerNote?: ReactNode;
   emptyCta?: ReactNode;
   /** Displays the source model name chip on cards when blending multiple models. */
   showCardModelBadge?: boolean;
@@ -184,6 +186,7 @@ export function ModelShowcaseGallery({
   topSlot,
   headerPromo,
   headerCta,
+  headerNote,
   emptyCta,
   showCardModelBadge = false,
   autoPlayFirstFold = false,
@@ -342,6 +345,7 @@ export function ModelShowcaseGallery({
               {headerPromo}
             </div>
             <p>{summary}</p>
+            {headerNote}
           </div>
 
           <div className="om-hub-editorial-controls">

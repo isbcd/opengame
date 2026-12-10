@@ -1,0 +1,250 @@
+import { useState, type MouseEvent, type ReactNode } from 'react';
+import type { AccountSummary } from '../../../shared/provider-directory';
+import { useI18n } from '../i18n/I18n';
+import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from './AccountSettings';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive, type CampaignEntrySource } from './campaignAttribution';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { send } from './reporting';
+import { routeUpgradeClick } from './upgradeRouting';
+import { normalizePlanTier, resolveBillingInterval } from './yearEndFlagships';
+import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndFields, type YearEndTargetTier } from './yearEndTracking';
+import styles from './HappyWanOffer.module.css';
+
+/**
+ * HappyWan video touchpoints (hw_01–hw_05). Each one tells the viewer what HappyWan can do on a paid plan and, where the
+ * viewer can act on it, opens the console plans dialog the same way the Year-End touchpoints do (`routeUpgradeClick`:
+ * a guest signs in first; public Pricing is the fallback). Tracking follows the Year-End three steps: `surface_view`
+ * (exposure), `ui_click` (click with its landing) and the checkout return (`entitlement_refresh_result`), joined by
+ * `entry_id`.
+ *
+ * Every number shown comes from the live catalogue (`account:happywan`: 480p–1080p, 2–30 s or automatic, seven aspect
+ * ratios, up to five reference images) or from copy the Year-End touchpoints already show. Free and Go do not include
+ * media generation (`planMediaEntitlement`), so the plan named is always "Plus and above".
+ */
+
+export { isHappyWanModel } from './happyWanModel';
+
+/** HappyWan Lite's whole range (catalogue `account:happywan-lite`): anything beyond it is a full-HappyWan option. */
+const LITE = { resolutions: ['480p'], durations: [5], ratios: ['16:9', '9:16', '1:1'], references: 1 } as const;
+
+export type HappyWanSelection = { resolution?: unknown; duration?: unknown; ratio?: unknown; references?: number };
+
+/** The chosen options that HappyWan Lite cannot make, as short labels in the order the composer shows them. */
+export function happyWanUpgradeOptions(selection: HappyWanSelection, t: (key: string, values?: Record<string, string | number>) => string): string[] {
+  const options: string[] = [];
+  const ratio = typeof selection.ratio === 'string' ? selection.ratio.trim() : undefined;
+  if (ratio && ratio !== 'adaptive' && !(LITE.ratios as readonly string[]).includes(ratio)) options.push(ratio);
+  const resolution = typeof selection.resolution === 'string' ? selection.resolution.trim().toLowerCase() : undefined;
+  if (resolution && !(LITE.resolutions as readonly string[]).includes(resolution)) options.push(resolution);
+  const duration = Number(selection.duration);
+  if (selection.duration !== undefined && selection.duration !== null && selection.duration !== '') {
+    if (!Number.isFinite(duration) || duration <= 0) options.push(t('Auto length'));
+    else if (!(LITE.durations as readonly number[]).includes(Math.round(duration))) options.push(t('{count}s', { count: Math.round(duration) }));
+  }
+  if ((selection.references ?? 0) > LITE.references) options.push(t('{count} references', { count: selection.references ?? 0 }));
+  return options;
+}
+
+export type HappyWanAudience = 'unknown' | 'guest' | 'needs_plus' | 'plus' | 'paid' | 'ultra';
+
+/** Who is looking: guest, an account whose plan has no video (Free / Go), Plus, Pro / Max, or Ultra; and whether it is annual. */
+export function happyWanAudience(account: Pick<AccountSummary, 'state' | 'plan' | 'billingInterval' | 'billingUnavailable'> | null | undefined, fallbackPlan?: string) {
+  if (!account) {
+    const tier = normalizePlanTier(fallbackPlan);
+    if (!tier) return { audience: 'unknown' as HappyWanAudience, annual: false, interval: undefined };
+    return { audience: audienceForTier(tier), annual: false, interval: undefined };
+  }
+  if (account.state !== 'signed-in') return { audience: 'guest' as HappyWanAudience, annual: false, interval: undefined };
+  if (account.billingUnavailable) return { audience: 'unknown' as HappyWanAudience, annual: false, interval: undefined };
+  const tier = normalizePlanTier(account.plan);
+  return { audience: tier ? audienceForTier(tier) : 'unknown' as HappyWanAudience, annual: resolveBillingInterval(account) === 'year', interval: resolveBillingInterval(account) };
+}
+
+/**
+ * Whether "switch to annual" applies: a paid plan not billed yearly. Ultra needs a known monthly interval, matching
+ * the sidebar card (ye_04), which hides Ultra when the interval is unknown.
+ */
+export function canSwitchToAnnual({ audience, annual, interval }: ReturnType<typeof happyWanAudience>) {
+  if (annual) return false;
+  if (audience === 'ultra') return interval === 'month';
+  return audience === 'plus' || audience === 'paid';
+}
+
+function audienceForTier(tier: NonNullable<ReturnType<typeof normalizePlanTier>>): HappyWanAudience {
+  if (tier === 'free' || tier === 'go') return 'needs_plus';
+  if (tier === 'plus') return 'plus';
+  if (tier === 'ultra') return 'ultra';
+  if (tier === 'pro' || tier === 'max') return 'paid';
+  return 'unknown';
+}
+
+export type HappyWanTouchpoint = 'hw_02' | 'hw_03' | 'hw_04' | 'hw_05';
+export type HappyWanVariant = 'sign_in_first' | 'needs_plus' | 'go_annual' | 'high_speed_queue';
+
+const SOURCE: Record<HappyWanTouchpoint, CampaignEntrySource> = {
+  hw_02: 'opengame_happywan_hub',
+  hw_03: 'opengame_happywan_params',
+  hw_04: 'opengame_happywan_generating',
+  hw_05: 'opengame_happywan_result',
+};
+const HOOK = { hw_02: 'happywan_hub', hw_03: 'happywan_params', hw_04: 'happywan_generating', hw_05: 'happywan_result' } as const;
+const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'month' | 'year' }> = {
+  sign_in_first: { tier: 'plus' },
+  needs_plus: { tier: 'plus' },
+  go_annual: { interval: 'year' },
+  high_speed_queue: { tier: 'pro' },
+};
+
+type OfferPage = 'explore' | 'model_hub' | 'creative_studio';
+
+export function happyWanOfferFields(touchpoint: 'hw_01' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
+  const target = TARGET[variant];
+  return {
+    ...yearEndFields(touchpoint, { account, campaign, ...(target.tier ? { targetTier: target.tier } : {}), ...(target.interval ? { targetInterval: target.interval } : {}) }),
+    offer_variant: variant,
+  };
+}
+
+/**
+ * One HappyWan offer line: an icon, the copy and an upgrade link. Mount it only when it should show; it reports one
+ * exposure per mount (or per changed offer) and rotates its `entry_id` after each click.
+ */
+export function HappyWanOffer({ touchpoint, variant, page, account, campaign, studioId, copy, cta, layout = 'line', testId, onUpgrade }: {
+  touchpoint: HappyWanTouchpoint;
+  variant: HappyWanVariant;
+  page: OfferPage;
+  account: AccountSummary | null | undefined;
+  campaign: boolean;
+  studioId: string;
+  copy: ReactNode;
+  cta: string;
+  /** `line`: inline beside other controls; `bar`: a full-width strip; `footer`: inside a dialog footer. */
+  layout?: 'line' | 'bar' | 'footer';
+  testId?: string;
+  onUpgrade?: () => void;
+}) {
+  const { locale } = useI18n();
+  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const hookId = HOOK[touchpoint];
+  const source = SOURCE[touchpoint];
+  const context = { studioId, modality: 'video' as const };
+  const markCheckoutReturn = useCheckoutReturnRefresh(page, hookId, context);
+  const fields = happyWanOfferFields(touchpoint, variant, account, campaign);
+  const common = { hook_id: hookId, studio_id: studioId, modality: 'video' as const, hub_id: 'happywan' };
+  useYearEndExposure(true, yearEndExposureKey(fields, `${variant}|${entryId}`), () =>
+    send('surface_view', { page_name: page, area: 'model_offer', element: 'upgrade', ...fields, ...common, entry_id: entryId }));
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    const clickedId = entryId;
+    const method = interactionMethod(event);
+    event.currentTarget.href = campaignPricingUrl(locale, source, clickedId, context);
+    markCheckoutReturn(clickedId);
+    routeUpgradeClick(event, source, clickedId, {
+      context,
+      report: destination => send('ui_click', {
+        page_name: page, area: 'model_offer', element: 'open_upgrade', ...fields, ...common, entry_id: clickedId, destination, interaction_method: method,
+      }),
+    });
+    onUpgrade?.();
+    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+  };
+  return <div className={styles.offer} data-layout={layout} data-variant={variant} data-campaign={campaign ? 'year-end' : undefined} role="note" data-testid={testId}>
+    <span className={styles.icon} aria-hidden="true">
+      <RemixIcon name={variant === 'needs_plus' || variant === 'sign_in_first' ? 'lock-line' : variant === 'high_speed_queue' ? 'flashlight-fill' : 'sparkling-line'} size={13} />
+    </span>
+    <span className={styles.copy}>{copy}</span>
+    <a className={styles.cta} href={campaignPricingUrl(locale, source, entryId, context)} {...pricingLinkTargetProps()}
+      onClick={open} onAuxClick={event => { if (event.button === 1) open(event); }}>
+      {cta}<RemixIcon name="arrow-right-up-line" size={12} />
+    </a>
+  </div>;
+}
+
+/** hw_02 · Model Hub: HappyWan's capabilities, then what this viewer's plan needs to use them. */
+export function HappyWanHubOffer() {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const viewer = happyWanAudience(account);
+  const { audience } = viewer;
+  const offer = audience === 'guest'
+    ? { variant: 'sign_in_first' as const, copy: t('HappyWan runs on Plus and above'), cta: t('View plans') }
+    : audience === 'needs_plus'
+      ? { variant: 'needs_plus' as const, copy: campaign ? t('HappyWan needs Plus or above · Year-End annual up to 60% off') : t('HappyWan needs Plus or above'), cta: t('Upgrade') }
+      : campaign && canSwitchToAnnual(viewer)
+        ? { variant: 'go_annual' as const, copy: t('Switch to annual: HappyWan up to 365 days unlimited'), cta: t('Switch to annual') }
+        : null;
+  return <div className={styles.hub} data-testid="happywan-hub-offer">
+    <ul className={styles.caps} aria-label={t('HappyWan capabilities')}>
+      {[t('Up to 1080p'), t('Up to 30s per clip'), t('7 aspect ratios'), t('Up to 5 reference images')].map(label => <li key={label} className={styles.cap}>{label}</li>)}
+    </ul>
+    {offer && <HappyWanOffer touchpoint="hw_02" page="model_hub" studioId="model-hub" layout="bar" account={account} campaign={campaign} {...offer} />}
+  </div>;
+}
+
+/**
+ * hw_03 · Composer parameters: a guest, Free or Go account chose a HappyWan option beyond HappyWan Lite. Names the
+ * options and the plan that makes them. Nothing shows for Plus and above, or while every choice is within Lite.
+ */
+export function HappyWanParamsOffer({ selection, studioId }: { selection: HappyWanSelection; studioId: string }) {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const { audience } = happyWanAudience(account);
+  const options = happyWanUpgradeOptions(selection, t);
+  if ((audience !== 'guest' && audience !== 'needs_plus') || options.length === 0) return null;
+  const variant = audience === 'guest' ? 'sign_in_first' as const : 'needs_plus' as const;
+  return <HappyWanOffer touchpoint="hw_03" variant={variant} page="creative_studio" studioId={studioId} account={account} campaign={campaign}
+    testId="happywan-params-offer"
+    copy={t('HappyWan {options} needs Plus or above', { options: options.join(' · ') })}
+    cta={variant === 'sign_in_first' ? t('Sign in to unlock') : t('Upgrade')} />;
+}
+
+/** hw_04 · A HappyWan job is queued or generating on Plus: Pro and above use the high-speed queue. */
+export function HappyWanGeneratingOffer({ studioId }: { studioId: string }) {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  if (happyWanAudience(account).audience !== 'plus') return null;
+  return <HappyWanOffer touchpoint="hw_04" variant="high_speed_queue" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
+    testId="happywan-generating-offer" copy={t('Pro and above use the high-speed queue')} cta={t('Upgrade')} />;
+}
+
+/** hw_05 · A finished HappyWan video during Year-End, for a paid plan not yet annual: annual makes HappyWan unlimited. */
+export function HappyWanResultOffer({ studioId }: { studioId: string }) {
+  const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  if (!campaign || !canSwitchToAnnual(happyWanAudience(account))) return null;
+  return <HappyWanOffer touchpoint="hw_05" variant="go_annual" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
+    layout="footer" testId="happywan-result-offer"
+    copy={t('Year-End annual: HappyWan up to 365 days unlimited · up to 60% off')} cta={t('Switch to annual')} />;
+}
+
+/** hw_01 · Explore card chip: shown during Year-End to anyone not already annual. Display only. */
+export function useHappyWanCardOffer() {
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const viewer = happyWanAudience(account);
+  // Guests and Free / Go see what annual brings; paid plans see it while they are not yet annual.
+  const show = campaign && (viewer.audience === 'guest' || viewer.audience === 'needs_plus' || canSwitchToAnnual(viewer));
+  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const fields = happyWanOfferFields('hw_01', 'go_annual', account, campaign);
+  useYearEndExposure(show, yearEndExposureKey(fields, entryId), () =>
+    send('surface_view', { page_name: 'explore', area: 'model_offer', element: 'upgrade', ...fields, hook_id: 'happywan_card', entry_id: entryId, hub_id: 'happywan', modality: 'video' }));
+  return {
+    show,
+    /** Fields the card's own click adds, so the click joins this chip's exposure; the next view gets a new entry. */
+    clickFields: () => {
+      if (!show) return {};
+      const clicked = { ...fields, hook_id: 'happywan_card' as const, entry_id: entryId };
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+      return clicked;
+    },
+  };
+}
+
+export function HappyWanCardChip() {
+  const { t } = useI18n();
+  return <span className={styles.chip} aria-hidden="true"><RemixIcon name="sparkling-line" size={11} />{t('Annual: HappyWan up to 365 days unlimited')}</span>;
+}

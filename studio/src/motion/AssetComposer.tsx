@@ -6,6 +6,7 @@ import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type Libra
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
+import { HappyWanGeneratingOffer, HappyWanParamsOffer, isHappyWanModel } from './HappyWanOffer';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -897,6 +898,16 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {modelPickerNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  // HappyWan touchpoints: options beyond HappyWan Lite (hw_03) and a queued or generating job on Plus (hw_04).
+  const happyWanModel = draft.modality === 'video' && isHappyWanModel(parameterModel?.id, parameterModel?.label, preferred?.id);
+  const happyWanParamsOffer = happyWanModel && <HappyWanParamsOffer studioId={effectiveStudioId} selection={{
+    resolution: parameters.values.resolution ?? parameterModel?.defaults?.resolution,
+    duration: parameters.values.duration,
+    ratio: parameters.values.aspect_ratio ?? parameters.values.ratio,
+    references: draft.references.length,
+  }} />;
+  const happyWanGeneratingOffer = latest && (latest.state === 'queued' || latest.state === 'running') && isHappyWanModel(latest.model?.id, latest.model?.label)
+    && <HappyWanGeneratingOffer studioId={effectiveStudioId} />;
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const showStudioBatch = !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
@@ -1395,7 +1406,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 </Tooltip>
               )}
               {modelPickerControl && <div className="om-creation-model om-dock-model-slot">{modelPickerControl}</div>}
-              {generationSettings}
+              {generationSettings}{happyWanParamsOffer}
             </div>
             <div className="om-dock-actions">
               {generate}
@@ -1426,13 +1437,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {isVideoSidebar ? (
         <>
           <div className="om-asset-direct-scroll">
-            {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />{happyWanGeneratingOffer}</div>}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}
               {renderCapabilityControls()}
               {promptField}
-              {generationSettings}
+              {generationSettings}{happyWanParamsOffer}
               {setup}
               {modelNotice}
               {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
@@ -1442,7 +1453,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         </>
       ) : (
         <div className="om-asset-direct-scroll">
-          {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+          {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />{happyWanGeneratingOffer}</div>}
           <div className="om-asset-direct">
             {draft.target && <div className="om-card om-asset-edit-target"><span><RemixIcon name="history-line" size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="plain" className="om-nav-item" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}
             {!scene && <div className="om-creation-types" role="group" aria-label={t('Media type')}>{creationKinds.map(item => <Button variant="plain" key={item.id} className="om-creation-type" data-tone={item.id} aria-pressed={draft.modality === item.id} disabled={Boolean(draft.target) && item.id !== draft.modality} onClick={() => setDraft({ ...draft, modality: item.id, model: undefined, parameters: undefined, ...(item.id === 'audio' ? { references: [] } : {}) })}><span className="om-creation-icon" data-tone={item.id}><RemixIcon name={item.icon} size={20} /></span><span>{t(item.label)}</span>{draft.modality === item.id && <RemixIcon name="check-line" size={13} />}</Button>)}</div>}
@@ -1452,11 +1463,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             {promptField}
             {!mediaWorkspace && <><div className="om-creation-model">{modelPicker}</div>{setup}{modelNotice}</>}
             {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
-            {!mediaWorkspace && generationSettings}
+            {!mediaWorkspace && generationSettings}{!mediaWorkspace && happyWanParamsOffer}
           </div>
           {mediaWorkspace && <>
             <div className="om-creation-submit om-media-parameters">
-              {generationSettings}
+              {generationSettings}{happyWanParamsOffer}
               <div className="om-creation-model">{modelPicker}</div>
               {setup}
               {modelNotice}

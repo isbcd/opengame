@@ -13,6 +13,7 @@ import { useRotatingIndex } from './HomePromptBox';
 import { HomeModelGrid } from './HomeModelGrid';
 import { HorizontalRail } from './HorizontalRail';
 import type { StudioDestination } from './creativeStudios';
+import { HappyWanCardChip, useHappyWanCardOffer } from './HappyWanOffer';
 import happyWanPreviewVideo from './model-hubs/hellowan/explore-featured-happywan.mp4?no-inline';
 import happyWanWordmark from './model-hubs/hellowan/wordmark.webp';
 import nanoBananaHeroVideo from './model-hubs/nano-banana-3/explore-featured-nano-banana-3.mp4?no-inline';
@@ -122,7 +123,9 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta
   );
 }
 
-function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
+function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: (extra?: Record<string, unknown>) => void }) {
+  // hw_01: the Year-End annual chip; the card's own click carries the chip's entry so the two join.
+  const offer = useHappyWanCardOffer();
   return (
     <Button
       variant="plain"
@@ -130,8 +133,9 @@ function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
       className="om-home-card om-home-studio om-home-model om-home-model-hellowan"
       data-hub={hub.id}
       aria-label={hub.title}
-      onClick={onOpen}
+      onClick={() => onOpen(offer.clickFields())}
     >
+      {offer.show && <HappyWanCardChip />}
       <FeaturedModelPreview active={active} poster={hub.poster} src={happyWanPreviewVideo}
         posterClassName="om-home-hellowan-art" videoClassName="om-home-hellowan-video" />
       <span className="om-home-hellowan-lockup" aria-hidden="true">
@@ -168,19 +172,19 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
   );
 }
 
-function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
+function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: (extra?: Record<string, unknown>) => void }) {
   const { t } = useI18n();
   if (hub.id === 'nano-banana-3') {
-    return <NanoBananaFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
+    return <NanoBananaFeaturedCard hub={hub} active={active} onOpen={() => onOpen()} />;
   }
   if (hub.id === 'happywan') {
     return <HappyWanFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
   if (hub.id === 'seedance-2-5') {
-    return <SeedanceFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
+    return <SeedanceFeaturedCard hub={hub} active={active} onOpen={() => onOpen()} />;
   }
   return (
-    <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={onOpen}>
+    <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={() => onOpen()}>
       <img src={hub.poster} alt="" loading="lazy" />
       <span className="om-home-studio-label om-home-model-label">
         <small>{t(hub.vendor)}</small>
@@ -277,9 +281,10 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
       <section ref={modelsRef} className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
           {modelHubCards.map(hub => (
-            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={() => {
+            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={extra => {
               const entryId = cardEntryIds.current.get(hub.id);
-              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(entryId ? { entry_id: entryId } : {}) } as Record<string, string>);
+              // A shown HappyWan chip (hw_01) puts its own entry on the click, so the chip's exposure and the click join.
+              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(entryId ? { entry_id: entryId } : {}), ...extra } as Record<string, string>);
               onOpenModelHub(hub.id);
             }} />
           ))}

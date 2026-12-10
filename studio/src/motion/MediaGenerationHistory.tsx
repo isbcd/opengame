@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { assetMediaUrl, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob, Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
+import { HappyWanResultOffer, isHappyWanModel } from './HappyWanOffer';
 import {
   DEFAULT_VIRTUALIZE_THRESHOLD,
   packJustifiedGenerationRows,
@@ -356,6 +357,7 @@ function GenerationLightbox({
               </Button>
             )}
           </div>
+          {asset.modality === 'video' && isHappyWanModel(version.model, modelName) && <HappyWanResultOffer studioId="cinema" />}
         </footer>
       </div>
     </div>

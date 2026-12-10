@@ -223,6 +223,9 @@ export const entitlementHookIds = [
   'agent_media_gate',
   // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
   'bf_modal_image', 'bf_modal_discount',
+  // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): Explore card, model hub, composer parameters,
+  // a generating job and a finished video.
+  'happywan_card', 'happywan_hub', 'happywan_params', 'happywan_generating', 'happywan_result',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.
@@ -231,12 +234,17 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
 // Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
-export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12'] as const;
+// hw_01–hw_05: the HappyWan video touchpoints, reported on the same funnel (studio/src/motion/HappyWanOffer.tsx).
+export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12',
+  'hw_01', 'hw_02', 'hw_03', 'hw_04', 'hw_05'] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
   plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],
   // Which copy variant the touchpoint showed: the account-menu low-quota nudge, or the sidebar card's annual-first strategy.
-  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max'] } as const;
+  // HappyWan touchpoints: sign in first (guest), the plan does not include video (Free / Go), switch to annual, or the
+  // high-speed queue on Pro and above.
+  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max',
+    'sign_in_first', 'needs_plus', 'go_annual', 'high_speed_queue'] } as const;
 // Workspace assets: which shelf the library shows and what kind of media an action is about.
 const assetKind = ['all', 'image', 'video', 'audio', 'trash'] as const;
 const modality = ['image', 'video', 'audio'] as const;
@@ -508,6 +516,8 @@ export const omEvents = {
       'game_composer', 'game_market', 'game_leaderboard', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_sidebar', 'game_build_wait', 'game_remix', 'web_publish', 'game_publish',
       'command_palette', 'template_zero_result_skills', 'entitlement_modal', 'entitlement_gate',
       'sidebar', 'account_menu', 'model_picker', 'generation_params',
+      // A model's own plan offer beside its controls (the HappyWan touchpoints hw_01–hw_05).
+      'model_offer',
       'game_share_guide', 'ads_hero', 'ads_kits', 'ads_templates', 'ads_recreate', 'ads_workbench'],
     element: ['new_creation', 'recent_session', 'open_project', 'select_template', 'copy_template',
       'select_work', 'select_chapter', 'browse_timeline', 'expand_learning', 'compare_brands',
@@ -605,7 +615,7 @@ export const omEvents = {
   surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'explore_spotlight', 'game_market', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_community', 'game_remix', 'hub_header', 'provider_detail', 'ads_recreate', 'ads_workbench',
       'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait',
       // Explore's model hub cards (HappyWan's featured card among them), reported with hub_id.
-      'explore_featured'],
+      'explore_featured', 'model_offer'],
     // slide: one channel of the Explore Year-End arcade hero became the one on screen (slide_id, position).
     element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'prompt', 'pricing_entry', 'upgrade', 'tier_badge', 'composer', 'slide'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],

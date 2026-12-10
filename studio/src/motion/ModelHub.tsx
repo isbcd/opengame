@@ -12,6 +12,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
+import { HappyWanHubOffer } from './HappyWanOffer';
 import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
 import type { GameCard } from '../../../shared/game-contract';
@@ -255,6 +256,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
             searchQuery={query}
             headerPromo={headerPromo}
             headerCta={primaryCta}
+            headerNote={hub.id === 'happywan' ? <HappyWanHubOffer /> : undefined}
             emptyCta={primaryCta}
             onRemix={launchShowcaseRemix}
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}

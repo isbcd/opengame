@@ -5,6 +5,7 @@ import { AccountStatus, useAccountSignIn } from './AccountSettings';
 import { useRef, type ReactNode } from 'react';
 import { MultimodalOfferCard, MultimodalUpgradeCard } from './MultimodalOfferCard';
 import { useI18n } from '../i18n/I18n';
+import { isHappyWanModel } from './happyWanModel';
 import type { StudioDestination } from './creativeStudios';
 import { captureCurrentPlan, refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -23,7 +24,12 @@ export function ProviderSetupNotice({ message, children }: {
   </div>;
 }
 
-function generationOfferCopy({ scene }: StudioDestination, kind: OfferKind) {
+function generationOfferCopy({ scene, model }: StudioDestination, kind: OfferKind) {
+  // HappyWan's own capabilities (catalogue `account:happywan`) and the plan that runs it.
+  if (scene.modality === 'video' && isHappyWanModel(model)) return {
+    title: 'HappyWan: up to 1080p and 30s per clip',
+    details: 'Plus and above · Year-End annual up to 60% off',
+  };
   if (scene.modality === 'image') return {
     title: '10 flagships unlimited up to 365 days',
     details: kind === 'upgrade' ? 'Year-End · Up to 60% off · Go from $7/mo' : 'Nano3, Seedream 5.5, Seedream 5.0 & more',

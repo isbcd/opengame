@@ -1,0 +1,170 @@
+/* HappyWan offer line (hw_02–hw_05): a borderless tonal strip with one link. Shares the Year-End studio bar's
+   tokens (StudioFreeGateCard) so the two read as one family. */
+.offer {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-xs);
+  line-height: 1.45;
+}
+
+.offer[data-layout="line"] {
+  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-6) var(--motion-space-10);
+}
+
+.offer[data-layout="bar"] {
+  width: 100%;
+  padding: var(--motion-space-8) var(--motion-space-12);
+}
+
+.offer[data-layout="footer"] {
+  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-6) var(--motion-space-10);
+  background: var(--motion-panel);
+}
+
+.offer[data-campaign="year-end"] {
+  background:
+    radial-gradient(
+      ellipse 88% 200% at 92% 50%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent) 48%,
+      transparent 82%
+    ),
+    var(--motion-yearend-arcade-ink-deep);
+  color: var(--motion-yearend-arcade-headline);
+}
+
+:global([data-theme="paper"]) .offer[data-campaign="year-end"] {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+  );
+  color: var(--motion-strong);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--motion-creation-home-accent);
+}
+
+:global([data-theme="paper"]) .icon {
+  color: var(--motion-success);
+}
+
+.copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--motion-weight-medium);
+  color: inherit;
+}
+
+.offer:not([data-campaign]) .copy {
+  color: var(--motion-muted);
+}
+
+.cta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--motion-space-4);
+  height: 26px;
+  padding: 0 var(--motion-space-10);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-creation-home-accent);
+  color: var(--motion-creation-home-accent-ink);
+  font-weight: var(--motion-weight-bold);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.cta:hover,
+.cta:focus-visible {
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 88%, var(--motion-strong));
+  color: var(--motion-creation-home-accent-ink);
+  text-decoration: none;
+}
+
+.cta:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
+}
+
+.offer[data-campaign="year-end"] .cta {
+  background: var(--motion-yearend-arcade-white);
+  color: var(--motion-yearend-arcade-ink-deep);
+}
+
+.offer[data-campaign="year-end"] .cta:hover,
+.offer[data-campaign="year-end"] .cta:focus-visible {
+  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 88%, var(--motion-yearend-arcade-orchid-bright));
+  color: var(--motion-yearend-arcade-ink-deep);
+}
+
+/* hw_02: HappyWan's capabilities as quiet chips above the offer line. */
+.hub {
+  display: grid;
+  gap: var(--motion-space-8);
+  margin-top: var(--motion-space-12);
+  max-width: 720px;
+}
+
+.caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cap {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--motion-space-8);
+  border-radius: var(--motion-radius-pill);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-text);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+}
+
+/* hw_01: a display-only chip on the Explore card (the card itself is the click). */
+.chip {
+  position: absolute;
+  left: var(--motion-space-12);
+  bottom: var(--motion-space-12);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  max-width: calc(100% - 2 * var(--motion-space-12));
+  height: 22px;
+  padding: 0 var(--motion-space-8);
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-yearend-arcade-ink-deep);
+  color: var(--motion-yearend-arcade-headline);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-step-10);
+  font-weight: var(--motion-weight-bold);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
