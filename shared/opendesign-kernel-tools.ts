@@ -188,7 +188,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_read',
     title: 'OpenDesign · Asset Read',
     description:
-      'Read workspace assets, pinned asset versions, and Brand Kits. action=read returns native image/audio content blocks (and 1-12 frame contact sheets for video) at a pinned assetId/versionId for direct visual/audio inspection.',
+      'Read workspace assets, pinned asset versions, and Brand Kits. action=list filters by modality, source (render = exported videos saved to the library) and query. action=read returns native image/audio content blocks (and 1-12 frame contact sheets for video) at a pinned assetId/versionId for direct visual/audio inspection.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
@@ -196,6 +196,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         versionId: uuid,
         kitId: idStr,
         modality: { enum: ['image', 'video', 'audio', '3d'] },
+        source: { enum: ['upload', 'generated', 'render'] },
         query: { type: 'string', maxLength: 200 },
         timestamps: { type: 'array', maxItems: 12, items: { type: 'number', minimum: 0 } },
         offset: { type: 'integer', minimum: 0 },
