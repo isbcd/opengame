@@ -2897,7 +2897,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(onCreated).toHaveBeenCalledTimes(2);
 });
 
-it('places the Image dock reference tray between mode tabs and prompt card and opens @ mentions on direct typing', async () => {
+it('keeps references above the Image prompt card, embeds mode tabs above the prompt and supports typed @ mentions', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const flare: Model = {
     id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
@@ -2926,9 +2926,10 @@ it('places the Image dock reference tray between mode tabs and prompt card and o
 
   await act(async () => renderDock());
   const dockRoot = container.querySelector('.om-image-dock-composer')!;
-  const childClasses = [...dockRoot.children].map(el => el.className);
-  expect(childClasses.indexOf('om-image-dock-scenes')).toBeLessThan(childClasses.indexOf('om-dock-above-tray'));
-  expect(childClasses.indexOf('om-dock-above-tray')).toBeLessThan(childClasses.indexOf('om-image-dock-card'));
+  const card = dockRoot.querySelector('.om-dock-above-tray + .om-image-dock-card');
+  expect(card).not.toBeNull();
+  expect(card!.querySelector('.om-image-dock-scenes + .om-dock-prompt-row textarea')).not.toBeNull();
+  expect(card!.querySelector('.om-image-dock-scenes .om-dock-scene-tabs')).not.toBeNull();
   // No explicit @ button clutters the Image dock prompt row.
   expect(container.querySelector('.om-dock-mention-btn')).toBeNull();
 

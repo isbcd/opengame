@@ -127,16 +127,9 @@ export const videoGuidePresets: readonly [VideoGuidePreset, VideoGuidePreset, Vi
   },
 ];
 
-interface CuratedImageIdea extends SceneExample {
-  readonly tag: string;
-  readonly spec: string;
-}
-
-const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
+const atelierImageIdeas: readonly [SceneExample, ...SceneExample[]] = [
   {
     title: 'Fire escape emerald trench',
-    tag: '35mm Cinema',
-    spec: '16:9 · 2K',
     prompt: 'A dramatic low-angle 35mm film portrait of a young East Asian woman on a wet iron fire escape at night in an avant-garde geometric trench coat, deep emerald ambient lighting and warm amber key beam.',
     poster: imageCuratedTrench,
     posterAspect: 16 / 9,
@@ -144,8 +137,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Exploding gold powder stage',
-    tag: 'Kinetic Motion',
-    spec: '1:1 · 2K',
     prompt: 'A performer standing on a pitch-black stage with arms outstretched inside an exploding cloud of fine golden dust illuminated by one diagonal warm spotlight beam, high-contrast chiaroscuro frozen with fast shutter.',
     poster: imageCuratedPowder,
     posterAspect: 1,
@@ -153,8 +144,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Monolith over misty ocean',
-    tag: 'Architecture',
-    spec: '1:1 · 2K',
     prompt: 'A monolithic brutalist concrete block hovering above a calm misty dark ocean, warm glowing glass interior cutout and cantilevered deck with a tiny silhouetted figure, hyper-minimalist architectural composition.',
     poster: imageCuratedMonolith,
     posterAspect: 1,
@@ -162,8 +151,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Prismatic magenta fencers',
-    tag: 'Prismatic Light',
-    spec: '2:3 · 2K',
     prompt: 'Two white-clad fencers dueling in thick fog washed in deep magenta light, an intense white backlight piercing between them and casting iridescent rainbow lens flares across the foreground.',
     poster: imageCuratedFencers,
     posterAspect: 2 / 3,
@@ -171,8 +158,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Suspended silver cameras',
-    tag: 'Industrial Design',
-    spec: '2:3 · 2K',
     prompt: 'Two brushed silver compact digital cameras suspended by thin black cords against a dark seamless studio backdrop, front and side profile views showing extended black zoom lenses and soft metallic highlights.',
     poster: imageCuratedCameras,
     posterAspect: 2 / 3,
@@ -417,7 +402,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       title="Relight with flexible lighting controls"
       description="Adjust light direction, color temperature, and mood to make any photo look its best." />
   );
-  const options = destination.studio.id === 'design' && scene.id === 'text-to-image'
+  const designImage = destination.studio.id === 'design';
+  const curatedDeck = designImage && scene.id === 'text-to-image';
+  const options = curatedDeck
     ? atelierImageIdeas
     : studioExamples(destination);
   const idea = options[selected] ?? options[0];
@@ -569,69 +556,47 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
     </section>;
   }
   const [heroBefore, heroAfter] = t('Start creating with {model}').split('{model}');
-  const designImage = destination.studio.id === 'design';
-  const curatedDeck = designImage && scene.id === 'text-to-image';
   const canvas = sceneLayout(scene) === 'canvas';
   return canvas ? <section className="om-canvas-ideas" data-curated={curatedDeck || undefined}>
     {curatedDeck && (
       <header className="om-canvas-head">
-        <span className="om-canvas-kicker">{t('Curated visual studio')}</span>
         <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
         <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
       </header>
     )}
     <div className="om-canvas-deck" data-curated={curatedDeck || undefined} role="group" aria-label={t('Try an idea')}>{options.map((item, index) => {
-      const curatedItem = curatedDeck ? (item as CuratedImageIdea) : undefined;
-      let rel = index - selected;
-      if (curatedDeck && options.length >= 5) {
+      if (curatedDeck) {
+        let rel = index - selected;
         if (rel > 2) rel -= options.length;
         if (rel < -2) rel += options.length;
+        return <div key={item.title} className="om-canvas-card" data-rel={rel}>
+          <Button variant="plain" className="om-canvas-card-select" aria-label={t(item.title)}
+            aria-pressed={index === selected} onClick={() => setSelected(index)}>
+            <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
+            <span className="om-canvas-card-scrim" aria-hidden="true" />
+            <span className="om-canvas-card-meta"><strong>{t(item.title)}</strong></span>
+          </Button>
+          <Button variant="primary" size="sm" className="om-canvas-card-remix"
+            aria-label={`${t('Remix')} · ${t(item.title)}`}
+            onClick={() => { setSelected(index); onPrompt(t(item.prompt)); }}>
+            {t('Remix')}
+          </Button>
+        </div>;
       }
-      const cardStyle = curatedDeck ? ({ '--rel': rel } as CSSProperties) : undefined;
-      return <Button
-        variant="plain"
-        key={item.title}
-        className={curatedDeck ? 'om-canvas-card' : undefined}
-        style={cardStyle}
-        aria-label={t(item.title)}
-        aria-pressed={index === selected}
-        data-current={index === selected}
-        data-rel={curatedDeck ? String(rel) : undefined}
-        onClick={() => { setSelected(index); if (!designImage) onPrompt(t(item.prompt)); }}
-      >
+      return <Button key={item.title} variant="plain" aria-label={t(item.title)}
+        aria-pressed={index === selected} data-current={index === selected}
+        onClick={() => { setSelected(index); if (!designImage) onPrompt(t(item.prompt)); }}>
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
-        {curatedItem && <>
-          <span className="om-canvas-card-scrim" aria-hidden="true" />
-          <span className="om-canvas-card-top" aria-hidden="true">
-            <span className="om-canvas-card-tag">{t(curatedItem.tag)}</span>
-            <span className="om-canvas-card-spec">{curatedItem.spec}</span>
-          </span>
-          <span className="om-canvas-card-meta" aria-hidden="true">
-            <strong>{t(curatedItem.title)}</strong>
-          </span>
-        </>}
         {item.credit && <small className="om-scene-credit">{item.credit}</small>}
       </Button>;
     })}</div>
     {!curatedDeck && <>
       <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
       <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
-    </>}
-    {curatedDeck ? (
-      <div className="om-canvas-prompt-bar">
-        <div className="om-canvas-prompt-copy">
-          <span className="om-canvas-prompt-badge">{t(idea.title)}</span>
-          <span className="om-canvas-prompt-preview">{t(idea.prompt)}</span>
-        </div>
-        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
-          <RemixIcon name="add-line" size={15} />{t('Use this example')}
-        </Button>
-      </div>
-    ) : (
       <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
         <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
-    )}
+    </>}
   </section> : <section className="om-scene-guide om-scene-hero">
     <div className="om-scene-hero-stage">
       {scene.id === 'speech'

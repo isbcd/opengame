@@ -632,19 +632,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
 
       if (!dockCollapsed) {
-        const floatingRails = composer.querySelectorAll<HTMLElement>('.om-image-dock-scenes, .om-dock-above-tray');
-        floatingRails.forEach((rail, idx) => {
-          if (typeof rail.animate !== 'function') return;
-          anims.push(rail.animate([
+        const tray = composer.querySelector<HTMLElement>('.om-dock-above-tray');
+        if (tray && typeof tray.animate === 'function') {
+          anims.push(tray.animate([
             { opacity: 0, transform: 'translateY(18px) scale(0.94)' },
             { opacity: 1, transform: 'translateY(0) scale(1)' },
           ], {
             duration: 320,
-            delay: 75 + idx * 25,
+            delay: 75,
             easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
             fill: 'backwards',
           }));
-        });
+        }
       }
       dockAnimsRef.current = anims;
     }
@@ -1274,25 +1273,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
-      {(dockHeader || showCollapseHandle) && (
-        <div className="om-image-dock-scenes">
-          {dockHeader}
-          {showCollapseHandle && (
-            <Tooltip label={t('Collapse composer')} wrap>
-              <IconButton
-                variant="plain"
-                className="om-dock-collapse-btn"
-                aria-label={t('Collapse composer')}
-                icon={<RemixIcon name="arrow-down-s-line" size={16} />}
-                onClick={() => {
-                  captureDockSurfaceRect();
-                  onDockCollapsedChange?.(true);
-                }}
-              />
-            </Tooltip>
-          )}
-        </div>
-      )}
       {hasDockAboveTray && (
         <div className="om-dock-above-tray">
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
@@ -1305,6 +1285,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )}
       <div className="om-image-dock-card" data-dragging={draggingFiles || undefined}>
         <div className="om-dock-body">
+          {(dockHeader || showCollapseHandle) && (
+            <div className="om-image-dock-scenes">
+              {dockHeader}
+              {showCollapseHandle && (
+                <Tooltip label={t('Collapse composer')} wrap>
+                  <IconButton
+                    variant="ghost"
+                    aria-label={t('Collapse composer')}
+                    icon={<RemixIcon name="arrow-down-s-line" size={16} />}
+                    onClick={() => {
+                      captureDockSurfaceRect();
+                      onDockCollapsedChange?.(true);
+                    }}
+                  />
+                </Tooltip>
+              )}
+            </div>
+          )}
           <div className="om-dock-prompt-row">
             <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
             <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt om-dock-prompt-input" rows={2} />
