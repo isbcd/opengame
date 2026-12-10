@@ -8395,6 +8395,66 @@ test('a Pilot turn the user stops leaves its undelivered game unfinished without
   }
 }));
 
+test('an edit that leaves an already playable game not ready ends with an unfinished card for the turn (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Failed Edit', multiplayer: false, genre: 'casual' }, 'Failed Edit');
+  const gameId = created.game.id;
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  // The edit's delivery failed its check, so the game went back to building.
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-edit', shelfRevision: '1' } as typeof card : card;
+  };
+  games.promoteIfValid = async (id: string) => games.get(id);
+  const scenarios: Array<{ name: string; delivered: string; state: 'idle' | 'cancelled'; expected: Array<[string, string, string | undefined]> }> = [
+    { name: 'checked', delivered: '4', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    { name: 'stopped', delivered: '4', state: 'cancelled', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    // A delivery that names the earlier revision cannot reuse that card: the earlier card stays playable.
+    { name: 'same revision', delivered: '3', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3']] },
+  ];
+  try {
+    for (const scenario of scenarios) {
+      const service = new SuperAgentConversations(store);
+      try {
+        const chat = await service.create({ title: `OPEND-6782 ${scenario.name}`, intent: 'game' });
+        const loaded = (await service.get(chat.id))!;
+        loaded.runtimeId = 'service:pilot';
+        loaded.artifacts.push({
+          id: `game:${gameId}@3`, kind: 'game-project', title: 'Failed Edit', projectId: gameId, buildPhase: 'ready',
+          playableRevision: '3', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=3`, createdAt: 1, updatedAt: 1,
+        } as (typeof loaded.artifacts)[number]);
+        const active: any = {
+          chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+          inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 2, isResume: false,
+          turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+          deliveredGameRevisions: new Map([[gameId, scenario.delivered]]),
+          writtenGameCodeIds: new Set([gameId]),
+          mutatedGameIds: new Set([gameId]),
+        };
+        (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+        if (scenario.state === 'cancelled') await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        else await service.stop(chat.id, undefined, 'idle');
+        const finished = (await service.get(chat.id))!;
+        const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+        assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), scenario.expected, scenario.name);
+        assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=3`, `${scenario.name}: the earlier card keeps its revision`);
+        const unfinished = cards[1];
+        if (unfinished) {
+          assert.equal(unfinished.title, 'Failed Edit', `${scenario.name}: the unfinished card keeps the game title`);
+          assert.doesNotMatch(unfinished.url ?? '', /[?&](?:revision|rev)=/, `${scenario.name}: the unfinished card pins no revision`);
+          assert.equal(finished.activeArtifactId, unfinished.id, `${scenario.name}: the unfinished card is the one shown`);
+        }
+      } finally {
+        await service.close();
+      }
+    }
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+  }
+}));
+
 test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and 3D assets neutral while preserving domain-owned resources', () => {
   const genericSkillHandoff = buildSuperAgentHandoff({ kind: 'skill', id: 'custom-helper', title: 'Helper' });
   assert.equal(genericSkillHandoff.mode, undefined);

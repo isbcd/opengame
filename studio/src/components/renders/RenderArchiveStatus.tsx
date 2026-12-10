@@ -16,11 +16,13 @@ const STALE_SAVE_MS = 10 * 60_000;
  * Whether a finished cloud export was saved to Assets (OPEND-6767). The server saves every completed export; this row
  * follows that save and lets the user retry a failed one or save an export that finished before saving existed.
  */
-export function RenderArchiveStatus({ jobId, archive, onError }: {
+export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
   jobId: string;
   /** Undefined when not reported yet; null when the server reported the video was never saved. */
   archive?: RenderArchive | null;
   onError: (message: string) => void;
+  /** Called after View in Assets navigates, so a surrounding dialog does not cover the Assets page. */
+  onNavigate?: () => void;
 }) {
   const { t } = useI18n();
   const cloud = useCloudDisklessMode();
@@ -106,7 +108,11 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
       />
       <span>{t(message)}</span>
       {current?.state === "completed" && chrome && (
-        <Button size="sm" variant="ghost" onClick={() => current.assetId && chrome.openAsset ? chrome.openAsset(current.assetId, current.versionId ?? null) : chrome.openAssets()}>{t("View in Assets")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => {
+          if (current.assetId && chrome.openAsset) chrome.openAsset(current.assetId, current.versionId ?? null);
+          else chrome.openAssets();
+          onNavigate?.();
+        }}>{t("View in Assets")}</Button>
       )}
       {canSave && (
         <Button size="sm" variant="secondary" disabled={saving} onClick={() => void save()}>

@@ -19,8 +19,8 @@ let host: HTMLDivElement;
 let root: Root;
 const onError = vi.fn();
 const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
-const render = (archive?: RenderArchive) => act(() => root.render(
-  <RenderArchiveStatus jobId="export-1" archive={archive} onError={onError} />,
+const render = (archive?: RenderArchive, onNavigate?: () => void) => act(() => root.render(
+  <RenderArchiveStatus jobId="export-1" archive={archive} onError={onError} onNavigate={onNavigate} />,
 ));
 
 beforeEach(() => {
@@ -47,6 +47,16 @@ describe("export library save status", () => {
     act(() => button("View in Assets")!.click());
     expect(openAsset).toHaveBeenCalledWith("a1", "v1");
     expect(openAssets).not.toHaveBeenCalled();
+  });
+
+  it("closes the surrounding Export dialog after opening the saved video", () => {
+    const openAsset = vi.fn(), onNavigate = vi.fn();
+    chrome.value = { openAssets: vi.fn(), openAsset };
+    render({ state: "completed", assetId: "a1", versionId: "v1", updatedAt: Date.now() }, onNavigate);
+    act(() => button("View in Assets")!.click());
+    expect(openAsset).toHaveBeenCalledWith("a1", "v1");
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(openAsset.mock.invocationCallOrder[0]).toBeLessThan(onNavigate.mock.invocationCallOrder[0]);
   });
 
   it("shows a completed save without offering to save again", () => {

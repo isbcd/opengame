@@ -4815,6 +4815,30 @@ export class SuperAgentConversations {
     }
   }
 
+  // A turn that changed the files of a game this chat already delivered, and leaves it not ready, shows one unfinished
+  // card for that turn. The earlier cards are left as they are, so an edit that failed its check no longer ends with
+  // only the earlier playable card, as if the edit had been delivered (OPEND-6782).
+  private async settleUnfinishedGame(active: ActiveSuperAgentChat, gameId: string, deliveredRevision?: string) {
+    this.markGameCardsUnfinished(active, gameId);
+    const changedFiles = Boolean(active.writtenGameCodeIds?.has(gameId) || active.wroteGameFilesIds?.has(gameId));
+    const isGameCard = (id: string) => id === `game:${gameId}` || id.startsWith(`game:${gameId}@`);
+    const hasTurnCard = [...(active.turnArtifactIds ?? []), ...(active.presentedArtifactIds ?? [])].some(isGameCard);
+    const previous = [...active.chat.artifacts].reverse().find(item => item.kind === 'game-project' && isGameCard(item.id));
+    if (!changedFiles || hasTurnCard || !previous) return;
+    const artifact = await this.resolvePresentedArtifact({
+      kind: 'game-project',
+      projectId: gameId,
+      ...(previous?.title && previous.title !== 'Game Project' ? { title: previous.title } : {}),
+      ...(deliveredRevision ? { shelfRevision: deliveredRevision } : {}),
+    }).catch(() => null);
+    if (!artifact || artifact.kind !== 'game-project') return;
+    // An earlier card with the same id holds a revision delivered before this turn: keep it playable.
+    if (active.chat.artifacts.some(item => item.id === artifact.id)) return;
+    artifact.buildPhase = 'building';
+    clearPlayableRevision(artifact);
+    this.presentChatArtifactSync(active, artifact);
+  }
+
   private upsertTurnArtifact(
     active: ActiveSuperAgentChat,
     artifact: SuperAgentArtifact,
@@ -6881,8 +6905,13 @@ export class SuperAgentConversations {
             : (update.stage || (state === 'queued' ? 'queued' : 'generating'));
 
       const normalizedPath = update.path?.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-      const resolvedPreviewUrl = update.previewUrl
+      const filePreviewUrl = update.previewUrl
         ?? (gameId && normalizedPath ? pilotGameAssetPlayUrl(gameId, normalizedPath) : undefined);
+      // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
+      // instead of the image the browser already loaded from the same URL (OPEND-6755).
+      const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
+        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        : filePreviewUrl;
 
       let artifactId: string | undefined;
       if (state === 'completed' && normalizedPath && resolvedPreviewUrl) {
@@ -12155,7 +12184,7 @@ export class SuperAgentConversations {
             return current;
           });
           if (game.status !== 'ready' && game.status !== 'published') {
-            this.markGameCardsUnfinished(active, gameId);
+            await this.settleUnfinishedGame(active, gameId, deliveredRevision);
             continue;
           }
         }
@@ -12175,7 +12204,7 @@ export class SuperAgentConversations {
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
         if (!isReady) {
-          this.markGameCardsUnfinished(active, gameId);
+          await this.settleUnfinishedGame(active, gameId, deliveredRevision);
           continue;
         }
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
@@ -12239,7 +12268,9 @@ export class SuperAgentConversations {
       ]);
       for (const gameId of turnGameIds) {
         const game = await games.get(gameId).catch(() => null);
-        if (game && game.status !== 'ready' && game.status !== 'published') this.markGameCardsUnfinished(active, gameId);
+        if (game && game.status !== 'ready' && game.status !== 'published') {
+          await this.settleUnfinishedGame(active, gameId, active.deliveredGameRevisions?.get(gameId));
+        }
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {
