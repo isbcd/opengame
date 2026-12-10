@@ -379,7 +379,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime"]' || '["runtime","rendering","transcript","export"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
     defaults:
@@ -479,7 +479,7 @@ jobs:
           node --test tests/studio-embedded-login-browser.mjs
           node --test tests/nb3-signup-grant-browser.mjs
       - name: OpenGame runtime regression
-        if: matrix.suite == 'runtime'
+        if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')
         run: |
           node --test --test-concurrency=4 \
             tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/asset-library.test.ts tests/byok.test.ts \
