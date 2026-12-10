@@ -417,12 +417,14 @@ function captureBoundaryWithSdk(
   boundaryName: string,
   context?: CaptureExceptionContext,
 ): string {
-  sdk.setTag('error_boundary', boundaryName);
-  const hint = context ? toCaptureContext(context) : null;
-  // Keep the two-argument call when there is no per-event context.
-  return hint && Object.keys(hint).length > 0
-    ? sdk.captureReactException(error, { componentStack }, hint)
-    : sdk.captureReactException(error, { componentStack });
+  if (!context) {
+    // Unchanged call for boundaries without per-event context: the boundary name stays a scope tag.
+    sdk.setTag('error_boundary', boundaryName);
+    return sdk.captureReactException(error, { componentStack });
+  }
+  // A recoverable boundary tags only its own event, so later events are not attributed to it.
+  const hint = toCaptureContext({ ...context, tags: { ...(context.tags ?? {}), error_boundary: boundaryName } });
+  return sdk.captureReactException(error, { componentStack }, hint);
 }
 
 export function captureBrowserException(
@@ -442,8 +444,8 @@ export function captureBrowserException(
 }
 
 /**
- * Reports an error caught by a React error boundary. `context` adds per-event tags or extras
- * (for example the route that failed) without changing the scope of later events.
+ * Reports an error caught by a React error boundary. With `context`, the boundary name and the given
+ * tags or extras (for example the route that failed) apply to this event only, not to later events.
  */
 export function captureReactBoundaryError(
   error: Error,

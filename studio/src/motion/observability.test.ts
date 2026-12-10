@@ -124,13 +124,15 @@ describe('@openmotion/observability/browser', () => {
     captureReactBoundaryError(new Error('route crash'), { componentStack: '\n in Page' }, 'RouteErrorBoundary', {
       tags: { route: '/agent/:id' },
     });
-    expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'RouteErrorBoundary');
+    // A recoverable boundary tags its own event only, never the scope of later events.
+    expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
     expect(sdk.captureReactException).toHaveBeenLastCalledWith(
       expect.objectContaining({ message: 'route crash' }),
       { componentStack: '\n in Page' },
-      { tags: { route: '/agent/:id' } },
+      { tags: { route: '/agent/:id', error_boundary: 'RouteErrorBoundary' } },
     );
     captureReactBoundaryError(new Error('plain crash'), { componentStack: '\n in Other' });
+    expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'StudioErrorBoundary');
     expect(sdk.captureReactException).toHaveBeenLastCalledWith(expect.any(Error), { componentStack: '\n in Other' });
 
     captureBrowserException(new Error('stalled'), {
@@ -152,7 +154,7 @@ describe('@openmotion/observability/browser', () => {
     expect(sdk.captureReactException).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'early' }),
       { componentStack: '\n in Settings' },
-      { tags: { route: '/settings' } },
+      { tags: { route: '/settings', error_boundary: 'SettingsSurfaceBoundary' } },
     );
     expect(sdk.captureException).toHaveBeenCalledWith(expect.any(Error), { level: 'warning', fingerprint: ['a', 'b'] });
   });

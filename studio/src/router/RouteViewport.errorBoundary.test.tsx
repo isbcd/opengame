@@ -173,9 +173,9 @@ it('reports a page render failure to Sentry once with its route and still shows 
   expect(sdk.captureReactException).toHaveBeenCalledWith(
     expect.objectContaining({ message: 'Game page exploded' }),
     { componentStack: expect.any(String) },
-    { tags: { route: '/agent/:id' } },
+    { tags: { route: '/agent/:id', error_boundary: 'RouteErrorBoundary' } },
   );
-  expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'RouteErrorBoundary');
+  expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
   expect(JSON.stringify(vi.mocked(sdk.captureReactException).mock.calls[0]?.[2])).not.toContain('secret');
 });
 
@@ -189,7 +189,7 @@ it('reports a settings render failure to Sentry once from the settings boundary'
   expect(sdk.captureReactException).toHaveBeenCalledWith(
     expect.objectContaining({ message: 'Settings page exploded' }),
     { componentStack: expect.any(String) },
-    { tags: { route: '/settings/general' } },
+    { tags: { route: '/settings/general', error_boundary: 'SettingsSurfaceBoundary' } },
   );
-  expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'SettingsSurfaceBoundary');
+  expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
 });
