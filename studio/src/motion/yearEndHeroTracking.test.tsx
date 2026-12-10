@@ -164,6 +164,19 @@ it('reports the Neon Chomp easter egg opening once, its exit and its remix', asy
   expect(byElement('dismiss')).toEqual([expect.objectContaining({ slide_id: 'neon-chomp' })]);
 });
 
+it('reports Enter or Space on the joystick hotspot as a keyboard start', async () => {
+  const { hero } = renderHero();
+  const joystick = hero.querySelector<HTMLButtonElement>('[data-arcade-easter-joystick]')!;
+  // Enter and Space on a button fire a click with detail 0.
+  act(() => { joystick.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })); });
+  await flush();
+  expect(byElement('play')).toEqual([expect.objectContaining({ slide_id: 'neon-chomp', interaction_method: 'keyboard', campaign_id: 'year_end_2026' })]);
+  for (const call of byElement('play')) {
+    const { event, ...props } = call;
+    expect(validProperties(studioEvents, event, props)).toBe(true);
+  }
+});
+
 it('reports the Hot Games rail view once and leaves arrow browsing unreported', async () => {
   // happy-dom never intersects; report the rail as fully visible on observe, twice, to prove the view is sent once.
   class VisibleObserver {

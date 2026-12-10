@@ -1256,7 +1256,8 @@ export function ExploreYearEndArcadeHero({
               onPointerLeave={handleJoystickPointerLeave}
               onPointerDown={handleJoystickPointerDown}
               onClick={event => {
-                if (event.detail === 0) launchEasterEgg();
+                // detail 0 means Enter or Space activated the hotspot, so report it as a keyboard start.
+                if (event.detail === 0) launchEasterEgg(undefined, 'keyboard');
               }}
             />
 
