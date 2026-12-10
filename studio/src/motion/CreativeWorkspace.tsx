@@ -47,7 +47,8 @@ export type StudioCreation = {
   /** Optional portal host inside the top studio bar for Video Studio view tabs. */
   barTabsContainer?: HTMLElement | null;
   /** The generation page's current tracking entry, so the scene switcher's click joins the view it leaves. */
-  onTrackingEntry?: (entryId: string | undefined) => void;
+  /** The composer view's `entry_id` and the model it actually resolved, so tab and guide events match its exposure. */
+  onTrackingEntry?: (entryId: string | undefined, model?: string) => void;
   /** Registers the page's prompt setter so the capability guides above the composer can fill an example in place. */
   onApplyPrompt?: (apply: ((prompt: string) => void) | undefined) => void;
 };
@@ -69,6 +70,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const landingTabsRef = useRef<HTMLElement>(null);
   const [videoBarTabsHost, setVideoBarTabsHost] = useState<HTMLDivElement | null>(null);
   const trackingEntry = useRef<string | undefined>(undefined);
+  const trackingModel = useRef<string | undefined>(undefined);
   // AssetsPage's prompt setter, so a capability guide can fill the current capability's example in place.
   const applyPrompt = useRef<((prompt: string) => void) | undefined>(undefined);
   // Capability guides already reported for the current composer view (`entry_id:capability`), so hovering again does not repeat them.
@@ -160,7 +162,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
         const tabDestination = (): StudioDestination => destination.landing
           ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
           : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
-        const guideContext = () => ({ studio: studio.id, scene: scene.id, model: destination.model, modality: scene.modality, entryId: trackingEntry.current });
+        const guideContext = () => ({ studio: studio.id, scene: scene.id, model: trackingModel.current ?? destination.model, modality: scene.modality, entryId: trackingEntry.current });
         const tab = (
           <Button
             variant="plain"
@@ -243,7 +245,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, onTrackingEntry: (entryId: string | undefined) => { trackingEntry.current = entryId; }, onApplyPrompt: (apply: ((prompt: string) => void) | undefined) => { applyPrompt.current = apply; }, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, onTrackingEntry: (entryId: string | undefined, model?: string) => { trackingEntry.current = entryId; trackingModel.current = model; }, onApplyPrompt: (apply: ((prompt: string) => void) | undefined) => { applyPrompt.current = apply; }, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;

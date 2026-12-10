@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useState, type ReactElement } from 'react';
+import { cloneElement, useState, type FocusEvent, type ReactElement } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Popover } from '../components/ui/Popover';
@@ -7,7 +7,7 @@ import { imageCapabilityGuide } from './imageGuides';
 
 /**
  * Wraps an image capability tab with its hover guide: a preview, what the capability does, what it needs, and an action
- * that fills an example prompt. Hover or keyboard focus opens it; pressing the tab still switches capability.
+ * that fills an example prompt. Mouse hover or keyboard focus opens it; pressing the tab still switches capability.
  */
 export function ImageCapabilityGuide({ sceneId, trigger, onView, onFillExample }: {
   sceneId: string;
@@ -20,8 +20,21 @@ export function ImageCapabilityGuide({ sceneId, trigger, onView, onFillExample }
   const [open, setOpen] = useState(false);
   const guide = imageCapabilityGuide(sceneId);
   if (!guide) return trigger;
+  const show = () => {
+    if (open) return;
+    setOpen(true);
+    onView();
+  };
+  const triggerProps = trigger.props as { onFocus?: (event: FocusEvent<HTMLElement>) => void };
+  const focusable = cloneElement(trigger as ReactElement<{ onFocus?: (event: FocusEvent<HTMLElement>) => void }>, {
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      triggerProps.onFocus?.(event);
+      // Keyboard users reach the guide by focusing the tab; a mouse press focuses it too, but hover already opened it.
+      if (event.currentTarget.matches(':focus-visible')) show();
+    },
+  });
   return <Popover
-    trigger={trigger}
+    trigger={focusable}
     openOnHover
     side="top"
     align="center"
@@ -31,10 +44,11 @@ export function ImageCapabilityGuide({ sceneId, trigger, onView, onFillExample }
     aria-label={t(guide.title)}
     className="om-capability-guide"
     onOpenChange={(next, details) => {
-      // A press on the tab switches capability; it never pins the guide open.
+      // A press on the tab switches capability without pinning the guide open. On touch, the capability it switches
+      // to already shows the same preview, description and "Try:" examples, so no hover-only content is lost.
       if (next && details.reason === 'trigger-press') return;
-      setOpen(next);
-      if (next) onView();
+      if (next) show();
+      else setOpen(false);
     }}
   >
     <div className="om-capability-guide-media">

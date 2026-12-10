@@ -612,7 +612,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     : undefined;
   const reportedComposerEntry = useRef<string | undefined>(undefined);
   const onTrackingEntry = studio?.onTrackingEntry;
-  useEffect(() => { onTrackingEntry?.(entryId); }, [onTrackingEntry, entryId]);
+  useEffect(() => { onTrackingEntry?.(entryId, trackedModel ?? undefined); }, [onTrackingEntry, entryId, trackedModel]);
   const onApplyPrompt = studio?.onApplyPrompt;
   useEffect(() => {
     if (!onApplyPrompt) return;
