@@ -272,6 +272,46 @@ describe('ArtifactDeliverableCard', () => {
     container.remove();
   });
 
+
+  it('OPEND-6782: shows a game that ended its turn still building as unfinished, without play, publish, share or export', () => {
+    const onOpenArtifactId = vi.fn();
+    const unfinished: SuperAgentArtifact = {
+      id: 'game:starter-left',
+      kind: 'game-project',
+      title: 'Starter left behind',
+      subtitle: 'casual · Game Studio',
+      projectId: 'starter-left',
+      buildPhase: 'building',
+      url: '/motion-api/games/starter-left/play/index.html?revision=1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    for (const isActiveInViewer of [false, true]) {
+      const { container, root } = renderCard(unfinished, { layout: 'hero', isActiveInViewer, onOpenArtifactId });
+      const card = container.querySelector('.om-sa-deliverable-card')!;
+      expect(card.getAttribute('data-unfinished')).toBe('true');
+      expect(card.getAttribute('data-has-stage')).toBeNull();
+      expect(card.querySelector('img')).toBeNull();
+      expect(card.textContent).toContain('The Agent stopped before finishing this game.');
+      const buttons = [...card.querySelectorAll('.om-sa-deliverable-btn')].map(button => button.textContent ?? '');
+      expect(buttons).toEqual([expect.stringContaining('Open')]);
+      expect(card.textContent).not.toContain('Playing in Viewer');
+      expect(card.textContent).not.toContain('Export ZIP');
+      expect(card.textContent).not.toContain('Publish');
+      act(() => (card.querySelector('.om-sa-deliverable-btn[data-primary]') as HTMLElement).click());
+      expect(onOpenArtifactId).toHaveBeenLastCalledWith('game:starter-left');
+      act(() => root.unmount());
+      container.remove();
+    }
+
+    // A building card that already has a playable revision keeps the normal game actions.
+    const { container, root } = renderCard({ ...unfinished, playableRevision: '2' }, { layout: 'hero' });
+    const card = container.querySelector('.om-sa-deliverable-card')!;
+    expect(card.getAttribute('data-unfinished')).toBeNull();
+    expect(card.textContent).toContain('Export ZIP');
+    act(() => root.unmount());
+    container.remove();
+  });
   it('strips internal routing prefixes from model subtitles, frames portrait covers, and reflects active Viewer state', async () => {
     let allowManualError = false;
     const imgErrorSpy = vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, ev: Event) {

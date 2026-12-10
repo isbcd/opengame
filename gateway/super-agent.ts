@@ -11877,9 +11877,12 @@ export class SuperAgentConversations {
           && gameCard.source === 'mine'
           && !gameCard.remixOf && !gameCard.multiplayer && !alreadyInChat;
         if (shouldOpenBuildStage || (waitingForPlayable && titleUpdated)) {
-          // Expose the waiting stage without recording the starter kit as a delivered game.
+          // Expose the waiting stage without recording the starter kit as a delivered game: the stage card carries no
+          // playable revision, so a turn that ends before a delivery passes validation shows an unfinished game
+          // instead of offering the starter kit for play, publish or export (OPEND-6782).
+          const { playableRevision: _starterRevision, ...stageDraft } = artifactDraft;
           upsertChatArtifact(active.chat, {
-            ...artifactDraft,
+            ...stageDraft,
             id: `game:${gameId}`,
             buildPhase: 'building',
           }, shouldOpenBuildStage);

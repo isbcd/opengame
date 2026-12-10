@@ -8266,6 +8266,57 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
   }
 }));
 
+test('a Pilot build stage card carries no starter revision, so a turn whose delivery fails stays unfinished (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Missing Script', multiplayer: false, genre: 'casual' }, 'Missing Script');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  // The delivered revision fails validation, so the game stays building.
+  games.promoteIfValid = async (id: string) => games.get(id);
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 unfinished', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Missing Script' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`);
+    assert.equal(stage?.buildPhase, 'building');
+    assert.equal(stage?.playableRevision, undefined, 'the starter kit revision is not a playable delivery');
+
+    active.deliveredGameRevisions = new Map([[gameId, '2']]);
+    active.writtenGameCodeIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [[`game:${gameId}`, 'building', undefined]]);
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
 test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and 3D assets neutral while preserving domain-owned resources', () => {
   const genericSkillHandoff = buildSuperAgentHandoff({ kind: 'skill', id: 'custom-helper', title: 'Helper' });
   assert.equal(genericSkillHandoff.mode, undefined);
