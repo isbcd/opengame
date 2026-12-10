@@ -73,7 +73,7 @@
   position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(8px, 1.1cqw, 16px);
+  gap: clamp(16px, 2.2cqw, 28px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -292,7 +292,7 @@
   .guide h2, .subtitle, .guide .remix { flex: none; }
   .guide h2 { font-size: clamp(23px, min(3.35cqw, 5.4cqh), 40px); }
   .subtitle { margin-bottom: clamp(8px, 7cqh - 26px, 36px); }
-  .steps { min-height: 0; grid-template-rows: minmax(0, 1fr) auto; row-gap: 0; }
+  .steps { min-height: 0; grid-template-rows: auto minmax(0, 1fr); row-gap: 0; }
   .steps::before { height: min(27cqw, 22cqh, 340px); }
   .card {
     grid-row: span 2;
@@ -335,11 +335,11 @@
     grid-template-columns: minmax(0, 1fr);
     max-width: 576px;
     margin: auto;
-    gap: 14px;
+    gap: 24px;
   }
   .card { padding: 12px; }
   .visual { aspect-ratio: 1.65; max-height: var(--visual-height-limit); }
   .references { width: min(100%, 262px); }
   .player { width: min(100%, calc(var(--visual-height-limit) * 16 / 9)); aspect-ratio: 16 / 9; }
-  .caption { padding: 12px 6px 6px; }
+  .caption { padding: 6px 6px 12px; }
 }

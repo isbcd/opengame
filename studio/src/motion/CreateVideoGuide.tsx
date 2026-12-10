@@ -12,11 +12,11 @@ function GuideStep({ number, title, description, children }: {
   number: string; title: string; description: string; children: ReactNode;
 }) {
   return <li className={styles.card}>
-    <div className={styles.visual}>{children}</div>
     <div className={styles.caption}>
       <h3><span className={styles.number} aria-hidden="true">{number}</span>{title}</h3>
       <p>{description}</p>
     </div>
+    <div className={styles.visual}>{children}</div>
   </li>;
 }
 
