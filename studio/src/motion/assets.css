@@ -69,11 +69,13 @@
 .om-asset-detail { display: grid; gap: var(--motion-space-16); margin-top: var(--motion-space-20); }
 .om-asset-detail .om-asset-preview { max-height: 45vh; }
 .om-asset-picker { margin-top: var(--motion-space-20); display: grid; gap: var(--motion-space-16); }
-.om-image-picker-flyout {
+.om-dialog.om-image-picker-flyout {
   box-sizing: border-box;
-  width: min(640px, var(--anchor-width), var(--available-width));
-  max-height: var(--available-height);
-  padding: var(--motion-space-16);
+  display: flex;
+  flex-direction: column;
+  width: min(680px, var(--anchor-width), var(--available-width));
+  height: min(680px, var(--available-height));
+  padding: var(--motion-space-20);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -81,7 +83,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-16);
-  height: min(420px, calc(var(--available-height) - var(--motion-space-40)));
+  flex: 1;
+  min-height: 0;
 }
 .om-image-picker-flyout .om-settings-row { flex: none; }
 .om-image-picker-flyout .om-asset-picker,

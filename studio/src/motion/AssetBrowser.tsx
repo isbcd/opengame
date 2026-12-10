@@ -261,7 +261,7 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
   </div>;
 }
 
-export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, minimalTiles = false, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
   const { t } = useI18n();
   const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const [previewId, setPreviewId] = useState<string>();
@@ -308,7 +308,8 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
     inAssetsMain: Boolean(assetsMain?.matched),
     compact,
   });
-  const columns = gridLayout.columns;
+  const columns = fixedColumns ?? gridLayout.columns;
+  const fixedGridTemplate = fixedColumns ? `repeat(${fixedColumns}, minmax(0, 1fr))` : undefined;
   const gridGap = gridLayout.gap;
   const rowCount = Math.ceil(totalItems / columns);
 
@@ -419,7 +420,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
       {error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <>
           {!compact && <Skeleton className="om-asset-count-skeleton" />}
-          <div className="om-asset-grid">
+          <div className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {Array.from({ length: 6 }, (_, i) => (
               <div key={i} className="om-asset-tile om-card om-asset-skeleton-tile" aria-hidden="true">
                 <div className="om-asset-open">
@@ -468,7 +469,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
                     left: 0,
                     width: '100%',
                     display: 'grid',
-                    gridTemplateColumns: gridLayout.template,
+                    gridTemplateColumns: fixedGridTemplate ?? gridLayout.template,
                     columnGap: gridGap,
                     transform: `translateY(${virtualRow.start - virtualRows.scrollMargin}px)`,
                   }}
@@ -479,7 +480,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
             })}
           </div>
         ) : (
-          <div ref={virtualMetrics.containerRef} className="om-asset-grid">
+          <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {!virtualRows.pending && <>{leadingTiles}{assetList.map(renderAssetTile)}</>}
           </div>
         )}{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
@@ -674,6 +675,7 @@ export function AssetPicker({
     onOpen={pick}
     toolbar={dockAnchor ? <UploadPickerFilters browser={browser} imageOnly={imageOnly} setKind={setKind} /> : undefined}
     minimalTiles
+    fixedColumns={dockAnchor ? 3 : undefined}
     leadingTiles={uploadTile}
     selectedId={!multiple ? selected?.id : undefined}
     selectedIds={multiple ? selectedIds : undefined}
@@ -771,7 +773,7 @@ export function AssetPicker({
   if (!dockAnchor) return <SettingsDialog title={t(title)} onClose={onClose}>{contents}</SettingsDialog>;
   return <Popover.Root open modal={false} onOpenChange={open => { if (!open) onClose(); }}>
     <Popover.Portal>
-      <Popover.Positioner anchor={dockAnchor} positionMethod="fixed" side="top" align="start"
+      <Popover.Positioner anchor={dockAnchor} positionMethod="fixed" side="top" align="center"
         sideOffset={6} collisionPadding={8} collisionAvoidance={{ side: 'none', align: 'shift' }} className={POPUP_LAYER}>
         <Popover.Popup className="om-dialog om-image-picker-flyout" aria-label={t(title)}>
           <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>
