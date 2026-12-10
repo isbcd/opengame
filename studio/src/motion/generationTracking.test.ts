@@ -116,3 +116,27 @@ it('joins the composer exposure, clicks and the job result by one entry_id', () 
   expect(sent.at(-1)?.properties).not.toHaveProperty('entry_id');
   expectAdmitted();
 });
+
+it('reports the image page guidance by capability and example position, never the example text', async () => {
+  const entryId = '8b6f2f0e-5d1c-4f0a-9c2b-3d4e5f6a7b8c';
+  const view = { ...context, entryId, modality: 'image' };
+  tracking.reportCapabilityGuideView(view, 'image-edit');
+  tracking.reportGuidanceClick(view, 'guide_fill_example', { capability: 'image-edit' });
+  tracking.reportGuidanceClick(view, 'try_prompt', { position: 2 });
+  tracking.reportGuidanceClick(view, 'idea_select', { position: 3 });
+  tracking.reportGuidanceClick(view, 'use_example', { position: 0 });
+  expect(sent.map(row => [row.event, row.properties.element, row.properties.capability_id, row.properties.position])).toEqual([
+    ['surface_view', 'guide', 'image-edit', undefined],
+    ['ui_click', 'guide_fill_example', 'image-edit', undefined],
+    ['ui_click', 'try_prompt', 'text-to-image', 2],
+    ['ui_click', 'idea_select', 'text-to-image', 3],
+    ['ui_click', 'use_example', 'text-to-image', undefined],
+  ]);
+  for (const row of sent) expect(row.properties).toMatchObject({ area: 'asset_create', entry_id: entryId, scene_id: 'text-to-image' });
+  expectAdmitted();
+  const { imageCapabilityGuides, imageTryExamples } = await import('./imageGuides');
+  expect(Object.keys(imageCapabilityGuides)).toEqual(['text-to-image', 'image-edit', 'remove-background', 'image-blend', 'relight']);
+  expect(imageTryExamples('text-to-image')).toHaveLength(3);
+  expect(imageTryExamples('image-blend')).toHaveLength(3);
+  expect(imageTryExamples('text-to-video')).toEqual([]);
+});

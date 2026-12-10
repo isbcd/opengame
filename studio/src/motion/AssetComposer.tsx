@@ -25,6 +25,7 @@ import { useWorkspaceChrome } from './WorkspaceFrame';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { StudioCreation } from './CreativeWorkspace';
 import { studioExamples } from './sceneShowcase';
+import { imageTryExamples } from './imageGuides';
 import { buildCapabilityParameters, buildCapabilityPrompt, defaultCapabilities, defaultCapabilityControlChoice, findCapability, resolveCapabilityOptions } from '../../../shared/capability-registry';
 import { isFeatureScene, needsImage, sceneFeature, sceneVideoFeature } from './creativeStudios';
 import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices } from '../../../shared/image-features';
@@ -1311,6 +1312,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
+    // Like the model landing pages: example prompts under the composer, filled with one click. Kept visible so the dock never jumps.
+    const dockTryExamples = scene && scene.modality === 'image' && !draft.target ? imageTryExamples(scene.id) : [];
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
@@ -1393,6 +1396,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           </div>
         </div>
       </div>
+      {dockTryExamples.length > 0 && (
+        <div className="om-dock-try-row" role="group" aria-label={t('Try:')}>
+          <span className="om-dock-try-label">{t('Try:')}</span>
+          {dockTryExamples.map((example, index) => (
+            <Button variant="plain" key={example.title} className="om-dock-try-chip" title={t(example.prompt)} onClick={() => {
+              if (generationContext) generationTracking.reportGuidanceClick(generationContext, 'try_prompt', { position: index + 1 });
+              setDraft(current => ({ ...current, prompt: t(example.prompt) }));
+              window.requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }));
+            }}>{t(example.title)}</Button>
+          ))}
+        </div>
+      )}
     </aside>;
   }
 

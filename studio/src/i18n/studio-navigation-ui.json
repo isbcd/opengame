@@ -481,7 +481,12 @@
     "Documentation": "文档",
     "Become a Partner": "成为合伙人",
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底",
-    "A countdown video for our seasonal sale": "做一支大促倒计时视频"
+    "A countdown video for our seasonal sale": "做一支大促倒计时视频",
+    "Try:": "试试示例：",
+    "Fill example prompt": "填入示例提示词",
+    "No image needed": "无需上传图片",
+    "Needs 1 image": "需要 1 张图片",
+    "Needs 2–5 images": "需要 2～5 张图片"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -965,7 +970,12 @@
     "Documentation": "ドキュメント",
     "Become a Partner": "パートナーになる",
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景",
-    "A countdown video for our seasonal sale": "季節セールのカウントダウン動画"
+    "A countdown video for our seasonal sale": "季節セールのカウントダウン動画",
+    "Try:": "例を試す：",
+    "Fill example prompt": "作例のプロンプトを入れる",
+    "No image needed": "画像不要",
+    "Needs 1 image": "画像 1 枚が必要",
+    "Needs 2–5 images": "画像 2～5 枚が必要"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1449,7 +1459,12 @@
     "Documentation": "문서",
     "Become a Partner": "파트너 되기",
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경",
-    "A countdown video for our seasonal sale": "시즌 세일 카운트다운 영상"
+    "A countdown video for our seasonal sale": "시즌 세일 카운트다운 영상",
+    "Try:": "예시:",
+    "Fill example prompt": "예시 프롬프트 넣기",
+    "No image needed": "이미지 필요 없음",
+    "Needs 1 image": "이미지 1장 필요",
+    "Needs 2–5 images": "이미지 2~5장 필요"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1933,7 +1948,12 @@
     "Documentation": "Dokumentation",
     "Become a Partner": "Partner werden",
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund",
-    "A countdown video for our seasonal sale": "Ein Countdown-Video für unseren Saisonsale"
+    "A countdown video for our seasonal sale": "Ein Countdown-Video für unseren Saisonsale",
+    "Try:": "Beispiel:",
+    "Fill example prompt": "Beispiel-Prompt einfügen",
+    "No image needed": "Kein Bild nötig",
+    "Needs 1 image": "1 Bild nötig",
+    "Needs 2–5 images": "2–5 Bilder nötig"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2417,7 +2437,12 @@
     "Documentation": "Documentation",
     "Become a Partner": "Devenir partenaire",
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre",
-    "A countdown video for our seasonal sale": "Une vidéo compte à rebours pour nos soldes"
+    "A countdown video for our seasonal sale": "Une vidéo compte à rebours pour nos soldes",
+    "Try:": "Exemples :",
+    "Fill example prompt": "Insérer le prompt d’exemple",
+    "No image needed": "Aucune image requise",
+    "Needs 1 image": "1 image requise",
+    "Needs 2–5 images": "2 à 5 images requises"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2901,7 +2926,12 @@
     "Documentation": "Документация",
     "Become a Partner": "Стать партнёром",
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон",
-    "A countdown video for our seasonal sale": "Видео с обратным отсчётом для сезонной распродажи"
+    "A countdown video for our seasonal sale": "Видео с обратным отсчётом для сезонной распродажи",
+    "Try:": "Примеры:",
+    "Fill example prompt": "Вставить пример промпта",
+    "No image needed": "Изображение не нужно",
+    "Needs 1 image": "Нужно 1 изображение",
+    "Needs 2–5 images": "Нужно 2–5 изображений"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3385,7 +3415,12 @@
     "Documentation": "Documentación",
     "Become a Partner": "Hazte socio",
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio",
-    "A countdown video for our seasonal sale": "Un vídeo de cuenta atrás para nuestra venta de temporada"
+    "A countdown video for our seasonal sale": "Un vídeo de cuenta atrás para nuestra venta de temporada",
+    "Try:": "Prueba:",
+    "Fill example prompt": "Usar el prompt de ejemplo",
+    "No image needed": "No necesita imagen",
+    "Needs 1 image": "Necesita 1 imagen",
+    "Needs 2–5 images": "Necesita de 2 a 5 imágenes"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3869,7 +3904,12 @@
     "Documentation": "Documentação",
     "Become a Partner": "Torne-se parceiro",
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo",
-    "A countdown video for our seasonal sale": "Um vídeo de contagem regressiva para nossa liquidação"
+    "A countdown video for our seasonal sale": "Um vídeo de contagem regressiva para nossa liquidação",
+    "Try:": "Experimente:",
+    "Fill example prompt": "Usar o prompt de exemplo",
+    "No image needed": "Não precisa de imagem",
+    "Needs 1 image": "Precisa de 1 imagem",
+    "Needs 2–5 images": "Precisa de 2 a 5 imagens"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4353,7 +4393,12 @@
     "Documentation": "Documentazione",
     "Become a Partner": "Diventa partner",
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito",
-    "A countdown video for our seasonal sale": "Un video conto alla rovescia per i nostri saldi"
+    "A countdown video for our seasonal sale": "Un video conto alla rovescia per i nostri saldi",
+    "Try:": "Esempi:",
+    "Fill example prompt": "Inserisci il prompt di esempio",
+    "No image needed": "Nessuna immagine richiesta",
+    "Needs 1 image": "Serve 1 immagine",
+    "Needs 2–5 images": "Servono da 2 a 5 immagini"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4837,6 +4882,11 @@
     "Documentation": "Belgeler",
     "Become a Partner": "İş ortağı olun",
     "Native 8K game characters with real layer split & clean Alpha": "Doğal 8K oyun karakterleri, gerçek katman ayrımı ve temiz Alpha şeffaf arka plan",
-    "A countdown video for our seasonal sale": "Sezon indirimimiz için geri sayım videosu"
+    "A countdown video for our seasonal sale": "Sezon indirimimiz için geri sayım videosu",
+    "Try:": "Dene:",
+    "Fill example prompt": "Örnek istemi ekle",
+    "No image needed": "Görsel gerekmez",
+    "Needs 1 image": "1 görsel gerekir",
+    "Needs 2–5 images": "2–5 görsel gerekir"
   }
 }

@@ -24,7 +24,7 @@ import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
-import { newEntryId, reportComposerView, reportGalleryClick, reportGenerationJobResult, terminalJob, type GenerationContext } from './generationTracking';
+import { newEntryId, reportComposerView, reportGalleryClick, reportGenerationJobResult, reportGuidanceClick, terminalJob, type GenerationContext } from './generationTracking';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
 import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
@@ -214,11 +214,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       manualExpandScrollTop.current = Math.max(gallery.current?.scrollTop ?? 0, pageRef.current?.scrollTop ?? 0);
     }
   }, []);
+  const applyPromptRef = useRef<(prompt: string) => void>(() => undefined);
   const applyPrompt = (prompt: string) => {
     setDraft(current => ({ ...current, prompt }));
     setMobileView('create');
     setDockCollapsedState(false);
   };
+  useEffect(() => { applyPromptRef.current = applyPrompt; });
   const matchHubModelId = useCallback((
     hubId: MediaShowcaseHubId,
     targetDestination = studio?.destination,
@@ -611,6 +613,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const reportedComposerEntry = useRef<string | undefined>(undefined);
   const onTrackingEntry = studio?.onTrackingEntry;
   useEffect(() => { onTrackingEntry?.(entryId); }, [onTrackingEntry, entryId]);
+  const onApplyPrompt = studio?.onApplyPrompt;
+  useEffect(() => {
+    if (!onApplyPrompt) return;
+    onApplyPrompt(prompt => applyPromptRef.current(prompt));
+    return () => onApplyPrompt(undefined);
+  }, [onApplyPrompt]);
   const composerModality = studio?.destination.scene.modality, studioCapability = studio?.destination.scene.id;
   useEffect(() => {
     if (!active || !entryId || !composerModel || reportedComposerEntry.current === entryId) return;
@@ -973,7 +981,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     for (const node of targets) node.addEventListener('scroll', onScroll, { passive: true });
     return () => { for (const node of targets) node.removeEventListener('scroll', onScroll); };
   }, [canCollapseDock]);
-  const studioEmpty = studio && (layout === 'canvas' || isImageDockStudio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
+  const studioEmpty = studio && (layout === 'canvas' || isImageDockStudio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt} onIdeaSelect={position => { if (generationContext) reportGuidanceClick(generationContext, 'idea_select', { position }); }} onUseExample={position => { if (generationContext) reportGuidanceClick(generationContext, 'use_example', { position }); }}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
     modelName={studioModels?.selected && imageModelLabel(studioModels.selected)} /> : <p className="om-muted">{t('No assets yet')}</p>);
   const history = { tasks, selectedKey, loading: historyLoading, error: historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
@@ -1180,7 +1188,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}
           />
         </Suspense>
-      ) : guide && studio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt} featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample} /> : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
+      ) : guide && studio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt} onIdeaSelect={position => { if (generationContext) reportGuidanceClick(generationContext, 'idea_select', { position }); }} onUseExample={position => { if (generationContext) reportGuidanceClick(generationContext, 'use_example', { position }); }} featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample} /> : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <MediaGenerationHistory
           modality={studio.destination.scene.modality}
           browser={browser}

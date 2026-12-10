@@ -548,7 +548,9 @@ export const omEvents = {
       // Image/video generation page: gallery (area asset_gallery) and composer (area asset_create).
       'gallery_tab', 'search_open', 'search_submit', 'filter_select', 'filter_reset', 'sort_change', 'density_change',
       'open_preview', 'zoom_preview', 'preview_previous', 'preview_next', 'reuse_prompt', 'use_first_frame', 'continue_last_frame',
-      'capability_switch', 'composer_toggle', 'model_picker_open', 'model_select', 'aspect_select', 'resolution_select', 'generate_click'],
+      'capability_switch', 'composer_toggle', 'model_picker_open', 'model_select', 'aspect_select', 'resolution_select', 'generate_click',
+      // Image page guidance: the capability tab's hover guide, the "Try:" examples and the curated idea deck. `position` names the example.
+      'guide_fill_example', 'try_prompt', 'idea_select', 'use_example'],
     // The chosen value of a control with a small fixed set of choices; never free text.
     option: ['on', 'off', 'light', 'dark', 'en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr',
       'all', 'images', 'video', 'audio', 'fonts',

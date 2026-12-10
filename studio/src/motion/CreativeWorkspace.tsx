@@ -15,7 +15,8 @@ import { findCinemaTemplate, type CinemaTemplate } from './cinemaTemplates';
 import type { AssetDraft } from './AssetComposer';
 import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
-import { reportCapabilitySwitch } from './generationTracking';
+import { reportCapabilitySwitch, reportCapabilityGuideView, reportGuidanceClick } from './generationTracking';
+import { ImageCapabilityGuide } from './ImageCapabilityGuide';
 import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, studioIconTone, studioDestination, studioDraftKey, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
@@ -47,6 +48,8 @@ export type StudioCreation = {
   barTabsContainer?: HTMLElement | null;
   /** The generation page's current tracking entry, so the scene switcher's click joins the view it leaves. */
   onTrackingEntry?: (entryId: string | undefined) => void;
+  /** Registers the page's prompt setter so the capability guides above the composer can fill an example in place. */
+  onApplyPrompt?: (apply: ((prompt: string) => void) | undefined) => void;
 };
 
 export function CreativeWorkspace({ destination, soundTab, studioTab, communityHub, communityHubArrival, onSelectStudioTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
@@ -66,6 +69,10 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const landingTabsRef = useRef<HTMLElement>(null);
   const [videoBarTabsHost, setVideoBarTabsHost] = useState<HTMLDivElement | null>(null);
   const trackingEntry = useRef<string | undefined>(undefined);
+  // AssetsPage's prompt setter, so a capability guide can fill the current capability's example in place.
+  const applyPrompt = useRef<((prompt: string) => void) | undefined>(undefined);
+  // Capability guides already reported for the current composer view (`entry_id:capability`), so hovering again does not repeat them.
+  const viewedGuides = useRef(new Set<string>());
   const comingSoon = studioComingSoon(destination?.studio);
   const catalog = useMediaCatalog(active && Boolean(destination) && !comingSoon,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
@@ -149,26 +156,53 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const heading = destination.landing ? scene.label : destination.mediaTab ? mediaLabels[scene.modality] : studio.title;
   const imageDockTabs = isImageStudio ? (
     <nav ref={landingTabsRef} className="om-dock-scene-tabs" aria-label={t('Scenes')}>
-      {scenesForStudio(studio).map(item => (
-        <Button
-          variant="plain"
-          className="om-nav-item om-dock-scene-tab"
+      {scenesForStudio(studio).map(item => {
+        const tabDestination = (): StudioDestination => destination.landing
+          ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
+          : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
+        const guideContext = () => ({ studio: studio.id, scene: scene.id, model: destination.model, modality: scene.modality, entryId: trackingEntry.current });
+        const tab = (
+          <Button
+            variant="plain"
+            className="om-nav-item om-dock-scene-tab"
+            key={item.id}
+            aria-current={item.id === scene.id ? 'page' : undefined}
+            onClick={() => {
+              if (item.id === scene.id) return;
+              const next = tabDestination();
+              reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
+              reportCapabilitySwitch(guideContext(), scene.id, item.id);
+              onNavigate(next);
+            }}
+          >
+            <RemixIcon name={item.icon} size={14} />
+            <span>{t(item.label)}</span>
+          </Button>
+        );
+        return <ImageCapabilityGuide
           key={item.id}
-          aria-current={item.id === scene.id ? 'page' : undefined}
-          onClick={() => {
-            if (item.id === scene.id) return;
-            const next = destination.landing
-              ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
-              : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
-            reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
-            reportCapabilitySwitch({ studio: studio.id, scene: scene.id, model: destination.model, modality: scene.modality, entryId: trackingEntry.current }, scene.id, item.id);
+          sceneId={item.id}
+          trigger={tab}
+          onView={() => {
+            const key = `${trackingEntry.current ?? ''}:${item.id}`;
+            if (viewedGuides.current.has(key)) return;
+            viewedGuides.current.add(key);
+            reportCapabilityGuideView(guideContext(), item.id);
+          }}
+          onFillExample={prompt => {
+            reportGuidanceClick(guideContext(), 'guide_fill_example', { capability: item.id });
+            if (item.id === scene.id) {
+              applyPrompt.current?.(prompt);
+              return;
+            }
+            const next = tabDestination();
+            const key = studioDraftKey(next, skill);
+            const previous = drafts.current.get(key);
+            drafts.current.set(key, { ...previous, modality: item.modality, prompt, references: previous?.references ?? [] });
             onNavigate(next);
           }}
-        >
-          <RemixIcon name={item.icon} size={14} />
-          <span>{t(item.label)}</span>
-        </Button>
-      ))}
+        />;
+      })}
       {!destination.landing && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}
     </nav>
   ) : undefined;
@@ -209,7 +243,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, onTrackingEntry: (entryId: string | undefined) => { trackingEntry.current = entryId; }, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, onTrackingEntry: (entryId: string | undefined) => { trackingEntry.current = entryId; }, onApplyPrompt: (apply: ((prompt: string) => void) | undefined) => { applyPrompt.current = apply; }, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;

@@ -104,6 +104,19 @@ export function reportComposerView(context: GenerationContext, details: { capabi
 export function reportCapabilitySwitch(context: GenerationContext, from: string | undefined, to: string) {
   send('ui_click', { ...contextFields(context), area: 'asset_create', element: 'capability_switch', ...capabilityField('from_capability_id', from), ...capabilityField('capability_id', to) });
 }
+/** The capability tab's hover guide (surface_view, element `guide`); callers report it once per capability per composer view. */
+export function reportCapabilityGuideView(context: GenerationContext, capability: string) {
+  send('surface_view', { ...contextFields(context), area: 'asset_create', element: 'guide', ...capabilityField('capability_id', capability) });
+}
+/**
+ * Image page guidance clicks. `guide_fill_example` fills the hovered capability's example (`capability_id` is that capability),
+ * `try_prompt` a "Try:" chip, `idea_select` / `use_example` the curated idea deck. `position` is the example's 1-based index.
+ */
+export function reportGuidanceClick(context: GenerationContext, element: 'guide_fill_example' | 'try_prompt' | 'idea_select' | 'use_example',
+  details: { capability?: string; position?: number } = {}) {
+  send('ui_click', { ...contextFields(context), area: 'asset_create', element, ...capabilityField('capability_id', details.capability ?? context.scene),
+    ...(details.position !== undefined && Number.isInteger(details.position) && details.position > 0 ? { position: details.position } : {}) });
+}
 /** The image dock's collapse handle beside the capability tabs (`expanded: false`) and the collapsed pill that reopens it (`expanded: true`). */
 export function reportComposerToggle(context: GenerationContext, expanded: boolean) {
   send('ui_click', { ...contextFields(context), area: 'asset_create', element: 'composer_toggle', expanded });

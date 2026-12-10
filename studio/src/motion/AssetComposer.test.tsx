@@ -3178,3 +3178,23 @@ it('reports every Generate click before validation and the submit failure reason
   for (const row of rows) expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);
   expect(JSON.stringify(rows)).not.toMatch(/PRIVATE|lighthouse|Nano Banana 3/);
 });
+
+it('offers "Try:" examples under the image dock and fills one with a tracked click', async () => {
+  const { studioDestination } = await import('./creativeStudios');
+  const base: Model = { id: 'account:nano-banana-2', provider: 'account', modelId: 'nano-banana-2', label: 'Nano Banana 2', modality: 'image', mode: 'text-to-image', source: 'live' };
+  const catalog = { models: [base], status: { routes: {}, providers: [{ id: 'account', label: 'OpenDesign', available: true }] } };
+  await act(async () => root.render(<AssetComposer {...props} composerLayout="dock" draft={{ modality: 'image', prompt: '', references: [] }} studio={{
+    catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
+    destination: studioDestination(findMediaStudio('design')!, 'text-to-image', base.id),
+  }} />));
+  const chips = [...container.querySelectorAll<HTMLButtonElement>('.om-dock-try-chip')];
+  expect(chips.map(chip => chip.textContent)).toEqual(['Fire escape emerald trench', 'Exploding gold powder stage', 'Monolith over misty ocean']);
+  vi.mocked(trackMotion).mockClear();
+  await act(async () => chips[1].click());
+  const update = vi.mocked(props.setDraft).mock.calls.at(-1)![0] as (draft: AssetDraft) => AssetDraft;
+  expect(update({ modality: 'image', prompt: '', references: [] }).prompt).toMatch(/^A performer standing on a pitch-black stage/);
+  const clicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'try_prompt');
+  expect(clicks).toHaveLength(1);
+  expect(clicks[0][1]).toMatchObject({ area: 'asset_create', scene_id: 'text-to-image', capability_id: 'text-to-image', position: 2 });
+  expect(JSON.stringify(clicks)).not.toMatch(/performer/);
+});

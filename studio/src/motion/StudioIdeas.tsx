@@ -6,17 +6,13 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
 import { type StudioDestination } from './creativeStudios';
 import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase';
+import { atelierImageIdeas, type CuratedImageIdea } from './imageGuides';
 import { skillPreviewSnapshot } from './skillCatalog';
 import { useSkillPreview } from './useSkillPreview';
 import { isXVideoUrl, xVideoDocument } from './xVideoEmbed';
 import sofaCutout from './scene-art/sofa-cutout.webp';
 import sofaEdit from './scene-art/sofa-edit.webp';
 import sofaRelight from './scene-art/sofa-relight.webp';
-import imageCuratedTrench from './scene-art/image-curated-trench.webp';
-import imageCuratedPowder from './scene-art/image-curated-powder.webp';
-import imageCuratedMonolith from './scene-art/image-curated-monolith.webp';
-import imageCuratedFencers from './scene-art/image-curated-fencers.webp';
-import imageCuratedCameras from './scene-art/image-curated-cameras.webp';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
 import videoVfxLiquid from './scene-art/video-vfx-liquid.jpg';
@@ -127,58 +123,6 @@ export const videoGuidePresets: readonly [VideoGuidePreset, VideoGuidePreset, Vi
   },
 ];
 
-interface CuratedImageIdea extends SceneExample {
-  readonly tag: string;
-  readonly spec: string;
-}
-
-const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
-  {
-    title: 'Fire escape emerald trench',
-    tag: '35mm Cinema',
-    spec: '16:9 · 2K',
-    prompt: 'A dramatic low-angle 35mm film portrait of a young East Asian woman on a wet iron fire escape at night in an avant-garde geometric trench coat, deep emerald ambient lighting and warm amber key beam.',
-    poster: imageCuratedTrench,
-    posterAspect: 16 / 9,
-    posterPosition: 'center 18%',
-  },
-  {
-    title: 'Exploding gold powder stage',
-    tag: 'Kinetic Motion',
-    spec: '1:1 · 2K',
-    prompt: 'A performer standing on a pitch-black stage with arms outstretched inside an exploding cloud of fine golden dust illuminated by one diagonal warm spotlight beam, high-contrast chiaroscuro frozen with fast shutter.',
-    poster: imageCuratedPowder,
-    posterAspect: 1,
-    posterPosition: 'center center',
-  },
-  {
-    title: 'Monolith over misty ocean',
-    tag: 'Architecture',
-    spec: '1:1 · 2K',
-    prompt: 'A monolithic brutalist concrete block hovering above a calm misty dark ocean, warm glowing glass interior cutout and cantilevered deck with a tiny silhouetted figure, hyper-minimalist architectural composition.',
-    poster: imageCuratedMonolith,
-    posterAspect: 1,
-    posterPosition: 'center center',
-  },
-  {
-    title: 'Prismatic magenta fencers',
-    tag: 'Prismatic Light',
-    spec: '2:3 · 2K',
-    prompt: 'Two white-clad fencers dueling in thick fog washed in deep magenta light, an intense white backlight piercing between them and casting iridescent rainbow lens flares across the foreground.',
-    poster: imageCuratedFencers,
-    posterAspect: 2 / 3,
-    posterPosition: 'center center',
-  },
-  {
-    title: 'Suspended silver cameras',
-    tag: 'Industrial Design',
-    spec: '2:3 · 2K',
-    prompt: 'Two brushed silver compact digital cameras suspended by thin black cords against a dark seamless studio backdrop, front and side profile views showing extended black zoom lenses and soft metallic highlights.',
-    poster: imageCuratedCameras,
-    posterAspect: 2 / 3,
-    posterPosition: 'center center',
-  },
-];
 
 function AmbientStepVideo({ poster, clip, active, onSecond }: {
   poster: string;
@@ -369,9 +313,13 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
   </div>;
 }
 
-export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample }: {
+export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample, onIdeaSelect, onUseExample }: {
   destination: StudioDestination;
   onPrompt: (prompt: string) => void;
+  /** The curated image deck: a card was chosen (1-based position). */
+  onIdeaSelect?: (position: number) => void;
+  /** The curated image deck: "Use this example" filled the chosen card's prompt (1-based position). */
+  onUseExample?: (position: number) => void;
   active?: boolean;
   modelName?: string;
   featuredExample?: { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number };
@@ -597,7 +545,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         aria-pressed={index === selected}
         data-current={index === selected}
         data-rel={curatedDeck ? String(rel) : undefined}
-        onClick={() => { setSelected(index); if (!designImage) onPrompt(t(item.prompt)); }}
+        onClick={() => { setSelected(index); if (curatedDeck && index !== selected) onIdeaSelect?.(index + 1); if (!designImage) onPrompt(t(item.prompt)); }}
       >
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
         {curatedItem && <>
@@ -623,7 +571,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
           <span className="om-canvas-prompt-badge">{t(idea.title)}</span>
           <span className="om-canvas-prompt-preview">{t(idea.prompt)}</span>
         </div>
-        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => { onUseExample?.(selected + 1); onPrompt(t(idea.prompt)); }}>
           <RemixIcon name="add-line" size={15} />{t('Use this example')}
         </Button>
       </div>
