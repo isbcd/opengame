@@ -5,6 +5,10 @@
   background: var(--motion-hover);
 }
 
+.om-game-cap-popover {
+  max-width: calc(100vw - var(--motion-space-16));
+}
+
 .om-game-cap-menu {
   display: flex;
   flex-direction: column;
@@ -37,6 +41,11 @@
   color: var(--motion-muted);
   font-size: var(--motion-text-xs);
   line-height: 1.45;
+}
+
+.om-game-cap-group {
+  display: flex;
+  flex-direction: column;
 }
 
 .om-game-cap-group-label {
