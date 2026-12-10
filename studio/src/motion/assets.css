@@ -1273,7 +1273,7 @@
   --ea-accent-border: var(--motion-accent);
 }
 .om-assets-page[data-video-studio="true"] .om-assets-main,
-.om-assets-page[data-image-dock="true"] .om-assets-main {
+.om-assets-page[data-image-dock="true"] .om-assets-library {
   background: var(--ea-canvas);
 }
 
@@ -2935,6 +2935,7 @@ video.om-step-output-art {
 }
 .om-assets-page[data-image-dock="true"] .om-assets-library {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
 }
 .om-assets-page[data-image-dock="true"] .om-assets-main {
@@ -2956,7 +2957,7 @@ video.om-step-output-art {
     --guide-reflection-strength: 19%;
   }
 
-  .om-assets-page[data-image-dock="true"] .om-assets-main:has(> .om-image-guide) {
+  .om-assets-page[data-image-dock="true"] .om-assets-library {
     background-color: var(--guide-canvas);
     background-image:
       radial-gradient(ellipse 10% 24% at 101% 0%,
@@ -2971,7 +2972,7 @@ video.om-step-output-art {
         color-mix(in srgb, var(--motion-creation-home-video-glow) 28%, transparent) 32%, transparent 43%);
   }
 
-  .om-assets-main:has(> .om-image-guide) + .om-image-dock-shell:not([data-collapsed="true"])::before {
+  .om-assets-page[data-image-dock="true"] .om-image-dock-shell::before {
     content: "";
     position: absolute;
     inset: -80px 0 -40px;
@@ -2989,13 +2990,6 @@ video.om-step-output-art {
   }
 }
 
-.om-assets-page[data-image-dock="true"] .om-assets-main:not(:has(.om-image-guide)) {
-  background-image: radial-gradient(
-    ellipse 58% 240px at 50% 0%,
-    color-mix(in srgb, var(--motion-overlay-ink) 3%, transparent) 0%,
-    transparent 74%
-  );
-}
 .om-assets-page[data-image-dock="true"] .om-assets-main > .om-assets-heading {
   margin-bottom: var(--motion-space-8);
 }
@@ -3028,13 +3022,6 @@ video.om-step-output-art {
 .om-assets-page[data-image-dock="true"] .om-scene-hero-examples button {
   width: 56px;
   height: 40px;
-}
-[data-theme="paper"] .om-assets-page[data-image-dock="true"] .om-assets-main:not(:has(.om-image-guide)) {
-  background-image: radial-gradient(
-    ellipse 58% 220px at 50% 0%,
-    color-mix(in srgb, var(--motion-accent) 5%, transparent) 0%,
-    transparent 74%
-  );
 }
 .om-gen-header[data-studio-bar="true"] {
   padding-bottom: var(--motion-space-10);
@@ -3080,13 +3067,13 @@ video.om-step-output-art {
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;
-  z-index: 18;
   display: flex;
   justify-content: center;
   padding: 0 var(--motion-space-20) var(--motion-space-16);
   pointer-events: none;
 }
 :root[data-motion-ui][data-motion-studio] .om-image-dock-composer {
+  z-index: 18;
   pointer-events: auto;
   width: min(920px, 100%);
   max-width: 100%;
