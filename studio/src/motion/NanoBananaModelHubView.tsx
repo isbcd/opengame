@@ -15,7 +15,7 @@ import { sceneDestination, studioDestination, type StudioDestination } from './c
 import type { AssetDraft } from './AssetComposer';
 import type { ModelHub } from './modelHubs';
 import catalogData from './model-hubs/nano-banana-3/catalog.json';
-import nanoBananaHeroVideo from './model-hubs/nano-banana-3/hero-5s.mp4?no-inline';
+import nanoBananaHeroVideo from './model-hubs/nano-banana-3/explore-featured-nano-banana-3.mp4?no-inline';
 import nanoBananaHeroPoster from './model-hubs/nano-banana-3/hero-car.webp';
 import nanoBananaBannerWide from './model-hubs/nano-banana-3/hero-banner-wide.webp';
 
@@ -40,6 +40,7 @@ interface AestheticTemplate {
 const catalog = catalogData as {
   aestheticCategories: CategoryDef[];
   aestheticTemplates: AestheticTemplate[];
+  colorTextSwatches: string[];
 };
 
 const design = findMediaStudio('design')!;
@@ -138,7 +139,6 @@ const LAYER_MODES: Record<LayerSubTab, {
   },
 };
 
-const BRAND_SWATCHES = ['#007C02', '#1F2937', '#8B5E3C', '#0F172A', '#9A3412'] as const;
 const UPSCALE_LEVELS: readonly UpscaleRes[] = ['0.5K', '2K', '4K', '8K'];
 
 const INPAINT_BEFORE_URL = 'https://banana3.live/showcase/speaker-studio.webp';
@@ -165,7 +165,7 @@ export function NanoBananaModelHubView({
   const [inpaintSplit, setInpaintSplit] = useState(52);
   const [layerMode, setLayerMode] = useState<LayerSubTab>('cutout');
   const [brandTitle, setBrandTitle] = useState('HYDRA 3 BOTANICAL SERUM');
-  const [brandHex, setBrandHex] = useState<string>(BRAND_SWATCHES[0]);
+  const [brandHex, setBrandHex] = useState(catalog.colorTextSwatches[0]);
   const [upscaleRes, setUpscaleRes] = useState<UpscaleRes>('2K');
   const [upscaleZoom, setUpscaleZoom] = useState(145);
 
@@ -609,7 +609,7 @@ export function NanoBananaModelHubView({
                       <strong>{brandHex}</strong>
                     </span>
                     <div className="om-nb3-swatches">
-                      {BRAND_SWATCHES.map(hex => (
+                      {catalog.colorTextSwatches.map(hex => (
                         <Button
                           key={hex}
                           type="button"

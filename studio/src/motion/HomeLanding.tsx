@@ -15,11 +15,11 @@ import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
 import { HorizontalRail } from './HorizontalRail';
 import type { StudioDestination } from './creativeStudios';
-import happyWanPreviewVideo from './model-hubs/hellowan/preview.mp4?no-inline';
+import happyWanPreviewVideo from './model-hubs/hellowan/explore-featured-happywan.mp4?no-inline';
 import happyWanWordmark from './model-hubs/hellowan/wordmark.webp';
-import nanoBananaHeroVideo from './model-hubs/nano-banana-3/hero-5s.mp4?no-inline';
+import nanoBananaHeroVideo from './model-hubs/nano-banana-3/explore-featured-nano-banana-3.mp4?no-inline';
 import nanoBananaHeroPoster from './model-hubs/nano-banana-3/hero-car.webp';
-import seedancePreviewVideo from './model-hubs/seedance-2-5/preview.mp4?no-inline';
+import seedancePreviewVideo from './model-hubs/seedance-2-5/explore-featured-seedance-2-5.mp4?no-inline';
 import seedanceWordmark from './model-hubs/seedance-2-5/wordmark.webp';
 import './homeLanding.css';
 
