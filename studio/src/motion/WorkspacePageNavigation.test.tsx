@@ -29,6 +29,7 @@ vi.mock('./AssetsPage', () => ({
     onBackToSource?: () => void;
   }) => (
     <>
+      {studio?.setSceneTabsHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {studio?.dockSceneSwitcher}
       <input
         aria-label="Asset draft"
@@ -1614,16 +1615,17 @@ it('lists primary destinations in the browse top bar and switches to the Super A
     expect(container.querySelectorAll('.om-dock-scene-tab > svg')).toHaveLength(5);
   }
 
-  // Video tabs open Multi-shot directly.
+  // All three video scenes keep their text-only tabs in the parameter panel.
   await click('Video');
-  await click('Multi-shot');
-  expect(page().studio).toMatchObject({ studio: { id: 'cinema' }, scene: { id: 'video-multi-shot' }, landing: true });
-  const videoHeader = container.querySelector('.om-studio-bar')!;
-  expect(videoHeader.getAttribute('data-video-bar')).toBe('true');
-  expect(videoHeader.querySelector('h1.sr-only')?.textContent).toBe('Multi-shot');
-  expect(videoHeader.querySelector('.om-studio-heading-icon')).toBeNull();
-  expect(videoHeader.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Multi-shot');
-  expect(videoHeader.querySelectorAll('.om-video-scene-tab > svg')).toHaveLength(3);
+  for (const [label, scene] of [['Camera control', 'video-camera-control'], ['Multi-shot', 'video-multi-shot'], ['Create video', 'text-to-video']]) {
+    await click(label);
+    expect(page().studio).toMatchObject({ studio: { id: 'cinema' }, scene: { id: scene }, landing: true });
+    const modes = container.querySelector('.om-video-panel-modes nav')!;
+    expect(modes.querySelector('[aria-current="page"]')?.textContent).toBe(label);
+    expect(modes.querySelectorAll('button')).toHaveLength(3);
+    expect(modes.querySelector('svg')).toBeNull();
+    expect(container.querySelector('.om-studio-bar h1.sr-only')?.textContent).toBe(label);
+  }
 });
 
 it('localizes every top navigation destination and workspace rail label in Chinese', async () => {
@@ -2669,7 +2671,7 @@ it('merges Image to video into Create video in the Video Studio top bar while pr
   expect(location.pathname).toBe('/create/image-to-video');
   await act(async () => tabs[2].click());
   expect(location.pathname).toBe('/create/video-multi-shot');
-  const nextTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-bar[data-video-bar="true"] nav[aria-label="Scenes"] button')];
+  const nextTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-panel-modes nav[aria-label="Scenes"] button')];
   await act(async () => nextTabs[0].click());
   expect(location.pathname).toBe('/create/text-to-video');
 });

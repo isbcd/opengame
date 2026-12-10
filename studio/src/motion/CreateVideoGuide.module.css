@@ -1,5 +1,4 @@
 :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
-  --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
   --guide-control: color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
   --guide-action: color-mix(in srgb, var(--color-black) 55%, transparent);
   --guide-action-hover: color-mix(in srgb, var(--color-black) 72%, transparent);
@@ -39,6 +38,16 @@
   text-wrap: balance;
 }
 @media (forced-colors: none) {
+  .steps::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    z-index: -1;
+    height: clamp(180px, 25cqw, 312px);
+    pointer-events: none;
+    transform: translateY(48%);
+    background: var(--video-floor-reflection);
+  }
   .guide h2 {
     background-image: linear-gradient(to bottom, var(--motion-neutral-n1) 8%, var(--motion-neutral-n6) 96%);
     background-clip: text;
@@ -71,7 +80,7 @@
 }
 @media (forced-colors: none) {
   .card {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--guide-reflection) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--video-reflection-color) 22%, transparent);
   }
   .card::before, .card::after {
     content: '';
@@ -166,7 +175,8 @@
   height: 12px;
 }
 .settings .resolution {
-  background: var(--motion-button-tab-selected);
+  background: light-dark(var(--motion-button-tab-selected), var(--create-video-card-fill));
+  color: var(--motion-button-ink-strong);
   border-radius: var(--motion-radius-md);
 }
 .resolution .cursor {

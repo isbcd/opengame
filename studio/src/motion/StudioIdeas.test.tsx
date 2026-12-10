@@ -59,16 +59,16 @@ it('renders X-hosted remix video templates in a referrer-safe iframe without a r
   expect(container.querySelector('.om-canvas-idea-prompt')).toBeNull();
 });
 
-it('shows one Create Video walkthrough and copies its illustrated prompt into the composer', async () => {
+it.each(['text-to-video', 'video-camera-control', 'video-multi-shot'] as const)('shows the shared walkthrough for %s and copies its illustrated prompt into the composer', async scene => {
   const onPrompt = vi.fn();
-  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-video')} onPrompt={onPrompt} />));
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination(scene)} onPrompt={onPrompt} />));
   expect([...container.querySelectorAll('ol li > :first-child h3')].map(h => h.textContent)).toEqual([
     '01Add references', '02Enter a prompt', '03Generate in one click',
   ]);
   expect(container.querySelector('.om-video-preset-tabs')).toBeNull();
   const prompt = container.querySelector('li:nth-child(2) p:has(strong)')!;
-  expect(prompt.querySelector('strong')?.textContent).toBe('@Reference image');
-  expect(prompt.textContent).toBe('The camera orbits @Reference image as raindrops hang over the city at night.');
+  expect([...prompt.querySelectorAll('strong')].map(node => node.textContent)).toEqual(['@Character reference', '@Scene reference']);
+  expect(prompt.textContent).toBe('The camera orbits @Character reference as raindrops hang over the nighttime city in @Scene reference.');
   const player = container.querySelector('video')!;
   expect(container.querySelector('h2')?.textContent).toBe('Shoot an AI blockbuster in 3 steps');
   expect(player.controls).toBe(false);

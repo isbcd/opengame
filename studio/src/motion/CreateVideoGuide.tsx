@@ -25,9 +25,12 @@ export function CreateVideoGuide({ active, onPrompt }: {
 }) {
   const { t } = useI18n();
   const headingId = useId();
-  const reference = t('@Reference image');
-  const prompt = t('The camera orbits {reference} as raindrops hang over the city at night.', { reference });
-  const [before, after] = prompt.split(reference);
+  const mentions: Record<string, string> = {
+    '{character}': `@${t('Character reference')}`,
+    '{scene}': `@${t('Scene reference')}`,
+  };
+  const parts = t('The camera orbits {character} as raindrops hang over the nighttime city in {scene}.').split(/(\{character\}|\{scene\})/);
+  const prompt = parts.map(part => mentions[part] ?? part).join('');
 
   return <section className={styles.guide} aria-labelledby={headingId}>
     <h2 id={headingId}>{t('Shoot an AI blockbuster in 3 steps')}</h2>
@@ -42,7 +45,7 @@ export function CreateVideoGuide({ active, onPrompt }: {
       </GuideStep>
       <GuideStep number="02" title={t('Enter a prompt')} description={t('Describe the shot you want and choose your generation settings.')}>
         <div className={styles.demo}>
-          <p className={styles.prompt}>{before}<strong>{reference}</strong>{after}</p>
+          <p className={styles.prompt}>{parts.map(part => mentions[part] ? <strong key={part}>{mentions[part]}</strong> : part)}</p>
           <div className={styles.settings}>
             <span><Clock /><b>5s</b></span>
             <span><i aria-hidden="true" /><b>16:9</b></span>

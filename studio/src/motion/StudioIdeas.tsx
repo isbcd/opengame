@@ -4,7 +4,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
-import { type StudioDestination } from './creativeStudios';
+import { usesCreateVideoLayout, type StudioDestination } from './creativeStudios';
 import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase';
 import { GuideVideo } from './GuideVideo';
 import { CreateVideoGuide } from './CreateVideoGuide';
@@ -321,7 +321,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       </div>
     </section>;
   }
-  if (destination.studio.id === 'cinema' && scene.id === 'text-to-video') {
+  if (usesCreateVideoLayout(destination)) {
     return <CreateVideoGuide active={active} onPrompt={onPrompt} />;
   }
   if (scene.id === 'image-edit') return (

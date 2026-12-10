@@ -16,7 +16,7 @@ import { findCinemaTemplate, type CinemaTemplate } from './cinemaTemplates';
 import type { AssetDraft } from './AssetComposer';
 import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
-import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, studioIconTone, studioDestination, studioDraftKey, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
+import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, studioIconTone, studioDestination, studioDraftKey, supportsScene, usesCreateVideoLayout, type StudioDestination, type StudioScene } from './creativeStudios';
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { findSoundTab, isSfxModel, type SoundTabId } from './soundTabs';
@@ -139,7 +139,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const showImageBar = isImageStudio && destination.landing;
   const isVideoStudio = studio.id === 'cinema' && scene.modality === 'video';
   const showVideoBar = isVideoStudio && destination.landing;
-  const useCreateVideoPanels = showVideoBar && scene.id === 'text-to-video';
+  const useCreateVideoPanels = destination.landing && usesCreateVideoLayout(destination);
   const panelTabsHost = useCreateVideoPanels ? sceneTabsHost : null;
   const showMediaBar = showImageBar || showVideoBar;
   const hideHeading = showSoundBar || isImageStudio || showVideoBar;

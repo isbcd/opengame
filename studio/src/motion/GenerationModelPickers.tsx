@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -418,7 +417,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
 
   if (isVideoHero) {
     const heroModelTrigger = <Button variant="plain" className="om-picker-trigger om-hero-model-trigger" disabled={disabled}
-      aria-label={t('Generation model')} aria-description={accountLabel} data-form-control={boxed ? 'boxed' : undefined}>
+      aria-label={t('Generation model')} aria-description={accountLabel}>
       {selected ? <>
         <ModelAvatar name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />
         <span className="om-hero-row-copy" data-eyebrow={t('Model')}>
@@ -432,7 +431,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     </Button>;
 
     const heroProviderTrigger = currentProvider && <Button variant="plain" className="om-picker-trigger om-hero-provider-trigger" disabled={disabled}
-      aria-label={t('Provider')} aria-description={signInStatus} data-form-control={boxed ? 'boxed' : undefined}>
+      aria-label={t('Provider')} aria-description={signInStatus}>
       <ProviderAvatar name={providerName(currentProvider)} provider={{ id: currentProvider, custom: selected?.source === 'custom' }} />
       <span className="om-hero-row-copy" data-eyebrow={t('Provider')}>
         <span className="om-hero-row-main">
@@ -493,9 +492,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 </div>
                 {footer}
               </Popover>
-              {onManageProviders && (
-                <IconButton variant="plain" className="om-hero-settings-btn" aria-label={t('Model providers')} onClick={onManageProviders} icon={<RemixIcon name="settings-3-line" size={14} />} />
-              )}
             </div>
           )}
         </div>
