@@ -1704,7 +1704,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(videoHeader.querySelector('h1.sr-only')?.textContent).toBe('Multi-shot');
   expect(videoHeader.querySelector('.om-studio-heading-icon')).toBeNull();
   expect(videoHeader.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Multi-shot');
-  expect(videoHeader.querySelectorAll('.om-video-scene-tab > svg')).toHaveLength(4);
+  expect(videoHeader.querySelectorAll('.om-video-scene-tab > svg')).toHaveLength(3);
 });
 
 it('localizes every top navigation destination and workspace rail label in Chinese', async () => {
@@ -2717,7 +2717,9 @@ it.each([
   const origin = location.href;
   const feed = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
   await waitForMount(() => feed.querySelector(`.om-home-model[data-hub="${hubId}"]`), `${hubId} banner`);
-  await act(async () => feed.querySelector<HTMLButtonElement>(`.om-home-model[data-hub="${hubId}"]`)!.click());
+  const card = feed.querySelector<HTMLElement>(`.om-home-model[data-hub="${hubId}"]`)!;
+  const trigger = card.matches('button') ? card : card.querySelector<HTMLButtonElement>('button')!;
+  await act(async () => trigger.click());
   expect(location.pathname).toBe(expectedPath);
   expect(page()).toMatchObject({ studioTab: 'community', communityHub: hubId });
   await waitForMount(
@@ -2727,5 +2729,22 @@ it.each([
   await waitForMount(() => container.querySelector('.om-back-to-explore'), 'Back to Explore');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-back-to-explore')!.click());
   expect(location.href).toBe(origin);
+});
+
+it('merges Image to video into Create video in the Video Studio top bar while preserving /create/image-to-video deep links', async () => {
+  history.replaceState(null, '', '/create/image-to-video');
+  await mount();
+  await waitForMount(() => container.querySelector('.om-studio-bar[data-video-bar="true"]'), 'Video studio bar');
+  const bar = container.querySelector('.om-studio-bar[data-video-bar="true"]')!;
+  const tabs = [...bar.querySelectorAll<HTMLButtonElement>('nav[aria-label="Scenes"] button')];
+  expect(tabs.map(button => button.textContent?.trim())).toEqual(['Create video', 'Camera control', 'Multi-shot']);
+  expect(tabs[0].getAttribute('aria-current')).toBe('page');
+  await act(async () => tabs[0].click());
+  expect(location.pathname).toBe('/create/image-to-video');
+  await act(async () => tabs[2].click());
+  expect(location.pathname).toBe('/create/video-multi-shot');
+  const nextTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-bar[data-video-bar="true"] nav[aria-label="Scenes"] button')];
+  await act(async () => nextTabs[0].click());
+  expect(location.pathname).toBe('/create/text-to-video');
 });
 

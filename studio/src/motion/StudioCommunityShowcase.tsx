@@ -60,6 +60,7 @@ function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh:
   if (hub.cases?.length) {
     return hub.cases.map(item => ({
       ...item,
+      title: isZh && item.titleZh ? item.titleZh : item.title,
       sourceModelLabel: hub.latestModel,
       sourceHubId: target.id,
     }));
@@ -259,6 +260,12 @@ export function StudioCommunityShowcase({
     ? selectedHub.latestModel
     : modelHubsForModality[0]?.hub.latestModel ?? title;
 
+  const resolveItemHub = (item: ShowcaseCaseEntry): MediaShowcaseHubId | null => (
+    item.sourceHubId && isMediaShowcaseHubId(item.sourceHubId)
+      ? item.sourceHubId
+      : selectedTarget?.id ?? null
+  );
+
   const modelSwitcher = (
     <div className="om-studio-community-bar">
       <div className="om-studio-community-models" role="tablist" aria-label={t('Community models')}>
@@ -276,7 +283,6 @@ export function StudioCommunityShowcase({
         </Button>
         {modelHubsForModality.map(({ target, hub }) => {
           const active = selectedTarget?.id === target.id;
-          const avatarModelId = target.id === 'happywan' ? 'wan' : target.id;
           return (
             <Button
               key={target.id}
@@ -288,7 +294,7 @@ export function StudioCommunityShowcase({
               data-active={active ? 'true' : undefined}
               onClick={() => onSelectHub(target.id)}
             >
-              <ModelAvatar name={hub.latestModel} modelId={avatarModelId} preferMark />
+              <ModelAvatar name={hub.latestModel} modelId={target.id} preferMark />
               <span>{hub.latestModel}</span>
             </Button>
           );
@@ -314,10 +320,7 @@ export function StudioCommunityShowcase({
         active={visible}
         onToast={onToast}
         onRemix={(item, promptText) => {
-          const itemHub = item.sourceHubId && isMediaShowcaseHubId(item.sourceHubId)
-            ? item.sourceHubId
-            : selectedTarget?.id ?? null;
-          onRemix(item, promptText, itemHub, aspectRatioLabel(item.aspectRatio));
+          onRemix(item, promptText, resolveItemHub(item), aspectRatioLabel(item.aspectRatio));
         }}
       />
     </div>

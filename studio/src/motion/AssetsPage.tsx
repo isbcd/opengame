@@ -76,7 +76,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     studio?.initialTab === 'community' && !studio.destination.model ? (studio.communityHub ?? null) : null,
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
-  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab === 'community' ? 'library' : 'create'));
+  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab ? 'library' : 'create'));
   const [narrowWorkspace, setNarrowWorkspace] = useState(false);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
@@ -92,7 +92,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       pendingBannerHubRef.current = nextPropTab === 'community' && !studio.destination.model ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
-      if (nextPropTab === 'community') setMobileView('library');
+      if (nextPropTab) setMobileView('library');
       setSelected(undefined);
       setVersionId('');
       setCreating(Boolean(studio) && !studio.openCreate);
@@ -111,7 +111,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
     setStudioTab(studio.initialTab ?? undefined);
     setCommunityHub(nextPropHub);
-    if (nextPropTab === 'community') setMobileView('library');
+    if (nextPropTab) setMobileView('library');
     if (isBannerArrival) {
       pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
     }
@@ -187,6 +187,21 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     ro.observe(node);
     return () => ro.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const workspaceEl = studio?.barTabsContainer?.closest<HTMLElement>('.om-creative-workspace');
+    if (!isVideoStudio || !workspaceEl) return;
+    const syncWidth = () => {
+      const pane = pageRef.current?.querySelector<HTMLElement>('.om-creator-pane');
+      const width = pane?.getBoundingClientRect().width ?? 0;
+      if (width > 0) workspaceEl.style.setProperty('--om-video-sidebar-width', `${Math.round(width)}px`);
+    };
+    syncWidth();
+    const pane = pageRef.current?.querySelector<HTMLElement>('.om-creator-pane');
+    if (!pane || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncWidth);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [isVideoStudio, creating, selected, studio?.barTabsContainer]);
   const dockShellRef = useRef<HTMLDivElement>(null);
   const gallery = useRef<HTMLElement>(null), galleryScroll = useRef<{ top: number; key: string } | undefined>(undefined);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -212,10 +227,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!gateway || !studio || !targetDestination) return undefined;
     const modality = targetDestination.scene.modality;
     if (modality !== 'image' && modality !== 'video') return undefined;
-    const compatible = creationModels(gateway, modality, undefined, targetDestination, referenceCount).compatible;
+    const fitsReferenceCount = (model: (typeof gateway.models)[number]) => (
+      modality !== 'image' || referenceCount < 2 || modelReferenceLimit(model) >= referenceCount
+    );
+    const compatible = creationModels(gateway, modality, undefined, targetDestination, referenceCount).compatible.filter(fitsReferenceCount);
     const fallbackPool = gateway.models.filter(model => (
-      supportsScene(model, targetDestination.scene)
-      && (modality !== 'image' || referenceCount < 2 || modelReferenceLimit(model) >= referenceCount)
+      supportsScene(model, targetDestination.scene) && fitsReferenceCount(model)
     ));
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
@@ -924,6 +941,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const resolvedHub = nextTab === 'community' ? nextHub : null;
     pendingBannerHubRef.current = null;
     setStudioTab(nextTab);
+    setMobileView('library');
     if (nextTab === 'community') {
       setCommunityHub(nextHub);
       void ensureActiveLocaleNamespaces(['model-hub']);
@@ -939,13 +957,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setDockCollapsedState(false);
     gallery.current?.scrollTo({ top: 0 });
   };
-  const handleCommunityRemix = (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string) => {
+  const handleCommunityRemix = (
+    item: ShowcaseCaseEntry,
+    promptText: string,
+    sourceHubId: MediaShowcaseHubId | null,
+    aspectLabel: string,
+  ) => {
     if (!studio) return;
     pendingBannerHubRef.current = null;
     const targetDestination = item.destination;
     const targetScene = targetDestination.scene;
     const nextModality = targetScene.modality;
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
+    const trimmedPrompt = promptText.trim();
     if (sourceHubId) {
       reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId });
     }
@@ -961,7 +985,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           : undefined
     );
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
-    const trimmedPrompt = promptText.trim();
     const nextDraft: AssetDraft = {
       modality: nextModality,
       prompt: trimmedPrompt,
@@ -972,13 +995,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     };
     if (!sameScene && studio.reuseInScene) {
       studio.reuseInScene(targetScene.id, nextDraft, carriedModelId ?? null);
+      setMobileView('create');
     } else {
-      setDraft(nextDraft);
+      startDraft(nextDraft);
       if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
         studio.chooseModel(matchedModelId, true);
       }
     }
-    setMobileView('create');
     setDockCollapsedState(false);
     toast.showToast(t('Prompt and settings loaded'), 'info');
     requestAnimationFrame(() => {

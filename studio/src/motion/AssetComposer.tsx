@@ -163,12 +163,22 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   });
   const [mentionOpen, setMentionOpen] = useState(false);
   const [batchCount, setBatchCount] = useState(1);
+  const prevSceneIdRef = useRef(scene?.id);
   useEffect(() => {
     dragDepth.current = 0;
     setDraggingFiles(false);
-    setVideoMediaMode(scene?.id === 'image-to-video' ? 'frames' : 'reference');
     setMentionOpen(false);
     setBatchCount(1);
+    if (prevSceneIdRef.current !== scene?.id) {
+      prevSceneIdRef.current = scene?.id;
+      setVideoMediaMode(
+        draft.references.some(item => item.reference.role === 'first_frame' || item.reference.role === 'last_frame')
+          ? 'frames'
+          : scene?.id === 'image-to-video'
+            ? 'frames'
+            : 'reference',
+      );
+    }
   }, [scene?.id]);
   useEffect(() => {
     if (draft.target) setBatchCount(1);
