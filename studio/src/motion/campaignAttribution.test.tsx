@@ -118,6 +118,13 @@ it('registers every reported campaign event in the closed schema', () => {
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'cyber_monday' })).toBe(false);
 });
 
+it('sends an entry-owned campaign id on the Pricing link regardless of the Black Friday window', () => {
+  const yearEnd = { campaignId: 'year_end_2026', at: new Date(BLACK_FRIDAY_ENDS_AT + 86_400_000) };
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', yearEnd)).get('od_campaign_id')).toBe('year_end_2026');
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', { ...yearEnd, at: new Date(BLACK_FRIDAY_STARTS_AT) })).get('od_campaign_id')).toBe('year_end_2026');
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', new Date(BLACK_FRIDAY_STARTS_AT))).get('od_campaign_id')).toBe('black_friday_2026');
+});
+
 it('shows the campaign only inside its window and drops campaign fields afterwards', async () => {
   expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-11-21T18:00:00+08:00'));
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);

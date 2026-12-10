@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { createAutomationHost } from '../gateway/automation-host.ts';
+import { contentBatchesFor } from '../gateway/content-batch.ts';
+import { gatewayFor } from '../gateway/service.ts';
+import { SuperAgentConversations, superAgentConversations } from '../gateway/super-agent.ts';
+import { transcriptsFor } from '../gateway/transcription.ts';
+import { triggersFor } from '../gateway/triggers.ts';
+import { pluginRoot } from '../hyperframes.ts';
+import { Phase1Service } from '../phase1.ts';
+import { startServer } from '../server.ts';
+import type { GenerationJob } from '../shared/gateway.ts';
+import type { TranscriptionJob } from '../shared/transcript.ts';
+import { fixture } from './fixtures.ts';
+
+type ToolCall = { name: string; args: Record<string, unknown> };
+
+function automationCall(kernel: boolean, kind: string, input: Record<string, unknown>): ToolCall {
+  if (!kernel) return { name: 'openmotion_assets_use', args: { action: kind, [kind]: input } };
+  const { command, requestId, ...params } = input;
+  if (kind === 'transcript') {
+    const { projectId, ...rest } = params;
+    return { name: 'opendesign_studio_action', args: { studio: 'motion', action: 'captions', projectId, requestId, params: { command, ...rest } } };
+  }
+  return { name: 'opendesign_automation', args: { kind, command, ...(requestId ? { requestId } : {}), params } };
+}
+
+for (const kernel of [false, true]) {
+  for (const mode of ['forbid', 'decline', 'auto', 'approve', 'fail-fast', 'turn-forbid'] as const) {
+    test(`Paid automation submissions: ${kernel ? 'Kernel v2' : 'Phase 1'}, ${mode}`, async t => fixture(async store => {
+      const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
+      process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+      const origin = () => 'http://127.0.0.1:4173';
+      const phase1 = new Phase1Service(store, pluginRoot, {
+        origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
+      });
+      const gateway = gatewayFor(store);
+      const transcripts = transcriptsFor(store);
+      const batches = contentBatchesFor(store);
+      const triggers = triggersFor(store);
+      let submissions = 0;
+      // Observe the real domain dispatch at the provider submission boundary;
+      // no credentials, network requests or generation workers are involved.
+      const mediaSubmit = t.mock.method(gateway, 'submit', async () => {
+        submissions++;
+        return { id: randomUUID(), state: 'queued', phase: 'Queued', modality: 'image', model: { id: 'fixture:image' } } as GenerationJob;
+      });
+      const transcriptSubmit = t.mock.method(transcripts, 'submit', async () => {
+        submissions++;
+        return { id: randomUUID(), state: 'queued', phase: 'Queued' } as TranscriptionJob;
+      });
+      const argumentsForMedia = { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'Fixture illustration', requestId: 'fixture-generation' };
+      const batchInput = {
+        title: 'Fixture batch',
+        mode: 'mcp-pipeline' as const,
+        pipeline: [{ id: 'image', tool: 'openmotion_assets_use', arguments: argumentsForMedia }],
+        items: [{ id: 'a', label: 'A' }],
+      };
+      const target = { kind: 'mcp-tool' as const, tool: 'openmotion_assets_use', arguments: argumentsForMedia };
+      const { run } = await phase1.call('openmotion_assets_use', {
+        action: 'scenario', scenario: { command: 'create', scenarioId: 'black-friday', title: 'Fixture scenario', requestId: 'fixture-scenario' },
+      });
+      const { batch } = await batches.create(batchInput);
+      const failed = await batches.create({
+        ...batchInput, autoStart: true, wait: true,
+      }, {
+        callMcpTool: async () => { throw new Error('Fixture failure'); },
+        runAgentOptimization: async () => { throw new Error('Unexpected agent launch'); },
+      });
+      assert.equal(failed.batch.state, 'failed');
+      const manual = await triggers.create({ kind: 'manual', name: 'Fixture manual', target });
+      const disabled = await triggers.create({ kind: 'schedule', name: 'Fixture disabled', target, enabled: false, intervalSeconds: 60 });
+      const cases = [
+        { kind: 'scenario', input: { command: 'generate', runId: run.id, expectedRevision: run.revision, requestId: 'fixture-scenario-generate', stepId: 'product-images', modality: 'image', model: 'fixture:image', prompt: 'Fixture photo' } },
+        { kind: 'transcript', input: { command: 'submit', projectId: store.projectId, sourcePath: 'fixture.wav', requestId: 'fixture-transcript' } },
+        { kind: 'batch', input: { command: 'create', ...batchInput, autoStart: true, wait: true } },
+        { kind: 'batch', input: { command: 'start', batchId: batch.id, wait: true } },
+        { kind: 'batch', input: { command: 'retry_failed', batchId: failed.batch.id, wait: true } },
+        { kind: 'trigger', input: { command: 'fire', triggerId: manual.trigger.id, wait: true } },
+        { kind: 'trigger', input: { command: 'create', kind: 'schedule', name: 'Fixture enabled', target, intervalSeconds: 60 } },
+        { kind: 'trigger', input: { command: 'update', triggerId: disabled.trigger.id, enabled: true } },
+      ];
+      const approved = mode === 'auto' || mode === 'approve';
+      const interactive = mode === 'decline' || mode === 'approve';
+      let completedCalls = 0;
+      let chatId = '';
+      const manager = new SuperAgentConversations(store, {
+        resolveAgent: async () => '/usr/local/bin/claude',
+        runClaude: async ({ mcpConfigPath, onEvent }) => {
+          const config = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+          const relay = config.mcpServers.openmotion;
+          let id = 0;
+          const callTool = ({ name, args }: ToolCall) => fetch(relay.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...relay.headers },
+            signal: AbortSignal.timeout(10_000),
+            body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }),
+          }).then(response => response.json()) as Promise<any>;
+
+          for (const { kind, input } of cases) {
+            const before = submissions;
+            // In the interactive case the dispatch must remain blocked until the
+            // approval has been answered, including before a durable schedule is enabled.
+            const pending = callTool(automationCall(kernel, kind, input));
+            if (interactive) {
+              const deadline = Date.now() + 5_000;
+              let approval = (await manager.get(chatId)).approvals[0];
+              while (!approval && Date.now() < deadline) {
+                await delay(10);
+                approval = (await manager.get(chatId)).approvals[0];
+              }
+              assert.ok(approval, kind + '.' + input.command);
+              assert.equal(approval.kind, 'generation');
+              assert.equal(submissions, before);
+              await manager.answer(chatId, approval.id, approved);
+            }
+            const response = await pending;
+            assert.equal(Boolean(response.result?.isError), !approved, JSON.stringify(response));
+            if (kind === 'trigger' && input.command !== 'fire') {
+              const scheduled = (await triggers.list()).triggers.find(trigger => trigger.name === (input.command === 'create' ? 'Fixture enabled' : 'Fixture disabled'));
+              assert.equal(scheduled?.enabled ?? false, approved);
+              // Scheduled executions are measured separately; consent for a
+              // registration does not persist as approval of future paid work.
+              if (scheduled?.enabled) {
+                await triggers.tick(createAutomationHost({ store, origin, phase1: () => phase1, runtimeRoot: pluginRoot }), scheduled.nextRunAt);
+                await triggers.update(scheduled.id, { enabled: false });
+              }
+              assert.equal(submissions - before, mode === 'auto' ? 1 : 0, kind + '.' + input.command);
+            } else {
+              assert.equal(submissions - before, approved ? 1 : 0, kind + '.' + input.command);
+            }
+            assert.equal((await manager.get(chatId)).approvals.length, 0);
+            completedCalls++;
+          }
+          // Read-only commands must remain usable even when generation is forbidden.
+          for (const kind of ['scenario', 'batch', 'trigger']) {
+            const response = await callTool(automationCall(kernel, kind, { command: 'list' }));
+            assert.equal(Boolean(response.result?.isError), false, JSON.stringify(response));
+          }
+          const beforeDrafts = submissions;
+          for (const [kind, input] of [
+            ['batch', { command: 'create', ...batchInput, autoStart: false }],
+            ['trigger', { command: 'create', kind: 'schedule', name: 'Fixture draft', target, enabled: false }],
+            ['trigger', { command: 'update', triggerId: manual.trigger.id, enabled: false }],
+            ['trigger', { command: 'update', triggerId: manual.trigger.id, name: 'Fixture renamed' }],
+          ] as const) {
+            const response = await callTool(automationCall(kernel, kind, input));
+            assert.equal(Boolean(response.result?.isError), false, JSON.stringify(response));
+          }
+          assert.equal(submissions, beforeDrafts);
+          await onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Finished fixture.' }] } });
+        },
+      });
+      try {
+        await manager.updatePreferences(mode === 'forbid' ? { paidGenerationPolicy: 'forbid' }
+          : mode === 'auto' || mode === 'turn-forbid' ? { paidGenerationPolicy: 'auto' }
+            : { autoMultimodalGeneration: false });
+        const chat = await manager.create({ engine: 'claude', permissionMode: 'auto' });
+        chatId = chat.id;
+        await manager.start(chat.id, {
+          text: 'Run fixture automation',
+          requestId: 'fixture-turn',
+          ...(mode === 'fail-fast' ? { failFastOnApproval: true } : {}),
+          ...(mode === 'turn-forbid' ? { paidGenerationPolicy: 'forbid' as const } : {}),
+        }, { origin: origin(), phase1: () => phase1 });
+        const final = await manager.waitForChat(chat.id, AbortSignal.timeout(30_000));
+        assert.equal(final.state, 'idle', final.error);
+        assert.equal(completedCalls, cases.length);
+        assert.equal(mediaSubmit.mock.callCount(), mode === 'auto' ? 7 : mode === 'approve' ? 5 : 0);
+        assert.equal(transcriptSubmit.mock.callCount(), approved ? 1 : 0);
+      } finally {
+        if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
+        else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+        await manager.close();
+        await batches.close();
+        await triggers.close();
+        await gateway.close();
+        await transcripts.close();
+      }
+    }));
+  }
+}
+
+test('Headless child conversations use the launch authorization and live workspace policy without waiting', () => fixture(async store => {
+  const manager = superAgentConversations(store);
+  const origin = () => 'http://127.0.0.1:4173';
+  let submissions = 0;
+  const phase1 = {
+    call: async () => { submissions++; return {}; },
+  } as unknown as Phase1Service;
+  let response: any;
+  manager.options.resolveAgent = async () => '/usr/local/bin/claude';
+  manager.options.runClaude = async ({ mcpConfigPath, onEvent }) => {
+    const config = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+    const relay = config.mcpServers.openmotion;
+    response = await (await fetch(relay.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...relay.headers },
+      signal: AbortSignal.timeout(5_000),
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'openmotion_assets_use', arguments: { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'Fixture illustration' } },
+      }),
+    })).json();
+    await onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Finished fixture.' }] } });
+  };
+  try {
+    for (const [policy, paidRunApproved, allowed] of [
+      ['forbid', true, false],
+      ['forbid', false, false],
+      ['ask', false, false],
+      ['ask', true, true],
+      ['auto', false, true],
+    ] as const) {
+      await manager.updatePreferences({ paidGenerationPolicy: policy });
+      const before = submissions;
+      response = undefined;
+      const host = createAutomationHost({ store, origin, phase1: () => phase1, paidRunApproved });
+      const child = await host.runSuperAgentTurn({ kind: 'super-agent', engine: 'claude', prompt: 'Generate fixture art' }, {});
+      const chat = await manager.get(child.chatId);
+      assert.equal(chat.state, 'idle', chat.error);
+      assert.equal(chat.approvals.length, 0);
+      assert.equal(Boolean(response?.result?.isError), !allowed);
+      assert.equal(submissions - before, allowed ? 1 : 0);
+    }
+  } finally {
+    await manager.close();
+  }
+}));
+
+test('Webhook runs follow workspace policy; manual launches authorize only their current execution', async t => fixture(async store => {
+  const running = await startServer(store, 0, { editor: false });
+  const origin = `http://127.0.0.1:${(running.server.address() as { port: number }).port}`;
+  const manager = superAgentConversations(store);
+  const gateway = gatewayFor(store);
+  const submit = t.mock.method(gateway, 'submit', async () => ({
+    id: randomUUID(), state: 'queued', phase: 'Queued', modality: 'image', model: { id: 'fixture:image' },
+  } as GenerationJob));
+  try {
+    const { trigger, webhookSecret } = await triggersFor(store).create({
+      name: 'Fixture webhook',
+      kind: 'webhook',
+      target: {
+        kind: 'mcp-tool', tool: 'openmotion_assets_use',
+        arguments: { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'Fixture illustration', requestId: 'fixture-webhook' },
+      },
+    });
+    assert.ok(webhookSecret);
+    for (const [policy, manual, allowed] of [
+      ['forbid', false, false],
+      ['forbid', true, false],
+      ['ask', false, false],
+      ['ask', true, true],
+      ['auto', false, true],
+    ] as const) {
+      await manager.updatePreferences({ paidGenerationPolicy: policy });
+      const before = submit.mock.callCount();
+      const response = await fetch(`${origin}/motion-api/triggers/${trigger.id}/fire`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(manual ? { Origin: origin } : { Authorization: `Bearer ${webhookSecret}` }) },
+        body: JSON.stringify({ wait: true }),
+      });
+      assert.equal(response.status, 200);
+      const { run } = await response.json() as any;
+      assert.equal(run.state, allowed ? 'completed' : 'failed', run.error);
+      assert.equal(submit.mock.callCount() - before, allowed ? 1 : 0);
+    }
+  } finally {
+    await running.close();
+  }
+}));

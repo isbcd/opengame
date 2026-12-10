@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CommunityFeedItem } from './gameCommunityFeedData';
-import { communityLanguageAvailable, communityPackFor, communityText, type CommunityLocalePack } from './gameCommunityText';
+import { communityLanguageAvailable, communityPackFor, communityText, formatCommunitySourceName, type CommunityLocalePack } from './gameCommunityText';
 
 const item = {
   id: 'post',
@@ -53,5 +53,28 @@ describe('community text by language', () => {
     const french = communityText('fr', communityPackFor('fr', japanese));
     expect(french.title(item)).toBe('English title');
     expect(french.lang(item)).toBe('en');
+  });
+
+  it('normalizes legacy Chinese editorial suffixes on English source names outside zh-CN', () => {
+    const cases: readonly [string, string][] = [
+      ['Steam · Probably Stolen 开发团队公告', 'Steam · Probably Stolen Dev Team'],
+      ['Roblox DevForum · 官方公告', 'Roblox DevForum'],
+      ['Steamworks Development 官方公告', 'Steamworks Development'],
+      ['Poki 官方博客 · Will Freeman', 'Poki Blog · Will Freeman'],
+      ['Telegram Bot API 更新日志', 'Telegram Bot API Changelog'],
+      ['TikTok for Developers 官方文档', 'TikTok for Developers Docs'],
+      ['Phaser 官方新闻', 'Phaser News'],
+      ['Steam 公告 · OPNeon Games（Ding）', 'Steam · OPNeon Games (Ding)'],
+      ['js13kGames 官方博客（Medium）', 'js13kGames Blog (Medium)'],
+      ['Steam 公告 · Lefto Studio', 'Steam · Lefto Studio'],
+    ];
+    for (const [raw, expected] of cases) {
+      const enItem = { ...item, lang: 'en', sourceName: raw } as CommunityFeedItem;
+      expect(communityText('en', null).sourceName(enItem), raw).toBe(expected);
+      expect(communityText('ja', pack).sourceName(enItem), raw).toBe(expected);
+      expect(communityText('zh-CN', null).sourceName(enItem), raw).toBe(raw);
+    }
+    // Native Chinese sources keep their original names untouched.
+    expect(formatCommunitySourceName('微信小游戏官方文档', 'en', 'zh')).toBe('微信小游戏官方文档');
   });
 });
