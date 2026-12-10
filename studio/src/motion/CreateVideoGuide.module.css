@@ -1,8 +1,23 @@
 :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
-  background: var(--motion-neutral-n11);
+  --guide-canvas: var(--motion-neutral-n11);
+  --guide-blue: var(--motion-creation-home-ambient-blue);
+  background: var(--guide-canvas);
 }
 :global([data-theme="paper"] .om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
-  background: var(--motion-neutral-n2);
+  --guide-canvas: var(--motion-neutral-n2);
+  --guide-blue: var(--motion-creation-home-video-glow), transparent 90%;
+}
+@media (forced-colors: none) {
+  :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
+    background-image:
+      radial-gradient(ellipse 47% 42% at 44% 95%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 17%, transparent), transparent),
+      radial-gradient(ellipse 78% 60% at 16% 103%, var(--guide-blue)),
+      linear-gradient(to bottom, transparent, var(--guide-canvas) 67%),
+      linear-gradient(108deg, transparent 12%,
+        color-mix(in srgb, var(--motion-creative-video) 18%, transparent) 25%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 33%, transparent) 32%, transparent 44%);
+  }
 }
 
 .guide {
