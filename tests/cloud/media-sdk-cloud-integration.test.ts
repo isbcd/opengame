@@ -725,6 +725,7 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
     assert.equal(estimateBodies[0].body.audio, 'on');
     assert.equal(estimateBodies[0].headers['x-internal-token'], 's2s-secret');
     assert.equal(estimateBodies[0].headers['x-workspace-team-id'], 'ext-ws-tenant-a');
+    assert.equal(estimateBodies[0].headers['x-vela-workspace-id'], 'ext-ws-tenant-a');
     assert.equal(estimateBodies[0].headers['authorization'], undefined);
 
     // 1. Submit as tenant A on Pod A (persists ownership into shared Redis cache)
@@ -754,5 +755,44 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
       'https://cloud.test/motion-api/media-sdk/tasks/image/mit_never_registered',
     );
     assert.equal(unknownTaskRes.status, 403);
+
+    // 5. Dev Bearer mode: must NOT inject internal workspaceId into X-Vela-Workspace-Id
+    const bearerHeadersSeen: Array<Record<string, string>> = [];
+    const bearerGw = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      bearerToken: 'dev-control-key',
+      fetcher: async (_url, init) => {
+        const hdrs: Record<string, string> = {};
+        for (const [k, v] of new Headers(init?.headers).entries()) hdrs[k.toLowerCase()] = v;
+        bearerHeadersSeen.push(hdrs);
+        return new Response(
+          JSON.stringify({ credits: 100, exact: true, is_estimate: false, range: false }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    const devApp = new Hono<AuthEnv>();
+    devApp.use('/cloud-api/media-sdk/*', async (c, next) => {
+      c.set('auth', {
+        userId: 'dev-user-1',
+        workspaceId: 'local-internal-db-uuid',
+        role: 'owner',
+        scopes: ['media:write', 'media:read'],
+      } as unknown as AuthEnv['Variables']['auth']);
+      await next();
+    });
+    devApp.route(
+      '/cloud-api/media-sdk',
+      createMediaSdkRoutes({ gateway: bearerGw, basePath: '/cloud-api/media-sdk', livePublicCatalog: false }),
+    );
+    const devEstRes = await devApp.request('https://cloud.test/cloud-api/media-sdk/estimate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'seedream-5.5', size: '1K' }),
+    });
+    assert.equal(devEstRes.status, 200);
+    assert.equal(bearerHeadersSeen[0].authorization, 'Bearer dev-control-key');
+    assert.equal(bearerHeadersSeen[0]['x-vela-workspace-id'], undefined);
   });
 });

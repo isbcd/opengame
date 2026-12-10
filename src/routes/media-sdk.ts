@@ -86,7 +86,9 @@ export function createMediaSdkRoutes(deps: MediaSdkRoutesDeps): Hono<AuthEnv> {
         const callCtx = gatewayCallContextFromAuth(auth);
         const headers = gw.getMediaSdkTenantHeaders(callCtx);
         return {
-          workspaceId: auth.workspaceId,
+          // Never pass OpenGame's internal DB `auth.workspaceId` as SDK `workspaceId` (which overwrites
+          // `X-Vela-Workspace-Id` on upstream AMR calls): `headers` already carries `externalWorkspaceId`
+          // in S2S internal mode and intentionally omits it in dev Bearer mode.
           tenantId: auth.workspaceId,
           userId: auth.userId,
           scopeKey: `ws:${auth.workspaceId}`,
@@ -94,13 +96,13 @@ export function createMediaSdkRoutes(deps: MediaSdkRoutesDeps): Hono<AuthEnv> {
         };
       },
       onTaskSubmitted: async (ctx, snapshot) => {
-        if (!ctx.workspaceId) return;
-        await rememberOwner(snapshot.modality, snapshot.taskId, ctx.workspaceId);
+        if (!ctx.tenantId) return;
+        await rememberOwner(snapshot.modality, snapshot.taskId, ctx.tenantId);
       },
       assertTaskAccess: async (ctx, { modality, taskId }) => {
         const owner = await resolveOwner(modality, taskId);
         // Fail-closed: reject both cross-workspace and unregistered/forged task IDs.
-        if (!owner || owner !== ctx.workspaceId) {
+        if (!owner || owner !== ctx.tenantId) {
           throw Object.assign(new Error('Task access forbidden'), {
             status: 403,
             code: 'forbidden',
