@@ -25,7 +25,7 @@ const EXPORT_READ_CONCURRENCY = 8;
 const EXPORT_CACHE_MAX_ENTRIES = 16;
 const EXPORT_CACHE_MAX_ITEM_BYTES = 8 * 1024 * 1024;
 const EXPORT_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
-const EXPORT_CACHE_TTL_MS = 60_000;
+const EXPORT_CACHE_TTL_MS = 30_000;
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -130,6 +130,26 @@ export class GameBundleFiles {
       return files.filter(file => visible(file.path) && (!webOnly || isGameWebFile(file.path))).map(file => ({ path: file.path, bytes: file.size }));
     }
     return diskFiles(this.root(game, revision), directory, webOnly);
+  }
+
+  async listWithRevision(
+    game: GameFileLocation,
+    revision?: string,
+    directory?: 'wechat-minigame',
+    webOnly = false,
+  ): Promise<{ files: GameFile[]; revision?: string }> {
+    if (game.shelfProjectId && this.shelf) {
+      const resolvedRevision = revision ?? (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      const files = await listShelfFiles(this.shelf, game.shelfProjectId, undefined, resolvedRevision, directory);
+      return {
+        files: files.filter(file => visible(file.path) && (!webOnly || isGameWebFile(file.path))).map(file => ({ path: file.path, bytes: file.size })),
+        revision: resolvedRevision,
+      };
+    }
+    return {
+      files: await diskFiles(this.root(game, revision), directory, webOnly),
+      ...(revision ? { revision } : {}),
+    };
   }
 
   async read(game: GameFileLocation, name: string, revision?: string, maxBytes?: number, limit = GAME_ZIP_LIMIT) {
@@ -292,11 +312,15 @@ export class GameBundleFiles {
     const headerBytes = zipHeaders(files);
     checkSize(headerBytes + files.reduce((sum, file) => sum + file.bytes, 0), limit);
     requireGameEntry(files, scope);
-    // Read files with bounded concurrency (OPEND-6710) while preserving deterministic archive order and byte budget.
+    // Read files with bounded concurrency (OPEND-6710) while preserving deterministic archive order,
+    // strict size consistency (OPEND-6670), and early byte-budget enforcement.
+    let runningBytes = headerBytes;
     const buffers = await mapWithConcurrency(files, EXPORT_READ_CONCURRENCY, async file => {
-      const remainingBudget = Math.max(0, limit - headerBytes);
+      const remainingBudget = Math.max(0, limit - runningBytes);
       const data = await this.read(game, file.path, revision, remainingBudget, limit);
-      if (revision && data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
+      if (data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
+      runningBytes += data.length;
+      checkSize(runningBytes, limit);
       return data;
     });
     let bytes = headerBytes;
@@ -406,9 +430,10 @@ export class GameBundleFiles {
         resolvedRevision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
         effectiveReadRevision = resolvedRevision;
       } else {
-        const inspected = await this.inspect(game, mode === 'es2017', 'web', limit);
+        // Freeze disk games before exporting so concurrent edits cannot skew reads (OPEND-6670).
+        const inspected = await this.inspect(game, true, 'web', limit);
         resolvedRevision = inspected.revision;
-        if (mode === 'es2017') effectiveReadRevision = resolvedRevision;
+        effectiveReadRevision = resolvedRevision;
       }
     }
     const assetsScopeKey = hasScope(auth, 'assets:read') ? 'assets' : 'no-assets';

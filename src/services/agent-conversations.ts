@@ -26,7 +26,7 @@ const REMEMBERED_CHATS = 500;
  * between the halves of an emoji) as `\u` escapes that jsonb refuses; the first is dropped, the second becomes U+FFFD.
  * Only an escape preceded by an even number of backslashes is a character; any other is literal text.
  */
-function sanitizeJsonbEscapes(json: string): string {
+export function sanitizeJsonbEscapes(json: string): string {
   return json.replace(
     /(?<!\\)((?:\\\\)*)\\u(0000|d[89a-f][0-9a-f]{2})/gi,
     (_match, backslashes: string, code: string) => backslashes + (code === '0000' ? '' : '\\ufffd'),

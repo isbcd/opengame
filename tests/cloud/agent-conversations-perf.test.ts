@@ -1,10 +1,66 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { SuperAgentConversations, setConversationStores } from '../../gateway/super-agent.ts';
 import type { ChatStore, StoredChat, VersionedChat } from '../../src/contracts/agent-conversations.ts';
+import type { Database } from '../../src/db/client.ts';
+import { createPgConversationStores, jsonbText, sanitizeJsonbEscapes } from '../../src/services/agent-conversations.ts';
 import { fixture } from '../fixtures.ts';
 
 describe('OPEND-6708: SuperAgentConversations read coalescing and lightweight summary listing', () => {
+  it('sanitizeJsonbEscapes and jsonbText drop U+0000, replace unpaired surrogates, and keep escaped backslashes intact', () => {
+    const halfEmoji = '😀'.slice(0, 1);
+    const sample = {
+      nul: `a\u0000b`,
+      surrogate: `x${halfEmoji}y`,
+      literalEscape: 'keep \\u0000 and \\ud83d',
+      evenBackslashes: `\\\\\u0000`,
+    };
+    const serialized = jsonbText(sample);
+    assert.equal(serialized, sanitizeJsonbEscapes(JSON.stringify(sample)));
+    const parsed = JSON.parse(serialized) as typeof sample;
+    assert.equal(parsed.nul, 'ab');
+    assert.equal(parsed.surrogate, 'x\ufffdy');
+    assert.equal(parsed.literalEscape, 'keep \\u0000 and \\ud83d');
+    assert.equal(parsed.evenBackslashes, '\\\\');
+  });
+
+  it('PgConversationStores.listForSummary() compiles a SQL predicate excluding tool and reasoning rows', async () => {
+    const capturedWheres: SQL[] = [];
+    const responses: unknown[][] = [
+      [{ chatId: 'chat-1', version: 2, data: { title: 'Game', state: 'idle', artifacts: [], createdAt: 1, updatedAt: 2 } }],
+      [
+        { chatId: 'chat-1', data: { id: 'u1', role: 'user', text: 'hi' } },
+        { chatId: 'chat-1', data: { id: 'a1', role: 'assistant', text: 'hello' } },
+      ],
+    ];
+    const fakeDb = {
+      select() {
+        const chain: Record<string, unknown> = {
+          from: () => chain,
+          where: (condition: SQL) => {
+            capturedWheres.push(condition);
+            return chain;
+          },
+          orderBy: () => chain,
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
+            Promise.resolve(responses.shift() ?? []).then(ok, err),
+        };
+        return chain;
+      },
+    } as unknown as Database;
+
+    const store = createPgConversationStores(fakeDb).forOwner({ workspaceId: 'ws-1', userId: 'u-1' });
+    const result = await store.chats.listForSummary!();
+    assert.equal(result.length, 1);
+    assert.deepEqual(result[0].chat.messages.map(m => m.id), ['u1', 'a1']);
+    assert.equal(capturedWheres.length, 2);
+    const dialect = new PgDialect();
+    const messageWhereSql = dialect.sqlToQuery(capturedWheres[1]).sql;
+    assert.match(messageWhereSql, /COALESCE\(.*->>'role',\s*''\)\s+NOT IN\s*\('tool',\s*'reasoning'\)/i);
+  });
+
   it('coalesces concurrent get(id) calls into one store read and uses listForSummary() for sidebar listing', () => fixture(async store => {
     const chatId = '11111111-1111-4111-8111-111111111111';
     const storedChat: StoredChat = {

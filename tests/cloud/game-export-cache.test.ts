@@ -12,6 +12,8 @@ const auth: AuthContext = {
   appUserId: 'user-1',
   workspaceId: 'ws-1',
   workspaceType: 'personal',
+  role: 'owner',
+  authMode: 'oidc',
   authMethod: 'session_cookie',
   entry: 'web',
   scopes: [...DEFAULT_PAT_SCOPES],
@@ -148,5 +150,26 @@ describe('OPEND-6710: cloud game export concurrency, singleflight, LRU cache, an
     assert.equal(second.headers.get('etag'), etag);
     assert.equal(projectChecks, 2, 'tenant ownership check must still execute before returning 304');
     assert.equal(shelf.getReadCount(), 1, 'conditional 304 must be served from cache without re-reading Shelf');
+  });
+
+  it('aborts concurrent entries() reads early when cumulative bytes exceed the ZIP limit', async () => {
+    const fileMap: Record<string, string> = { 'index.html': '<!doctype html>' };
+    for (let i = 0; i < 6; i += 1) {
+      fileMap[`assets/blob-${i}.bin`] = 'x'.repeat(200);
+    }
+    const shelf = makeFakeShelf(fileMap, 'rev-budget');
+    const bundleFiles = new GameBundleFiles('/tmp/unused-data-dir', shelf.client);
+    const game: GameFileLocation = {
+      id: 'game-budget',
+      workspaceId: 'ws-1',
+      ownerUserId: 'user-1',
+      shelfProjectId: 'shelf-budget',
+    };
+
+    await assert.rejects(
+      bundleFiles.entries(game, 'rev-budget', 'web', 500),
+      (error: unknown) => error instanceof Error && /limited to/i.test(error.message),
+    );
+    assert.equal(shelf.getReadCount(), 0, 'pre-flight header + declared size check must fail fast before reading blobs');
   });
 });

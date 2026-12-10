@@ -56,6 +56,7 @@ import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
@@ -1624,43 +1625,42 @@ export function SuperAgentWorkspace({
     let cancelled = false;
     const targetId = subscribedChatId;
     let lastSnapshotAt = 0;
-    let lastSnapshotKey: string | null = null;
+    let lastSnapshotRef: SuperAgentChat | null = null;
+    let lastSnapshotJson: string | null = null;
     let receivedSnapshot = false;
-    const snapshotIdentityKey = (chat: SuperAgentChat) => {
-      const lastMsg = chat.messages[chat.messages.length - 1];
-      const lastArtifact = chat.artifacts[chat.artifacts.length - 1];
-      return [
-        chat.id,
-        chat.updatedAt,
-        chat.state,
-        chat.title,
-        chat.activeArtifactId ?? '',
-        chat.error ?? '',
-        chat.messages.length,
-        lastMsg?.id ?? '',
-        lastMsg?.status ?? '',
-        lastMsg?.text?.length ?? 0,
-        chat.artifacts.length,
-        lastArtifact?.id ?? '',
-        lastArtifact?.revision ?? '',
-        chat.queuedMessages?.length ?? 0,
-        chat.approvals?.length ?? 0,
-        chat.turnActivity?.phase ?? '',
-      ].join('|');
+    const isExactDuplicateSnapshot = (prev: SuperAgentChat, next: SuperAgentChat): boolean => {
+      if (prev === next) return true;
+      if (
+        prev.id !== next.id
+        || prev.updatedAt !== next.updatedAt
+        || prev.state !== next.state
+        || prev.title !== next.title
+        || prev.activeArtifactId !== next.activeArtifactId
+        || prev.error !== next.error
+        || prev.messages.length !== next.messages.length
+        || prev.artifacts.length !== next.artifacts.length
+        || (prev.queuedMessages?.length ?? 0) !== (next.queuedMessages?.length ?? 0)
+        || (prev.approvals?.length ?? 0) !== (next.approvals?.length ?? 0)
+      ) {
+        return false;
+      }
+      if (lastSnapshotJson === null) lastSnapshotJson = JSON.stringify(prev);
+      const nextJson = JSON.stringify(next);
+      return nextJson === lastSnapshotJson;
     };
     const isCurrent = () => !cancelled && chatOwner === superAgentCacheOwner();
     const acceptSnapshot = (snapshot: SuperAgentChat, initial = false) => {
       if (!isCurrent() || snapshot.id !== targetId || snapshot.updatedAt < lastSnapshotAt) return;
-      const nextKey = snapshotIdentityKey(snapshot);
-      // Avoid redundant full-tree React reconciliation when SSE initial snapshot matches
-      // the just-applied HTTP snapshot on cold open or hot SPA switch (OPEND-6708).
-      if (receivedSnapshot && nextKey === lastSnapshotKey && !pendingViewerRestore.current) {
+      // Avoid redundant full-tree React reconciliation when SSE initial snapshot is byte-identical
+      // to the just-applied HTTP snapshot on cold open or hot SPA switch (OPEND-6708).
+      if (receivedSnapshot && lastSnapshotRef && !pendingViewerRestore.current && isExactDuplicateSnapshot(lastSnapshotRef, snapshot)) {
         setLoadFailed(false);
         setLoadingChat(false);
         return;
       }
       lastSnapshotAt = snapshot.updatedAt;
-      lastSnapshotKey = nextKey;
+      lastSnapshotRef = snapshot;
+      lastSnapshotJson = null;
       applyChatSnapshot(snapshot, initial || (active && !receivedSnapshot));
       const restore = pendingViewerRestore.current;
       if (restore?.owner === chatOwner && restore.chatId === targetId) {
@@ -2191,8 +2191,16 @@ export function SuperAgentWorkspace({
       return true;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
-      // The server refuses a send with one of a fixed set of sentences, which are translated here.
-      showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
+      const activeRunning = conversations.filter(item => item.state === 'running').length;
+      const gateHandled = handleMonetizationGateError(error, {
+        provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined,
+        pageName: activeChat ? 'creative_studio' : 'explore',
+        ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
+      });
+      if (!gateHandled) {
+        // The server refuses a send with one of a fixed set of sentences, which are translated here.
+        showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
+      }
       // `false` asks the composer to restore the draft, which must not land in another conversation's composer.
       return !scopeStillOwned();
     } finally {
