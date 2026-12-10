@@ -300,7 +300,7 @@ describe('tracertClient adapter', () => {
       }),
     );
 
-    const realMod = await import('@powerformer/tracert');
+    const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
     setTracertSdkLoaderForTests(async () => realMod as unknown as { Tracert: new () => TracertClientLike });
 
     configureTracert(
@@ -376,7 +376,7 @@ describe('tracertClient adapter', () => {
       }),
     );
 
-    const realMod = await import('@powerformer/tracert');
+    const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
     const config = {
       spmA: 3,
       endpoint: 'http://127.0.0.1:4173/t/events',
@@ -559,7 +559,7 @@ describe('tracertClient adapter', () => {
         sdk: fakeSentry,
       });
 
-      const realMod = await import('@powerformer/tracert');
+      const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
       setTracertSdkLoaderForTests(async () => realMod as unknown as TracertModuleLike);
       configureTracert(
         {
@@ -709,7 +709,7 @@ describe('tracertClient adapter', () => {
     }
   });
 
-  it('activates @powerformer/tracert@0.10.1 Option B webPerformance.resources by default via @powerformer/lens@0.1.5', async () => {
+  it('activates @powerformer/tracert Option B webPerformance.resources by default via @powerformer/lens@0.1.6', async () => {
     const { calls, mod } = createFakeTracertModule();
     const webPerformanceSpy = vi.fn((opts: unknown) => ({ name: 'web-performance', opts }));
     setTracertSdkLoaderForTests(async () => ({
