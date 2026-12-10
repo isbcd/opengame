@@ -9,6 +9,7 @@
 import type { SettledEvent, StreamUpdate, ToolProgress } from '@powerformer-internal/pilot-sdk';
 import type { AgentRunEvent } from '../../../shared/agent-runtimes.ts';
 import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
+import { outputsRelativePath } from '../shelf/outputs.ts';
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 
@@ -104,6 +105,26 @@ function isSafeMediaAssetPath(path: unknown): path is string {
   return typeof path === 'string'
     && MEDIA_FILE.test(path)
     && !path.split('/').some(part => part === '..' || part === '.');
+}
+
+/** The preview URL of a file in the conversation's outputs project, by its path there (OPEND-6755). */
+export type PilotOutputsFileUrl = (path: string) => string;
+
+/**
+ * Where `generate_media` saved its file: a game's `assets/` path, previewed from the game, or a file it saved into the
+ * conversation's outputs project, which Pilot reports by its sandbox path (OPEND-6755).
+ */
+function generatedMediaLocation(
+  savedPath: unknown,
+  gameId: string | undefined,
+  outputsFileUrl: PilotOutputsFileUrl | undefined,
+): { path: string; previewUrl?: string } | undefined {
+  if (isSafeMediaAssetPath(savedPath)) {
+    const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath);
+    return { path: savedPath, ...(previewUrl ? { previewUrl } : {}) };
+  }
+  const path = outputsFileUrl ? outputsRelativePath(savedPath) : undefined;
+  return path && outputsFileUrl ? { path, previewUrl: outputsFileUrl(path) } : undefined;
 }
 
 export function pilotGameAssetPlayUrl(gameId: string | undefined, assetPath: string | undefined): string | undefined {
@@ -389,6 +410,7 @@ function extractSettledMediaJobUpdates(
   output: unknown,
   args: Record<string, unknown> | undefined,
   gameId: string | undefined,
+  outputsFileUrl?: PilotOutputsFileUrl,
 ): PilotMediaJobUpdate[] {
   if (!PILOT_MEDIA_TOOLS.has(toolName)) return [];
   const rec = asRecord(output);
@@ -397,9 +419,10 @@ function extractSettledMediaJobUpdates(
   }
 
   if (toolName === 'generate_media') {
-    if (ok && rec && isSafeMediaAssetPath(rec.path)) {
-      const modality = normalizePilotMediaModality(rec.kind ?? rec.modality ?? args?.kind, undefined, rec.path);
-      const previewUrl = pilotGameAssetPlayUrl(gameId, rec.path);
+    const saved = ok && rec ? generatedMediaLocation(rec.path, gameId, outputsFileUrl) : undefined;
+    if (saved && rec) {
+      const modality = normalizePilotMediaModality(rec.kind ?? rec.modality ?? args?.kind, undefined, saved.path);
+      const { previewUrl } = saved;
       const bytes = finiteNumber(rec.bytes);
       const mimeType = nonEmptyString(rec.mimeType);
       const model = nonEmptyString(rec.model) ?? nonEmptyString(args?.model);
@@ -415,7 +438,7 @@ function extractSettledMediaJobUpdates(
         ...(model ? { model } : {}),
         ...(prompt ? { prompt } : {}),
         ...(targetFilename ? { targetFilename } : {}),
-        path: rec.path,
+        path: saved.path,
         ...(bytes !== undefined && bytes >= 0 ? { bytes } : {}),
         ...(mimeType ? { mimeType } : {}),
         ...(previewUrl ? { previewUrl } : {}),
@@ -480,15 +503,14 @@ function buildMediaFileOperation(
   path: string,
   bytes: number | undefined,
   gameId: string | undefined,
+  previewUrl = gameId ? pilotGameAssetPlayUrl(gameId, path) : undefined,
 ): SuperAgentFileOperation {
   return {
     action: 'create',
     path,
     binary: true,
     ...(bytes !== undefined && bytes >= 0 ? { sizeBytes: bytes } : {}),
-    ...(gameId && IMAGE_FILE.test(path)
-      ? { previewUrl: pilotGameAssetPlayUrl(gameId, path) }
-      : {}),
+    ...(previewUrl && IMAGE_FILE.test(path) ? { previewUrl } : {}),
   };
 }
 
@@ -501,15 +523,16 @@ function generatedMediaFiles(
   ok: boolean,
   output: unknown,
   gameId: string | undefined,
+  outputsFileUrl?: PilotOutputsFileUrl,
 ): SuperAgentFileOperation[] {
   if (!PILOT_MEDIA_TOOLS.has(tool) || !ok || !output || typeof output !== 'object') return [];
   const rec = asRecord(output);
   if (!rec) return [];
 
   if (tool === 'generate_media') {
-    const { path, bytes } = rec;
-    if (!isSafeMediaAssetPath(path)) return [];
-    return [buildMediaFileOperation(path, finiteNumber(bytes), gameId)];
+    const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl);
+    if (!saved) return [];
+    return [buildMediaFileOperation(saved.path, finiteNumber(rec.bytes), gameId, saved.previewUrl)];
   }
 
   const ops: SuperAgentFileOperation[] = [];
@@ -551,6 +574,8 @@ export type PilotTranslatorContext = {
   gameId?: string;
   /** Resolves the active game ID dynamically when a game is created mid-turn. */
   getGameId?: () => string | undefined;
+  /** Previews a file `generate_media` saved into the conversation's outputs project (OPEND-6755). */
+  outputsFileUrl?: PilotOutputsFileUrl;
   /** Called whenever Pilot emits live media job creation, progress, or completion updates. */
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
 };
@@ -690,10 +715,10 @@ export function createPilotEventTranslator(
       if (createdId) discoveredGameId = createdId;
     }
     const gameId = resolveGameId();
-    const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId);
+    const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId, context.outputsFileUrl);
     const fileOp = mediaFiles[0];
     if (context.onMediaJobs && PILOT_MEDIA_TOOLS.has(event.name)) {
-      const updates = extractSettledMediaJobUpdates(event.name, event.callId, ok, output, args, gameId);
+      const updates = extractSettledMediaJobUpdates(event.name, event.callId, ok, output, args, gameId, context.outputsFileUrl);
       if (updates.length > 0) {
         await context.onMediaJobs(updates, 'finished');
       }
