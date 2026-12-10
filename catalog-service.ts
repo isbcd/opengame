@@ -15,9 +15,8 @@ import { isShortFormTemplate, matchesTemplateCategory } from './shared/catalog.t
 import { rankSearchResults } from './shared/fuzzy-search.ts';
 import { GameError, gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
 import type { GameCard } from './shared/game-contract.ts';
-import { galleryGenreId } from './shared/game-gallery.ts';
-import { hasCommunityShowcaseBrief, listCommunityShowcaseCards, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
-import { searchGameCatalog } from './shared/game-search.ts';
+import { hasCommunityShowcaseBrief, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
+import { searchGameTemplateCards } from './shared/game-template-search.ts';
 import type { CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { assetManage } from './gateway/capability-center.ts';
 import { opendesignStartSkillByDomain, phase1WorkflowNames, readWorkflowResource, workflowRegistry } from './shared/workflow.ts';
@@ -82,21 +81,14 @@ async function searchGameTemplates(
   options: { query?: string; category?: string; limit?: number; cursor?: string },
 ) {
   const catalog = await gameProjectsFor(store.directory).catalog();
-  const builtInTemplates = (catalog.games ?? []).filter((g): g is GameCard => g.source === 'template');
-  const seenIds = new Set(builtInTemplates.map(g => g.id));
-  const communityCards = listCommunityShowcaseCards().filter(card => !seenIds.has(card.id));
-  const allEntries = [...builtInTemplates, ...communityCards];
-  const byCategory = options.category?.startsWith('genre:')
-    ? allEntries.filter(game => galleryGenreId(game) === options.category!.slice(6))
-    : allEntries;
-  const { matches, relaxed } = searchGameCatalog(byCategory, options.query);
+  const { matches, relaxed, catalogTotal } = searchGameTemplateCards(catalog.games ?? [], options);
   const effectiveLimit = typeof options.limit === 'number'
     ? Math.max(1, Math.min(MAX_GAME_TEMPLATE_LIMIT, Math.floor(options.limit)))
     : DEFAULT_GAME_TEMPLATE_LIMIT;
   const page = sliceCatalogItems(matches, effectiveLimit, options.cursor);
   return {
     total: page.total,
-    catalogTotal: allEntries.length,
+    catalogTotal,
     templates: page.items.map(summarizeGameTemplateForCatalog),
     nextCursor: page.nextCursor,
     ...(relaxed ? { matchMode: 'relaxed' as const } : {}),

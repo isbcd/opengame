@@ -12,6 +12,7 @@ import {
 } from './sanitize.ts';
 
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
+const FIRST_PARTY_CDN_ORIGIN = 'https://r.open-design.ai';
 // These API families can redirect to presigned storage. Trace headers attached
 // on the first hop travel to the bucket and turn a simple GET into a preflight.
 const storageRoutes = [
@@ -42,6 +43,7 @@ export interface SentryBrowserSdkLike {
   addBreadcrumb: typeof SentryTypes.addBreadcrumb;
   flush: typeof SentryTypes.flush;
   metrics: typeof SentryTypes.metrics;
+  withScope?: typeof SentryTypes.withScope;
 }
 
 export interface InitBrowserObservabilityOptions {
@@ -96,6 +98,7 @@ type QueuedOperation =
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
 
 let activeSdk: SentryBrowserSdkLike | null = null;
+let activeMonitorReset: (() => void) | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
 let loadPromise: Promise<boolean> | null = null;
@@ -287,13 +290,30 @@ function initializeSdkInstance(
         });
       },
     };
+    const previewExcludeUrls: Array<string | RegExp> = config.previewOrigin
+      ? [config.previewOrigin]
+      : [];
+    const resourceErrorTargets: Array<string | RegExp> =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? [window.location.origin, /^\//, FIRST_PARTY_CDN_ORIGIN]
+        : [/^\//, FIRST_PARTY_CDN_ORIGIN];
     const monitor = sentryPlugin({
       sdk: wrappedSdk as unknown as LensSentrySdkLike,
       dsn: config.dsn,
       tracesSampleRate: config.tracesSampleRate,
       tracePropagationTargets: resolveTracePropagationTargets(config),
+      storageRedirectPaths: [PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
       previewOrigin: config.previewOrigin ?? null,
       replay: false,
+      captureHttpErrors: {
+        enabled: true,
+        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+      },
+      captureResourceErrors: {
+        enabled: true,
+        targets: resourceErrorTargets,
+        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+      },
     });
 
     monitor.init({
@@ -311,6 +331,7 @@ function initializeSdkInstance(
     sdk.setTag('embedded', isEmbeddedPresentation() ? 'true' : 'false');
 
     activeSdk = sdk;
+    activeMonitorReset = () => monitor.setConsent('denied');
     removeEarlyBootListeners?.();
     removeEarlyBootListeners = null;
     replayQueuedOperations(sdk);
@@ -321,6 +342,7 @@ function initializeSdkInstance(
     enabled = false;
     activeConfig = null;
     activeSdk = null;
+    activeMonitorReset = null;
     pendingContext = {};
     queuedOperations = [];
     return false;
@@ -538,6 +560,8 @@ export async function flushBrowserObservability(timeoutMs = 2000): Promise<boole
 
 export function resetBrowserObservabilityForTests(): void {
   bootEpoch += 1;
+  activeMonitorReset?.();
+  activeMonitorReset = null;
   removeEarlyBootListeners?.();
   removeEarlyBootListeners = null;
   activeSdk = null;

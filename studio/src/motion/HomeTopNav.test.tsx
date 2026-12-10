@@ -99,15 +99,15 @@ describe('HomeTopNav external product links', () => {
     vi.restoreAllMocks();
   });
 
-  it('places Nano Banana 3 and HappyWan right after MCP with accessible hints and English URLs', () => {
+  it('places Nano Banana 3 and HappyWan right after Plugins with accessible hints and English URLs', () => {
     const el = renderTopNav('en');
     const navItems = Array.from(el.querySelectorAll('.om-home-topnav-links > button, .om-home-topnav-links > a'));
     const labels = navItems.map(node => node.getAttribute('aria-label') || node.textContent?.trim());
-    const mcpIndex = labels.indexOf('MCP');
+    const pluginsIndex = labels.indexOf('Plugins');
 
-    expect(mcpIndex).toBeGreaterThan(-1);
-    expect(labels[mcpIndex + 1]).toBe('Nano Banana 3');
-    expect(labels[mcpIndex + 2]).toBe('HappyWan');
+    expect(pluginsIndex).toBeGreaterThan(-1);
+    expect(labels[pluginsIndex + 1]).toBe('Nano Banana 3');
+    expect(labels[pluginsIndex + 2]).toBe('HappyWan');
 
     const nano = el.querySelector('a[data-external-product="nano3"]') as HTMLAnchorElement;
     const happy = el.querySelector('a[data-external-product="happywan"]') as HTMLAnchorElement;

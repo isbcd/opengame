@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buttonSizes, buttonVariants } from "open-design-ui/button";
 import { isTypingTarget } from "../utils/typingTarget";
 import { shouldIgnorePlaybackShortcutTarget } from "../player/lib/playbackShortcuts";
+import { setMotionBridgeGenerating } from "../motion/superAgentMotionBridge";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -134,6 +135,16 @@ it("disables Export while a new export cannot start", () => {
   renderQueue.exportBusy = true;
   const host = mount();
   expect((query(host, '[data-testid="header-export"]') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("disables Export while Super Agent is generating the Motion project", () => {
+  setMotionBridgeGenerating(true);
+  try {
+    const host = mount();
+    expect((query(host, '[data-testid="header-export"]') as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    setMotionBridgeGenerating(false);
+  }
 });
 
 it("no longer renders Undo or Redo in the header", () => {

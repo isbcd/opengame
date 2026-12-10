@@ -1,4 +1,4 @@
-import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/tracert/node';
+import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,
   CLOUD_V2_CLIENT_EVENTS,

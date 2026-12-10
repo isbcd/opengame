@@ -1883,5 +1883,6 @@
   "Trim right to playhead": "Обрезать справа до курсора",
   "Screen too small to expand this panel": "Экран слишком мал, чтобы развернуть панель",
   "{label} picker": "Выбор: {label}",
-  "Pick {value0}": "Выбрать {value0}"
+  "Pick {value0}": "Выбрать {value0}",
+  "Generating video — export unlocks once the first version is ready": "Идёт генерация видео — экспорт откроется, когда будет готова первая версия"
 }

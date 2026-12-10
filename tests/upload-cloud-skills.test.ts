@@ -115,6 +115,18 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
   assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
 
+  assert.doesNotMatch(skillPackage.instructions!.content, /runSelfTests|selfTestReport/);
+  for (const name of ['game', 'video', 'media', 'poster']) {
+    const skill = skillPackage.skills.find(item => item.name === name)!;
+    const entry = skill.files.find(file => file.path === `${name}/SKILL.md`)!.content;
+    if (name === 'game') {
+      assert.match(entry, /window\.__omGame\.runSelfTests\(\)/);
+      assert.match(entry, /params\.selfTestReport/);
+    } else {
+      assert.doesNotMatch(entry, /runSelfTests|selfTestReport/);
+    }
+  }
+
   for (const skill of skillPackage.skills) {
     for (const file of skill.files) {
       const source = path.join('skills-v2', file.path);
