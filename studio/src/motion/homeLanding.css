@@ -164,57 +164,6 @@
   height: 16px;
   width: auto;
 }
-.om-home-nb3-badge {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: calc(100% - 24px);
-  height: 36px;
-  padding: 0 14px 0 12px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--motion-overlay-ink);
-  background: color-mix(in srgb, var(--motion-neutral-n11) 82%, transparent);
-  border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 14%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--motion-neutral-n11) 42%, transparent);
-  cursor: pointer;
-  transition: background .18s ease, border-color .18s ease, transform .18s ease;
-}
-.om-home-nb3-badge:hover:not(:disabled),
-.om-home-nb3-badge:focus-visible {
-  background: color-mix(in srgb, var(--motion-neutral-n11) 92%, transparent);
-  border-color: color-mix(in srgb, var(--motion-gold) 48%, transparent);
-  transform: translateY(-1px);
-}
-.om-home-nb3-badge-icon {
-  color: var(--motion-gold);
-  flex: none;
-}
-.om-home-nb3-badge-text {
-  display: inline-flex;
-  align-items: baseline;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.om-home-nb3-badge-highlight {
-  color: var(--motion-gold);
-  font-weight: 800;
-}
-@media (prefers-reduced-motion: reduce) {
-  .om-home-nb3-badge { transition: none; }
-  .om-home-nb3-badge:hover:not(:disabled),
-  .om-home-nb3-badge:focus-visible { transform: none; }
-}
 .om-home-model-featured-title {
   font-size: clamp(26px, 2vw, 34px); line-height: 1.06; font-weight: 800; letter-spacing: -.02em;
   color: var(--motion-gold);

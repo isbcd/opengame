@@ -1,15 +1,14 @@
 import { Button } from 'open-design-ui/button';
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useNearViewport } from '../hooks/useNearViewport';
 import { useI18n } from '../i18n/I18n';
-import { useToast } from '../hooks/useToast';
 import { RemixIcon } from '../icons/RemixIcons';
+import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
-import { useAccountSignIn } from './AccountSettings';
-import { resolveNanoBananaTicketAudience, type NanoBananaTicketAudience } from './nanoBananaPromoAudience';
 import { useRotatingIndex } from './HomePromptBox';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
@@ -67,54 +66,32 @@ function AgentCard({ onSubmit }: { onSubmit: (handoff: SuperAgentHandoffPayload)
   );
 }
 
-function NanoBananaPromoBadge({
-  audience,
-  busy,
-  onClick,
-}: {
-  audience: NanoBananaTicketAudience;
-  busy: boolean;
-  onClick: () => void;
+function FeaturedModelPreview({ active, poster, src, posterClassName, videoClassName, eager }: {
+  active: boolean;
+  poster: string;
+  src: string;
+  posterClassName: string;
+  videoClassName: string;
+  eager?: boolean;
 }) {
-  const { t, locale } = useI18n();
-  const isGuest = audience === 'guest';
-  const prefix = isGuest ? t('Sign up & get') : t('New user gift');
-  const highlight = t('100 free');
-  const suffix = locale === 'en' ? 'credits' : t('credits_label');
-  const spacer = locale === 'zh-CN' || locale === 'ja' ? '' : ' ';
+  const [posterElement, setPosterElement] = useState<HTMLImageElement | null>(null);
+  const inView = useNearViewport(posterElement, '0px');
+  const playing = active && inView;
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!playing || !video) return;
+    video.src = src;
+    return () => releaseMediaElement(video);
+  }, [playing, src]);
 
-  return (
-    <Button
-      variant="plain"
-      type="button"
-      className="om-home-nb3-badge"
-      data-audience={audience}
-      disabled={isGuest && busy}
-      onClick={event => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      <svg className="om-home-nb3-badge-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="8" width="18" height="4" rx="1" />
-        <path d="M12 8v13" />
-        <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
-        <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
-      </svg>
-      <span className="om-home-nb3-badge-text">
-        <span>{prefix}{spacer}</span>
-        <strong className="om-home-nb3-badge-highlight">{highlight}</strong>
-        <span>{spacer}{suffix}</span>
-      </span>
-    </Button>
-  );
+  return <>
+    <img ref={setPosterElement} className={posterClassName} src={poster} alt="" loading={eager ? 'eager' : 'lazy'} />
+    {playing && <video ref={videoRef} className={videoClassName} poster={poster} autoPlay loop muted playsInline preload="metadata" aria-hidden="true" />}
+  </>;
 }
 
 function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
-  const toast = useToast();
-  const accountSignIn = useAccountSignIn('account', toast.showToast);
-  const ticketAudience = resolveNanoBananaTicketAudience(accountSignIn.state.account);
-
   return (
     <div
       className="om-home-card om-home-studio om-home-model om-home-model-featured"
@@ -127,25 +104,14 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta
         aria-label={hub.title}
         onClick={onOpen}
       >
-        <img
-          className="om-home-model-featured-art"
-          src={nanoBananaHeroPoster}
-          alt=""
-          loading="eager"
+        <FeaturedModelPreview
+          active={active}
+          poster={nanoBananaHeroPoster}
+          src={nanoBananaHeroVideo}
+          posterClassName="om-home-model-featured-art"
+          videoClassName="om-home-model-featured-art"
+          eager
         />
-        {active && (
-          <video
-            className="om-home-model-featured-art"
-            src={nanoBananaHeroVideo}
-            poster={nanoBananaHeroPoster}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="metadata"
-            aria-hidden="true"
-          />
-        )}
         <span className="om-home-model-featured-body">
           <span className="om-home-model-featured-brand" aria-hidden="true">
             <BrandLogo variant="editor" compact />
@@ -153,19 +119,6 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta
           <strong className="om-home-model-featured-title" lang="en">{hub.title}</strong>
         </span>
       </Button>
-      {ticketAudience && (
-        <NanoBananaPromoBadge
-          audience={ticketAudience}
-          busy={accountSignIn.busy}
-          onClick={() => {
-            if (ticketAudience === 'guest') {
-              void accountSignIn.action('login');
-            } else {
-              onOpen();
-            }
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -180,20 +133,8 @@ function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
       aria-label={hub.title}
       onClick={onOpen}
     >
-      <img className="om-home-hellowan-art" src={hub.poster} alt="" loading="lazy" />
-      {active && (
-        <video
-          className="om-home-hellowan-video"
-          src={happyWanPreviewVideo}
-          poster={hub.poster}
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="metadata"
-          aria-hidden="true"
-        />
-      )}
+      <FeaturedModelPreview active={active} poster={hub.poster} src={happyWanPreviewVideo}
+        posterClassName="om-home-hellowan-art" videoClassName="om-home-hellowan-video" />
       <span className="om-home-hellowan-lockup" aria-hidden="true">
         <span className="om-home-hellowan-brand">
           <BrandLogo variant="editor" compact />
@@ -216,20 +157,8 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
       aria-label={hub.title}
       onClick={onOpen}
     >
-      <img className="om-home-seedance-art" src={SEEDANCE_CARD_POSTER} alt="" loading="lazy" />
-      {active && (
-        <video
-          className="om-home-seedance-video"
-          src={seedancePreviewVideo}
-          poster={SEEDANCE_CARD_POSTER}
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="metadata"
-          aria-hidden="true"
-        />
-      )}
+      <FeaturedModelPreview active={active} poster={SEEDANCE_CARD_POSTER} src={seedancePreviewVideo}
+        posterClassName="om-home-seedance-art" videoClassName="om-home-seedance-video" />
       <span className="om-home-seedance-lockup" aria-hidden="true">
         <span className="om-home-seedance-brand">
           <BrandLogo variant="editor" compact />
@@ -280,6 +209,19 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   afterModelsSlot?: ReactNode;
 }) {
   const { t } = useI18n();
+  const [allowPreviewPlayback, setAllowPreviewPlayback] = useState(false);
+  useEffect(() => {
+    if (typeof IntersectionObserver !== 'function' || typeof window.matchMedia !== 'function') return;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setAllowPreviewPlayback(!document.hidden && !motion.matches);
+    update();
+    document.addEventListener('visibilitychange', update);
+    motion.addEventListener('change', update);
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      motion.removeEventListener('change', update);
+    };
+  }, []);
   const track = (extra: Record<string, string>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
 
@@ -301,7 +243,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
       <section className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
           {modelHubCards.map(hub => (
-            <ModelHubCard key={hub.id} hub={hub} active={active} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
+            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
           ))}
         </HorizontalRail>
       </section>

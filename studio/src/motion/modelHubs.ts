@@ -4,7 +4,6 @@ import { findMediaStudio } from '../../../shared/studio-catalog';
 import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
-import { buildNanoBanana3ShowcaseCases } from './model-hubs/nanoBanana3Cases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
@@ -92,9 +91,6 @@ export const modelHubs: ModelHub[] = [
     primaryCta: 'Create Image',
     promoBadge: 'Shared Open Design Wallet',
 
-    casesHeading: 'Featured Image Recipes',
-
-    cases: buildNanoBanana3ShowcaseCases(designTextToImage),
     videos: [],
   },
   {

@@ -9,19 +9,13 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
-import { useAccountSignIn } from './AccountSettings';
-import { NANO_BANANA_SIGNUP_PROMO_ENABLED } from './nanoBananaPromoAudience';
 import { sceneDestination, studioDestination, type StudioDestination } from './creativeStudios';
 import type { AssetDraft } from './AssetComposer';
 import type { ModelHub } from './modelHubs';
 import catalogData from './model-hubs/nano-banana-3/catalog.json';
-import nanoBananaHeroVideo from './model-hubs/nano-banana-3/explore-featured-nano-banana-3.mp4?no-inline';
-import nanoBananaHeroPoster from './model-hubs/nano-banana-3/hero-car.webp';
-import nanoBananaBannerWide from './model-hubs/nano-banana-3/hero-banner-wide.webp';
 
 interface CategoryDef {
   id: string;
-  zh: string;
   en: string;
 }
 
@@ -78,61 +72,45 @@ type CoreFeatureTab = 'inpaint' | 'layers' | 'color-text' | 'upscale';
 type LayerSubTab = 'cutout' | 'layers' | 'relight';
 type UpscaleRes = '0.5K' | '2K' | '4K' | '8K';
 
-const CORE_FEATURE_TABS: readonly { id: CoreFeatureTab; zh: string; en: string }[] = [
-  { id: 'inpaint', zh: '局部重绘', en: 'Local Inpainting' },
-  { id: 'layers', zh: '拆层抠图', en: 'Layers & Alpha' },
-  { id: 'color-text', zh: '配色文字', en: 'Color & Typography' },
-  { id: 'upscale', zh: '超清放大', en: '8K Upscale' },
+const CORE_FEATURE_TABS: readonly { id: CoreFeatureTab; label: string }[] = [
+  { id: 'inpaint', label: 'Local Inpainting' },
+  { id: 'layers', label: 'Layers & Alpha' },
+  { id: 'color-text', label: 'Color & Typography' },
+  { id: 'upscale', label: '8K Upscale' },
 ];
 
 const LAYER_MODES: Record<LayerSubTab, {
-  labelZh: string;
-  labelEn: string;
-  badgeZh: string;
-  badgeEn: string;
-  titleZh: string;
-  titleEn: string;
-  descZh: string;
-  descEn: string;
+  label: string;
+  badge: string;
+  title: string;
+  description: string;
   imageUrl: string;
   sceneId: string;
   prompt: string;
 }> = {
   cutout: {
-    labelZh: '抠图',
-    labelEn: 'Cutout',
-    badgeZh: '透明底抠图',
-    badgeEn: 'Alpha PNG Cutout',
-    titleZh: '一键透明底 PNG 抠图，发丝与玻璃边缘干净锐利',
-    titleEn: 'One-click transparent PNG cutout with razor-clean hair and glass edges',
-    descZh: '支持直接导出可用于电商详情页、海报与 Figma 排版的透明素材。',
-    descEn: 'Export production-ready transparent assets directly for e-commerce, posters, and Figma layouts.',
+    label: 'Cutout',
+    badge: 'Alpha PNG Cutout',
+    title: 'One-click transparent PNG cutout with razor-clean hair and glass edges',
+    description: 'Export production-ready transparent assets directly for e-commerce, posters, and Figma layouts.',
     imageUrl: 'https://banana3.live/showcase/sofa-cutout.webp',
     sceneId: 'remove-background',
     prompt: 'Clean isolated transparent PNG cutout of a modern boucle armchair with crisp edges and preserved fabric texture.',
   },
   layers: {
-    labelZh: '拆层',
-    labelEn: 'Layers',
-    badgeZh: '智能拆层',
-    badgeEn: 'Smart Layer Split',
-    titleZh: '主体、阴影与背景自动拆层，二次排版更省心',
-    titleEn: 'Automatic subject, shadow, and background separation for effortless editing',
-    descZh: '支持直接导出可用于电商详情页、海报与 Figma 排版的透明素材。',
-    descEn: 'Export separated subject and shadow layers directly for product pages, posters, and Figma layouts.',
+    label: 'Layers',
+    badge: 'Smart Layer Split',
+    title: 'Automatic subject, shadow, and background separation for effortless editing',
+    description: 'Export separated subject and shadow layers directly for product pages, posters, and Figma layouts.',
     imageUrl: 'https://banana3.live/showcase/sofa-edit.webp',
     sceneId: 'image-edit',
     prompt: 'Separate the cream boucle armchair subject, soft contact shadow, and architectural room backdrop into clean editable layers.',
   },
   relight: {
-    labelZh: '打光',
-    labelEn: 'Relight',
-    badgeZh: '影棚打光',
-    badgeEn: 'Studio Relighting',
-    titleZh: '重塑影棚布光与环境投影，不破坏商品结构与质感',
-    titleEn: 'Reshape studio lighting and natural cast shadows without altering product structure',
-    descZh: '支持自然语言指定色温、主光方向与自然投影强度。',
-    descEn: 'Control color temperature, key-light angle, and soft shadow intensity using natural language.',
+    label: 'Relight',
+    badge: 'Studio Relighting',
+    title: 'Reshape studio lighting and natural cast shadows without altering product structure',
+    description: 'Control color temperature, key-light angle, and soft shadow intensity using natural language.',
     imageUrl: 'https://banana3.live/showcase/sofa-relight.webp',
     sceneId: 'relight',
     prompt: 'Relight the boucle armchair with warm golden-hour window key light and soft architectural shadows while preserving upholstery texture.',
@@ -149,17 +127,14 @@ const UPSCALE_MACRO_URL = 'https://banana3.live/showcase/piano-macro.webp';
 export function NanoBananaModelHubView({
   hub,
   preferredModelId,
-  onOpenStudio,
   onLaunchDraft,
 }: {
   hub: ModelHub;
   preferredModelId?: string;
-  onOpenStudio: () => void;
   onLaunchDraft: (destination: StudioDestination, draft: AssetDraft) => void;
 }) {
   const { t, locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith('zh');
-  const pickText = (zh: string, en: string) => (isZh ? zh : en);
+  const templateTitle = (item: AestheticTemplate) => locale === 'zh-CN' ? item.titleZh : item.titleEn;
 
   const [coreTab, setCoreTab] = useState<CoreFeatureTab>('layers');
   const [inpaintSplit, setInpaintSplit] = useState(52);
@@ -177,12 +152,6 @@ export function NanoBananaModelHubView({
   const [lightboxPrompt, setLightboxPrompt] = useState('');
 
   const toast = useToast();
-  const accountSignIn = useAccountSignIn('account', toast.showToast);
-  const showSignUpPromo = NANO_BANANA_SIGNUP_PROMO_ENABLED && accountSignIn.state.account?.state === 'signed-out';
-  const [prefersReducedMotion] = useState(
-    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  );
   const dialogRef = useRef<HTMLDivElement>(null);
   const masonryRef = useRef<HTMLDivElement>(null);
   const [masonryCount, setMasonryCount] = useState(() => columnsForWidth(typeof window !== 'undefined' ? window.innerWidth : 1280));
@@ -281,7 +250,7 @@ export function NanoBananaModelHubView({
       ? sceneDestination(defaultImageDestination.scene, defaultImageDestination, preferredModelId)
       : defaultImageDestination;
     const prompt = (promptOverride ?? item.prompt).trim();
-    const title = pickText(item.titleZh, item.titleEn);
+    const title = templateTitle(item);
     const draft: AssetDraft = {
       modality: 'image',
       prompt,
@@ -323,95 +292,15 @@ export function NanoBananaModelHubView({
   const activeLayer = LAYER_MODES[layerMode];
   const upscaleBlurPx = upscaleRes === '0.5K' ? 2.4 : upscaleRes === '2K' ? 0.6 : 0;
 
-  const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Create Image');
-  const subtitleText = pickText(
-    '支持局部重绘、拆层抠图、配色文字与 8K 超清放大，共享 Open Design 钱包与会员权益。',
-    'Local inpainting, layer cutout, brand typography & 8K upscale — shared Open Design wallet & membership.',
-  );
-
   return (
     <main className="om-explore om-model-hub-page">
       <div className="om-discovery-page om-model-hub om-model-hub-showcase" data-hub={hub.id}>
-        {NANO_BANANA_SIGNUP_PROMO_ENABLED ? (
-          <header className="om-nb3-hero-banner">
-            <div className="om-nb3-hero-media" aria-hidden="true">
-              <div className="om-nb3-hero-stage">
-                <img
-                  className="om-nb3-hero-stage-bg"
-                  src={nanoBananaBannerWide}
-                  alt=""
-                  loading="eager"
-                />
-                {!prefersReducedMotion && (
-                  <video
-                    className="om-nb3-hero-stage-video"
-                    src={nanoBananaHeroVideo}
-                    poster={nanoBananaHeroPoster}
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    preload="auto"
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-            </div>
+        <h1 className="sr-only">{hub.latestModel}</h1>
 
-            <div className="om-nb3-hero-copy">
-              <h1 className="om-nb3-hero-title">
-                <span className="om-nb3-hero-brand">{hub.latestModel}</span>
-                <span className="om-nb3-hero-benefit">
-                  {pickText('注册即赠送 100 张免费生成额度！', 'Sign up for 100 Free Generations!')}
-                </span>
-              </h1>
-
-              <p className="om-nb3-hero-sub">{subtitleText}</p>
-
-              <div className="om-nb3-hero-actions">
-                {showSignUpPromo ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="plain"
-                      className="om-nb3-hero-cta-primary"
-                      disabled={accountSignIn.busy}
-                      onClick={() => void accountSignIn.action('login')}
-                    >
-                      <span>{pickText('立即注册领 100 张免费额度', 'Claim 100 Free Generations')}</span>
-                      <RemixIcon name="arrow-right-line" size={14} />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="plain"
-                      className="om-nb3-hero-cta-secondary"
-                      onClick={onOpenStudio}
-                    >
-                      <span>{primaryCtaText}</span>
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className="om-nb3-hero-cta-primary"
-                    onClick={onOpenStudio}
-                  >
-                    <span>{primaryCtaText}</span>
-                    <RemixIcon name="arrow-right-line" size={14} />
-                  </Button>
-                )}
-              </div>
-            </div>
-          </header>
-        ) : (
-          <h1 className="sr-only">{hub.latestModel}</h1>
-        )}
-
-        <section className="om-nb3-core" aria-label={pickText('核心功能', 'Core Features')}>
+        <section className="om-nb3-core" aria-label={t('Core Features')}>
           <div className="om-nb3-core-head">
-            <h2 className="om-nb3-core-title">{pickText('核心功能', 'Core Features')}</h2>
-            <div className="om-nb3-filter-bar" role="tablist" aria-label={pickText('核心功能切换', 'Core feature tabs')}>
+            <h2 className="om-nb3-core-title">{t('Core Features')}</h2>
+            <div className="om-nb3-filter-bar" role="tablist" aria-label={t('Core feature tabs')}>
               {CORE_FEATURE_TABS.map(tab => (
                 <Button
                   key={tab.id}
@@ -423,7 +312,7 @@ export function NanoBananaModelHubView({
                   data-active={coreTab === tab.id ? 'true' : undefined}
                   onClick={() => setCoreTab(tab.id)}
                 >
-                  <span>{pickText(tab.zh, tab.en)}</span>
+                  <span>{t(tab.label)}</span>
                 </Button>
               ))}
             </div>
@@ -435,7 +324,7 @@ export function NanoBananaModelHubView({
                 <div className="om-nb3-stage om-nb3-stage-compare">
                   <img
                     src={INPAINT_AFTER_URL}
-                    alt={pickText('只改背景效果', 'Background replaced')}
+                    alt={t('Background replaced')}
                     className="om-nb3-stage-img"
                     referrerPolicy="no-referrer"
                   />
@@ -445,7 +334,7 @@ export function NanoBananaModelHubView({
                   >
                     <img
                       src={INPAINT_BEFORE_URL}
-                      alt={pickText('原图', 'Original')}
+                      alt={t('Original image')}
                       className="om-nb3-stage-img"
                       referrerPolicy="no-referrer"
                     />
@@ -456,26 +345,23 @@ export function NanoBananaModelHubView({
                       <RemixIcon name="arrow-right-line" size={11} />
                     </span>
                   </div>
-                  <span className="om-nb3-stage-pill om-nb3-stage-pill-left">{pickText('原图', 'Original')}</span>
-                  <span className="om-nb3-stage-pill om-nb3-stage-pill-right">{pickText('只改背景', 'Background only')}</span>
+                  <span className="om-nb3-stage-pill om-nb3-stage-pill-left">{t('Original image')}</span>
+                  <span className="om-nb3-stage-pill om-nb3-stage-pill-right">{t('Background only')}</span>
                 </div>
 
                 <div className="om-nb3-panel">
-                  <span className="om-nb3-panel-badge">{pickText('局部重绘', 'Local Inpainting')}</span>
-                  <h3 className="om-nb3-panel-heading">{pickText('局部重绘', 'Local Inpainting')}</h3>
+                  <span className="om-nb3-panel-badge">{t('Local Inpainting')}</span>
+                  <h3 className="om-nb3-panel-heading">{t('Local Inpainting')}</h3>
                   <p className="om-nb3-panel-desc">
-                    {pickText(
-                      '当前为描述式修图，不保证选区外像素完全不变。',
-                      'Natural-language guided editing for fast background and object swaps.',
-                    )}
+                    {t('Natural-language guided editing for fast background and object swaps.')}
                   </p>
                   <div className="om-nb3-slider-row">
                     <div className="om-nb3-slider-meta">
-                      <span>{pickText('对比', 'Compare')}</span>
+                      <span>{t('Compare')}</span>
                       <strong>{inpaintSplit}%</strong>
                     </div>
                     <Slider
-                      label={pickText('局部重绘对比滑块', 'Inpaint comparison slider')}
+                      label={t('Inpaint comparison slider')}
                       min={4}
                       max={96}
                       step={1}
@@ -492,13 +378,13 @@ export function NanoBananaModelHubView({
                       className="om-nb3-panel-cta"
                       onClick={() => launchFeaturePrompt(
                         'Place the minimalist studio smart speaker into a sunlit Scandinavian living room on a warm oak console while keeping the speaker body intact.',
-                        pickText('局部重绘', 'Local Inpainting'),
+                        t('Local Inpainting'),
                         INPAINT_AFTER_URL,
                         'image-edit',
                       )}
                     >
                       <RemixIcon name="sparkling-line" size={15} />
-                      <span>{pickText('试用', 'Try now')}</span>
+                      <span>{t('Try now')}</span>
                     </Button>
                   </div>
                 </div>
@@ -510,16 +396,16 @@ export function NanoBananaModelHubView({
                 <div className="om-nb3-stage om-nb3-stage-checker">
                   <img
                     src={activeLayer.imageUrl}
-                    alt={pickText(activeLayer.titleZh, activeLayer.titleEn)}
+                    alt={t(activeLayer.title)}
                     className="om-nb3-stage-contain"
                     referrerPolicy="no-referrer"
                   />
                 </div>
 
                 <div className="om-nb3-panel">
-                  <span className="om-nb3-panel-badge">{pickText(activeLayer.badgeZh, activeLayer.badgeEn)}</span>
-                  <h3 className="om-nb3-panel-heading">{pickText(activeLayer.titleZh, activeLayer.titleEn)}</h3>
-                  <div className="om-nb3-subtabs" role="tablist" aria-label={pickText('拆层抠图子模式', 'Layer studio modes')}>
+                  <span className="om-nb3-panel-badge">{t(activeLayer.badge)}</span>
+                  <h3 className="om-nb3-panel-heading">{t(activeLayer.title)}</h3>
+                  <div className="om-nb3-subtabs" role="tablist" aria-label={t('Layer studio modes')}>
                     {(['cutout', 'layers', 'relight'] as const).map(modeId => {
                       const mode = LAYER_MODES[modeId];
                       return (
@@ -533,12 +419,12 @@ export function NanoBananaModelHubView({
                           data-active={layerMode === modeId ? 'true' : undefined}
                           onClick={() => setLayerMode(modeId)}
                         >
-                          <span>{pickText(mode.labelZh, mode.labelEn)}</span>
+                          <span>{t(mode.label)}</span>
                         </Button>
                       );
                     })}
                   </div>
-                  <p className="om-nb3-panel-desc">{pickText(activeLayer.descZh, activeLayer.descEn)}</p>
+                  <p className="om-nb3-panel-desc">{t(activeLayer.description)}</p>
                   <div className="om-nb3-panel-actions">
                     <Button
                       type="button"
@@ -546,13 +432,13 @@ export function NanoBananaModelHubView({
                       className="om-nb3-panel-cta"
                       onClick={() => launchFeaturePrompt(
                         activeLayer.prompt,
-                        pickText(activeLayer.badgeZh, activeLayer.badgeEn),
+                        t(activeLayer.badge),
                         activeLayer.imageUrl,
                         activeLayer.sceneId,
                       )}
                     >
                       <RemixIcon name="sparkling-line" size={15} />
-                      <span>{pickText('立即体验', 'Try now')}</span>
+                      <span>{t('Try now')}</span>
                     </Button>
                   </div>
                 </div>
@@ -575,26 +461,20 @@ export function NanoBananaModelHubView({
                   <div className="om-nb3-poster-overlay">
                     <strong className="om-nb3-poster-title">{brandTitle || 'HYDRA 3 BOTANICAL SERUM'}</strong>
                     <span className="om-nb3-poster-sub">
-                      {pickText(
-                        '中英日精准海报文字渲染与品牌 HEX 色值锁定',
-                        'Precision multilingual poster typography locked to your brand HEX palette',
-                      )}
+                      {t('Precision multilingual poster typography locked to your brand HEX palette')}
                     </span>
                   </div>
                 </div>
 
                 <div className="om-nb3-panel">
-                  <span className="om-nb3-panel-badge">{pickText('可编辑 SVG 与物理贴合', 'Editable SVG & Brand Lock')}</span>
+                  <span className="om-nb3-panel-badge">{t('Editable SVG & Brand Lock')}</span>
                   <p className="om-nb3-panel-desc">
-                    {pickText(
-                      '精准还原指定品牌 HEX 色卡与中英日文字排版，随时微调文案和主色调。',
-                      'Render exact brand HEX palettes and crisp multilingual typography with live copy and color control.',
-                    )}
+                    {t('Render exact brand HEX palettes and crisp multilingual typography with live copy and color control.')}
                   </p>
                   <label className="om-nb3-field">
                     <span className="om-nb3-field-meta">
-                      <span>{pickText('标题', 'Headline')}</span>
-                      <small>{pickText('可直接修改', 'Editable')}</small>
+                      <span>{t('Headline')}</span>
+                      <small>{t('Editable')}</small>
                     </span>
                     <input
                       type="text"
@@ -605,7 +485,7 @@ export function NanoBananaModelHubView({
                   </label>
                   <div className="om-nb3-field">
                     <span className="om-nb3-field-meta">
-                      <span>{pickText('配色', 'Brand color')}</span>
+                      <span>{t('Brand color')}</span>
                       <strong>{brandHex}</strong>
                     </span>
                     <div className="om-nb3-swatches">
@@ -637,7 +517,7 @@ export function NanoBananaModelHubView({
                       )}
                     >
                       <RemixIcon name="sparkling-line" size={15} />
-                      <span>{pickText('生成', 'Generate')}</span>
+                      <span>{t('Generate')}</span>
                     </Button>
                   </div>
                 </div>
@@ -649,7 +529,7 @@ export function NanoBananaModelHubView({
                 <div className="om-nb3-stage om-nb3-stage-zoom">
                   <img
                     src={UPSCALE_MACRO_URL}
-                    alt={pickText('钢琴琴弦微距放大预览', 'Piano strings macro preview')}
+                    alt={t('Piano strings macro preview')}
                     className="om-nb3-stage-img om-nb3-stage-zoom-img"
                     style={{
                       transform: `scale(${upscaleZoom / 100})`,
@@ -661,11 +541,11 @@ export function NanoBananaModelHubView({
                 </div>
 
                 <div className="om-nb3-panel">
-                  <span className="om-nb3-panel-badge">{pickText('超清放大', 'Ultra HD Upscale')}</span>
+                  <span className="om-nb3-panel-badge">{t('Ultra HD Upscale')}</span>
                   <h3 className="om-nb3-panel-heading">
-                    {pickText('0.5K 秒级草图直出 4K / 8K 印刷级超清质感', 'Go from 0.5K drafts to 4K / 8K print-ready macro clarity')}
+                    {t('Go from 0.5K drafts to 4K / 8K print-ready macro clarity')}
                   </h3>
-                  <div className="om-nb3-subtabs" role="tablist" aria-label={pickText('分辨率档位', 'Resolution presets')}>
+                  <div className="om-nb3-subtabs" role="tablist" aria-label={t('Resolution presets')}>
                     {UPSCALE_LEVELS.map(level => (
                       <Button
                         key={level}
@@ -683,11 +563,11 @@ export function NanoBananaModelHubView({
                   </div>
                   <div className="om-nb3-slider-row">
                     <div className="om-nb3-slider-meta">
-                      <span>{pickText('缩放', 'Zoom')}</span>
+                      <span>{t('Zoom')}</span>
                       <strong>{upscaleZoom}%</strong>
                     </div>
                     <Slider
-                      label={pickText('超清放大缩放倍率', 'Upscale zoom level')}
+                      label={t('Upscale zoom level')}
                       min={100}
                       max={220}
                       step={5}
@@ -704,13 +584,13 @@ export function NanoBananaModelHubView({
                       className="om-nb3-panel-cta"
                       onClick={() => launchFeaturePrompt(
                         `Ultra-sharp ${upscaleRes} macro photography of grand piano copper strings and brass tuning pins, fine metallic brush grain, shallow depth of field, print-ready clarity.`,
-                        pickText('超清放大', 'Ultra HD Upscale'),
+                        t('Ultra HD Upscale'),
                         UPSCALE_MACRO_URL,
                         'text-to-image',
                       )}
                     >
                       <RemixIcon name="sparkling-line" size={15} />
-                      <span>{pickText('立即体验', 'Try now')}</span>
+                      <span>{t('Try now')}</span>
                     </Button>
                   </div>
                 </div>
@@ -719,10 +599,10 @@ export function NanoBananaModelHubView({
           </div>
         </section>
 
-        <section className="om-nb3-section" aria-label={pickText('创意视觉模板', 'Creative Visual Templates')}>
-          <h2 className="om-nb3-core-title">{pickText('创意视觉模板', 'Creative Visual Templates')}</h2>
+        <section className="om-nb3-section" aria-label={t('Creative Visual Templates')}>
+          <h2 className="om-nb3-core-title">{t('Creative Visual Templates')}</h2>
           <div className="om-nb3-toolbar">
-            <div className="om-nb3-filter-bar" role="tablist" aria-label={pickText('创意视觉模板分类', 'Visual template categories')}>
+            <div className="om-nb3-filter-bar" role="tablist" aria-label={t('Visual template categories')}>
               {catalog.aestheticCategories.map(cat => (
                 <Button
                   key={cat.id}
@@ -737,7 +617,7 @@ export function NanoBananaModelHubView({
                     setAestheticLimit(INITIAL_AESTHETIC_VISIBLE);
                   }}
                 >
-                  <span>{pickText(cat.zh, cat.en)}</span>
+                  <span>{t(cat.en)}</span>
                 </Button>
               ))}
             </div>
@@ -749,7 +629,7 @@ export function NanoBananaModelHubView({
                 type="search"
                 className="om-nb3-search-input"
                 value={aestheticQuery}
-                placeholder={pickText('搜索创意视觉模板…', 'Search visual templates…')}
+                placeholder={t('Search visual templates…')}
                 onChange={event => {
                   setAestheticQuery(event.target.value);
                   setAestheticLimit(INITIAL_AESTHETIC_VISIBLE);
@@ -761,7 +641,7 @@ export function NanoBananaModelHubView({
           <div ref={masonryRef}>
             {visibleAesthetics.length === 0 ? (
               <div className="om-nb3-empty">
-                {pickText('未找到匹配的创意视觉模板，试试换个关键词。', 'No matching visual templates found.')}
+                {t('No matching visual templates found.')}
               </div>
             ) : (
               <div key={`nb3-aesthetic-${aestheticCat}`} className="om-hub-masonry">
@@ -772,7 +652,7 @@ export function NanoBananaModelHubView({
                     style={{ animationDelay: `${colIndex * 24}ms` }}
                   >
                     {column.map(item => {
-                      const title = pickText(item.titleZh, item.titleEn);
+                      const title = templateTitle(item);
                       return (
                         <div key={item.id} className="om-hub-showcase-card">
                           <div className="om-hub-showcase-media" style={{ aspectRatio: String(item.aspectRatio) }}>
@@ -823,10 +703,7 @@ export function NanoBananaModelHubView({
                 onClick={() => setAestheticLimit(prev => prev + AESTHETIC_PAGE_STEP)}
               >
                 <span>
-                  {pickText(
-                    `加载更多（还有 ${filteredAesthetics.length - visibleAesthetics.length} 个）`,
-                    `Load more (${filteredAesthetics.length - visibleAesthetics.length} remaining)`,
-                  )}
+                  {t('Load more ({count} remaining)', { count: filteredAesthetics.length - visibleAesthetics.length })}
                 </span>
               </Button>
             </div>
@@ -841,7 +718,7 @@ export function NanoBananaModelHubView({
           className="om-hub-lightbox-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={pickText(activeItem.titleZh, activeItem.titleEn)}
+          aria-label={templateTitle(activeItem)}
           onClick={event => {
             if (event.target === event.currentTarget) setActiveId(null);
           }}
@@ -881,7 +758,7 @@ export function NanoBananaModelHubView({
                   data-portrait={activeItem.aspectRatio < 0.9 ? 'true' : undefined}
                   style={{ aspectRatio: String(activeItem.aspectRatio) }}
                 >
-                  <img src={activeItem.imageUrl} alt={pickText(activeItem.titleZh, activeItem.titleEn)} referrerPolicy="no-referrer" />
+                  <img src={activeItem.imageUrl} alt={templateTitle(activeItem)} referrerPolicy="no-referrer" />
                 </div>
               </div>
 
@@ -906,12 +783,12 @@ export function NanoBananaModelHubView({
                 </div>
 
                 <div className="om-hub-lightbox-heading">
-                  <h2 className="om-hub-lightbox-title">{pickText(activeItem.titleZh, activeItem.titleEn)}</h2>
+                  <h2 className="om-hub-lightbox-title">{templateTitle(activeItem)}</h2>
                   <div className="om-hub-lightbox-chips">
                     <span>{hub.latestModel}</span>
                     <span>{(() => {
                       const cat = aestheticCategoryMap.get(activeItem.category);
-                      return cat ? pickText(cat.zh, cat.en) : activeItem.category;
+                      return cat ? t(cat.en) : activeItem.category;
                     })()}</span>
                     <span>{aspectRatioLabel(activeItem.aspectRatio)}</span>
                   </div>

@@ -4,14 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
-vi.mock('./AccountSettings', () => ({
-  useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }),
-  useAccountSignIn: () => ({
-    state: { account: account.state === null ? null : { state: account.state }, error: false },
-    busy: false,
-    action: vi.fn(async () => {}),
-  }),
-}));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] } }, failed: false, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { ModelHub } from './ModelHub';
@@ -19,6 +12,7 @@ import { findModelHub } from './modelHubs';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces } from '../i18n/messages';
 import modelHubUi from '../i18n/model-hub-ui.json';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -274,6 +268,26 @@ it('only mounts showcase card video playback on hover/focus and stops when leavi
   }
 });
 
+it('localizes the Nano Banana 3 workbench and template controls in German', async () => {
+  await ensureLocaleNamespaces('de', ['model-hub', 'game']);
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="de">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  expect(container.querySelector('.om-nb3-core-title')?.textContent).toBe('Kernfunktionen');
+  expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.placeholder).toBe('Bildvorlagen suchen …');
+  expect(container.querySelector('.om-nb3-more-btn')?.textContent).toBe('Mehr laden (noch 243)');
+  const inpaint = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    .find(button => button.textContent === 'Lokale Bildkorrektur');
+  expect(inpaint).toBeDefined();
+  await act(async () => inpaint!.click());
+  expect(container.querySelector('[aria-label="Vergleichsregler für die lokale Bildkorrektur"]')).not.toBeNull();
+});
+
 it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
   const { modelHubs } = await import('./modelHubs');
   expect(modelHubs[0].id).toBe('nano-banana-3');
@@ -289,6 +303,7 @@ it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-s
   ));
   expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
   expect(container.querySelector('.om-nb3-hero-banner')).toBeNull();
+  expect(container.textContent).not.toMatch(/注册即赠送|100 Free Generations/i);
   expect(container.querySelector('.om-nb3-core')).not.toBeNull();
   act(() => root!.unmount());
   root = undefined;
