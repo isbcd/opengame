@@ -118,7 +118,7 @@ describe('cloud browser diagnostics intake (OPEND-6849)', () => {
     assert.equal(await crashCount('react_crash'), 1);
   });
 
-  it('logs a request or session ID header that looks like a credential only as a hash, and plain ones as they are', async () => {
+  it('logs a request or session ID header that is not a plain ID (a credential, a Cookie line) only as a hash, and plain ones as they are', async () => {
     const { post, diagnostics, lines } = await api();
     const crash = JSON.stringify({ errors: [{ time: '2026-12-10T11:00:00.000Z', kind: 'react_crash', message: 'boom', stack: '' }] });
     const jwt = `eyJ${'a'.repeat(20)}.${'b'.repeat(20)}.${'c'.repeat(20)}`;
@@ -135,6 +135,14 @@ describe('cloud browser diagnostics intake (OPEND-6849)', () => {
     assert.equal((await post(crash, { 'x-request-id': plain, 'x-tracert-session-id': 'sess_6849' })).status, 202);
     const [, kept] = diagnostics();
     assert.deepEqual([kept.request_id, kept.session_id], [plain, 'sess_6849'], 'plain IDs, with colons, are kept as they are');
+
+    const cookie = 'Cookie: session=QA_SESSION_MARKER';
+    assert.equal((await post(crash, { 'x-request-id': cookie, 'x-tracert-session-id': cookie })).status, 202);
+    const [, , pasted] = diagnostics();
+    assert.deepEqual([pasted.request_id, pasted.session_id], [redactedId(cookie), redactedId(cookie)], 'a Cookie line is only a hash');
+    assert.equal(pasted.trace_id, TRACE_ID);
+    const everything = JSON.stringify(lines);
+    for (const secret of ['QA_SESSION_MARKER', 'Cookie:']) assert.ok(!everything.includes(secret), `${secret} reaches a log line`);
   });
 
   it('rejects an oversized batch with 400 without logging or counting it', async () => {

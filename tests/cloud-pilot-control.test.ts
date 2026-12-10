@@ -4273,6 +4273,8 @@ test('turn metrics: a turn whose end could not be saved is captured as a save fa
 const SECRET_GRANT = `amr-grant-${'k'.repeat(43)}`;
 const SECRET_COOKIE = 'COOKIE-SECRET-6849';
 const SECRET_SIGNATURE = 'SIG6849SIGNATUREVALUE';
+/** A file that exists here, for a frame that points at code. */
+const GATEWAY_FILE = new URL('../gateway/super-agent.ts', import.meta.url).href;
 
 test('turn metrics: a failed save whose error quotes the conversation, a grant and a cookie reaches no log, console line, Lens capture or OTLP export (OPEND-6849)', t => fixture(async store => {
   resetMetricsForTests();
@@ -4296,7 +4298,7 @@ test('turn metrics: a failed save whose error quotes the conversation, a grant a
         error.stack = [
           `Error: ${message}`,
           `    at signedUpload (https://bucket.example.test/object?X-Amz-Signature=${SECRET_SIGNATURE}:1:2)`,
-          '    at saveChat (file:///app/gateway/super-agent.ts:10:5)',
+          `    at saveChat (${GATEWAY_FILE}:10:5)`,
         ].join('\n');
         return error;
       };
@@ -4326,7 +4328,7 @@ test('turn metrics: a failed save whose error quotes the conversation, a grant a
         return { message: error.message, stack: error.stack, context };
       });
       assert.equal(captures.length, saveFailures.length);
-      assert.ok(String(captures[0].stack).includes('    at saveChat (file:///app/gateway/super-agent.ts:10:5)'), 'frames that point at code are kept');
+      assert.ok(String(captures[0].stack).includes(`    at saveChat (${GATEWAY_FILE}:10:5)`), 'frames that point at code are kept');
       const retries = printed.find('Retrying a failed conversation save');
       assert.ok(retries.length >= 1, 'the retries are still printed');
       assert.deepEqual(retries[0].args[1], { chatId: chat.id, attempt: 1, conflict: false, errorName: 'Error', errorCode: '23514' });
@@ -4439,6 +4441,66 @@ test('turn metrics: a failed save whose own multi-line message quotes the turn l
         ['the console', printed.text()],
       ] as Array<[string, string]>) {
         for (const secret of [SCENE, 'night sky level']) assert.ok(!text.includes(secret), `"${secret}" reaches ${where}`);
+      }
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a failed save whose stack was read before its message was rewritten reports where it failed from, without the old message (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const collector = await otlpCollector(t);
+  const observed = observedApi(t, { otlpEndpoint: collector.url });
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  // The turn holds a client error someone pasted, with a frame.
+  const pasted = 'My game crashes:\n    at onClick (/srv/client/PASTED_FRAME_6849.js:10:20)\n    at fireLaser (/srv/client/game.js:3:7)';
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      let storeDown = false;
+      // A store error quoting the turn: its stack is read (and so written with that message), then the message changes.
+      const storeError = () => {
+        const error = new Error(`Failing row contains (${pasted})`);
+        void error.stack;
+        error.message = 'store unavailable';
+        return error;
+      };
+      chats.save = (...args) => storeDown ? Promise.reject(storeError()) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: pasted }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'Fixed the laser.'));
+      pilot.finish(id, 'completed');
+      await service().waitForChat(chat.id);
+      storeDown = false;
+      await observed.lens.flush({ timeoutMs: 2000 });
+
+      const captures = observed.captureError.mock.calls.map((call: { arguments: [Error] }) => call.arguments[0]);
+      assert.ok(captures.length >= 1, 'the failed save is still captured');
+      for (const error of captures) {
+        assert.equal(error.message, 'Super Agent conversation save failed: save_failed');
+        assert.match(String(error.stack), /src\/observability\/super-agent\.ts:\d+:\d+\)/, 'the stack is where the failure is reported from');
+      }
+      const exported = JSON.stringify(collector.batches);
+      assert.equal((exported.match(/exception\.stacktrace/g) ?? []).length, captures.length, 'every capture is exported with its stack');
+      for (const [where, text] of [
+        ['Lens captures', captures.map(error => String(error.stack)).join('\n')],
+        ['the OTLP export', exported],
+        ['the API log', JSON.stringify(observed.lines)],
+        ['the console', printed.text()],
+      ] as Array<[string, string]>) {
+        for (const secret of ['PASTED_FRAME_6849', 'fireLaser', 'My game crashes']) assert.ok(!text.includes(secret), `"${secret}" reaches ${where}`);
       }
     });
   } finally {

@@ -2,7 +2,9 @@
 // e-mail addresses, URLs and free text never.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { parseConfig } from '../../src/infra/config.ts';
+import { createLogger } from '../../src/infra/logger.ts';
 import { createCloudNodeLens, lensLogContextProvider } from '../../src/infra/node-lens.ts';
 import {
   redactSensitiveId,
@@ -20,6 +22,11 @@ const GRANT = `amr-grant-${'g'.repeat(43)}`;
 const TICKET = `amr-tmp-${'t'.repeat(40)}`;
 const JWT = `eyJ${'a'.repeat(20)}.${'b'.repeat(20)}.${'c'.repeat(20)}`;
 const SIGNATURE = 'SIG6849SIGNATUREVALUE';
+const COOKIE = 'Cookie: session=QA_SESSION_MARKER';
+/** Files that exist here, for frames that point at code; a pasted frame points at a file that does not. */
+const GATEWAY_URL = new URL('../../gateway/super-agent.ts', import.meta.url).href;
+const GATEWAY_PATH = fileURLToPath(GATEWAY_URL);
+const PASTED_FRAME = '    at onClick (/srv/client/PASTED_FRAME_6849.js:10:20)';
 const PLAIN_IDS = [
   'og-turn:7d1c2a90-4a0e-4b7c-9f1e-2c3d4e5f6a7b:req-1',
   '7d1c2a90-4a0e-4b7c-9f1e-2c3d4e5f6a7b',
@@ -52,7 +59,10 @@ describe('safe log and report fields (OPEND-6849)', () => {
     for (const malformed of [`chat with ${PROMPT}`, 'x'.repeat(300), 'a\nb']) {
       assert.match(String(safeCorrelationId(malformed)), /^redacted:[0-9a-f]{16}$/);
     }
-    assert.equal(redactSensitiveId('has spaces but no secret'), 'has spaces but no secret', 'header IDs are only checked for secrets');
+    // A header can hold anything: whatever is not a plain ID is only a hash.
+    for (const value of [COOKIE, 'has spaces but no secret', 'a=b;c=d']) {
+      assert.equal(redactSensitiveId(value), redactedId(value), value);
+    }
   });
 
   it('keeps short lower-case codes and drops free text and credentials', () => {
@@ -64,26 +74,27 @@ describe('safe log and report fields (OPEND-6849)', () => {
     }
   });
 
-  it('reduces an error to its name and code, and its stack to frames that point at code', () => {
+  it('reduces an error to its name and code, and its stack to frames that point at code here', () => {
     const error = Object.assign(new Error(`Failing row contains (${PROMPT}, ${GRANT})\nCookie: session=COOKIE-6849`), { code: '23505' });
     error.stack = [
       `Error: Failing row contains (${PROMPT}, ${GRANT})`,
       'Cookie: session=COOKIE-6849',
-      '    at saveChat (file:///app/gateway/super-agent.ts?v=QUERY6849:10:5)',
+      `    at saveChat (${GATEWAY_URL}?v=QUERY6849:10:5)`,
       `    at uploadObject (https://bucket.example.test/object?X-Amz-Signature=${SIGNATURE}:1:2)`,
-      `    at withGrant (/app/src/grants.ts:3:4) ${GRANT}`,
+      `    at withGrant (${GATEWAY_PATH}:3:4) ${GRANT}`,
       '    at node:internal/process/task_queues:95:5',
-      '    at async persist (/app/gateway/super-agent.ts:20:7)',
+      `    at async persist (${GATEWAY_PATH}:20:7)`,
+      PASTED_FRAME,
       '    at async Promise.all (index 0)',
     ].join('\n');
     assert.deepEqual(safeErrorSummary(error), { errorName: 'Error', errorCode: '23505' });
     assert.deepEqual(safeErrorSummary('just text'), {});
     assert.deepEqual(safeStackFrames(error), [
-      '    at saveChat (file:///app/gateway/super-agent.ts:10:5)',
+      `    at saveChat (${GATEWAY_URL}:10:5)`,
       '    at node:internal/process/task_queues:95:5',
-      '    at async persist (/app/gateway/super-agent.ts:20:7)',
+      `    at async persist (${GATEWAY_PATH}:20:7)`,
       '    at async Promise.all (index 0)',
-    ]);
+    ], 'a frame at a file that is not here is left out');
     assert.deepEqual(safeStackFrames('not an error'), []);
   });
 
@@ -121,16 +132,31 @@ describe('safe log and report fields (OPEND-6849)', () => {
     const renamed = new StoreError(`Failing row contains:\n${prompt}`);
     for (const text of ['silver comet', 'PRIVATE-FRAME']) assert.ok(!safeStackFrames(renamed).join('\n').includes(text), text);
 
-    // The message was changed after the stack was taken: only the frames after the last line that is not a frame.
-    const changed = new Error(`Failing row contains (${prompt})\nend of row`);
-    changed.message = 'changed';
-    const kept = safeStackFrames(changed);
-    assert.ok(kept.length > 0);
-    for (const text of ['silver comet', 'PRIVATE-FRAME']) assert.ok(!kept.join('\n').includes(text), text);
+    // The stack was read, then the message changed: where the old message ends cannot be known, so no frame is kept.
+    const rewritten = new Error(`Failing row contains:\n${prompt}\n${PASTED_FRAME}`);
+    void rewritten.stack;
+    rewritten.message = 'store unavailable';
+    assert.deepEqual(safeStackFrames(rewritten), []);
+    rewritten.message = '';
+    assert.deepEqual(safeStackFrames(rewritten), []);
+
+    // The message changed before the stack was first read: V8 writes the new one, and the frames are kept.
+    const unread = new Error(`Failing row contains:\n${prompt}`);
+    unread.message = 'store unavailable';
+    assert.ok(safeStackFrames(unread).some(frame => frame.includes('safe-fields.test.ts')));
+
+    // The stack was read, then the message was cut to its first line: the rest of the old message looks like frames,
+    // but a frame pasted from elsewhere points at a file that is not here.
+    const cut = new Error(`store unavailable\n${PASTED_FRAME}`);
+    void cut.stack;
+    cut.message = 'store unavailable';
+    const cutFrames = safeStackFrames(cut);
+    assert.ok(cutFrames.some(frame => frame.includes('safe-fields.test.ts')), 'the frames of the code are kept');
+    assert.ok(!cutFrames.join('\n').includes('PASTED_FRAME'));
 
     // A frame V8 does not write is left out.
     const odd = new Error('x');
-    odd.stack = ['Error: x', '    at dawn the silver comet rises', '    at f (relative/path.ts:1:2)', '    at g (/app/a.ts:1:2) trailing'].join('\n');
+    odd.stack = ['Error: x', '    at dawn the silver comet rises', '    at f (relative/path.ts:1:2)', `    at g (${GATEWAY_PATH}:1:2) trailing`].join('\n');
     assert.deepEqual(safeStackFrames(odd), []);
   });
 
@@ -173,7 +199,7 @@ describe('safe log and report fields (OPEND-6849)', () => {
     assert.deepEqual(safeLogDetail(undefined, PILOT_LOG_CODES), {});
   });
 
-  it('logs request and session IDs from Lens as they are unless they look like a credential (API and workers)', () => {
+  it('logs request and session IDs from Lens as they are when they are plain IDs, and only as a hash otherwise (API and workers)', () => {
     const config = parseConfig({
       NODE_ENV: 'test',
       WORKER_ROLE: 'api',
@@ -184,13 +210,26 @@ describe('safe log and report fields (OPEND-6849)', () => {
       S3_ENDPOINT: 'http://127.0.0.1:9000',
       S3_BUCKET: 'openmotion',
     });
-    const lens = createCloudNodeLens({ role: 'worker-media', config, version: 'test' });
-    const fields = lensLogContextProvider(lens);
     const plain = 'og-turn:7d1c2a90-4a0e-4b7c-9f1e-2c3d4e5f6a7b:req-1';
-    const kept = lens.withContext({ requestId: plain, sessionId: 'sess_6849' }, () => fields());
-    assert.deepEqual([kept.request_id, kept.session_id], [plain, 'sess_6849']);
-    const redacted = lens.withContext({ requestId: GRANT, sessionId: JWT }, () => fields());
-    assert.deepEqual([redacted.request_id, redacted.session_id], [redactedId(GRANT), redactedId(JWT)]);
-    assert.ok(redacted.trace_id, 'the trace is still there');
+    const cases: Array<[string, string, string, string]> = [
+      // request ID, session ID, what is logged for each
+      [plain, 'sess_6849', plain, 'sess_6849'],
+      [GRANT, JWT, redactedId(GRANT), redactedId(JWT)],
+      [COOKIE, COOKIE, redactedId(COOKIE), redactedId(COOKIE)],
+    ];
+    for (const role of ['api', 'worker-media', 'worker-render'] as const) {
+      const lens = createCloudNodeLens({ role, config, version: 'test' });
+      const lines: string[] = [];
+      const logger = createLogger({ contextProvider: lensLogContextProvider(lens), sink: (_level, line) => { lines.push(line); } });
+      for (const [requestId, sessionId, loggedRequest, loggedSession] of cases) {
+        lens.withContext({ requestId, sessionId }, () => logger.info('worker step', { jobId: 'job-1' }));
+        const line = JSON.parse(lines.at(-1)!);
+        assert.deepEqual([line.request_id, line.session_id], [loggedRequest, loggedSession], `${role}: ${requestId}`);
+        assert.ok(line.trace_id, `${role}: the trace is still there`);
+      }
+      const text = lines.join('\n');
+      for (const secret of ['QA_SESSION_MARKER', 'Cookie', GRANT, JWT]) assert.ok(!text.includes(secret), `${role}: ${secret.slice(0, 16)}…`);
+      assert.ok(text.includes(plain), `${role}: a plain og-turn ID is logged as it is`);
+    }
   });
 });

@@ -6,10 +6,13 @@
  * looks like an ID and holds no credential, e-mail address or URL; otherwise it becomes `redacted:` and the first 16
  * hex digits of its SHA-256, so the field still says one was there and lines that carry the same value can be matched,
  * without the value. A code is kept only when it is in a known set, or is one Node, undici or PostgreSQL set. A stack
- * frame is rebuilt from the frame's function name and code location, and only from the part of the stack after the
- * error's message. Errors are reduced to their name and code.
+ * frame is rebuilt from the frame's function name and code location, only from the part of the stack after the
+ * error's message and only when where that message ends is certain, and only when it points at code on this machine.
+ * Errors are reduced to their name and code.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const ID_PATTERN = /^[\w.:/-]{1,256}$/;
 const CODE_PATTERN = /^[a-z0-9_-]{1,64}$/;
@@ -27,6 +30,8 @@ const SYSTEM_ERROR_CODES: ReadonlySet<string> = new Set([
 const SQLSTATE_PATTERN = /^[0-9][0-9A-Z]{4}$/;
 /** A V8 stack frame: `at [async |new ]<function> (<location>)` or `at <location>`. */
 const FRAME_PATTERN = /^\s*at (?:((?:async |new )?[\w$.<>[\]]{1,200}(?: \[as [\w$]{1,100}\])?) \(([^()]+)\)|([^()\s]+))$/;
+/** The start of the first line V8 writes for an error: its name, and the ` [CODE]` Node adds to its own errors. */
+const STACK_NAME_PATTERN = /^[A-Za-z_$][\w$]{0,63}(?: \[[A-Z0-9_]{1,80}\])?/;
 /** Where a frame points: a file, a `node:` module or an absolute path with line and column, or a V8 placeholder. */
 const LOCATION_PATTERN = /^(?:(?:file:\/\/\/|node:|\/|[A-Za-z]:\\)[\w$@%+=,~./\\-]{1,500}:\d{1,9}:\d{1,9}|<anonymous>|native|index \d{1,6})$/;
 
@@ -62,11 +67,12 @@ export function redactedId(value: string): string {
 }
 
 /**
- * A correlation ID from a request header (`x-request-id`, `x-session-id`), as it is unless it looks like a credential,
- * an e-mail address, a URL or an authorization value. The header's format is already checked by Lens.
+ * A correlation ID from a request header (`x-request-id`, `X-Tracert-Session-Id`): as it is when it is a plain ID,
+ * otherwise {@link redactedId}. A client can send anything there (a credential, a `Cookie:` line), and Lens only
+ * checks its length and characters, so the same rule as {@link safeCorrelationId} applies.
  */
 export function redactSensitiveId(value: string): string {
-  return looksSensitive(value) ? redactedId(value) : value;
+  return safeCorrelationId(value) ?? value;
 }
 
 /**
@@ -113,25 +119,49 @@ export function safeErrorSummary(error: unknown, knownCodes?: ReadonlySet<string
 }
 
 /**
- * The lines of an error's stack after its message. The message can span lines, some of them indented and starting
- * with `at`, so it is cut off where it is found; when it is not found (it was changed after the stack was taken), only
- * the frames after the last line that is not a frame are kept.
+ * The lines of an error's stack after its first line, when that line is exactly the error's name and current message.
+ * The message can span lines, some indented and starting with `at`, so it is never parsed. V8 writes the stack the
+ * first time it is read: when the message changed after that, the first line still holds the old message and where
+ * it ends cannot be known, so nothing of the stack is used.
  */
 function stackLinesAfterMessage(error: Error): string[] {
   const stack = String(error.stack);
   const message = typeof error.message === 'string' ? error.message : '';
-  const at = message ? stack.indexOf(message) : -1;
-  if (at >= 0) return stack.slice(at + message.length).split('\n');
-  const lines = stack.split('\n');
-  let start = lines.length;
-  while (start > 0 && FRAME_PATTERN.test(lines[start - 1].replace(/\?[^\s():]*/g, ''))) start -= 1;
-  return lines.slice(start);
+  const name = STACK_NAME_PATTERN.exec(stack)?.[0];
+  if (!name) return [];
+  const header = message ? `${name}: ${message}` : name;
+  if (!stack.startsWith(header) || (stack.length > header.length && stack[header.length] !== '\n')) return [];
+  return stack.slice(header.length + 1).split('\n');
+}
+
+const MAX_CHECKED_FILES = 1000;
+const checkedFiles = new Map<string, boolean>();
+
+/**
+ * Whether a frame's location is code on this machine: a `node:` module, a V8 placeholder, or a file that exists.
+ * A frame someone pasted from elsewhere (a browser, another server) points at a file that is not here.
+ */
+function isLocalCode(location: string): boolean {
+  if (location.startsWith('node:') || !/:\d+:\d+$/.test(location)) return true;
+  const path = location.replace(/:\d+:\d+$/, '');
+  let exists = checkedFiles.get(path);
+  if (exists === undefined) {
+    try {
+      exists = existsSync(path.startsWith('file:') ? fileURLToPath(path) : path);
+    } catch {
+      exists = false;
+    }
+    if (checkedFiles.size >= MAX_CHECKED_FILES) checkedFiles.clear();
+    checkedFiles.set(path, exists);
+  }
+  return exists;
 }
 
 /**
- * The frames of an error's stack that point at code, rebuilt from their function name and location: query strings
- * are cut, and frames at a remote URL, in a form V8 does not write, or holding a credential or e-mail address are left
- * out. Nothing is copied from the error's message.
+ * The frames of an error's stack that point at code on this machine, rebuilt from their function name and location:
+ * query strings are cut, and frames at a remote URL or a file that is not here, in a form V8 does not write, or
+ * holding a credential or e-mail address are left out. Nothing is taken from the error's message, and nothing at all
+ * when where the message ends is not certain (see {@link stackLinesAfterMessage}).
  */
 export function safeStackFrames(error: unknown): string[] {
   if (!(error instanceof Error) || typeof error.stack !== 'string') return [];
@@ -141,7 +171,7 @@ export function safeStackFrames(error: unknown): string[] {
     if (!match) continue;
     const [, fn, wrapped, bare] = match;
     const location = wrapped ?? bare;
-    if (!LOCATION_PATTERN.test(location)) continue;
+    if (!LOCATION_PATTERN.test(location) || !isLocalCode(location)) continue;
     const frame = fn ? `    at ${fn} (${location})` : `    at ${location}`;
     if (CREDENTIAL_PATTERN.test(frame) || EMAIL_PATTERN.test(frame) || AUTHORIZATION_PATTERN.test(frame)) continue;
     frames.push(frame);

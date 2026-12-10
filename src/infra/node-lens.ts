@@ -118,7 +118,7 @@ export function lensLogContextProvider(lens: NodeLensClient): () => Record<strin
     const fields: Record<string, unknown> = {};
     if (snap.traceId) fields.trace_id = snap.traceId;
     if (snap.spanId) fields.span_id = snap.spanId;
-    // These come from request headers: one that looks like a credential is not logged as it is (OPEND-6849).
+    // These come from request headers: one that is not a plain ID is logged only as a hash (OPEND-6849).
     if (snap.requestId) fields.request_id = redactSensitiveId(snap.requestId);
     if (snap.sessionId) fields.session_id = redactSensitiveId(snap.sessionId);
     return fields;

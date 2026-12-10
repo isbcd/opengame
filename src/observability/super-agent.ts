@@ -149,12 +149,14 @@ function detailFields(detail: SuperAgentFailureDetail): Record<string, string> {
 
 /**
  * An error whose message is fixed by what failed and why (`Super Agent turn timeout: turn_limit`), so reports group
- * by cause and never carry free text; its stack is the original error's frames that point at code.
+ * by cause and never carry free text. Its stack is the original error's frames that point at code; when none can be
+ * kept (see `safeStackFrames`), it is where the failure is reported from.
  */
 function failureError(name: string, text: string, cause: unknown): Error {
   const error = new Error(text);
+  const causeFrames = safeStackFrames(cause);
+  const frames = causeFrames.length > 0 ? causeFrames : safeStackFrames(error);
   error.name = name;
-  const frames = safeStackFrames(cause);
   error.stack = [`${name}: ${text}`, ...frames].join('\n');
   return error;
 }
