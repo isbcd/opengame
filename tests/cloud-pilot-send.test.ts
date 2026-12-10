@@ -135,6 +135,7 @@ class FakePilot implements PilotInputClient {
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
           ...(options?.mcpRefreshToken ? { mcpRefreshToken: options.mcpRefreshToken } : {}),
           ...(options?.mcpTokenExpiresIn ? { mcpTokenExpiresIn: options.mcpTokenExpiresIn } : {}),
+          ...(options?.mediaPolicy !== undefined ? { mediaPolicy: options.mediaPolicy } : {}),
         });
         const step = this.steps.shift() ?? 'ok';
         if (step === 'hang') {
@@ -1243,4 +1244,20 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
     assert.equal(rejected.record.remote?.session?.modelId, 'claude-haiku-5.5');
   }
+});
+
+test('pilot client: onGameBound hook runs when a bound game is loaded and forwards mediaPolicy', async () => {
+  const { turn, deps, pilot } = setup();
+  const boundGames: string[] = [];
+  deps.onGameBound = (gameId, loaded) => {
+    boundGames.push(`${gameId}:${loaded?.title ?? ''}`);
+  };
+  const result = await runPilotTurn(
+    turn,
+    { requestId: 'req-bound', text: 'Build a puzzle game', mediaPolicy: { version: 1, mode: 'forbid' } },
+    deps,
+  );
+  assert.equal(result.state, 'idle');
+  assert.deepEqual(boundGames, ['g-1:Star Runner']);
+  assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' });
 });
