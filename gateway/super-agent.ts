@@ -2486,6 +2486,13 @@ function trimChatArtifacts(chat: SuperAgentChat, storedId?: string) {
   removeChatArtifacts(chat, new Set(oldest.map(item => item.id)));
 }
 
+// A game card that is not playable offers no revision to play, publish or export (OPEND-6782). The revision is set to
+// undefined rather than deleted so that upserting the card over an earlier one with the same id clears it too.
+function clearPlayableRevision(item: SuperAgentArtifact) {
+  item.playableRevision = undefined;
+  if (item.url) item.url = item.url.replace(/([?&])(?:revision|rev)=[^&#]*&?/g, '$1').replace(/[?&](#|$)/, '$1');
+}
+
 function upsertChatArtifact(
   chat: SuperAgentChat,
   artifact: SuperAgentArtifact,
@@ -4796,8 +4803,7 @@ export class SuperAgentConversations {
       if (item.buildPhase !== 'building' && item.buildPhase !== 'playable_preview') continue;
       if (item.presentedAt !== undefined && !active.turnArtifactIds?.has(item.id) && !active.presentedArtifactIds?.has(item.id)) continue;
       item.buildPhase = 'building';
-      delete item.playableRevision;
-      if (item.url) item.url = item.url.replace(/([?&])(?:revision|rev)=[^&#]*&?/g, '$1').replace(/[?&](#|$)/, '$1');
+      clearPlayableRevision(item);
     }
   }
 
@@ -12165,6 +12171,19 @@ export class SuperAgentConversations {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });
+      }
+    } else if (!active.deleted) {
+      // A turn the user stopped or that failed does not check its deliveries, so a game it leaves not ready keeps this
+      // turn's cards unfinished instead of offering an undelivered revision (OPEND-6782).
+      const games = gameProjectsFor(this.store.directory);
+      const turnGameIds = new Set<string>([
+        ...(active.writtenGameCodeIds ?? []),
+        ...(active.revalidateGameIds ?? []),
+        ...(active.mutatedGameIds ?? []),
+      ]);
+      for (const gameId of turnGameIds) {
+        const game = await games.get(gameId).catch(() => null);
+        if (game && game.status !== 'ready' && game.status !== 'published') this.markGameCardsUnfinished(active, gameId);
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {
