@@ -3196,7 +3196,8 @@ it('hw_06: for a guest the HappyWan row names the sign-in perk instead of Plus',
   const happyWan: Model = { provider: 'account', modelId: 'happywan', id: 'account:happywan', label: 'HappyWan', source: 'live', modality: 'video', mode: 'text-to-video', maxInputImages: 1 };
   const lite: Model = { ...happyWan, modelId: 'happywan-lite', id: 'account:happywan-lite', label: 'HappyWan Lite' };
   const draft: AssetDraft = { modality: 'video', prompt: 'A neon city', references: [] };
-  gatewayRequest.mockResolvedValue({ state: 'signed-out' });
+  // The account reads signed out; the sign-in the row starts is accepted.
+  gatewayRequest.mockImplementation(async (path: string) => path === 'settings/account/login' ? { state: 'authorizing' } : { state: 'signed-out' });
   vi.mocked(trackMotion).mockClear();
   await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
     catalog: { catalog: { models: [happyWan, lite], status: { routes: {}, providers: [
@@ -3220,4 +3221,17 @@ it('hw_06: for a guest the HappyWan row names the sign-in perk instead of Plus',
   expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'studio_generate', entryId: view?.entry_id }));
   expect(validProperties(studioEvents, 'surface_view', view!)).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', click!)).toBe(true);
+
+  // A sign-in the service refuses reports the Pricing landing and opens Pricing instead.
+  gatewayRequest.mockImplementation(async (path: string) => path === 'settings/account/login' ? { state: 'signed-out', errorCode: 'login_backoff' } : { state: 'signed-out' });
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  vi.mocked(trackMotion).mockClear();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+  const again = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].find(node => node.querySelector('strong')?.textContent === 'HappyWan')!;
+  await act(async () => again.click());
+  const refused = (vi.mocked(trackMotion).mock.calls as Array<[string, Record<string, unknown>]>).find(([name, fields]) => name === 'ui_click' && fields.touchpoint_id === 'hw_06')?.[1];
+  expect(refused).toMatchObject({ element: 'sign_in', destination: 'landing_pricing' });
+  expect(assign).toHaveBeenCalledWith(expect.stringContaining('od_entry_source=studio_free_gate'));
+  vi.unstubAllGlobals();
 });

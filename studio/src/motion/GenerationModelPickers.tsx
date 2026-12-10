@@ -23,7 +23,7 @@ import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndVi
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { isHappyWanModel } from './happyWanModel';
-import { startHappyWanSignIn, useHappyWanSignInPerk } from './HappyWanOffer';
+import { openHappyWanFallback, startHappyWanSignIn, useHappyWanSignInPerk } from './HappyWanOffer';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
@@ -403,13 +403,22 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 return;
               }
               // hw_06 on a row the plan cannot run yet: choosing it is the touchpoint's click. A guest, offered the sign-in
-              // perk, also starts the sign-in under the same entry; a plan without video gets the composer's upgrade card.
+              // perk, also starts the sign-in under the same entry, reported once it settles; when the sign-in cannot start,
+              // Pricing opens instead, as for the locked rows.
               if (happyWanNote(model, tierState)) {
-                reportYearEndClick('creative_studio', 'model_picker', happyWanGuest ? 'sign_in' : 'select_model', {
-                  ...happyWanFields, hook_id: 'studio_generate', entry_id: tierEntryId, modality: 'video', interaction_method: interactionMethod(event),
-                  ...(happyWanGuest ? { destination: 'sign_in' as const } : {}),
+                const entryId = tierEntryId;
+                const method = interactionMethod(event);
+                const report = (destination?: 'sign_in' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', happyWanGuest ? 'sign_in' : 'select_model', {
+                  ...happyWanFields, hook_id: 'studio_generate', entry_id: entryId, modality: 'video', interaction_method: method,
+                  ...(destination ? { destination } : {}),
                 });
-                if (happyWanGuest) void startHappyWanSignIn({ hookId: 'studio_generate', entryId: tierEntryId, modality: 'video' }).catch(() => {});
+                if (happyWanGuest) {
+                  const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: 'video' });
+                  void startHappyWanSignIn({ hookId: 'studio_generate', entryId, modality: 'video' }).then(
+                    () => report('sign_in'),
+                    () => { report('landing_pricing'); openHappyWanFallback(fallbackUrl); },
+                  );
+                } else report();
               }
               if (!chosen) onChoose(model.id);
             }}>
