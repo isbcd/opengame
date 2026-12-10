@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -245,18 +245,22 @@ function AmbientStepVideo({ poster, clip, active, onSecond }: {
   </div>;
 }
 
+function ImageGuideHeading({ title, description, titleId }: { title: ReactNode; description: string; titleId?: string }) {
+  return <header className="om-canvas-head">
+    <h2 id={titleId} className="om-title">{title}</h2>
+    <p className="om-muted">{description}</p>
+  </header>;
+}
+
 function SceneComparisonGuide({ src, width, height, alt, title, description, wide }: {
   src: string; width: number; height: number; alt: string; title: string; description: string; wide?: boolean;
 }) {
   const { t } = useI18n();
   const titleId = useId();
-  return <section className="om-scene-guide om-scene-comparison" aria-labelledby={titleId}>
+  return <section className="om-scene-guide om-scene-comparison om-image-guide" aria-labelledby={titleId}>
+    <ImageGuideHeading titleId={titleId} title={t(title)} description={t(description)} />
     <div className="om-scene-comparison-media" data-wide={wide || undefined}>
       <img src={src} width={width} height={height} alt={t(alt)} />
-    </div>
-    <div className="om-guide-heading">
-      <h2 id={titleId} className="om-title">{t(title)}</h2>
-      <p className="om-muted">{t(description)}</p>
     </div>
   </section>;
 }
@@ -557,12 +561,11 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
   }
   const [heroBefore, heroAfter] = t('Start creating with {model}').split('{model}');
   const canvas = sceneLayout(scene) === 'canvas';
-  return canvas ? <section className="om-canvas-ideas" data-curated={curatedDeck || undefined}>
+  const blendGuide = scene.id === 'image-blend';
+  return canvas ? <section className={curatedDeck ? 'om-canvas-ideas om-image-guide' : 'om-canvas-ideas'} data-curated={curatedDeck || undefined}>
     {curatedDeck && (
-      <header className="om-canvas-head">
-        <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
-        <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
-      </header>
+      <ImageGuideHeading title={modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}
+        description={t('Describe a scene, subject, mood, or style and bring it to life')} />
     )}
     <div className="om-canvas-deck" data-curated={curatedDeck || undefined} role="group" aria-label={t('Try an idea')}>{options.map((item, index) => {
       if (curatedDeck) {
@@ -597,7 +600,8 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
     </>}
-  </section> : <section className="om-scene-guide om-scene-hero">
+  </section> : <section className={`om-scene-guide om-scene-hero${blendGuide ? ' om-image-guide' : ''}`}>
+    {blendGuide && <ImageGuideHeading title={t(idea.title)} description={t(idea.prompt)} />}
     <div className="om-scene-hero-stage">
       {scene.id === 'speech'
         ? <blockquote className="om-speech-script"><RemixIcon name="voiceprint-line" size={28} /><p>{t(idea.prompt)}</p></blockquote>
@@ -607,10 +611,10 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       <Button variant="plain" key={item.title} aria-label={t(item.title)} aria-pressed={index === selected} onClick={() => setSelected(index)}>
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
       </Button>)}</div>}
-    <div className="om-guide-heading">
+    {!blendGuide && <div className="om-guide-heading">
       <h2 className="om-title">{t(idea.title)}</h2>
       {scene.id !== 'speech' && <p className="om-muted">{t(idea.prompt)}</p>}
-    </div>
+    </div>}
     <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
       <RemixIcon name="add-line" size={15} />{t('Use this example')}
     </Button>

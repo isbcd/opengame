@@ -1006,6 +1006,21 @@ it('opens Image Studio on its full-width Generations gallery with a floating doc
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
 });
 
+it.each([true, false])('returns from Community to the default image tab (has records: %s)', async hasRecords => {
+  if (!hasRecords) records.clear();
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const studio = { destination: mediaEditorDestination('text-to-image'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
+  await act(async () => root.render(<AssetsPage active studio={{ ...studio, initialTab: 'community' }} />));
+  await flush();
+  expect(button('Community').getAttribute('aria-pressed')).toBe('true');
+  await act(async () => root.render(<AssetsPage active studio={studio} />));
+  await flush();
+  expect(button(hasRecords ? 'Generations' : 'How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(Boolean(button('Generations'))).toBe(hasRecords);
+  expect(Boolean(container.querySelector('.om-canvas-deck'))).toBe(!hasRecords);
+});
+
 it.each([
   {
     scene: 'image-edit', image: 'sofa-edit.webp', title: 'Edit images with ease',
@@ -1031,6 +1046,8 @@ it.each([
   expect(guide.querySelector('img')?.getAttribute('src')).toContain(image);
   expect(guide.querySelector('h2')?.textContent).toBe(title);
   expect(guide.querySelector('p')?.textContent).toMatch(description);
+  expect(guide.firstElementChild?.matches('header.om-canvas-head')).toBe(true);
+  expect(guide.children[1]?.querySelector('img')).toBe(guide.querySelector('img'));
   expect(guide.querySelector('video, ol, button')).toBeNull();
   await click('Generations');
   expect(container.querySelector('.om-scene-comparison')).toBeNull();
@@ -1098,6 +1115,8 @@ it('switches to Asset library on generate and shows blurred placeholder tiles at
   };
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
   expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
+  expect(button('How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Generations')).toBeUndefined();
   const makeJob = (id: string, prompt: string, createdAt: number, hasRef = false): import('../../../shared/gateway').GenerationJob => ({
     id, requestId: `req-${id}`, modality: 'image', prompt, state: 'running',
     model: { id: 'gpt-image-2', label: 'GPT Image 2', provider: 'opendesign' },
@@ -1375,8 +1394,8 @@ it('keeps the empty studio canvas model aligned with composer selection on Codex
     remember: vi.fn(), chooseModel: vi.fn(),
   };
   await act(async () => root.render(<AssetsPage active studio={textToImageStudio} />)); await flush();
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1].click());
-  expect(container.textContent).toContain('Codex Image');
+  expect(button('How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('.om-canvas-head h2')?.textContent).toContain('Codex Image');
 
   const sunburst = { id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 16 };
   const singleRef = { id: 'opendesign:single-ref-editor', provider: 'opendesign', modelId: 'single-ref-editor', label: 'Single-Ref Editor', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 1 };

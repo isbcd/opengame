@@ -498,7 +498,7 @@
   padding-block: var(--motion-space-12) clamp(var(--motion-space-16), 6vh, var(--motion-space-56));
   text-align: center;
 }
-/* Reserve the cutout artwork's height so both captions align. */
+/* Reserve a consistent stage for the comparison artwork. */
 .om-scene-comparison-media {
   position: relative;
   display: grid;
@@ -519,7 +519,6 @@
   /* Center the visible artwork, accounting for its unequal transparent margins. */
   translate: 1.7% var(--motion-space-12);
 }
-.om-scene-comparison > .om-guide-heading { gap: var(--motion-space-8); }
 .om-scene-hero {
   inline-size: min(100%, 660px);
   margin: auto;
@@ -945,11 +944,11 @@
   justify-items: center;
   gap: var(--motion-space-8);
 }
-:is(.om-canvas-ideas, .om-scene-hero) h2.om-title { font-family: var(--motion-font-display); font-size: clamp(var(--motion-text-title), 3vw, var(--motion-text-display)); line-height: var(--motion-leading-tight); letter-spacing: -.03em; font-weight: var(--motion-weight-bold); color: var(--motion-strong); text-wrap: balance; }
+:is(.om-canvas-ideas, .om-scene-hero, .om-canvas-head) h2.om-title { font-family: var(--motion-font-display); font-size: clamp(var(--motion-text-title), 3vw, var(--motion-text-display)); line-height: var(--motion-leading-tight); letter-spacing: -.03em; font-weight: var(--motion-weight-bold); color: var(--motion-strong); text-wrap: balance; }
 .om-canvas-ideas h2.om-title strong { display: inline; color: var(--motion-strong); font-weight: var(--motion-weight-bold); letter-spacing: -.025em; }
 .om-canvas-ideas:not([data-curated="true"]) h2.om-title strong { display: block; color: var(--motion-strong); }
 [data-theme="paper"] .om-canvas-ideas h2.om-title strong { color: var(--motion-strong); }
-.om-canvas-ideas p { max-width: 56ch; font-size: var(--motion-text-body); margin: 0; }
+:is(.om-canvas-ideas, .om-canvas-head) p { max-width: 56ch; font-size: var(--motion-text-body); margin: 0; }
 [data-motion-studio] .om-canvas-idea-prompt { width: auto; padding: 0 var(--motion-space-14); margin-top: var(--motion-space-4); }
 .om-canvas-deck { display: flex; width: 100%; justify-content: center; align-items: center; padding: var(--motion-space-16) var(--motion-space-8); }
 .om-canvas-deck:not([data-curated="true"]) button { position: relative; width: clamp(104px, 14vw, 178px); aspect-ratio: 1.32; overflow: hidden; padding: 0; border: 2px solid var(--motion-border); border-radius: var(--motion-radius-xl); background: var(--motion-panel); cursor: pointer; box-shadow: var(--motion-shadow-md); transition: transform var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease; }
@@ -2935,7 +2934,7 @@ video.om-step-output-art {
 .om-assets-page[data-image-dock="true"] .om-assets-main > .om-assets-heading {
   margin-bottom: var(--motion-space-8);
 }
-.om-assets-page[data-image-dock="true"] .om-canvas-ideas[data-curated="true"] {
+.om-assets-page[data-image-dock="true"] .om-image-guide {
   gap: clamp(var(--motion-space-10), 1.6vh, var(--motion-space-16));
   padding: 0 var(--motion-space-12) var(--motion-space-16);
   margin-block: 0 auto;
@@ -2945,17 +2944,18 @@ video.om-step-output-art {
 }
 .om-assets-page[data-image-dock="true"] .om-canvas-deck[data-curated="true"] {
   --card-width: clamp(168px, min(19vw, 22vh), 240px);
+}
+.om-assets-page[data-image-dock="true"] .om-image-guide > .om-canvas-head + * {
   margin-block-start: var(--motion-space-24);
 }
 .om-assets-page[data-image-dock="true"] .om-scene-comparison {
-  inline-size: min(100%, 440px);
-  padding-block: var(--motion-space-4) var(--motion-space-12);
-  gap: var(--motion-space-12);
+  inline-size: 100%;
+}
+.om-assets-page[data-image-dock="true"] .om-scene-comparison-media {
+  max-inline-size: 418px;
 }
 .om-assets-page[data-image-dock="true"] .om-scene-hero {
   inline-size: min(100%, 600px);
-  padding-block: var(--motion-space-4) var(--motion-space-12);
-  gap: var(--motion-space-10);
 }
 .om-assets-page[data-image-dock="true"] .om-scene-hero .om-scene-example-media {
   inline-size: min(100%, calc(clamp(160px, 27vh, 236px) * var(--poster-aspect, 16 / 9)));

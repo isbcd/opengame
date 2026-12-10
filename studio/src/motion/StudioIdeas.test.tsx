@@ -19,14 +19,16 @@ it('lets Image blend browse all three examples and use the selected one', async 
   expect(examples).toHaveLength(3);
   const switcher = container.querySelector('.om-scene-hero-examples')!;
   expect(switcher.getAttribute('aria-label')).toBe('Try an idea');
+  expect(container.querySelector('.om-canvas-head + .om-scene-hero-stage')).not.toBeNull();
   const thumbs = [...switcher.querySelectorAll<HTMLButtonElement>('button')];
   expect(thumbs.map(node => node.getAttribute('aria-label'))).toEqual(examples.map(example => example.title));
   expect(thumbs.map(node => node.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
-  expect(container.querySelector('.om-guide-heading h2')?.textContent).toBe(examples[0].title);
+  expect(container.querySelector('.om-canvas-head h2')?.textContent).toBe(examples[0].title);
 
   await act(async () => thumbs[2].click());
   expect(thumbs.map(node => node.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
-  expect(container.querySelector('.om-guide-heading h2')?.textContent).toBe(examples[2].title);
+  expect(container.querySelector('.om-canvas-head h2')?.textContent).toBe(examples[2].title);
+  expect(container.querySelector('.om-canvas-head p')?.textContent).toBe(examples[2].prompt);
   await act(async () => container.querySelector<HTMLButtonElement>('.om-canvas-idea-prompt')!.click());
   expect(onPrompt).toHaveBeenCalledExactlyOnceWith(examples[2].prompt);
 });
