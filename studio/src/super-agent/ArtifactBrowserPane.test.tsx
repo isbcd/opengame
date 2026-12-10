@@ -658,9 +658,12 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
   it('keeps the branded loader until the local game scene is ready and allows retry after failure', async () => {
     await renderViewer([LOCAL_GAME]);
     const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
-    const signal = (state: string) => window.dispatchEvent(new MessageEvent('message', {
-      source: iframe.contentWindow, data: { type: 'opengame:startup', state },
+    const frameOrigin = new URL(iframe.src, window.location.href).origin;
+    const signal = (state: string, origin = frameOrigin) => window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow, origin, data: { type: 'opengame:startup', state },
     }));
+    act(() => { signal('loading', 'https://evil.example.test'); iframe.dispatchEvent(new Event('load')); });
+    expect(container.querySelector('[data-game-loading]')).toBeNull();
     act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); });
     expect(container.querySelector('[data-game-loading]')).not.toBeNull();
     act(() => { signal('failed'); });
@@ -1504,6 +1507,8 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
     expect(container.querySelector('iframe[title="Half Built"]')).toBeNull();
     expect(container.textContent).toContain('The Agent stopped before finishing this game.');
+    // OPEND-6782: an unfinished game offers neither Publish nor Share.
+    expect(container.querySelector('.om-sa-share-trigger')).toBeNull();
   });
 
   it('OPEND-5975: unlocks early playable preview during building, auto-updates while untouched, and defers reload to topbar pill + toast after user interaction', async () => {
@@ -1762,5 +1767,29 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('downloads a file opened from a chat path link under its own file name (OPEND-6755)', async () => {
+    const previewUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fpixel_tree.jpg&raw=1';
+    const linked: SuperAgentArtifact = {
+      id: 'file:ref:/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      kind: 'workspace-file',
+      title: 'assets/pixel_tree.jpg',
+      filePath: '/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.mocked(fetch).mockImplementation(async input => {
+      if (String(input).includes('/file-content?')) {
+        return Response.json({ path: 'assets/pixel_tree.jpg', binary: true, sizeBytes: 115229, mimeType: 'image/jpeg', previewUrl });
+      }
+      return Response.json({ games: [] });
+    });
+
+    await renderViewer([linked]);
+
+    const download = container.querySelector<HTMLAnchorElement>('a[aria-label="Download"]');
+    expect(download?.getAttribute('href')).toBe(previewUrl);
+    expect(download?.getAttribute('download')).toBe('pixel_tree.jpg');
   });
 });
