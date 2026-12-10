@@ -70,6 +70,10 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(files.has('shared/super-agent-choice-card.ts'), 'The dual-track Choice Card runtime module must ship');
     for (const file of ['review-comments.ts', 'shared/review-comments.ts']) assert(files.has(file), 'Missing review comment runtime: ' + file);
     assert(files.has('tracking/device.ts'), 'The device identity runtime dependency must ship');
+    for (const file of ['shared/pricing-rollout.ts', 'shared/pricing-rollout-contract.ts', 'shared/year-end-campaign.ts']) {
+      assert(files.has(file), 'Missing signed Pricing control runtime: ' + file);
+    }
+    assert(!files.has('.github/scripts/verify-pricing-config-signing.mjs'), 'Owner signing checks must not ship in application packages');
     for (const script of ['register_motion.py', 'measure_motion.py']) {
       assert(files.has('skills/openmotion-video/scripts/' + script), 'Missing recreation helper: ' + script);
     }
