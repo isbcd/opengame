@@ -470,7 +470,16 @@
     "Fashion & Visual": "时尚视觉",
     "Creative Ads": "创意广告",
     "Filter cinema templates": "按题材筛选影视模板",
-    "Plugins": "插件"
+    "Plugins": "插件",
+    "Ad Studio": "广告工作室",
+    "Generation": "生成功能",
+    "Company": "公司",
+    "MCP · Connect Agent": "MCP · 接入 Agent",
+    "Careers": "招聘",
+    "FAQ": "常见问题",
+    "Report an issue": "反馈问题",
+    "Documentation": "文档",
+    "Become a Partner": "成为合伙人"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -943,7 +952,16 @@
     "Fashion & Visual": "ファッション映像",
     "Creative Ads": "クリエイティブ広告",
     "Filter cinema templates": "シネマテンプレートを絞り込む",
-    "Plugins": "プラグイン"
+    "Plugins": "プラグイン",
+    "Ad Studio": "広告スタジオ",
+    "Generation": "生成機能",
+    "Company": "会社情報",
+    "MCP · Connect Agent": "MCP · Agent を接続",
+    "Careers": "採用情報",
+    "FAQ": "よくある質問",
+    "Report an issue": "問題を報告",
+    "Documentation": "ドキュメント",
+    "Become a Partner": "パートナーになる"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1416,7 +1434,16 @@
     "Fashion & Visual": "패션 비주얼",
     "Creative Ads": "크리에이티브 광고",
     "Filter cinema templates": "시네마 템플릿 필터링",
-    "Plugins": "플러그인"
+    "Plugins": "플러그인",
+    "Ad Studio": "광고 스튜디오",
+    "Generation": "생성 기능",
+    "Company": "회사",
+    "MCP · Connect Agent": "MCP · Agent 연결",
+    "Careers": "채용",
+    "FAQ": "자주 묻는 질문",
+    "Report an issue": "문제 신고",
+    "Documentation": "문서",
+    "Become a Partner": "파트너 되기"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1889,7 +1916,16 @@
     "Fashion & Visual": "Mode & Visuals",
     "Creative Ads": "Kreativwerbung",
     "Filter cinema templates": "Filmvorlagen filtern",
-    "Plugins": "Erweiterungen"
+    "Plugins": "Erweiterungen",
+    "Ad Studio": "Werbestudio",
+    "Generation": "Generierung",
+    "Company": "Unternehmen",
+    "MCP · Connect Agent": "MCP · Agent verbinden",
+    "Careers": "Karriere",
+    "FAQ": "Häufige Fragen",
+    "Report an issue": "Problem melden",
+    "Documentation": "Dokumentation",
+    "Become a Partner": "Partner werden"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2362,7 +2398,16 @@
     "Fashion & Visual": "Mode & Visuel",
     "Creative Ads": "Pubs créatives",
     "Filter cinema templates": "Filtrer les modèles cinéma",
-    "Plugins": "Extensions"
+    "Plugins": "Extensions",
+    "Ad Studio": "Studio Publicité",
+    "Generation": "Génération",
+    "Company": "Entreprise",
+    "MCP · Connect Agent": "MCP · Connecter un Agent",
+    "Careers": "Carrières",
+    "FAQ": "FAQ",
+    "Report an issue": "Signaler un problème",
+    "Documentation": "Documentation",
+    "Become a Partner": "Devenir partenaire"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2835,7 +2880,16 @@
     "Fashion & Visual": "Мода и визуал",
     "Creative Ads": "Креативная реклама",
     "Filter cinema templates": "Фильтровать киношаблоны",
-    "Plugins": "Плагины"
+    "Plugins": "Плагины",
+    "Ad Studio": "Рекламная студия",
+    "Generation": "Генерация",
+    "Company": "Компания",
+    "MCP · Connect Agent": "MCP · Подключить агента",
+    "Careers": "Карьера",
+    "FAQ": "Частые вопросы",
+    "Report an issue": "Сообщить о проблеме",
+    "Documentation": "Документация",
+    "Become a Partner": "Стать партнёром"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3308,7 +3362,16 @@
     "Fashion & Visual": "Moda y Visual",
     "Creative Ads": "Anuncios creativos",
     "Filter cinema templates": "Filtrar plantillas de cine",
-    "Plugins": "Complementos"
+    "Plugins": "Complementos",
+    "Ad Studio": "Estudio de anuncios",
+    "Generation": "Generación",
+    "Company": "Empresa",
+    "MCP · Connect Agent": "MCP · Conectar Agente",
+    "Careers": "Empleo",
+    "FAQ": "Preguntas frecuentes",
+    "Report an issue": "Informar de un problema",
+    "Documentation": "Documentación",
+    "Become a Partner": "Hazte socio"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3781,7 +3844,16 @@
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Anúncios criativos",
     "Filter cinema templates": "Filtrar modelos de cinema",
-    "Plugins": "Extensões"
+    "Plugins": "Extensões",
+    "Ad Studio": "Estúdio de anúncios",
+    "Generation": "Geração",
+    "Company": "Empresa",
+    "MCP · Connect Agent": "MCP · Conectar Agente",
+    "Careers": "Carreiras",
+    "FAQ": "Perguntas frequentes",
+    "Report an issue": "Relatar um problema",
+    "Documentation": "Documentação",
+    "Become a Partner": "Torne-se parceiro"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4254,7 +4326,16 @@
     "Fashion & Visual": "Moda e Visual",
     "Creative Ads": "Spot creativi",
     "Filter cinema templates": "Filtra modelli cinema",
-    "Plugins": "Estensioni"
+    "Plugins": "Estensioni",
+    "Ad Studio": "Studio Pubblicità",
+    "Generation": "Generazione",
+    "Company": "Azienda",
+    "MCP · Connect Agent": "MCP · Connetti Agent",
+    "Careers": "Carriere",
+    "FAQ": "Domande frequenti",
+    "Report an issue": "Segnala un problema",
+    "Documentation": "Documentazione",
+    "Become a Partner": "Diventa partner"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4727,6 +4808,15 @@
     "Fashion & Visual": "Moda ve Görsel",
     "Creative Ads": "Yaratıcı Reklamlar",
     "Filter cinema templates": "Sinema şablonlarını filtrele",
-    "Plugins": "Eklentiler"
+    "Plugins": "Eklentiler",
+    "Ad Studio": "Reklam Stüdyosu",
+    "Generation": "Üretim",
+    "Company": "Şirket",
+    "MCP · Connect Agent": "MCP · Agent bağla",
+    "Careers": "Kariyer",
+    "FAQ": "SSS",
+    "Report an issue": "Sorun bildir",
+    "Documentation": "Belgeler",
+    "Become a Partner": "İş ortağı olun"
   }
 }

@@ -221,6 +221,15 @@ describe('per-locale lazy i18n loading', () => {
     expect(host.querySelector('.om-sa-chat-status-badge[data-state="waiting"]')?.textContent).toBe('等待确认');
   });
 
+  it('localizes the shared footer links with only the core namespace loaded', async () => {
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core']);
+      for (const label of ['MCP · Connect Agent', 'Report an issue']) {
+        expect(translate(locale, label), `${locale}: ${label}`).not.toBe(label);
+      }
+    }
+  });
+
   it('localizes the game asset description and copyable instructions using only the MCP route namespaces', async () => {
     const { mcpScenarios } = await import('../motion/mcpCapabilities');
     const scenario = mcpScenarios.find(item => item.id === 'browse-game-models')!;
