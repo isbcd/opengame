@@ -2480,6 +2480,19 @@ export function ConversationStream({
   };
 
   const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
+  const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+    item => item.kind === 'motion-project' && Boolean(item.projectId),
+  ) ?? null;
+  const isMotionProjectReady = Boolean(
+    chat
+    && !chat.messages.length
+    && !pendingSubmission
+    && activeMotionArtifact
+    && !loading
+    && !loadFailed
+    && !isExternalMirrorView
+    && !isExternalHandoffReady,
+  );
   const hasModeLanding = Boolean(
     activeMode
     && !chat?.messages.length
@@ -2487,7 +2500,8 @@ export function ConversationStream({
     && !loading
     && !loadFailed
     && !isExternalMirrorView
-    && !isExternalHandoffReady,
+    && !isExternalHandoffReady
+    && !isMotionProjectReady,
   );
   const hasGameLanding = activeMode?.id === 'game' && hasModeLanding;
   const hasStudioLandingWithoutHeader = (activeMode?.id === 'design' || activeMode?.id === 'motion') && hasModeLanding;
@@ -2882,6 +2896,23 @@ export function ConversationStream({
                     focusEditor();
                   }}
                 />
+              ) : isMotionProjectReady && activeMotionArtifact ? (
+                <div className="om-empty om-sa-viewer-empty">
+                  <RemixIcon name="movie-line" size={24} />
+                  <strong>{activeMotionArtifact.title}</strong>
+                  <p>{t('Describe what you want Super Agent to change…')}</p>
+                  {!viewerOpen && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
+                    >
+                      <RemixIcon name="movie-line" size={14} />
+                      <span>{t('Open Motion Editor')}</span>
+                    </Button>
+                  )}
+                </div>
               ) : activeMode ? (
             <ModeResourceShowcase
               active={active}
