@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 22);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 23);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -97,6 +97,10 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.ok(l2.includes(`read-write at ${SANDBOX_PROJECTS_DIR}/<projectId>/`));
     assert.ok(l2.includes(`read-only at ${SANDBOX_REFS_DIR}/<projectId>/`));
     assert.ok(l2.includes(`${SANDBOX_EXPORTS_DIR}/`));
+    assert.doesNotMatch(l2, /Write exports \(`\.pptx`, `\.pdf`/);
+    assert.match(l2, /Never promise local-only `\.pptx`\/`\.pdf` exports for cloud design projects/);
+    assert.match(l2, /share raw `\/workspace\/\.\.\.` sandbox paths/);
+    assert.match(l2, /deliverable card preview and cloud-supported HTML\/ZIP exports/);
     assert.match(l2, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(l2, /3D assets/);
     assert.match(l2, /video clips/);

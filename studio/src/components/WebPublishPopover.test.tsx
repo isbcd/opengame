@@ -443,6 +443,42 @@ it('shows an actionable error instead of raw Failed to fetch when the local serv
   expect(alert?.textContent).not.toBe('Failed to fetch');
 });
 
+it('OPEND-6865: shows a cloud-appropriate network error copy in cloud diskless mode instead of local OpenMotion service', async () => {
+  setCachedCloudDisklessMode(true);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/web-publish/')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return jsonResponse({});
+    }),
+  );
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover compact targetKind="game" targetId="knit-yarn-unravel" title="Knit Yarn Unravel" />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger--compact') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi();
+
+  const popover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  const alert = popover.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(
+    'Could not reach the cloud service. Check your connection and try again.',
+  );
+  expect(alert?.textContent).not.toContain('local OpenMotion');
+});
+
 it('displays pack optimization summary badge when game bundle reduces file count and size', async () => {
   vi.stubGlobal(
     'fetch',
