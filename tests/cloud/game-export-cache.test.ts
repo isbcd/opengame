@@ -5,6 +5,8 @@ import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import { gameFileRoutes } from '../../src/routes/games/publication.ts';
 import { GameBundleFiles, type GameFileLocation } from '../../src/services/game-bundle-files.ts';
+import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
+import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 
 const auth: AuthContext = {
@@ -171,5 +173,65 @@ describe('OPEND-6710: cloud game export concurrency, singleflight, LRU cache, an
       (error: unknown) => error instanceof Error && /limited to/i.test(error.message),
     );
     assert.equal(shelf.getReadCount(), 0, 'pre-flight header + declared size check must fail fast before reading blobs');
+  });
+
+  it('ProjectArchiveService.exportProjects rejects oversized projects with 413 before reading all blobs', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const uuidAuth: AuthContext = {
+      ...auth,
+      workspaceId: '22222222-2222-4222-8222-222222222222',
+      userId: '33333333-3333-4333-8333-333333333333',
+    };
+    const fakeProject = {
+      id: projectId,
+      workspaceId: uuidAuth.workspaceId,
+      title: 'Oversized Project',
+      templateId: null,
+      namingLanguage: 'en',
+      trashed: false,
+    };
+    const selectResponses: unknown[][] = [
+      [], // no existing idempotency receipt
+      [fakeProject], // workspace projects
+    ];
+    const fakeDb = {
+      select() {
+        const chain: Record<string, unknown> = {
+          from: () => chain,
+          where: () => chain,
+          limit: () => chain,
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
+            Promise.resolve(selectResponses.shift() ?? []).then(ok, err),
+        };
+        return chain;
+      },
+    };
+    let blobReads = 0;
+    const oversizePerFile = Math.ceil(PROJECT_ARCHIVE_LIMITS.bytes / 2) + 1024;
+    const fakeFiles = {
+      async listFiles() {
+        return [
+          { path: 'index.html', blobScope: 'project', sha256: 'a'.repeat(64), sizeBytes: oversizePerFile },
+          { path: 'assets/huge.bin', blobScope: 'project', sha256: 'b'.repeat(64), sizeBytes: oversizePerFile },
+        ];
+      },
+      async readBinaryBlob() {
+        blobReads += 1;
+        return Buffer.alloc(16);
+      },
+    };
+    const archiveService = new ProjectArchiveService({
+      db: fakeDb as unknown as ConstructorParameters<typeof ProjectArchiveService>[0]['db'],
+      storage: {} as unknown as ConstructorParameters<typeof ProjectArchiveService>[0]['storage'],
+      workspace: {} as unknown as ConstructorParameters<typeof ProjectArchiveService>[0]['workspace'],
+      files: fakeFiles as unknown as ConstructorParameters<typeof ProjectArchiveService>[0]['files'],
+      publicOrigin: 'https://studio.example.com',
+    });
+
+    await assert.rejects(
+      archiveService.exportProjects(uuidAuth, { requestId: 'req-oversized-1', all: true }),
+      (error: unknown) => Boolean(error && typeof error === 'object' && (error as { status?: number }).status === 413),
+    );
+    assert.equal(blobReads, 0, 'declared oversized project must fail with 413 before allocating blob buffers');
   });
 });

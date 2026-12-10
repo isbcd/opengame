@@ -3605,7 +3605,11 @@ export class SuperAgentConversations {
   async get(id: string): Promise<SuperAgentChat> {
     const existing = this.inflightGets.get(id);
     if (existing) {
-      return structuredClone(await existing);
+      const loaded = await existing;
+      const clone = structuredClone(loaded);
+      const base = this.chatBases.get(loaded);
+      if (base) this.chatBases.set(clone, base);
+      return clone;
     }
     const run = this.loadSingleChat(id);
     this.inflightGets.set(id, run);
@@ -3643,7 +3647,12 @@ export class SuperAgentConversations {
       }
     }
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
-    return this.prepareLiveDisplaySnapshot(chat, isLive);
+    const display = this.prepareLiveDisplaySnapshot(chat, isLive);
+    if (display !== chat) {
+      const base = this.chatBases.get(chat);
+      if (base) this.chatBases.set(display, base);
+    }
+    return display;
   }
 
   private async loadAllChats(): Promise<SuperAgentChat[]> {

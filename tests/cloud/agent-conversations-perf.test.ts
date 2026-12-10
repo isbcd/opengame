@@ -127,6 +127,26 @@ describe('OPEND-6708: SuperAgentConversations read coalescing and lightweight su
       assert.equal(second.id, chatId);
       assert.notEqual(first, second, 'coalesced callers must not share a mutable object reference');
 
+      // Racing get(id) with a write path (update -> changeChat -> saveChat) must preserve the stored-version base
+      // on the coalesced clone so the write succeeds on the first attempt without a CHAT_SAVE_CONFLICT retry.
+      let saveCalls = 0;
+      const savedVersions: Array<number | null> = [];
+      chats.save = async (chat, opts) => {
+        saveCalls += 1;
+        savedVersions.push(opts.version);
+        storedChat.title = chat.title;
+        return 2;
+      };
+      const [racedGet, updated] = await Promise.all([
+        service.get(chatId),
+        service.update(chatId, { title: 'Renamed While Reading' }),
+      ]);
+      assert.equal(readCalls, 2, 'concurrent get + update should share a single extra store read');
+      assert.equal(saveCalls, 1, 'coalesced write waiter must save on the first attempt without CHAT_SAVE_CONFLICT');
+      assert.deepEqual(savedVersions, [1]);
+      assert.equal(racedGet.id, chatId);
+      assert.equal(updated.title, 'Renamed While Reading');
+
       // Sidebar listing must use lightweight listForSummary() instead of full list().
       const summaries = await service.list();
       assert.equal(summaryListCalls, 1);
