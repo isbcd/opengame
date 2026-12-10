@@ -1,3 +1,4 @@
+import { getPrivateCacheEpoch } from '../swrCache';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
 import {
   useCallback,
@@ -307,7 +308,7 @@ function GameFeedWarmSlot({
     }).catch(error => {
       // A public trial whose initial request was retired can be resolved again
       // under the new account without retaining a previously signed URL.
-      if (live && error?.name === 'AbortError' && game.source !== 'mine') setRetrySeq(value => value + 1);
+      if (live && error?.name === 'AbortError' && game.source !== 'mine' && accountEpoch !== getPrivateCacheEpoch()) setRetrySeq(value => value + 1);
     });
     return () => {
       live = false;

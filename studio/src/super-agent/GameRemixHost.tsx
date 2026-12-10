@@ -2,7 +2,7 @@
 // player's look, numbers and hero picture applied. A template that declares no looks, and any game
 // that is not a remix copy, render unchanged.
 import { getCachedCloudDisklessMode, getCloudAuthHint, useCloudAccountEpoch, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateCacheEpoch, getPrivateSwrIdentity } from '../motion/swrCache';
 import { resolveGameCloudTarget } from './gamePublish/gamePublishEntry';
 import { GameStageOverrideContext } from '../motion/game/gameStageOverride';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -85,7 +85,14 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
       : fetch(path).then(res => res.ok ? resolveGameFrameUrl(gameId, path) : Promise.reject(new Error(String(res.status))));
     resolved
       .then(url => { if (live) setFrame({ key: loadKey, url }); })
-      .catch(() => { if (live) setFrame({ key: loadKey, url: null, failed: true }); });
+      .catch(error => {
+        if (!live) return;
+        if (gameId === template.id && error?.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+          setRetry(value => value + 1);
+          return;
+        }
+        setFrame({ key: loadKey, url: null, failed: true });
+      });
     return () => { live = false; };
   }, [gameId, loadKey, path, retry, revision, selectedRevision, template.id, template.templatePublicationId, privatePreviewBlocked]);
 

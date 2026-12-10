@@ -86,6 +86,7 @@ import {
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { getPrivateCacheEpoch } from '../motion/swrCache';
 import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
@@ -1653,6 +1654,7 @@ function GameProjectArtifactView({
   const privatePreviewEpoch = isTrial ? 0 : accountEpoch;
   const cloudGuest = useIsKnownCloudGuest();
   const privatePreviewBlocked = cloudPreview && !isTrial && cloudGuest;
+  const [previewGrantRetry, setPreviewGrantRetry] = useState(0);
   const [storedIsolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; epoch: number; error?: string }>();
   const isolatedPreview = storedIsolatedPreview?.epoch === privatePreviewEpoch ? storedIsolatedPreview : undefined;
   const resolveIsolatedPreview = Boolean(
@@ -1687,7 +1689,14 @@ function GameProjectArtifactView({
     ).then(url => {
       if (live) setIsolatedPreview({ original: defaultPreviewUrl, url, epoch: privatePreviewEpoch });
     }).catch((error: Error) => {
-      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url: '', epoch: privatePreviewEpoch, error: error.message });
+      if (!live) return;
+      if (isTrial && error.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+        // Preserve an already-loaded public trial, but retry a pending grant that
+        // was retired by account hydration or sign-in.
+        setPreviewGrantRetry(value => value + 1);
+        return;
+      }
+      setIsolatedPreview({ original: defaultPreviewUrl, url: '', epoch: privatePreviewEpoch, error: error.message });
     });
     return () => { live = false; };
   }, [
@@ -1702,6 +1711,7 @@ function GameProjectArtifactView({
     reloadKey,
     privatePreviewEpoch,
     privatePreviewBlocked,
+    previewGrantRetry,
   ]);
   const awaitingTrialPreview = privatePreviewBlocked || resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
   const previewUrl = isolatedPreview?.original === defaultPreviewUrl ? isolatedPreview.url : defaultPreviewUrl;
