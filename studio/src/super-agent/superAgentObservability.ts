@@ -67,10 +67,15 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<string>([
 export const UNRECOGNIZED_ERROR_CODE = 'unrecognized';
 const MAX_REMEMBERED_TURNS = 32;
 /**
- * Conversations whose watch reports are kept. A record is added only when a report is sent, so this many conversations
- * must each report before one is pruned; see {@link pruneReportedConversations}.
+ * Conversations whose watch reports are kept when their turns have ended. A record is added only when a report is
+ * sent; see {@link pruneReportedConversations}.
  */
 const MAX_REPORTED_CONVERSATIONS = 512;
+/**
+ * The longest a turn can run: the upper bound of the server's turn limit `PILOT_TURN_TIMEOUT_MINUTES`
+ * (`src/infra/config.ts`). A turn last seen running longer ago than this has ended.
+ */
+const MAX_TURN_DURATION_MS = 24 * 60 * 60_000;
 /** Turns kept per conversation; a watch only sees a conversation's latest turn. */
 const MAX_REPORTED_TURNS_PER_CONVERSATION = 4;
 
@@ -89,6 +94,8 @@ interface ReportedConversation {
   readonly turns: Map<string, Set<SuperAgentFailurePoint>>;
   /** The turn last seen running, or null once the conversation was seen without a running turn. */
   runningTurn: string | null;
+  /** When a watch last saw the conversation or reported for it. */
+  seenAt: number;
 }
 
 /**
@@ -250,26 +257,32 @@ export function resetSuperAgentObservabilityForTests(): void {
 }
 
 /** Moves the conversation's record to the most recently seen end. */
-function touchReportedConversation(conversationId: string): ReportedConversation | undefined {
+function touchReportedConversation(conversationId: string, now: number): ReportedConversation | undefined {
   const record = reportedConversations.get(conversationId);
   if (!record) return undefined;
   reportedConversations.delete(conversationId);
+  record.seenAt = now;
   reportedConversations.set(conversationId, record);
   return record;
 }
 
+/** Exposes how many conversations have report records, for capacity tests. */
+export function superAgentReportRecordCountForTests(): number {
+  return reportedConversations.size;
+}
+
 /**
- * Keeps at most {@link MAX_REPORTED_CONVERSATIONS} records. Conversations on screen are never pruned. Of the others,
- * those without a running turn go first, least recently seen first; a running turn's record goes only when every
- * remaining record has one.
+ * Prunes records beyond {@link MAX_REPORTED_CONVERSATIONS}, least recently seen first. A record is never pruned while
+ * its conversation is on screen, or while its turn may still be running: last seen running within
+ * {@link MAX_TURN_DURATION_MS}. So a running turn is never reported twice, and only records of turns that have
+ * certainly ended count against the limit.
  */
-function pruneReportedConversations(): void {
-  for (const keepRunning of [true, false]) {
-    for (const [conversationId, record] of reportedConversations) {
-      if (reportedConversations.size <= MAX_REPORTED_CONVERSATIONS) return;
-      if (watchedConversations.has(conversationId) || (keepRunning && record.runningTurn !== null)) continue;
-      reportedConversations.delete(conversationId);
-    }
+function pruneReportedConversations(now: number): void {
+  for (const [conversationId, record] of reportedConversations) {
+    if (reportedConversations.size <= MAX_REPORTED_CONVERSATIONS) return;
+    if (watchedConversations.has(conversationId)) continue;
+    if (record.runningTurn !== null && now - record.seenAt < MAX_TURN_DURATION_MS) continue;
+    reportedConversations.delete(conversationId);
   }
 }
 
@@ -279,11 +292,12 @@ function claimTurnEvent(
   conversationId: string,
   turnId: string | null,
   running: boolean,
+  now: number,
 ): boolean {
   const turn = turnId ?? '';
-  let record = touchReportedConversation(conversationId);
+  let record = touchReportedConversation(conversationId, now);
   if (!record) {
-    record = { turns: new Map(), runningTurn: null };
+    record = { turns: new Map(), runningTurn: null, seenAt: now };
     reportedConversations.set(conversationId, record);
   }
   let points = record.turns.get(turn);
@@ -299,7 +313,7 @@ function claimTurnEvent(
   points.add(point);
   if (running) record.runningTurn = turn;
   else if (record.runningTurn === turn) record.runningTurn = null;
-  pruneReportedConversations();
+  pruneReportedConversations(now);
   return true;
 }
 
@@ -308,8 +322,8 @@ function hasTurnEvent(point: SuperAgentFailurePoint, conversationId: string, tur
 }
 
 /** Notes whether the conversation, if it has reports, still has a running turn. */
-function noteConversationSeen(conversationId: string, turnId: string | null, running: boolean): void {
-  const record = touchReportedConversation(conversationId);
+function noteConversationSeen(conversationId: string, turnId: string | null, running: boolean, now: number): void {
+  const record = touchReportedConversation(conversationId, now);
   if (record) record.runningTurn = running ? turnId ?? '' : null;
 }
 
@@ -391,7 +405,7 @@ export class SuperAgentTurnWatch {
       watchConversation(chat.id);
       this.lastState = chat.state;
       this.startTurn(latestSuperAgentTurnId(chat));
-      noteConversationSeen(chat.id, this.turnId, chat.state === 'running');
+      noteConversationSeen(chat.id, this.turnId, chat.state === 'running', this.now());
       // A turn that had already failed when it appeared is neither reported nor recorded.
       this.trackProgress(chat);
       return;
@@ -401,7 +415,7 @@ export class SuperAgentTurnWatch {
     this.lastState = chat.state;
     const turnId = latestSuperAgentTurnId(chat);
     if (turnId !== this.turnId) this.startTurn(turnId);
-    noteConversationSeen(chat.id, this.turnId, chat.state === 'running');
+    noteConversationSeen(chat.id, this.turnId, chat.state === 'running', this.now());
     if (chat.state === 'failed' && previousState !== 'failed') this.reportTurnFailed(chat);
     this.trackProgress(chat);
   }
@@ -415,7 +429,7 @@ export class SuperAgentTurnWatch {
   noteStreamExhausted(conversationId: string, info: SuperAgentStreamExhausted): void {
     const chat = this.chat;
     if (!chat || chat.id !== conversationId) return;
-    if (!claimTurnEvent('stream_reconnect_exhausted', chat.id, this.turnId, chat.state === 'running')) return;
+    if (!claimTurnEvent('stream_reconnect_exhausted', chat.id, this.turnId, chat.state === 'running', this.now())) return;
     this.report('stream_reconnect_exhausted', {
       conversationId: chat.id,
       turnId: this.turnId,
@@ -452,7 +466,7 @@ export class SuperAgentTurnWatch {
   }
 
   private reportTurnFailed(chat: SuperAgentChat): void {
-    if (!claimTurnEvent('turn_failed', chat.id, this.turnId, false)) return;
+    if (!claimTurnEvent('turn_failed', chat.id, this.turnId, false, this.now())) return;
     this.report('turn_failed', {
       conversationId: chat.id,
       turnId: this.turnId,
@@ -483,7 +497,7 @@ export class SuperAgentTurnWatch {
     this.stallTimer = null;
     const chat = this.chat;
     if (!chat || chat.state !== 'running') return;
-    if (!claimTurnEvent('stream_stalled', chat.id, this.turnId, true)) return;
+    if (!claimTurnEvent('stream_stalled', chat.id, this.turnId, true, this.now())) return;
     this.report('stream_stalled', {
       conversationId: chat.id,
       turnId: this.turnId,
