@@ -67,7 +67,7 @@ const TAILWIND_RADIUS_MAP = [
   ['rounded-full', 999],
 ];
 
-const TAILWIND_SPACING_STEPS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 11, 12, 14, 16];
+const TAILWIND_SPACING_STEPS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16];
 
 const catalogCache = new Map();
 
@@ -77,6 +77,19 @@ export const CSS_NAMED_COLOR_RE = /^(?:aliceblue|antiquewhite|aqua|aquamarine|az
  * Strip Tailwind variant prefixes (`hover:`, `sm:`, `[&>svg]:`) without splitting
  * colons inside `[...]` or `(...)` (for example `text-[length:13px]` or `text-[color:#fff]`).
  */
+export function hasNamedColorToken(value) {
+  if (typeof value !== 'string') return false;
+  // Strip quoted strings, url(...), and custom property names before scanning identifier tokens.
+  const scrubbed = value
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
+    .replace(/\burl\s*\([^)]*\)/gi, ' ')
+    .replace(/--[\w-]+/g, ' ');
+  for (const match of scrubbed.matchAll(/(?<![a-zA-Z0-9_-])([a-zA-Z]+)(?![a-zA-Z0-9_-]|\s*\()/g)) {
+    if (CSS_NAMED_COLOR_RE.test(match[1])) return true;
+  }
+  return false;
+}
+
 export function stripTailwindVariants(token) {
   let bracketDepth = 0;
   let parenDepth = 0;
@@ -335,7 +348,7 @@ export function suggestTailwindArbitrary(utilityClass, catalog) {
 
   if (prefix.startsWith('border') || prefix === 'outline' || prefix === 'ring') {
     if (px !== undefined) {
-      return `Use a standard border width utility (border, border-2) instead of ${utilityClass}.`;
+      return `Use a standard width utility (${prefix}, ${prefix}-2) instead of ${utilityClass}.`;
     }
     return `Use a semantic border utility (border-border, border-border-strong, border-hairline, border-accent) instead of ${utilityClass}.`;
   }
@@ -369,12 +382,24 @@ export function suggestTailwindArbitrary(utilityClass, catalog) {
   }
 
   if (/^(?:w|h|min-w|max-w|min-h|max-h|size)$/.test(prefix) && px !== undefined) {
-    const picks = nearestEntries(
-      TAILWIND_SPACING_STEPS.map((step) => ({ cls: `${prefix}-${step}`, px: step * 4 })),
-      px,
-      2,
-    ).map((entry) => `${entry.cls} (${entry.px}px)`);
-    return `Use ${picks.join(' or ')} (or h-ctl-lg for 32px controls) instead of ${utilityClass}.`;
+    const absPx = Math.abs(px);
+    let picks;
+    if (absPx > 64) {
+      const low = Math.floor(absPx / 4);
+      const high = Math.ceil(absPx / 4);
+      const steps = low === high ? [low] : [low, high];
+      picks = steps.map((step) => `${prefix}-${step} (${step * 4}px)`);
+    } else {
+      picks = nearestEntries(
+        TAILWIND_SPACING_STEPS.map((step) => ({ cls: `${prefix}-${step}`, px: step * 4 })),
+        absPx,
+        2,
+      ).map((entry) => `${entry.cls} (${entry.px}px)`);
+    }
+    const controlHint = /^(?:h|min-h|max-h|size)$/.test(prefix) && absPx >= 20 && absPx <= 44
+      ? ' (or h-ctl-lg for 32px controls)'
+      : '';
+    return `Use ${picks.join(' or ')}${controlHint} instead of ${utilityClass}.`;
   }
 
   void catalog;

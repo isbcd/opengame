@@ -60,7 +60,8 @@ function cleanStylelintText(text, rule) {
   return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
 }
 
-const ESLINT_DISABLE_DIRECTIVE_RE = /^\s*(?:eslint-disable(?:-next-line|-line)?\b|eslint\s+[\s\S]*?:\s*\[?\s*(?:["']off["']|\boff\b|0\b))/;
+const ESLINT_DISABLE_DIRECTIVE_RE = /^\s*eslint-disable(?:-next-line|-line)?\b/;
+const ESLINT_INLINE_CONFIG_RE = /^\s*eslint\s+[\s\S]*?:/;
 const STYLELINT_DISABLE_DIRECTIVE_RE = /^\s*stylelint-disable(?:-next-line|-line)?\b/;
 
 /**
@@ -99,13 +100,19 @@ export function scanLintDisableDirectives(source, kind) {
       ecmaFeatures: { jsx: true },
     });
     for (const comment of ast.comments ?? []) {
-      const match = comment.value.match(ESLINT_DISABLE_DIRECTIVE_RE);
+      const disableMatch = comment.value.match(ESLINT_DISABLE_DIRECTIVE_RE);
+      // Block-only inline ESLint rule config comments (`/* eslint rule: "warn" | [1] | "off" | 0 */`)
+      // can silently downgrade errors to warnings or disable rules; plain `// eslint ...` line comments are prose.
+      const configMatch = !disableMatch && comment.type === 'Block'
+        ? comment.value.match(ESLINT_INLINE_CONFIG_RE)
+        : null;
+      const match = disableMatch ?? configMatch;
       if (!match) continue;
       hits.push({
         line: comment.loc?.start?.line ?? 1,
         endLine: comment.loc?.end?.line ?? comment.loc?.start?.line ?? 1,
         column: (comment.loc?.start?.column ?? 0) + 1,
-        directive: match[0].trim(),
+        directive: configMatch ? comment.value.trim().replace(/\s+/g, ' ') : match[0].trim(),
       });
     }
   } catch {
@@ -283,7 +290,7 @@ export async function runUiLint({
           severity: 'error',
           rule: 'odui/no-lint-disable',
           engine,
-          message: `Lint suppression directive "${hit.directive}" is not allowed in new UI code. Fix the underlying token or component issue instead of disabling the rule (do not add page-specific tokens to packages/design-system/tokens.json).`,
+          message: `Lint suppression or inline rule-override directive "${hit.directive}" is not allowed in new UI code. Fix the underlying token or component issue instead of disabling or downgrading the rule (do not add page-specific tokens to packages/design-system/tokens.json).`,
         });
       }
     }

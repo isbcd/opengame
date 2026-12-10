@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {
-  CSS_NAMED_COLOR_RE,
+  hasNamedColorToken,
   loadTokenCatalog,
   parsePxValue,
   parseTailwindArbitraryClass,
@@ -59,7 +59,8 @@ const SHADOW_STYLE_PROPS = new Set(['boxShadow', 'textShadow']);
 const SAFE_STYLE_KEYWORDS = /^(?:0(?:px|rem|em|%)?|auto|none|inherit|initial|unset|revert|transparent|currentcolor|normal|100%|50%)(?:\s+(?:0(?:px|rem|em|%)?|auto))*$/i;
 const CLASS_CALLEES = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge', 'twJoin', 'cva']);
 
-const ARBITRARY_DESIGN_PREFIX = /^(?:text|p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|rounded|rounded-[trblse]{1,2}|shadow|leading)$/;
+const ARBITRARY_DESIGN_PREFIX = /^(?:text|p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|rounded|rounded-[trblse]{1,2}|shadow|leading|w|h|min-w|max-w|min-h|max-h|size|border|border-[trblxyse]|outline|ring)$/;
+const ARBITRARY_SIZING_OR_BORDER_WIDTH_PREFIX = /^(?:w|h|min-w|max-w|min-h|max-h|size|border|border-[trblxyse]|outline|ring)$/;
 const ARBITRARY_COLOR_PREFIX = /^(?:text|bg|border|border-[trblxyse]|outline|ring|fill|stroke|caret|accent|from|to|via|decoration)$/;
 
 const LEGACY_CONTROL_ENTRIES = new Set([
@@ -194,7 +195,7 @@ function hasRawColorValue(raw) {
   if (typeof raw !== 'string') return false;
   const cleaned = raw.replace(/var\(\s*--[\w-]+/g, '');
   if (RAW_COLOR_RE.test(cleaned)) return true;
-  return CSS_NAMED_COLOR_RE.test(raw.trim());
+  return hasNamedColorToken(raw);
 }
 
 function getRootDir(context) {
@@ -272,13 +273,14 @@ const noRawColorRule = {
           const literal = getStaticLiteralValue(prop.value);
           if (typeof literal !== 'string') continue;
 
-          const isColorProp = COLOR_STYLE_PROPS.has(key) || /Color$/.test(key) || /^border(?:Top|Right|Bottom|Left)?$/.test(key) || key === 'boxShadow' || key === 'textShadow';
+          const isColorProp = COLOR_STYLE_PROPS.has(key)
+            || /Color$/.test(key)
+            || /^(?:border(?:Top|Right|Bottom|Left|Inline|Block)?|outline)$/.test(key)
+            || key === 'boxShadow'
+            || key === 'textShadow';
           if (!isColorProp) continue;
 
-          const flagged = COLOR_STYLE_PROPS.has(key)
-            ? hasRawColorValue(literal)
-            : RAW_COLOR_RE.test(literal);
-          if (!flagged) continue;
+          if (!hasRawColorValue(literal)) continue;
 
           context.report({
             node: prop,
@@ -407,8 +409,14 @@ const noArbitraryTwRule = {
           }
           if (!ARBITRARY_DESIGN_PREFIX.test(parsed.prefix)) continue;
 
-          // Flag non-zero lengths (and explicit `length:` hints) plus arbitrary shadows.
-          if (parsed.prefix !== 'shadow' && !NON_ZERO_LENGTH_UNIT_RE.test(parsed.value.replace(/--[\w-]+/g, ''))) continue;
+          // For sizing and border/outline/ring widths, flag fixed px/rem literals while preserving
+          // responsive container expressions like `max-w-[min(420px,calc(100vw-48px))]` or `max-h-[40vh]`.
+          if (ARBITRARY_SIZING_OR_BORDER_WIDTH_PREFIX.test(parsed.prefix)) {
+            const px = parsePxValue(parsed.value);
+            if (px === undefined || px === 0) continue;
+          } else if (parsed.prefix !== 'shadow' && !NON_ZERO_LENGTH_UNIT_RE.test(parsed.value.replace(/--[\w-]+/g, ''))) {
+            continue;
+          }
 
           context.report({
             node,

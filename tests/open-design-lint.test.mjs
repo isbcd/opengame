@@ -535,10 +535,14 @@ test('odui/no-lint-disable blocks new eslint-disable and stylelint-disable direc
       '/* eslint-disable */',
       '// eslint-disable-next-line odui/no-raw-color',
       '/* eslint odui/no-raw-color: "off" */',
+      '/* eslint odui/no-raw-color: "warn" */',
+      '/* eslint odui/no-raw-color: [1] */',
+      '/* eslint better-tailwindcss/no-duplicate-classes: "error", odui/no-raw-color: "warn" */',
+      '// eslint rule note: plain line comment should not trigger',
     ].join('\n'),
     'js',
   );
-  assert.deepEqual(jsHits.map((h) => h.line), [5, 6, 7]);
+  assert.deepEqual(jsHits.map((h) => h.line), [5, 6, 7, 8, 9, 10]);
 
   const cssHits = scanLintDisableDirectives(
     [
@@ -623,4 +627,44 @@ test('odui/no-lint-disable blocks new eslint-disable and stylelint-disable direc
     ['studio/src/motion/DisableTest.css:3', 'studio/src/motion/DisableTest.tsx:6'],
   );
   assert.equal(report.skippedLegacyCount, 2);
+});
+
+test('regression: named colors in inline shorthands/fallbacks and arbitrary sizing/border-width utilities are caught', async () => {
+  const eslint = new ESLint({ cwd: REPO_ROOT });
+  const [res] = await eslint.lintText(
+    `
+export function ReviewFixes() {
+  return (
+    <>
+      <div
+        className="bg-[var(--x,red)] w-[13px] h-[38px] min-w-[20px] max-w-[340px] min-h-[30px] max-h-[42px] size-[18px] border-[1.5px] outline-[2px] ring-[3px]"
+        style={{ border: '1px solid white', outline: '1px solid red', color: 'var(--x, red)' }}
+      />
+      <section className="max-w-[min(420px,calc(100vw-48px))] max-h-[40vh]" />
+    </>
+  );
+}
+`,
+    { filePath: path.join(REPO_ROOT, 'studio/src/motion/ReviewFixes.tsx') },
+  );
+
+  // Named colors in inline shorthands and fallbacks.
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('bg-[var(--x,red)]')));
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('border: 1px solid white')));
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('outline: 1px solid red')));
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('color: var(--x, red)')));
+
+  // Arbitrary sizing and border/outline/ring width utilities.
+  for (const token of ['w-[13px]', 'h-[38px]', 'min-w-[20px]', 'max-w-[340px]', 'min-h-[30px]', 'max-h-[42px]', 'size-[18px]', 'border-[1.5px]', 'outline-[2px]', 'ring-[3px]']) {
+    assert.ok(
+      res.messages.some((m) => m.ruleId === 'odui/no-arbitrary-tw' && m.message.includes(token)),
+      `Expected odui/no-arbitrary-tw to report ${token}`,
+    );
+  }
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-arbitrary-tw' && m.message.includes('h-9 (36px) or h-10 (40px)')));
+  assert.ok(res.messages.some((m) => m.ruleId === 'odui/no-arbitrary-tw' && m.message.includes('max-w-85 (340px)')));
+
+  // Responsive viewport/calc container sizing stays allowed.
+  assert.equal(res.messages.some((m) => m.message.includes('min(420px')), false);
+  assert.equal(res.messages.some((m) => m.message.includes('40vh')), false);
 });

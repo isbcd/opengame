@@ -1,7 +1,7 @@
 import path from 'node:path';
 import stylelint from 'stylelint';
 import {
-  CSS_NAMED_COLOR_RE,
+  hasNamedColorToken,
   loadTokenCatalog,
   suggestColorTokens,
   suggestCssLength,
@@ -169,18 +169,6 @@ function splitTopLevelFirstComma(args) {
     }
   }
   return [args.trim(), null];
-}
-
-function hasNamedColorToken(value) {
-  // Strip quoted strings, url(...), and custom property names before scanning identifier tokens.
-  const scrubbed = value
-    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
-    .replace(/\burl\s*\([^)]*\)/gi, ' ')
-    .replace(/--[\w-]+/g, ' ');
-  for (const match of scrubbed.matchAll(/(?<![a-zA-Z0-9_-])([a-zA-Z]+)(?![a-zA-Z0-9_-]|\s*\()/g)) {
-    if (CSS_NAMED_COLOR_RE.test(match[1])) return true;
-  }
-  return false;
 }
 
 function hasRawColorFallbackInVar(value) {
