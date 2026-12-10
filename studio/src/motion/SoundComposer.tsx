@@ -42,7 +42,6 @@ import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPi
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -743,6 +742,7 @@ export function SoundComposer({
                 selected={preferred}
                 providerHeading={providerHeading}
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
+                suppressCampaign
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
                 onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
@@ -910,18 +910,6 @@ export function SoundComposer({
             ) : (
               <p className="om-muted" role="status">{t('Configure a provider or sign in to use media models.')}</p>
             )
-          )}
-
-          {accountNotIncluded && (
-            <StudioFreeGateCard
-              pageName="creative_studio"
-              studioId={studioId}
-              modality="audio"
-              testId="sound-studio-free-gate"
-              cloudCheckout={cloudWeb ? { modality: 'audio', userPlan: cloudProvider?.plan } : undefined}
-              iconSize={18}
-              onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-            />
           )}
 
           {!studio.guestPreview && accountBalanceLow && (

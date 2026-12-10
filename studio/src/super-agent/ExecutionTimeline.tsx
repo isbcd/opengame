@@ -33,7 +33,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
-import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
@@ -3493,7 +3493,7 @@ export function GateActionCard({
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
     });
     trackV2ElementViewed(
       {
@@ -3558,7 +3558,7 @@ export function GateActionCard({
         'creative_studio',
         isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
       );
       trackV2ElementClicked(
         {
@@ -3634,7 +3634,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
       );
       trackV2ElementClicked(
         {
@@ -3661,7 +3661,7 @@ export function GateActionCard({
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
       );
     }
     if (onOpenSettings) {

@@ -184,7 +184,7 @@ export function GameBuildWaitStage({
         <a
           className="om-sa-build-wait-yearend"
           href={yearEndHref}
-          {...pricingLinkTargetProps()}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           onClick={openYearEnd}
           onAuxClick={event => { if (event.button === 1) openYearEnd(event); }}
         >
