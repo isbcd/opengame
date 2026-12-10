@@ -742,6 +742,8 @@ export function SuperAgentWorkspace({
   const [takingOverExternalGame, setTakingOverExternalGame] = useState(false);
   const hasLoadedListRef = useRef(Boolean(initialCachedConversations));
   const lastActivationRefreshRef = useRef(0);
+  const lastHookRefreshRef = useRef<number | null>(null);
+  const prevActivationCloudGuestRef = useRef(cloudGuest);
   const [activeChat, setActiveChat] = useState<SuperAgentChat | null>(initialCachedChat);
   const routedChatIdRef = useRef(chatId);
   const catalogComposerRef = useRef<((conversationId: string, prompt: string) => void) | null>(null);
@@ -1325,6 +1327,15 @@ export function SuperAgentWorkspace({
   }, [runtimesDir, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
+    const now = Date.now();
+    const guestChanged = prevActivationCloudGuestRef.current !== cloudGuest;
+    prevActivationCloudGuestRef.current = cloudGuest;
+    // `useLocalAgents` and `useAgentRuntimes` run their own fetch effect on mount and on
+    // `cloudGuest` transitions. Record that timestamp so initial activation or sign-in does not
+    // immediately force-refresh and duplicate their in-flight requests.
+    if (lastHookRefreshRef.current === null || guestChanged) {
+      lastHookRefreshRef.current = now;
+    }
     if (!active) {
       for (const item of toasts) {
         if (!item.action) dismissToast(item.id);
@@ -1336,14 +1347,16 @@ export function SuperAgentWorkspace({
       setResourcesCatalog(null);
       return;
     }
-    const now = Date.now();
     const stale = lastActivationRefreshRef.current === 0 || now - lastActivationRefreshRef.current > 15_000;
     refreshConversations();
     if (stale) {
       lastActivationRefreshRef.current = now;
       refreshResources();
+    }
+    if (now - lastHookRefreshRef.current > 15_000) {
+      lastHookRefreshRef.current = now;
       refreshAgents();
-      refreshRuntimes();
+      refreshRuntimes({ force: false });
     }
   }, [active, cloudGuest, refreshConversations, refreshResources, refreshAgents, refreshRuntimes]);
 
