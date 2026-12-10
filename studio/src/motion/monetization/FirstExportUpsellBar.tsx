@@ -160,23 +160,23 @@ export function FirstExportUpsellBar({
         flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '8px',
-        padding: '8px 10px',
-        marginTop: '8px',
-        borderRadius: 'var(--motion-radius-lg, 10px)',
+        gap: 'var(--motion-space-8)',
+        padding: 'var(--motion-space-8) var(--motion-space-10)',
+        marginTop: 'var(--motion-space-8)',
+        borderRadius: 'var(--motion-radius-lg)',
         background: 'var(--motion-inset)',
         border: '1px solid var(--motion-border-subtle)',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: '1 1 200px' }}>
-        <strong style={{ fontSize: 'var(--motion-text-sm, 12px)', color: 'var(--motion-text)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--motion-space-2)', minWidth: 0, flex: '1 1 200px' }}>
+        <strong style={{ fontSize: 'var(--motion-text-sm)', color: 'var(--motion-text)' }}>
           {t(copy.title)}
         </strong>
-        <span style={{ fontSize: 'var(--motion-text-xs, 11px)', color: 'var(--motion-muted)' }}>
+        <span style={{ fontSize: 'var(--motion-text-xs)', color: 'var(--motion-muted)' }}>
           {t(copy.subtitle)}
         </span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--motion-space-4)', flexShrink: 0 }}>
         <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
           <RemixIcon name="sparkling-line" size={13} />
           {t('Upgrade to Plus')}
