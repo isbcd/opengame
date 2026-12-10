@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 21);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 22);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -158,5 +158,40 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l1, /documents, interactive prototypes/);
     assert.match(l2, /slide decks, documents, prototypes, and HTML posters/);
     assert.match(l2, /`deck`, `document`, `poster`, `prototype`/);
+  });
+
+  it('grounds read-only game consultations in catalog search/get with retry, paging, localized titles, and anti-leakage (G-04/G-05/G-06)', () => {
+    const l1 = buildBusinessInstructions();
+    const l2 = buildCloudHostEnvironment();
+    const gameSkillV2 = readFileSync(
+      path.resolve(import.meta.dirname, '../skills-v2/game/SKILL.md'),
+      'utf8',
+    );
+
+    assert.match(l1, /catalog records first for named references/i);
+    assert.match(l1, /unprompted internal limits/i);
+
+    assert.match(l2, /opendesign_catalog\(kind="templates", action="search", studio="game"\)/);
+    assert.match(l2, /action="get"/);
+    assert.match(l2, /APK/i);
+    assert.match(l2, /0 hits/i);
+    assert.match(l2, /paged/i);
+    assert.match(l2, /official localized title/i);
+    assert.match(l2, /only when the user actually asks for multiplayer or paid generation/i);
+
+    assert.match(gameSkillV2, /game template catalog first/i);
+    assert.match(gameSkillV2, /APK/i);
+    assert.match(gameSkillV2, /0 hits/i);
+    assert.match(gameSkillV2, /paged/i);
+    assert.match(gameSkillV2, /official localized title/i);
+    assert.match(gameSkillV2, /only when the user actually asks for multiplayer or paid generation/i);
+
+    for (const [label, doc] of [
+      ['L1', l1],
+      ['Cloud L2', l2],
+      ['skills-v2/game/SKILL.md', gameSkillV2],
+    ] as const) {
+      assert.doesNotMatch(doc, /Little Prince|Beardie Craft|小王子|胡子大叔/i, `${label} must stay general without hardcoded game titles`);
+    }
   });
 });
