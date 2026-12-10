@@ -118,10 +118,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // These tests cover the regular Explore layout; the legacy Explore hero runs until 2026-12-12, while the
-  // Year-End campaign runs 2026-12-10 through 2027-01-01, so pin a clock inside the campaign after the legacy hero.
+  // These tests cover the regular Explore layout; the legacy Explore hero runs until 2026-12-12 and the
+  // Year-End arcade hero runs until 2027-01-01 00:00 (UTC+8), while the Year-End campaign runs through
+  // 2027-01-01 23:59:59, so pin a clock inside the campaign after both Explore hero takeovers.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2027-01-01T12:00:00+08:00'));
   localStorage.clear();
   localStorage.setItem('openmotion.app-sidebar.studios-expanded', '1');
   history.replaceState(null, '', firstUrl);
