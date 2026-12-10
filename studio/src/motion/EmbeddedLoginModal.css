@@ -15,6 +15,12 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   height: min(680px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 2 * var(--motion-space-32) - 2px));
 }
+/* Reserve the provider widget's geometry on wide screens for every email step. */
+@media (width >= 960px) {
+  .om-embedded-auth[data-challenge-required] .om-embedded-auth-layout {
+    height: min(760px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 2 * var(--motion-space-32) - 2px));
+  }
+}
 .om-embedded-auth-form-pane {
   position: relative;
   display: flex;

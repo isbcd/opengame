@@ -307,6 +307,43 @@ it('requires a fresh challenge for email start and each password attempt, and ig
   expect(onCompleted).toHaveBeenCalledTimes(1);
 });
 
+it('requires a new challenge on registration resend but not on OTP verification or completion', async () => {
+  vi.useFakeTimers();
+  type Widget = { callback: (token: string) => void };
+  const widgets: Widget[] = [];
+  vi.stubGlobal('turnstile', {
+    render: (_node: HTMLElement, options: Widget) => { widgets.push(options); return String(widgets.length); },
+    remove: vi.fn(),
+  });
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } });
+    if (url.endsWith('/start') || url.endsWith('/resend')) return Response.json({ kind: 'register' });
+    if (url.endsWith('/verify')) return Response.json({ stage: 'profile', needsName: true });
+    return Response.json({ authenticated: true });
+  });
+  await render();
+  await fill('email', 'fixture@example.test');
+  await act(async () => { widgets.at(-1)!.callback('fixture-start'); });
+  await submit();
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  const resend = () => [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Resend'))!;
+  expect(resend().disabled).toBe(true);
+  await act(async () => { widgets.at(-1)!.callback('fixture-resend'); });
+  await act(async () => { resend().click(); });
+  const request = fetcher.mock.calls.find(([url]) => url.endsWith('/resend'));
+  expect(JSON.parse(request![1].body)).toEqual({ locale: 'en', turnstileToken: 'fixture-resend' });
+  await fill('otp', '123456');
+  await submit();
+  await fill('name', 'Fixture');
+  await fill('password', 'fixture-password');
+  await submit();
+  for (const action of ['verify', 'complete']) {
+    const call = fetcher.mock.calls.find(([url]) => url.endsWith('/' + action));
+    expect(JSON.parse(call![1].body)).not.toHaveProperty('turnstileToken');
+  }
+  expect(confirmed).toHaveBeenCalledTimes(1);
+});
+
 it('keeps challenge failure fail-closed and removes the widget when the modal closes', async () => {
   let widget: { 'error-callback': () => void; callback: (token: string) => void } | undefined;
   const remove = vi.fn();

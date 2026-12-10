@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EmbeddedAuthFormProps } from '@powerformer-internal/auth-ui';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
@@ -68,7 +68,7 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = container.current;
     if (!node) return;
     const measure = () => setSize(node.clientWidth >= 300 ? 'flexible' : 'compact');

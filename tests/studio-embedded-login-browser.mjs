@@ -172,6 +172,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
         await modal.locator('.amr-auth-surface').waitFor();
+        if (protectedEmail) await modal.getByRole('button', { name: 'Complete fixture security check' }).waitFor();
         await page.waitForFunction(() => getComputedStyle(document.querySelector('dialog.om-embedded-auth')).opacity === '1');
         const geometry = await modal.evaluate(node => {
           const { x, y, width, height } = node.getBoundingClientRect();
@@ -226,10 +227,12 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           assert.equal(inputHeight, actionHeight, 'authentication input and primary action share the auth density');
           assert.equal(actionHeight, viewport.height <= 860 ? 44 : 48);
           const submit = modal.getByRole('button', { name: 'Continue', exact: true });
-          await submit.hover();
-          assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
-            theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'shared auth hover keeps its primary fill');
-          await page.mouse.move(0, 0);
+          if (!protectedEmail) {
+            await submit.hover();
+            assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
+              theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'shared auth hover keeps its primary fill');
+            await page.mouse.move(0, 0);
+          }
         }
         const themeInk = await modal.locator('.amr-auth-surface').evaluate(node => getComputedStyle(node).getPropertyValue('--amr-auth-text').trim());
         assert.equal(themeInk, theme === 'dark' ? '#f2f4f0' : '#202020');
@@ -273,6 +276,10 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             assert.equal(await modal.getByRole('button', { name: 'Continue', exact: true }).isDisabled(), true);
             assert.equal(startAttempts, 0);
             await challenge.click();
+            const submit = modal.getByRole('button', { name: 'Continue', exact: true });
+            await submit.hover();
+            assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
+              theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'challenge enables the same primary hover fill');
           }
           await modal.getByRole('button', { name: 'Continue', exact: true }).click();
           if (method === 'restart') {
@@ -310,8 +317,8 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             }
             await modal.getByRole('button', { name: 'Log in', exact: true }).click();
           }
-          if (protectedEmail) assert.equal(seenChallenges.size, registration ? 1 : 3);
           await modal.waitFor({ state: 'hidden' });
+          if (protectedEmail) assert.equal(seenChallenges.size, registration ? 1 : 3);
           assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
           assert.equal(navigations, 0);
         }
