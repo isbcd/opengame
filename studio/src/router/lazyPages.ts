@@ -22,6 +22,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/game/GameStudio.tsx',
   'motion/AssetsPage.tsx',
   'motion/SkillsPage.tsx',
+  'motion/PluginsPage.tsx',
   'motion/ModelOverview.tsx',
   'motion/ModelHub.tsx',
   'motion/SettingsCenter.tsx',
@@ -43,6 +44,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
   'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
   'motion/SkillsPage.tsx': ['skills', 'assets'],
+  'motion/PluginsPage.tsx': ['mcp', 'skills', 'settings', 'assets'],
   'motion/ModelOverview.tsx': ['model-hub'],
   'motion/ModelHub.tsx': ['model-hub', 'game'],
   'motion/SettingsCenter.tsx': ['settings', 'super-agent'],
@@ -64,6 +66,7 @@ export type LazyPageKey =
   | 'game'
   | 'assets'
   | 'skills'
+  | 'plugins'
   | 'modelOverview'
   | 'modelHub'
   | 'settings'
@@ -135,6 +138,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'skills':
       // RouteViewport renders LazyScenarioHub for the ads specialty and LazySkillsPage otherwise.
       return page.specialty?.id === 'ads' && !page.skills ? 'scenarioHub' : 'skills';
+    case 'plugins': return 'plugins';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
     case 'settings': return 'settings';
@@ -196,6 +200,7 @@ export function preloadStudioRoute(target: string): void {
   if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
   if (target === 'settings') { preloadWorkspacePage('settings'); return; }
   if (target === 'skills') { preloadWorkspacePage('skills'); return; }
+  if (target === 'plugins') { preloadWorkspacePage('plugins'); return; }
   preloadWorkspacePage('creative');
 }
 
@@ -251,6 +256,10 @@ LAZY_PAGE_I18N_MANIFEST['motion/AssetsPage.tsx']);
 export const LazySkillsPage = lazyPage('skills', () =>
   import('../motion/SkillsPage').then(module => ({ default: module.SkillsPage })),
 LAZY_PAGE_I18N_MANIFEST['motion/SkillsPage.tsx']);
+
+export const LazyPluginsPage = lazyPage('plugins', () =>
+  import('../motion/PluginsPage').then(module => ({ default: module.PluginsPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/PluginsPage.tsx']);
 
 export const LazyModelOverview = lazyPage('modelOverview', () =>
   import('../motion/ModelOverview').then(module => ({ default: module.ModelOverview })),

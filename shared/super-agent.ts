@@ -13,10 +13,12 @@ import {
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   sanitizeSuperAgentChoiceCard,
   stripStreamingChoiceCardFence,
@@ -32,6 +34,12 @@ import {
   type SuperAgentInteractionTrack,
 } from './super-agent-choice-card.ts';
 import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
+import {
+  BILLING_ATTENTION_ERROR_RE,
+  CONCURRENCY_LIMIT_ERROR_RE,
+  LOW_BALANCE_ERROR_RE,
+  PLAN_ENTITLEMENT_ERROR_RE,
+} from './monetization-gate.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
@@ -58,10 +66,12 @@ export {
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   sanitizeSuperAgentChoiceCard,
   stripStreamingChoiceCardFence,
@@ -582,11 +592,11 @@ export type SuperAgentActionCard = {
   currentPlan?: string;
 };
 
-/** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
-export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
-export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
-export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
+/** Shared monetization error classifiers derived from `shared/monetization-gate.ts` (SSOT). */
+export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = PLAN_ENTITLEMENT_ERROR_RE;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = LOW_BALANCE_ERROR_RE;
+export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = CONCURRENCY_LIMIT_ERROR_RE;
+export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = BILLING_ATTENTION_ERROR_RE;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
 
 export function matchesSuperAgentMonetizationError(
@@ -695,6 +705,8 @@ export type SuperAgentMessage = {
   artifactIds?: string[];
   /** Assistant turns only: structured Turn 1 creative alignment Choice Card. */
   choiceCard?: SuperAgentChoiceCard;
+  /** Ephemeral live-snapshot flag while a Choice Card fence is actively streaming (never persisted). */
+  choiceCardStreaming?: boolean;
 };
 
 export type SuperAgentIntent =

@@ -11,6 +11,7 @@ import type { LocalAgent } from '../../../shared/local-agents';
 import {
   findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
+  summarizeChoiceCardSelections,
   superAgentChatPresentation,
   superAgentIntentMeta,
   type SuperAgentActionCard,
@@ -38,6 +39,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
+import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -64,6 +66,7 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
+  bundledGames,
   communityRemixPrompt,
   composeBrief,
   coverUrl,
@@ -533,6 +536,21 @@ export function ConversationStream({
 }) {
   /** Per conversation: the last game its remix note followed (see the note below the timeline). */
   const lastNoteGameRef = useRef(new Map<string, string>());
+  /** Latest active unresolved Choice Card draft so typing in the bottom composer preserves dirty selections. */
+  const activeChoiceCardDraftRef = useRef<SuperAgentChoiceCardDraft | null>(null);
+  useEffect(() => {
+    activeChoiceCardDraftRef.current = null;
+  }, [chat?.id]);
+  useEffect(() => {
+    const tracked = activeChoiceCardDraftRef.current;
+    if (!tracked) return;
+    const origin = chat?.messages.length
+      ? findChoiceCardOriginTurn(chat.messages, tracked.card.id)
+      : {};
+    if (!origin.cardMessage || !origin.isLatestTurn || origin.cardMessage.choiceCard?.submitted) {
+      activeChoiceCardDraftRef.current = null;
+    }
+  }, [chat?.messages]);
   /** A share asked for from the remix note while its game was not in the viewer. */
   const pendingShareRef = useRef<{ chatId: string; artifactId: string; at: number } | null>(null);
   useEffect(() => {
@@ -582,7 +600,6 @@ export function ConversationStream({
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [active, chat?.id, chat?.externalHandoff, chat?.messages.length]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [headerModelMenuOpen, setHeaderModelMenuOpen] = useState(false);
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const [browsingEngine, setBrowsingEngine] = useState<SuperAgentEngine>(selection.engine);
   const [inspectingEngine, setInspectingEngine] = useState<SuperAgentEngine | null>(null);
@@ -626,9 +643,6 @@ export function ConversationStream({
   };
   const headerIntentMeta = superAgentIntentMeta(headerPresentation.intent, headerPresentation);
   const isGameHeader = headerPresentation.intent === 'game';
-  const isDesignHeader = activeMode?.id === 'design' || headerPresentation.intent === 'design';
-  const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
-  const showHeaderModelPicker = !isGameHeader && !isDesignHeader && !isMotionHeader && !isExternalMirrorView;
   const headerIntentIcon = !isGameHeader && (
     <span
       className="om-sa-stream-title-icon"
@@ -741,14 +755,13 @@ export function ConversationStream({
   }, [draftSeed, chat?.messages.length, enterMode]);
 
   useEffect(() => {
-    if (!active || !showHeaderModelPicker) setHeaderModelMenuOpen(false);
     if (!active) {
       setMentionMenuOpen(false);
       setModelMenuOpen(false);
       setApprovalMenuOpen(false);
       setPreviewingChipKey(null);
     }
-  }, [active, showHeaderModelPicker]);
+  }, [active]);
 
   useEffect(() => {
     if (previewingChipKey && !attachments.some(att => resourceKey(att) === previewingChipKey)) {
@@ -875,7 +888,7 @@ export function ConversationStream({
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate;
+  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(-1);
     setSelectedStarterId(null);
@@ -904,10 +917,64 @@ export function ConversationStream({
     if (sending || scaffoldingGame || submittingRef.current) return;
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
+    if (starter.gameTemplateId) {
+      const matched = bundledGames.find(game => game.id === starter.gameTemplateId);
+      if (matched && !matched.multiplayer) {
+        const templateWithCover = starter.coverUrl ? { ...matched, cover: starter.coverUrl } : matched;
+        if (activeMode?.id !== 'game') {
+          setActiveModeId('game');
+        }
+        updateModeOptions({
+          gameTemplate: templateWithCover,
+          gameGenre: matched.genre,
+          gameOrientation: matched.orientation ?? 'portrait',
+        });
+        setGameExampleDraft(starter.prompt);
+        triggerRemixAttention();
+        requestAnimationFrame(focusModeComposer);
+        return;
+      }
+    }
+    if (starter.motionTemplateId) {
+      enterMode('motion');
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.motionTemplateId,
+        kind: 'motion-template',
+        title: starter.label,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
+    if (starter.designTemplate) {
+      enterMode('design', starter.designTemplate.scenario);
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.designTemplate.id,
+        kind: 'design-template',
+        title: starter.label,
+        subtitle: starter.designTemplate.scenario,
+        scenario: starter.designTemplate.scenario,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
     setText(starter.prompt);
     composerRef.current?.setPlainText(starter.prompt);
     composerRef.current?.focus();
-  }, [sending, scaffoldingGame]);
+  }, [activeMode?.id, enterMode, focusModeComposer, onAttachmentsChange, sending, scaffoldingGame, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -1022,7 +1089,7 @@ export function ConversationStream({
   }, [active, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, engineChoices]);
 
   useEffect(() => {
-    if (!modelMenuOpen && !headerModelMenuOpen) return;
+    if (!modelMenuOpen) return;
     if (activeRuntime?.kind === 'remote-service') return;
     if (activeRuntime?.kind === 'local-bridge' && activeRuntime.status !== 'online') return;
     const target = browsingChoice?.agent;
@@ -1044,7 +1111,7 @@ export function ConversationStream({
     return () => {
       cancelled = true;
     };
-  }, [modelMenuOpen, headerModelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
+  }, [modelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
 
   useEffect(() => {
     if (!active) return;
@@ -1946,13 +2013,15 @@ export function ConversationStream({
       const isPickedQuickStart = Boolean(
         quickStartPromptRef.current && rawBody.trim() === quickStartPromptRef.current,
       );
-      const isBlankDesignHtmlMode =
-        (activeMode?.id === 'design' && activeModeOptions.designFormat === 'html')
+      const isBlankDesignMode =
+        activeMode?.id === 'design'
         || activeMode?.id === 'website'
         || activeMode?.id === 'deck'
         || activeMode?.id === 'document';
       const isBlankGameMode = activeMode?.id === 'game' && !activeModeOptions.gameTemplate;
-      const isEligibleCreativeAlignMode = isBlankGameMode || isBlankDesignHtmlMode || activeMode === null;
+      const isBlankMotionMode = activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model';
+      const isEligibleCreativeAlignMode =
+        isBlankGameMode || isBlankDesignMode || isBlankMotionMode || activeMode === null;
       const enableCreativeAlign =
         isFirstTurnBlankChat
         && outgoingAttachments.length === 0
@@ -1960,36 +2029,81 @@ export function ConversationStream({
         && !isPickedQuickStart
         && !pendingHiddenInstructionsRef.current
         && isEligibleCreativeAlignMode;
+      const activeCardDraft =
+        !isRunning && !editingQueuedId && activeChoiceCardDraftRef.current?.isDirty
+          ? activeChoiceCardDraftRef.current
+          : null;
+      const matchedCardOrigin = activeCardDraft && chat?.messages.length
+        ? findChoiceCardOriginTurn(chat.messages, activeCardDraft.card.id)
+        : {};
+      const canMergeChoiceCardDraft = Boolean(
+        activeCardDraft
+        && matchedCardOrigin.isLatestTurn
+        && matchedCardOrigin.cardMessage?.choiceCard
+        && !matchedCardOrigin.cardMessage.choiceCard.submitted,
+      );
+      let outgoingBody = rawBody;
+      let mergedChoiceCardResponse: SuperAgentChoiceCardResponse | undefined;
+      let effectiveModeId = activeMode?.id;
+      let effectiveContextTags = contextTags;
+      let effectiveHiddenInstructions = hiddenInstructions;
+      if (canMergeChoiceCardDraft && activeCardDraft) {
+        const summaryLines = summarizeChoiceCardSelections(activeCardDraft.card, activeCardDraft.selections)
+          .map(item => `- ${item.groupLabel}: ${item.optionLabels.join(', ')}`);
+        if (summaryLines.length > 0) {
+          outgoingBody = `${rawBody}\n\n${t('Proceed with these choices:')}\n${summaryLines.join('\n')}`;
+        }
+        mergedChoiceCardResponse = {
+          cardId: activeCardDraft.card.id,
+          selections: activeCardDraft.selections,
+          generateConceptArt: false,
+          usedDefaults: false,
+        };
+        if (!effectiveModeId && matchedCardOrigin.originUser?.mode) {
+          effectiveModeId = matchedCardOrigin.originUser.mode;
+        }
+        if (!effectiveContextTags?.length && matchedCardOrigin.originUser?.contextTags?.length) {
+          effectiveContextTags = matchedCardOrigin.originUser.contextTags;
+        }
+        if (!effectiveHiddenInstructions && matchedCardOrigin.originUser?.hiddenInstructions?.trim()) {
+          effectiveHiddenInstructions = matchedCardOrigin.originUser.hiddenInstructions;
+        }
+        activeChoiceCardDraftRef.current = null;
+      }
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       if (isImmediateTurn) {
         setPendingSubmission({
           id: `optimistic-${Date.now()}`,
-          text: rawBody,
+          text: outgoingBody,
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           attachments: outgoingAttachments,
-          contextTags,
+          contextTags: effectiveContextTags,
           startedAt: Date.now(),
         });
         followRef.current = true;
       }
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
-        const ok = await onSend(rawBody, {
+        const ok = await onSend(outgoingBody, {
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           overrideAttachments: outgoingAttachments,
-          ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          ...(contextTags?.length ? { contextTags } : {}),
-          ...(activeMode ? { mode: activeMode.id } : {}),
+          ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+          ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+          ...(effectiveModeId ? { mode: effectiveModeId } : {}),
           ...(activeMode?.id === 'coding' && activeModeOptions.codingWorkdir.trim()
             ? { workingDir: activeModeOptions.codingWorkdir.trim() }
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          ...(mergedChoiceCardResponse ? { choiceCardResponse: mergedChoiceCardResponse } : {}),
           interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: enableCreativeAlign,
         });
         if (!ok) {
+          if (canMergeChoiceCardDraft && activeCardDraft) {
+            activeChoiceCardDraftRef.current = activeCardDraft;
+          }
           restoreComposerDraft(draftSnapshot);
         }
       } finally {
@@ -2125,7 +2239,7 @@ export function ConversationStream({
         options={modeOptions}
         attachments={attachments}
         disabled={sending || hasPendingApproval}
-        // The Game Studio hero owns the money-making game switch while it is on screen.
+        // New briefs use the default game format on the landing screen.
         showPlayableAdSwitch={!gameHeroOnScreen}
         onChange={changeLandingOptions}
         onCatalogChange={handleCatalogChange}
@@ -2205,31 +2319,6 @@ export function ConversationStream({
                 icon={<RemixIcon name="side-bar-line" size={16} />}
               />
             </Tooltip>
-          )}
-          {showHeaderModelPicker && (
-            <>
-              <AgentModelPicker
-                open={headerModelMenuOpen}
-                onOpenChange={setHeaderModelMenuOpen}
-                side="bottom"
-                disabled={busy || sending}
-                selection={selection}
-                activeAgent={activeAgent}
-                activeRuntime={activeRuntime}
-                runtimes={runtimes}
-                runtimeOnline={runtimeOnline}
-                engineChoices={engineChoices}
-                noRunnableAgent={agentsLoaded && runnableEngines.length === 0}
-                browsingEngine={browsingEngine}
-                inspectingEngine={inspectingEngine}
-                onBrowseEngine={setBrowsingEngine}
-                onChangeSelection={onChangeSelection}
-                onOpenRuntimeSettings={onOpenRuntimeSettings}
-                onOpenAgentSettings={onOpenAgentSettings}
-                mediaToolsExpected={!codingConversation}
-              />
-              {chat && <span className="om-app-agent-header-sep" aria-hidden="true" />}
-            </>
           )}
           {chat && renaming ? (
             <form
@@ -2533,6 +2622,7 @@ export function ConversationStream({
                 keepDraftAttachments: true,
               })}
               onSubmitChoiceCard={submission => {
+                activeChoiceCardDraftRef.current = null;
                 const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
                 return onSend(submission.text, {
                   ...(originUser?.mode ? { mode: originUser.mode } : {}),
@@ -2543,6 +2633,9 @@ export function ConversationStream({
                   choiceCardResponse: submission.response,
                   keepDraftAttachments: true,
                 });
+              }}
+              onChoiceCardDraftChange={draft => {
+                activeChoiceCardDraftRef.current = draft;
               }}
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
@@ -3366,6 +3459,7 @@ export function ConversationStream({
                 type="button"
                 variant="plain"
                 className="om-sa-prompt-starter-card"
+                title={starter.hint}
                 data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
                 onClick={() => applyStarterPrompt(starter)}
               >
@@ -3373,14 +3467,11 @@ export function ConversationStream({
                   className="om-sa-prompt-starter-thumb"
                   src={starter.coverUrl}
                   alt=""
-                  width={40}
-                  height={40}
+                  width={28}
+                  height={28}
                   decoding="async"
                 />
-                <span className="om-sa-prompt-starter-copy">
-                  <strong className="om-sa-prompt-starter-title">{starter.label}</strong>
-                  <span className="om-sa-prompt-starter-hint">{starter.hint}</span>
-                </span>
+                <span className="om-sa-prompt-starter-title">{starter.label}</span>
                 {index === 0 && !starterHandDismissed && (
                   <span className="om-sa-starter-guide-hand" aria-hidden="true">
                     <img src={guideHandUrl} alt="" />

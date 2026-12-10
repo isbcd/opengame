@@ -24,10 +24,9 @@ import { supportsScene } from './creativeStudios';
 import type { StudioCreation } from './CreativeWorkspace';
 import { CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
-import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
+import { isAccountMediaPlanBlocked, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
-import { formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
+import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -154,15 +153,12 @@ export function SoundComposer({
     return () => { mounted.current = false; };
   }, []);
 
-  const accountProvider = gateway?.status.providers.find(provider => provider.id === 'account');
   const cloudUpgradeNeeded = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
-  const accountNotIncluded = cloudUpgradeNeeded || (preferred?.provider === 'account'
-    ? Boolean(
-        preferredProvider?.available
-        && preferredProvider.mediaEntitlement === 'not-included'
-        && !preferredProvider.entitledModelIds?.includes(preferred.id),
-      )
-    : Boolean(!available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included'));
+  const accountNotIncluded = cloudUpgradeNeeded || isAccountMediaPlanBlocked({
+    providers: gateway?.status.providers,
+    activeModel: selected ?? preferred,
+    hasAvailableModel: available.length > 0,
+  });
   const unconfiguredPreferred = Boolean(!accountNotIncluded && gateway && preferred && !selected && preferredProvider && !preferredProvider.available);
   const studioId = studio.destination.studio.id;
   const signInGateReportedRef = useRef(false);
@@ -187,18 +183,11 @@ export function SoundComposer({
   const referencesReady = draft.references.length >= minReferences && (maxReferences === 0 || draft.references.length <= maxReferences);
   const canSubmit = Boolean(selected && !accountNotIncluded && promptReady && !promptTooLong && referencesReady && !busy);
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
-  const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
-    active: active && !accountNotIncluded,
-    model: selected,
-    parameters: parameters.values,
-    prompt: draft.prompt,
-    referenceCount: draft.references.length,
-  });
-  const creditBadge = formatEstimatedCreditsBadge(sdkEstimate);
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submit = async () => {
+  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -240,13 +229,27 @@ export function SoundComposer({
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {
       tracking.reportAssetGenerationSubmit('audio', 'failure', draft.references.length, false, studioContext);
-      const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      if (gate) openMonetizationGate({ ...gate, pageName: 'creative_studio', studioId, modality: 'audio' });
-      if (mounted.current) onError((error as Error).message);
+      if (autoRetry) throw error;
+      const gate = handleMonetizationGateError(
+        error,
+        {
+          pageName: 'creative_studio',
+          studioId,
+          modality: 'audio',
+          provider: selected.provider,
+          onRecovered: () => {
+            if (!mounted.current) return;
+            return submitRef.current(true);
+          },
+        },
+        { openModal: mounted.current },
+      );
+      if (!gate && mounted.current) onError((error as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
+  submitRef.current = submit;
 
   const lastRandomSoundPromptRef = useRef<string | null>(null);
   const soundRandomInspirations = getStudioRandomInspirations(
@@ -625,7 +628,6 @@ export function SoundComposer({
             className={busy ? 'om-busy-icon' : undefined}
           />
           <span>{t(SUBMIT_LABEL[effectiveTab])}</span>
-          {creditBadge && !busy && <span className="om-badge" data-testid="sdk-credit-estimate" title={t('Estimated credits')}>{creditBadge}</span>}
           {!busy && <kbd className="om-sound-kbd" aria-hidden="true">⌘↵</kbd>}
         </Button>
       </div>

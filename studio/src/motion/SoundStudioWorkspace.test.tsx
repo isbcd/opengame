@@ -140,6 +140,7 @@ function makeBrowser(assets: LibraryAsset[]): ReturnType<typeof useAssetBrowser>
     setAudioKind: undefined as unknown as ReturnType<typeof useAssetBrowser>['setAudioKind'],
     query: '',
     setQuery: vi.fn(),
+    submitQuery: vi.fn(),
     source: 'all',
     setSource: vi.fn(),
     sort: 'newest',
@@ -916,7 +917,7 @@ describe('SoundStudioWorkspace', () => {
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
-      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
 
       // Clicking pivot CTA routes to nearest live tab.
       const pivotBtn = host.querySelector<HTMLButtonElement>('.om-sound-soon-footer button')!;
@@ -1149,20 +1150,23 @@ describe('SoundStudioWorkspace', () => {
       studio.catalog.catalog = { models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
       const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Signed in; multimodal generation requires OpenDesign Plus or above');
+      expect(gate?.textContent ?? '').toContain('Unlock AI');
+      expect(gate?.textContent ?? '').toContain('Plus');
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
+      const upgradeLink = gate.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
+      expect(upgradeLink).not.toBeNull();
+      expect(upgradeLink!.textContent).toMatch(/Upgrade/);
+      expect(gate.textContent).not.toContain('Manage subscription');
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
-        gate.querySelector('button')!.click();
       });
     }
     expect(assetRequestMock).not.toHaveBeenCalled();
-    expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(2);
   });
 
   it.each(['plus', 'local', 'guest'] as const)('keeps the Sound Studio model and its %s behavior', async plan => {

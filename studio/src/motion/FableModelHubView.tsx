@@ -35,11 +35,12 @@ import {
   type FableCategoryId,
 } from './model-hubs/fableCollection';
 import type { ModelHub } from './modelHubs';
-import { openMonetizationGate } from './monetization/monetizationGateBus';
+import { openPlanGate } from './monetization/monetizationGateBus';
 import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
 import { useProviderDirectory } from './useProviderDirectory';
+import { isUltraPlanTier } from './yearEndFlagships';
 
 export interface FableModelHubViewProps {
   hub: ModelHub;
@@ -105,6 +106,7 @@ export function FableModelHubView({
   const { data: agentDir } = useLocalAgents();
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const [localBfEntryId, setLocalBfEntryId] = useState(newCampaignEntryId);
   const activeBfEntryId = bfEntryId ?? localBfEntryId;
@@ -236,9 +238,7 @@ export function FableModelHubView({
         entryId: clickedId,
         ...(bfActive ? { campaignId: BLACK_FRIDAY_CAMPAIGN } : {}),
       });
-      openMonetizationGate({
-        kind: 'balance',
-        reason: 'plan_not_included',
+      openPlanGate({
         pageName: 'model_hub',
         studioId: 'game',
         modality: 'all',
@@ -395,7 +395,7 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && (
+              {bfActive && !isUltra && (
                 <a
                   className="om-hub-promo-pill"
                   href={pricingHref}
@@ -403,7 +403,7 @@ export function FableModelHubView({
                   onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
                   onClick={claimBfOffer}
                 >
-                  {t('Black Friday 50% Off')}
+                  {t('Up to 60% Off')}
                 </a>
               )}
             </div>

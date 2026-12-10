@@ -239,15 +239,18 @@ describe("Studio entry shell dependency boundary", () => {
   });
 
   it("keeps ExploreStudios, HomeLanding, and BriefStep decoupled from heavy ModelHub showcase catalogs", () => {
+    const nanoBananaCatalog = "motion/model-hubs/nano-banana-3/catalog.json";
+    const hubGraph = collectStaticImportGraph(path.resolve(studioSrcDir, "motion/ModelHub.tsx"));
+    expect(hubGraph.files.has(path.resolve(studioSrcDir, nanoBananaCatalog))).toBe(true);
     const explore = path.resolve(studioSrcDir, "motion/ExploreStudios.tsx");
     const exploreGraph = collectStaticImportGraph(explore);
-    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreYearEndArcadeHero.tsx"))).toBe(true);
     expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
     for (const heavyModule of [
       "motion/modelHubs.ts",
       "motion/gemini4Videos.ts",
       "motion/model-hubs/curatedCases.ts",
-      "motion/model-hubs/nanoBanana3Cases.ts",
+      nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
     ]) {
       expect(exploreGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
@@ -261,7 +264,7 @@ describe("Studio entry shell dependency boundary", () => {
       "motion/modelHubs.ts",
       "motion/gemini4Videos.ts",
       "motion/model-hubs/curatedCases.ts",
-      "motion/model-hubs/nanoBanana3Cases.ts",
+      nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
     ]) {
       expect(homeGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeLanding must not statically import ${heavyModule}`).toBe(false);
@@ -273,7 +276,7 @@ describe("Studio entry shell dependency boundary", () => {
     for (const heavyModule of [
       "motion/modelHubs.ts",
       "motion/model-hubs/curatedCases.ts",
-      "motion/model-hubs/nanoBanana3Cases.ts",
+      nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
     ]) {
       expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
@@ -459,6 +462,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialRoutePreloadKey("/", "?page=ads")).toBe("scenarioHub");
     expect(resolveInitialRoutePreloadKey("/settings/general", "")).toBe("settings");
     expect(resolveInitialRoutePreloadKey("/mcp-setup", "")).toBe("mcp");
+    expect(resolveInitialRoutePreloadKey("/plugins", "")).toBe("plugins");
   });
 
   it("maps initial URLs to minimal route-scoped i18n namespaces", () => {
@@ -469,6 +473,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialI18nNamespaces("/skills", "")).toEqual(["skills", "assets"]);
     expect(resolveInitialI18nNamespaces("/settings/general", "")).toEqual(["settings", "super-agent"]);
     expect(resolveInitialI18nNamespaces("/mcp-setup", "")).toEqual(["mcp", "settings"]);
+    expect(resolveInitialI18nNamespaces("/plugins", "")).toEqual(["mcp", "skills", "settings", "assets"]);
     expect(resolveInitialI18nNamespaces("/agent", "")).toEqual(["super-agent", "game", "settings"]);
     expect(resolveInitialI18nNamespaces("/studios/ads", "")).toEqual(["scenario"]);
     expect(resolveInitialI18nNamespaces("/model-hub/seedance-2-5", "")).toEqual(["model-hub", "game"]);

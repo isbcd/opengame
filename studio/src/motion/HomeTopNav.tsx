@@ -10,6 +10,7 @@ import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { send, slugField } from './reporting';
 import { GitHubLink } from './GitHubLink';
+import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -78,6 +79,7 @@ export function HomeTopNav({
   const pathname = useLocation().pathname.replace(/\/$/, '');
   const isOnCommunity = pathname === HOME_COMMUNITY_PATH;
   const onMcp = currentPage === 'mcp' || pathname.startsWith('/mcp-setup');
+  const onPlugins = currentPage === 'plugins' || pathname.startsWith('/plugins');
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const primary = PRIMARY_STUDIOS.map(id => studioById.get(id)).filter((studio): studio is CreativeStudio => Boolean(studio));
@@ -112,7 +114,7 @@ export function HomeTopNav({
   const onAudio = Boolean(soundTab) || destination?.scene.modality === 'audio';
   const onImage = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && destination?.scene.modality === 'image';
   const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
-  const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
+  const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
 
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
@@ -171,6 +173,9 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcp ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP
         </Button>
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPlugins ? 'page' : undefined} onClick={() => { click('nav_more', 'plugins'); onOpenPage('plugins'); }}>
+          {t('Plugins')}
+        </Button>
       </nav>
       <div className="om-home-topnav-actions">
         <WorkspaceSearchTrigger
@@ -196,6 +201,7 @@ export function HomeTopNav({
           onNotify={onNotify}
         />
         <CommunityLink />
+        <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />

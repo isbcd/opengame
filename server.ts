@@ -3,6 +3,7 @@ import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
 import { extractDegradedVisualErrorFields } from './shared/visual-verification.ts';
+import { isStructuredGateErrorCode } from './shared/monetization-gate.ts';
 import { transcriptsFor, closeTranscripts } from './gateway/transcription.ts';
 import { projectArchiveHttp } from './gateway/project-archive-http.ts';
 import { modelMetadata } from './gateway/model-metadata.ts';
@@ -11,6 +12,7 @@ import { agentRuntimesFor, deploymentMode, isHostAllowed, isLocalDirectEnabled, 
 import { renderBridgeInstallPowerShellScript, renderBridgeInstallShellScript, renderStandaloneBridgeScript } from './gateway/agent-bridge-script.ts';
 import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
+import { readGithubStars } from './gateway/github-stars.ts';
 import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
@@ -754,6 +756,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
     }
+    if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
+      const stars = await readGithubStars();
+      if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return json(res, 200, stars);
+    }
     if (motionRequest && url.pathname.startsWith('/api/agent-runtimes')) {
       const runtimeDir = (store.workspaceStore ?? store).directory;
       const registry = agentRuntimesFor(runtimeDir);
@@ -891,6 +899,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
@@ -937,12 +946,6 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-      });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
         return json(res, 200, await triggers.list());
       }
@@ -981,6 +984,15 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
           }
           const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
+          // A webhook authenticates an unattended trigger, not an interactive
+          // paid-media approval. Only a manual launch grants this execution.
+          const automationHost = createAutomationHost({
+            store: store.workspaceStore ?? store,
+            origin: () => originUrl,
+            phase1: () => ensurePhase1(store, context, originUrl),
+            runtimeRoot: context.runtimeRoot,
+            paidRunApproved: source === 'manual',
+          });
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
@@ -1660,7 +1672,13 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           || message.startsWith('ASSET_MEDIA_RUNTIME_NOT_READY:')
           ? 409
           : 400;
-        return json(res, status, { error: message, ...(error_code !== 'TOOL_FAILED' ? { code: error_code } : {}),
+        const rawStructuredCode = (error as { code?: unknown })?.code;
+        const responseCode = error_code !== 'TOOL_FAILED'
+          ? error_code
+          : typeof rawStructuredCode === 'string' && isStructuredGateErrorCode(rawStructuredCode)
+            ? rawStructuredCode
+            : undefined;
+        return json(res, status, { error: message, ...(responseCode ? { code: responseCode } : {}),
           ...(availableAnimations ? { availableAnimations } : {}),
           ...(expectedSchema ? { expectedSchema } : {}),
           ...(requiredLockFields ? { requiredLockFields } : {}),
@@ -2147,7 +2165,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         error: message,
         ...(error instanceof ToolInputError
           ? { code: error.code, invalid_field: error.invalid_field, validation_rule: error.validation_rule }
-          : structuredErrorCode === 'ACCOUNT_NOT_ENTITLED' || structuredErrorCode === 'ACCOUNT_SIGNED_OUT'
+          : typeof structuredErrorCode === 'string' && isStructuredGateErrorCode(structuredErrorCode)
             ? { code: structuredErrorCode }
             : {}),
         ...(runtimeErrorCode

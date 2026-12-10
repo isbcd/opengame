@@ -96,15 +96,42 @@ function AssetTitle({ name }: { name: string }) {
 }
 /** The gallery and detail filmstrip share one loaded collection and filter state. */
 export function useAssetBrowser({ kind, revision = 0, active = true, lockedSource }: { kind: AssetKind; revision?: number; active?: boolean; lockedSource?: 'generated' | 'upload' }) {
-  const [query, setQuery] = useState(''), [sourceState, setSource] = useState('all'), [sort, setSort] = useState('newest');
+  const [search, setSearch] = useState<{ query: string; submitSeq: number; submitBaseKey: string | null }>({
+    query: '',
+    submitSeq: 0,
+    submitBaseKey: null,
+  });
+  const { query } = search;
+  const [sourceState, setSource] = useState('all'), [sort, setSort] = useState('newest');
   const [audioKind, setAudioKind] = useState<'all' | AudioKind>('all');
   const source = lockedSource ?? sourceState;
   const effectiveAudioKind = kind === 'audio' ? audioKind : 'all';
+  const baseKey = `${kind}|${effectiveAudioKind}|${source}|${sort}|${revision}`;
   const signature = `${kind}|${effectiveAudioKind}|${query}|${source}|${sort}|${revision}`;
   const [previous, setPrevious] = useState(signature);
   const [page, setPage] = useState(0);
   if (previous !== signature) { setPrevious(signature); setPage(0); }
   const requestKey = `${signature}|${page}`;
+  if (search.submitBaseKey && (search.submitBaseKey !== baseKey || page !== 0 || !active)) {
+    setSearch(prev => (prev.submitBaseKey ? { ...prev, submitBaseKey: null } : prev));
+  }
+  const submitted = search.submitBaseKey === baseKey && page === 0 && active;
+  const submitSeq = submitted ? search.submitSeq : 0;
+  const setQuery = useCallback((next: string | ((prev: string) => string)) => {
+    setSearch(prev => {
+      const value = typeof next === 'function' ? next(prev.query) : next;
+      if (value === prev.query) return prev;
+      return { query: value, submitSeq: prev.submitSeq, submitBaseKey: null };
+    });
+  }, []);
+  const submitQuery = useCallback((next?: string) => {
+    setPage(0);
+    setSearch(prev => ({
+      query: next ?? prev.query,
+      submitSeq: prev.submitSeq + 1,
+      submitBaseKey: baseKey,
+    }));
+  }, [baseKey]);
   const listArgs = useMemo<AssetListArgs>(() => ({
     ...(kind !== 'all' && kind !== 'trash' ? { modality: kind } : {}),
     ...(kind === 'audio' && effectiveAudioKind !== 'all' ? { audioKind: effectiveAudioKind } : {}),
@@ -120,15 +147,13 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     initialCached ? { ...initialCached, key: requestKey } : undefined,
   );
   const [error, setError] = useState(false), [loading, setLoading] = useState(() => !initialCached), [retry, setRetry] = useState(0);
-  // Keep the last settled collection visible while a new filter or tab request
-  // is in flight. Skeleton cards are reserved for the initial load, so tab
-  // changes do not flash a second loading surface over the existing gallery.
-  const data = result;
-  const stale = Boolean(data && data.key !== requestKey);
+  const stale = Boolean(result && result.key !== requestKey);
+  // Keep ordinary tab switches stable, but only show a search count and cards from its own settled request.
+  const data = query && (stale || error) ? undefined : result;
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    const cached = !query && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
+    const cached = !query && !submitted && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
     if (cached) {
       setResult({ ...cached, key: requestKey });
       setLoading(false);
@@ -136,19 +161,29 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
       setLoading(true);
     }
     setError(false);
-    const timer = setTimeout(() => {
+    const runFetch = () => {
       void runCachedAssetList(
         listArgs,
         normalized => assetRequest<AssetListResult>({ action: 'list', ...normalized }),
-        { force: revision > 0 || retry > 0 },
+        { force: revision > 0 || retry > 0 || submitted },
       )
-        .then(result => { if (!cancelled) setResult({ ...result, key: requestKey }); })
-        .catch(() => { if (!cancelled && !cached) setError(true); })
+        .then(next => { if (!cancelled) setResult({ ...next, key: requestKey }); })
+        .catch(() => {
+          if (!cancelled && !cached) {
+            if (query) setResult(undefined);
+            setError(true);
+          }
+        })
         .finally(() => { if (!cancelled) setLoading(false); });
-    }, query ? 180 : 0);
+    };
+    if (submitted) {
+      runFetch();
+      return () => { cancelled = true; };
+    }
+    const timer = setTimeout(runFetch, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, listArgs, query, revision, retry, requestKey]);
-  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error), error, page, setPage, retry: () => setRetry(v => v + 1) };
+  }, [active, listArgs, query, revision, retry, requestKey, submitted, submitSeq]);
+  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error), error, page, setPage, retry: () => setRetry(v => v + 1) };
 }
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
@@ -166,7 +201,7 @@ export function AssetBrowser({ kind, revision, active, leadingTiles, ...actions 
 }
 export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, minimalTiles = false, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
   const { t } = useI18n();
-  const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
+  const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const [previewId, setPreviewId] = useState<string>();
   const canPreview = hoverPreview && !compact && !loading;
   useEffect(() => {
@@ -273,7 +308,18 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
     {toolbar ?? <div className="om-asset-filters om-control-row">
-      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input type="search" aria-label={t('Search assets')} placeholder={t('Search assets...')} value={query} onChange={e => setQuery(e.target.value)} maxLength={200} /></label>
+      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+        type="search"
+        aria-label={t('Search assets')}
+        placeholder={t('Search assets...')}
+        value={query}
+        onChange={event => setQuery(event.currentTarget.value)}
+        onBlur={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
+        }}
+        maxLength={200}
+      /></label>
       {!compact && (minimalTiles ? (
         <>
           <div className="om-picker-segment" role="group" aria-label={t('Source')}>

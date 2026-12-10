@@ -843,6 +843,8 @@ export async function distributionFiles(profile: string, include: (file: string)
         if (/^studio\/build\/editor-assets\/(?:kokoro-(?:af|am)_[a-z]+|byteplus-[a-z0-9_]+)-[\w-]+\.m4a$/.test(file)) files.push(file);
         // Video Studio hero banner and three-step guide loop these three bundled VFX showcase clips offline.
         if (/^studio\/build\/editor-assets\/video-vfx-(?:bullet|liquid|fpv)-[\w-]+\.mp4$/.test(file)) files.push(file);
+        // The three featured model cards can play their short previews in offline Studio workspaces.
+        if (/^studio\/build\/editor-assets\/explore-featured-(?:nano-banana-3|happywan|seedance-2-5)-[\w-]+\.mp4$/.test(file)) files.push(file);
         if (/^studio\/(?:build|public)\//.test(file) && /\.(?:gif|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|aac)$/i.test(file) && !files.includes(file)) {
           throw new Error(`Unregistered Studio media: ${file}. Host optional previews and load them on demand. Add required offline media to scripts/distribution.ts with its runtime purpose.`);
         }
@@ -894,6 +896,7 @@ export async function distributionFiles(profile: string, include: (file: string)
   files.push('skills/openmotion-game/cinematic-scene-rendering/assets/canister.glb',
     'skills/openmotion-game/cinematic-scene-rendering/web/index.html');
   for (const skill of [...packagedSkills, ...opendesignKernelSkills]) await walk('skills/' + skill, /\.(?:md|mjs|ts|py|json|ya?ml)$/);
+  await walk('skills-v2', /\.md$/);
   await walk('studio/build', /\.(?:html|js|css|json|svg|png|jpg|webp|woff2?|ttf|txt)$|^(?:draco_decoder|basis_transcoder)-[\w-]+\.wasm$/);
   await walk('studio/public', /\.(?:html|js|css|json|svg|png|jpg|webp|woff2?|ttf|txt)$/);
   // A lightweight application must not require optional showcase bytes that its
