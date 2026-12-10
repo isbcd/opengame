@@ -37,7 +37,7 @@ import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMedi
 import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
-import { setPendingAttribution } from './entitlementAttribution';
+import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { useLastAccountSummary } from './AccountSettings';
 import { quotaShare } from './BalanceEntry';
@@ -512,7 +512,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     } catch (error) {
       if (autoRetry) {
         tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext,
-          { ...submitDetails, failureReason: requestSent ? generationTracking.submitFailureReason(error) : 'local_validation' });
+          { ...submitDetails, failureReason: requestSent
+            ? generationTracking.submitFailureReason(error, detectMonetizationGateFromError(error, { provider: selected.provider })?.kind)
+            : 'local_validation' });
         throw error;
       }
       const gate = handleMonetizationGateError(
@@ -885,6 +887,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const guestFields = yearEndFields('ig_03', { account, campaign });
   const lowQuotaFields = { ...yearEndFields('ig_05', { account, campaign }), offer_variant: 'low_quota' as const };
   const lowQuotaContext = { studioId: effectiveStudioId, modality: 'image' as const };
+  const markLowQuotaCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'balance_gate_topup', lowQuotaContext);
   const lowQuotaHint = lowQuota ? <TouchpointHint testId="image-low-quota-hint"
     href={campaignPricingUrl(locale, 'opengame_balance_gate', lowQuotaEntryId, lowQuotaContext)}
     text={campaign
@@ -893,6 +896,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     cta={t('Upgrade')}
     onClick={(event: MouseEvent<HTMLAnchorElement>) => {
       const entryId = lowQuotaEntryId;
+      markLowQuotaCheckoutReturn(entryId);
       // Same landing as the header and account-menu upgrades: the console plans page, Pricing as the fallback.
       upgradeFromTouchpoint(event, locale, 'opengame_balance_gate', entryId, lowQuotaContext, (destination, method) =>
         reportYearEndClick(trackingPage, 'asset_create', 'open_upgrade', { ...lowQuotaFields, hook_id: 'balance_gate_topup', entry_id: entryId,

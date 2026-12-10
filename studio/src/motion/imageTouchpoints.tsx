@@ -15,6 +15,7 @@ import type { EntryAttribution } from './entitlementAttribution';
 import { isFreeAfterSignInImageModel, modelFamilyLabel } from './imageMenuModels';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
 import { SIGN_UP_CREDIT } from './signInPerks';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
 
 /**
  * Sign-in perks and upgrade nudges (ig_01–ig_08). Same funnel as the Year-End touchpoints (#815):
@@ -196,6 +197,8 @@ export function HighResUpgradeHint({ studioId }: { studioId?: string }) {
   const account = useLastAccountSummary();
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
+  // Back from checkout, refresh billing so the generator picks up the new plan's catalog under this entry.
+  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_res_gate', { ...(studioId ? { studioId } : {}), modality: 'image' });
   const tier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;
   if (tier !== 'free' && tier !== 'go' && tier !== 'plus') return null;
   const fields = yearEndFields('ig_06', { account, campaign, targetTier: 'pro' });
@@ -208,6 +211,7 @@ export function HighResUpgradeHint({ studioId }: { studioId?: string }) {
     cta={t('Upgrade')}
     onClick={(event: MouseEvent<HTMLAnchorElement>) => {
       const clickedId = entryId;
+      markCheckoutReturn(clickedId);
       upgradeFromTouchpoint(event, locale, 'opengame_resolution_gate', clickedId, context, (destination, method) =>
         reportYearEndClick('creative_studio', 'asset_detail', 'open_upgrade', { ...fields, hook_id: 'studio_res_gate', entry_id: clickedId,
           destination, interaction_method: method, modality: 'image', ...(studioId ? { studio_id: studioId } : {}) }));
