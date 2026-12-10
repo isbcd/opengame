@@ -150,8 +150,8 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_read',
-    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets; action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
-    ['assetId', 'versionId', 'kitId', 'modality', 'query', 'timestamps', 'offset', 'limit'],
+    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets (source=render lists exported videos saved to the library); action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
+    ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'],
     { action: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
     { includeProjectId: false },
   ),

@@ -576,6 +576,7 @@ export async function dispatchKernelTool(
           ...(args.assetId ? { assetId: args.assetId } : {}),
           ...(args.versionId ? { versionId: args.versionId } : {}),
           ...(args.modality ? { modality: args.modality } : {}),
+          ...(args.source ? { source: args.source } : {}),
           ...(args.query ? { query: args.query } : {}),
           ...(args.timestamps ? { timestamps: args.timestamps } : {}),
           ...(args.offset !== undefined ? { offset: args.offset } : {}),
