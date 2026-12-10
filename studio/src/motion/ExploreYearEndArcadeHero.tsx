@@ -20,11 +20,11 @@ import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.png';
 import arcadeRightHand from './scene-art/yearend-arcade-right-hand.png';
 import { ArcadeNeonChompGame, type ArcadeDirection } from './ArcadeNeonChompGame';
 import {
-  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readYearEndCountdown,
+  YEAR_END_CAMPAIGN,
   yearEndHeroActive,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -33,8 +33,20 @@ import {
   isMagi2ModalOpen,
   shouldSkipExploreHeroIntro,
 } from './magi2LaunchModalConfig';
+import { slugField } from './reporting';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
+import {
+  reportYearEndChannelSelect,
+  reportYearEndEasterEggExit,
+  reportYearEndEasterEggRemix,
+  reportYearEndEasterEggStart,
+  reportYearEndOpenGameStudio,
+  reportYearEndPromptSubmit,
+  reportYearEndStarterIdea,
+  reportYearEndStarterIdeasView,
+  reportYearEndSurpriseIdea,
+} from './yearEndHeroTracking';
 
 const WIPE_DELAY_MS = 1420;
 const UI_REVEAL_DELAY_MS = 1540;
@@ -196,6 +208,9 @@ type HeroStarterIdea = {
   labelKey: string;
   promptKey: string;
 };
+
+/** The hero's Pricing link carries its own campaign, not the Black Friday window's. */
+const YEAR_END_PRICING = { campaignId: YEAR_END_CAMPAIGN } as const;
 
 const HERO_STARTER_IDEAS: readonly HeroStarterIdea[] = [
   {
@@ -528,6 +543,10 @@ export function ExploreYearEndArcadeHero({
 
   const playing = active && visible && !magi2ModalOpen;
 
+  const [easterEggActive, setEasterEggActive] = useState(false);
+  const easterEggActiveRef = useRef(false);
+  useEffect(() => { easterEggActiveRef.current = easterEggActive; }, [easterEggActive]);
+
   const selectChannel = useCallback((nextIdx: number) => {
     const normalized = ((nextIdx % ARCADE_CHANNELS.length) + ARCADE_CHANNELS.length) % ARCADE_CHANNELS.length;
     setChannelIdx(normalized);
@@ -541,7 +560,9 @@ export function ExploreYearEndArcadeHero({
     triggerWipeBeam();
   }, [clearIntroTimers, triggerWipeBeam, wiped]);
 
-  const handleCrtActivate = useCallback(() => {
+  const handleCrtActivate = useCallback((method: 'pointer' | 'keyboard' = 'pointer') => {
+    // While Neon Chomp owns the screen, Enter / Space restart the game; they must not switch the hidden channel.
+    if (easterEggActiveRef.current) return;
     if (!wiped) {
       clearIntroTimers();
       triggerWipeBeam();
@@ -549,18 +570,21 @@ export function ExploreYearEndArcadeHero({
       setUiVisible(true);
       parallaxReadyRef.current = true;
     } else {
-      selectChannel(channelIdx + 1);
+      const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
+      selectChannel(nextIdx);
+      reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx + 1, entryId, method);
     }
-  }, [channelIdx, clearIntroTimers, selectChannel, triggerWipeBeam, wiped]);
+  }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerWipeBeam, wiped]);
 
   const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    // Enter / Space on a control inside the screen (the easter egg's Play again or Build my own) belongs to that control.
+    if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      handleCrtActivate();
+      handleCrtActivate('keyboard');
     }
   }, [handleCrtActivate]);
 
-  const [easterEggActive, setEasterEggActive] = useState(false);
 
   // Auto-rotate Year-End perk channels inside the CRT + lower benefit headline once revealed.
   // Pauses cleanly during Neon Chomp easter egg, CRT hover, prompt typing, open idea picker, or reduced-motion.
@@ -623,12 +647,12 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
-  const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, YEAR_END_PRICING);
+  const claimOffer = (event: MouseEvent<HTMLAnchorElement>, slideId?: string) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, YEAR_END_PRICING);
     routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
       report: destination => void trackMotion('ui_click', {
         page_name: 'explore',
@@ -639,6 +663,7 @@ export function ExploreYearEndArcadeHero({
         entry_id: clickedId,
         destination,
         interaction_method: interactionMethod,
+        ...slugField('slide_id', slideId),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -678,8 +703,13 @@ export function ExploreYearEndArcadeHero({
     setJoystickNudge(false);
   }, []);
 
-  const launchEasterEgg = useCallback((initialDir?: ArcadeDirection) => {
+  const launchEasterEgg = useCallback((initialDir?: ArcadeDirection, method: 'pointer' | 'keyboard' = 'pointer') => {
     clearHoverInvite();
+    // Joystick drags call this once per direction change; only the first call of a round starts the game.
+    if (!easterEggActiveRef.current) {
+      easterEggActiveRef.current = true;
+      reportYearEndEasterEggStart(entryId, method);
+    }
     setWiped(true);
     setEasterEggActive(prev => {
       if (!prev) triggerWipeBeam();
@@ -689,12 +719,14 @@ export function ExploreYearEndArcadeHero({
       setDirectionSignal(prev => ({ dir: initialDir, seq: (prev?.seq ?? 0) + 1 }));
       setJoystickState(prev => ({ ...prev, dir: initialDir }));
     }
-  }, [clearHoverInvite, triggerWipeBeam]);
+  }, [clearHoverInvite, entryId, triggerWipeBeam]);
 
   const exitEasterEgg = useCallback(() => {
+    if (easterEggActiveRef.current) reportYearEndEasterEggExit(entryId);
+    easterEggActiveRef.current = false;
     setEasterEggActive(false);
     triggerWipeBeam();
-  }, [triggerWipeBeam]);
+  }, [entryId, triggerWipeBeam]);
 
   const handleKeyFeedback = useCallback((dir: ArcadeDirection) => {
     const vec: Record<ArcadeDirection, { vx: number; vy: number }> = {
@@ -729,7 +761,7 @@ export function ExploreYearEndArcadeHero({
       else if (event.key === 'ArrowRight') dir = 'right';
       if (!dir) return;
       event.preventDefault();
-      launchEasterEgg(dir);
+      launchEasterEgg(dir, 'keyboard');
       handleKeyFeedback(dir);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -855,10 +887,12 @@ export function ExploreYearEndArcadeHero({
   };
 
   const handleRemixEasterEgg = useCallback(() => {
+    reportYearEndEasterEggRemix(entryId);
+    easterEggActiveRef.current = false;
     setEasterEggActive(false);
     const prompt = t('Build a retro neon maze chomp arcade game with glowing purple walls, power orbs, and chasing pixel drones');
     onStartGame?.(prompt);
-  }, [onStartGame, t]);
+  }, [entryId, onStartGame, t]);
 
   useEffect(() => {
     if (!active) setIdeasOpen(false);
@@ -926,10 +960,12 @@ export function ExploreYearEndArcadeHero({
     }
     lastSurpriseIdxRef.current = idx;
     const promptKey = HERO_SURPRISE_PROMPT_KEYS[idx] ?? HERO_SURPRISE_PROMPT_KEYS[0];
+    reportYearEndSurpriseIdea(entryId);
     handleSelectStarterIdea(t(promptKey));
-  }, [handleSelectStarterIdea, t]);
+  }, [entryId, handleSelectStarterIdea, t]);
 
   const handleBrowseStudio = useCallback(() => {
+    reportYearEndOpenGameStudio(entryId);
     setIdeasOpen(false);
     setEmptyNudge(false);
     if (onOpenGameStudio) {
@@ -937,7 +973,7 @@ export function ExploreYearEndArcadeHero({
     } else {
       onStartGame?.(undefined);
     }
-  }, [onOpenGameStudio, onStartGame]);
+  }, [entryId, onOpenGameStudio, onStartGame]);
 
   const handlePromptSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -945,10 +981,12 @@ export function ExploreYearEndArcadeHero({
     if (!trimmed) {
       if (promptValue) setPromptValue('');
       promptInputRef.current?.focus();
+      if (!ideasOpen) reportYearEndStarterIdeasView(entryId);
       setIdeasOpen(true);
       triggerEmptyPromptNudge();
       return;
     }
+    reportYearEndPromptSubmit(entryId);
     setIdeasOpen(false);
     setEmptyNudge(false);
     setPromptValue('');
@@ -1084,7 +1122,7 @@ export function ExploreYearEndArcadeHero({
               tabIndex={0}
               title={copy.crtScreenTitle}
               aria-label={copy.crtScreenTitle}
-              onClick={handleCrtActivate}
+              onClick={() => handleCrtActivate('pointer')}
               onKeyDown={handleCrtKeyDown}
               onMouseEnter={() => setCrtHovered(true)}
               onMouseLeave={() => setCrtHovered(false)}
@@ -1121,11 +1159,11 @@ export function ExploreYearEndArcadeHero({
                     {...pricingLinkTargetProps()}
                     onClick={event => {
                       event.stopPropagation();
-                      claimOffer(event);
+                      claimOffer(event, activeChannel.id);
                     }}
                     onAuxClick={event => {
                       event.stopPropagation();
-                      if (event.button === 1) claimOffer(event);
+                      if (event.button === 1) claimOffer(event, activeChannel.id);
                     }}
                     onKeyDown={event => event.stopPropagation()}
                     lang="en"
@@ -1141,7 +1179,7 @@ export function ExploreYearEndArcadeHero({
                   directionSignal={directionSignal}
                   pricingHref={pricingHref}
                   pricingLinkProps={pricingLinkTargetProps()}
-                  onClaimOffer={claimOffer}
+                  onClaimOffer={event => claimOffer(event, 'neon-chomp')}
                   onRemixGame={handleRemixEasterEgg}
                   onExit={exitEasterEgg}
                   onKeyFeedback={handleKeyFeedback}
@@ -1218,7 +1256,8 @@ export function ExploreYearEndArcadeHero({
               onPointerLeave={handleJoystickPointerLeave}
               onPointerDown={handleJoystickPointerDown}
               onClick={event => {
-                if (event.detail === 0) launchEasterEgg();
+                // detail 0 means Enter or Space activated the hotspot, so report it as a keyboard start.
+                if (event.detail === 0) launchEasterEgg(undefined, 'keyboard');
               }}
             />
 
@@ -1252,9 +1291,9 @@ export function ExploreYearEndArcadeHero({
             data-arcade-hero-control="true"
             href={pricingHref}
             {...pricingLinkTargetProps()}
-            onClick={claimOffer}
+            onClick={event => claimOffer(event, activeChannel.id)}
             onAuxClick={event => {
-              if (event.button === 1) claimOffer(event);
+              if (event.button === 1) claimOffer(event, activeChannel.id);
             }}
           >
             <span>{copy.primaryCta}</span>
@@ -1269,14 +1308,17 @@ export function ExploreYearEndArcadeHero({
                 aria-label={t('Game starter ideas')}
               >
                 <div className={styles.arcadeIdeasChips}>
-                  {HERO_STARTER_IDEAS.map(idea => (
+                  {HERO_STARTER_IDEAS.map((idea, ideaIdx) => (
                     <Button
                       key={idea.id}
                       variant="plain"
                       type="button"
                       className={styles.arcadeIdeaChip}
                       data-hero-idea={idea.id}
-                      onClick={() => handleSelectStarterIdea(t(idea.promptKey))}
+                      onClick={() => {
+                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
+                        handleSelectStarterIdea(t(idea.promptKey));
+                      }}
                     >
                       {t(idea.labelKey)}
                     </Button>

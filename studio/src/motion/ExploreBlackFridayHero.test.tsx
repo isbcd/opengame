@@ -130,6 +130,9 @@ it('preserves the live Black Friday home hero beside the Agent card before 2026-
   expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
   expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+  const bfGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(bfGridCard?.getAttribute('data-campaign-theme')).toBe('black-friday');
+  expect(bfGridCard?.textContent).toContain('BLACK FRIDAY');
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;
@@ -149,6 +152,13 @@ it('lets teammates preview the Year-End arcade hero before launch via ?preview=y
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 });
 
 it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 17:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
@@ -160,6 +170,13 @@ it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
@@ -285,6 +302,175 @@ it('renders the Hot Games Bento rail without idle animation loops and opens Game
     expect(firstCard).not.toBeNull();
     act(() => firstCard.click());
     expect(onOpenGame).toHaveBeenCalledWith('plants-vs-zombies');
+  } finally {
+    rafSpy.mockRestore();
+  }
+});
+
+it('keeps the poster visible instead of revealing a failed or JSON hover-preview iframe', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    vi.spyOn(firstCard, 'getBoundingClientRect').mockReturnValue({
+      left: 20, top: 420, width: 320, height: 196, right: 340, bottom: 616, x: 20, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      firstCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    expect(hoverCard).not.toBeNull();
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+    const src = iframe.getAttribute('src') ?? '';
+    expect(src).toContain('/motion-api/games/plants-vs-zombies/play/index.html');
+    expect(src).toContain('gameStartup=1');
+    expect(src).toContain('audioBridge=1');
+    expect(src).toContain('omMuted=1');
+
+    // Simulate a 503 template-fetch error stub posting opengame:startup='failed' right as iframe load fires.
+    act(() => {
+      iframe.dispatchEvent(new Event('load'));
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'failed' },
+      }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+    expect(hoverCard.querySelector('iframe.om-editorial-hover-frame')).toBeNull();
+    expect(hoverCard.querySelector('img.om-editorial-hover-poster')).not.toBeNull();
+  } finally {
+    rafSpy.mockRestore();
+  }
+});
+
+it('reveals the hover-preview iframe once HTML loads cleanly and respects Cocos loading/ready states', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="en">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const goldMinerCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="gold-miner"]')!;
+    vi.spyOn(goldMinerCard, 'getBoundingClientRect').mockReturnValue({
+      left: 360, top: 420, width: 200, height: 120, right: 560, bottom: 540, x: 360, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      goldMinerCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+
+    // Cocos reports loading before scene mount: stay on poster even after native load.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'loading' },
+      }));
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+
+    // Once Cocos reports ready, fade in the live preview.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'ready' },
+      }));
+    });
+    expect(hoverCard.getAttribute('data-live')).toBe('true');
+  } finally {
+    rafSpy.mockRestore();
+  }
+});
+
+it('falls back to poster when a same-origin hover-preview iframe loads a non-HTML JSON error document', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    vi.spyOn(firstCard, 'getBoundingClientRect').mockReturnValue({
+      left: 20, top: 420, width: 320, height: 196, right: 340, bottom: 616, x: 20, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      firstCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+
+    Object.defineProperty(iframe, 'contentDocument', {
+      configurable: true,
+      value: { contentType: 'application/json' },
+    });
+
+    act(() => {
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+    expect(hoverCard.querySelector('iframe.om-editorial-hover-frame')).toBeNull();
   } finally {
     rafSpy.mockRestore();
   }
