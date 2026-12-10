@@ -204,7 +204,7 @@ describe('@openmotion/observability/browser', () => {
   });
 
   it('reports a thrown non-Error as an Error naming only its kind, live and from the boot buffer', async () => {
-    const typed = { prompt: 'typed prompt', token: 'amr-tmp-0123456789abcdef' };
+    const typed = { prompt: 'typed prompt', pasted: 'amr-tmp-0123456789abcdef' };
     const { sdk } = createFakeSdk();
     let loadSdk!: (loaded: SentryBrowserSdkLike) => void;
     initBrowserObservability({
