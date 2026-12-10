@@ -168,6 +168,7 @@ export function MonetizationGateModal() {
   const lastReturnCheckAtRef = useRef(0);
   const recoveredNotifiedRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
   const activeGateRef = useRef<MonetizationGateRequest | null>(null);
   activeGateRef.current = gate;
 
@@ -373,7 +374,9 @@ export function MonetizationGateModal() {
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
   const title = presentation.title;
-  const description = presentation.description;
+  const description = isUltraTopUpOnly
+    ? t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.')
+    : presentation.description;
 
   function handleDismiss() {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
@@ -563,6 +566,9 @@ export function MonetizationGateModal() {
       <Dialog.Portal>
         <Dialog.Backdrop className="om-mg-backdrop" />
         <Dialog.Popup
+          ref={popupRef}
+          tabIndex={-1}
+          initialFocus={popupRef}
           className="om-mg-popup"
           data-paid="true"
           data-campaign={campaign ? 'year-end' : undefined}
@@ -670,7 +676,7 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
-              {t('Not now')}
+              {isUltraTopUpOnly ? t('Close') : t('Not now')}
             </Button>
             {isPastDue && gate.onRecovered && !recovered && (
               <Button

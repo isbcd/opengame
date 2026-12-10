@@ -861,10 +861,12 @@ it('reports Explore once per arrival and its home blocks, index links and top na
   expect(location.pathname).toBe('/model-hub/seedance-2-5');
   await traverse(-1);
   expect(page().explore).toBe(true);
-  await waitForMount(() => inside('.om-capability-index', 'Cinema Studio'), 'capability index');
-  await act(async () => inside('.om-capability-index', 'Cinema Studio').click());
-  expect(clicks().at(-1)).toMatchObject({ page_name: 'explore', area: 'capability_index', element: 'open_studio', studio_id: 'cinema' });
-  await act(async () => inside('.om-cinema-home', 'Create video').click());
+  await waitForMount(() => inside('.om-capability-index', 'Game Studio'), 'capability index');
+  await act(async () => inside('.om-capability-index', 'Game Studio').click());
+  expect(clicks().at(-1)).toMatchObject({ page_name: 'explore', area: 'capability_index', element: 'open_studio', studio_id: 'game' });
+  await traverse(-1);
+  await waitForMount(() => inside('.om-capability-index', 'Create video'), 'capability index generation');
+  await act(async () => inside('.om-capability-index', 'Create video').click());
   expect(location.pathname).toBe('/create/text-to-video');
   await waitForMount(() => container.querySelector('.om-home-topnav'), 'home top bar');
   await click('Design Studio');
@@ -1334,8 +1336,9 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     unobserve() {}
     disconnect() {}
   });
-  // Only intervals are faked, so the hint timer is controlled while mounting still uses real timeouts.
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  // Only Date + intervals are faked (pinned before Year-End Hero takeover) so mounting still uses real timeouts.
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(Date.parse('2026-12-09T12:00:00+08:00'));
   try {
   await mount(); await click('Explore');
   const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
@@ -1568,7 +1571,7 @@ it('keeps Agent Skills available while the 3D studio is pending and preserves th
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: 'three-js', community: '3d-motion' });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
   expect(container.querySelector('.om-specialty-intro .om-specialty-status')?.textContent).toBe('Coming soon');
-  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
   expect(container.querySelector('.om-specialty-intro .om-specialty-actions')).toBeNull();
   expect(container.querySelector('.om-studio-template-shelf')).not.toBeNull();
   expect([...container.querySelectorAll('.om-skills-grid [data-skill-id]')].map(node => node.getAttribute('data-skill-id'))).toEqual([
@@ -1594,7 +1597,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
   // Clicking a studio from the top bar enters Studio Mode: top bar hides, Super Agent sidebar docks with 3 studio switchers.
@@ -1648,7 +1651,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   await click('游戏工作室');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
@@ -1866,20 +1869,24 @@ it('opens image editing from top-bar Image tabs and returns to the same Explore 
   expect(feed.scrollTop).toBe(320);
 });
 
-it('opens a technique from the full Explore skill index in its dedicated studio', async () => {
+it('opens a technique from the Explore footer Skills link and returns through history', async () => {
   await mount(); await click('Explore');
-  const index = container.querySelector('.om-index-skills')!;
-  const category = [...index.querySelectorAll('button')].find(node => node.textContent === 'Motion techniques')!;
+  const skillsLink = container.querySelector<HTMLButtonElement>('.om-index-skills .om-subtitle button')!;
+  await act(async () => skillsLink.click());
+  expect(page()).toMatchObject({ skills: true, skillCategory: null, skill: null });
+  await waitForMount(() => container.querySelector('.om-skills-page'), 'skills page');
+  const category = [...container.querySelectorAll<HTMLButtonElement>('.om-skills-toolbar button')].find(node => node.textContent === 'Motion techniques')!;
   await act(async () => category.click());
   const { motionSkills } = await import('./skillCatalog');
   const techniques = motionSkills.filter(skill => skill.category === 'Motion techniques');
-  const links = [...index.querySelectorAll<HTMLButtonElement>('.om-index-skill-links button')];
-  expect(links).toHaveLength(techniques.length);
-  await act(async () => links[techniques.findIndex(skill => skill.id === 'three-js')].click());
-  expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: 'three-js' });
+  const cards = [...container.querySelectorAll<HTMLButtonElement>('.om-skills-page [data-skill-id]')];
+  expect(cards).toHaveLength(techniques.length);
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-skills-page [data-skill-id="three-js"]')!.click());
+  expect(page()).toMatchObject({ skills: true, skill: 'three-js' });
+  await traverse(-1);
+  expect(page()).toMatchObject({ skills: true, skill: null });
   await traverse(-1);
   expect(page().explore).toBe(true);
-  expect(index.querySelector('.om-index-skill-links')).not.toBeNull();
 });
 
 it.each([
@@ -1943,7 +1950,7 @@ it.each(['text-to-video', 'image-to-video'])('shows Coming soon for a direct 3D 
   expect(container.querySelector('.om-asset-tabs')).toBeNull();
   expect(container.querySelector('[aria-label="Asset draft"]')).toBeNull();
   expect(button('3D Creative Skills')).toBeDefined();
-  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/open-design');
   await click('3D Creative Skills');
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: null });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
@@ -2185,7 +2192,7 @@ it('opens the same libraries from the home capability index and filtered Explore
   const templatesUrl = location.href;
   await click('Close template library');
 
-  expect(button('Plugins')).toBeUndefined();
+  expect(button('Plugins')).toBeTruthy();
   expect(container.querySelector('.om-home-topnav')?.textContent).not.toContain('Skills');
   const footerSkills = container.querySelector<HTMLButtonElement>('.om-explore-host:not([hidden]) .om-index-skills .om-subtitle button')!;
   const openAndClose = async (trigger: HTMLButtonElement) => {
@@ -2297,8 +2304,8 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 });
 
 it.each([
-  ['2026-12-15T12:00:00+08:00', false],
-  ['2026-12-10T12:00:00+08:00', true],
+  ['2027-01-01T12:00:00+08:00', false],
+  ['2026-12-10T18:00:00+08:00', true],
 ] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));

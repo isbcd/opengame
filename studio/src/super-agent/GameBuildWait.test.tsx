@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, translate, type Locale } from '../i18n/I18n';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from '../motion/campaignAttribution';
 import { BUILD_TAKING_LONG_MS, formatBuildElapsed, GameBuildWaitBanner, GameBuildWaitStage } from './GameBuildWait';
@@ -16,7 +16,12 @@ function mount(node: React.ReactNode, locale: Locale = 'en') {
   return { container, unmount: () => act(() => root.unmount()) };
 }
 
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
 
@@ -71,6 +76,27 @@ describe('GameBuildWaitStage', () => {
       expect(onPlay).toHaveBeenCalledTimes(1);
       unmount();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the Year-End speedup strip for Ultra accounts and keeps Play games while you wait primary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+    const fetchMock = vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ultra@example.com' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { container, unmount } = mount(
+        <GameBuildWaitStage startedAt={Date.now() - 30_000} onPlayWhileWaiting={() => {}} />,
+      );
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(container.querySelector('.om-sa-build-wait-yearend')).toBeNull();
+      const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
+      expect(play?.getAttribute('data-primary')).toBe('true');
+      expect(play?.getAttribute('data-secondary')).toBeNull();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });

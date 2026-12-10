@@ -33,7 +33,7 @@ export function PricingEntry({
   const isUltra = isUltraPlanTier(activePlan);
   const isMax = isMaxPlanTier(activePlan);
   const showCampaignOffer = campaign && !isUltra;
-  const label = t(isUltra ? 'Pricing' : signedIn ? 'Upgrade' : 'Pricing');
+  const label = t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
   const aria = showCampaignOffer
     ? (isMax
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`

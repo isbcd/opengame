@@ -123,7 +123,11 @@
   background: color-mix(in srgb, var(--motion-creation-home-accent) 88%, var(--motion-strong));
   color: var(--motion-creation-home-accent-ink);
   text-decoration: none;
-  outline: none;
+}
+
+.cta:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
 }
 
 .bar[data-campaign="year-end"] .cta {

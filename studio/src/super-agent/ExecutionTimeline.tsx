@@ -5,6 +5,7 @@ import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  hasStreamingChoiceCardFence,
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
@@ -29,7 +30,7 @@ import {
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
@@ -52,10 +53,10 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
-import { ChoiceCard, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
+import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
-export type { SuperAgentChoiceCardSubmit };
+export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
   id: string;
@@ -69,6 +70,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   hasRunning: boolean;
+  hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
   durationMs?: number;
 };
@@ -235,8 +237,10 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
     const allAssistant = group.rest.filter(
-      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length),
+      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || Boolean(m.choiceCardStreaming) || !m.artifactIds?.length),
     );
+    const hasStreamingChoiceCard = isCurrentRunningTurn
+      && allAssistant.some(m => !m.choiceCard && (Boolean(m.choiceCardStreaming) || hasStreamingChoiceCardFence(m.text)));
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -386,6 +390,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       hasRunning,
+      hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
       durationMs,
     };
@@ -2236,6 +2241,7 @@ export function ExecutionTimeline({
   onApprove,
   onContinue,
   onSubmitChoiceCard,
+  onChoiceCardDraftChange,
   agentRecovery,
   onSignInAgent,
   onSwitchAgent,
@@ -2269,6 +2275,7 @@ export function ExecutionTimeline({
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
+  onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
@@ -2644,12 +2651,25 @@ export function ExecutionTimeline({
                               isLatestTurn={isLastTurn}
                               disabled={busy || sending || Boolean(chat.approvals?.length)}
                               onSubmit={onSubmitChoiceCard}
+                              onDraftChange={onChoiceCardDraftChange}
                             />
                           )}
                         </div>
                       </article>
                     );
                   })}
+
+                  {isActiveTurn && turn.hasStreamingChoiceCard && !turn.assistantItems.some(m => Boolean(m.choiceCard)) && (
+                    <div
+                      className="om-sa-choice-streaming"
+                      data-choice-card-streaming="true"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <Sparkle size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
+                      <span>{t('Preparing direction choices…')}</span>
+                    </div>
+                  )}
 
                   {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
                     <div className="om-sa-action-cards">
@@ -3229,6 +3249,11 @@ function TurnTimeoutCard({
   );
 }
 
+// Keys of monetization gate cards that already recovered and triggered auto-resume (survives remounts).
+const recoveredGateKeys = new Set<string>();
+/** Test-only: clear recovered gate action card state. */
+export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
+
 export function GateActionCard({
   card,
   handoffKey,
@@ -3261,28 +3286,64 @@ export function GateActionCard({
       campaign,
       ...(cardTargetTier ? { targetTier: cardTargetTier } : {}),
     });
+  const gateKey = handoffKey ?? card.id;
+  const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
   useEffect(() => {
-    if (!hookId || reportedRef.current) return;
+    setRecovered(recoveredGateKeys.has(gateKey));
+  }, [gateKey]);
+
+  useEffect(() => {
+    if (!hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
       ...yearEnd,
     });
-  }, [hookId, entryId, campaign, yearEnd]);
+  }, [hookId, entryId, campaign, yearEnd, recovered]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp });
+  const { account } = useAccountSummary({ eager: isTopUp && !recovered });
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
   const quotaPercent = isTopUp && account?.state === 'signed-in'
     ? quotaShare(account.quota)
     : null;
+
+  const handleRecovered = onResume
+    ? async () => {
+        await onResume(card, { key: gateKey });
+        recoveredGateKeys.add(gateKey);
+        setRecovered(true);
+      }
+    : undefined;
+
+  if (recovered) {
+    const recoveredTitle = t(
+      isTopUp
+        ? 'Balance topped up — continuing your request'
+        : isBillingAttention
+          ? 'Billing updated — continuing your request'
+          : 'Plan upgraded — continuing your request',
+    );
+    return (
+      <div className="om-sa-action-card" data-kind={card.kind} data-recovered="true" role="status" aria-label={recoveredTitle}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name="checkbox-circle-line" size={15} />
+            </span>
+            <strong>{recoveredTitle}</strong>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   function handleTrigger() {
     if (hookId) {
@@ -3301,7 +3362,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3316,7 +3377,7 @@ export function GateActionCard({
         hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
         ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3328,7 +3389,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3341,7 +3402,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3384,7 +3445,7 @@ export function GateActionCard({
       studioId: 'game',
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
-      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
     });
   }
 

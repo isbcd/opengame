@@ -11,6 +11,7 @@ import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
   failureCardHookId,
+  getMonetizationGateSnapshot,
   handleMonetizationGateError,
   openBalanceGate,
   openConcurrencyGate,
@@ -766,5 +767,103 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     });
     expect(onRecovered).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
+  });
+
+  it('uses pure top-up copy and a neutral Close button for Ultra balance gates', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    vi.mocked(gatewayRequest).mockResolvedValueOnce({
+      state: 'signed-in',
+      plan: 'ultra',
+      balance: '0.00',
+      quota: { remainingPercent: 0 },
+      billingUnavailable: false,
+    });
+
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="zh-CN"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'insufficient_balance' });
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+    expect(dialog.textContent).toContain('充值额度即可继续生成');
+    expect(dialog.textContent).not.toContain('升级套餐');
+    expect(dialog.textContent).not.toContain('暂不升级');
+    expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('关闭');
+    expect(dialog.querySelector('[data-testid="monetization-gate-cta"]')?.textContent).toBe('去充值');
+    expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
+  });
+
+  it('renders FailureCardGateButton for failed 402 jobs and wires onRecovered to onRetryJob', async () => {
+    const { FailureCardGateButton } = await import('./FailureCardGateButton');
+    const onRetryJob = vi.fn();
+    const failedJob = {
+      id: 'job-402',
+      state: 'failed' as const,
+      modality: 'image' as const,
+      prompt: 'neon pixel sword',
+      model: { id: 'account:nano-3', provider: 'account' as const, modelId: 'nano-3', label: 'Nano3', modality: 'image' as const, mode: 'text-to-image' as const, source: 'live' as const },
+      parameters: {},
+      requestHash: 'hash-1',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      phase: 'failed',
+      error: '402 Insufficient balance to run this generation',
+      errorCode: 'insufficient_balance',
+      assets: [],
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <FailureCardGateButton job={failedJob} pageName="creative_studio" studioId="design" onRetryJob={onRetryJob} />
+        </I18nProvider>,
+      );
+    });
+
+    const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
+    expect(btn).not.toBeNull();
+    expect(btn!.textContent).toBe('Top up or upgrade');
+    await act(async () => { btn!.click(); });
+
+    const snap = getMonetizationGateSnapshot();
+    expect(snap).toMatchObject({ kind: 'balance', studioId: 'design', modality: 'image', hookId: 'failure_card_topup' });
+    expect(snap?.onRecovered).toBeTypeOf('function');
+    await snap?.onRecovered?.();
+    expect(onRetryJob).toHaveBeenCalledExactlyOnceWith(failedJob);
+  });
+
+  it('converges GateActionCard top_up card into a quiet recovered state after onResume succeeds', async () => {
+    const { GateActionCard, resetGateActionRecovered } = await import('../../super-agent/ExecutionTimeline');
+    resetGateActionRecovered();
+    const onResume = vi.fn().mockResolvedValue(undefined);
+    const card = { id: 'card-topup-1', kind: 'top_up' as const };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <GateActionCard card={card} handoffKey="chat-1:turn-1:card-topup-1" onResume={onResume} />
+        </I18nProvider>,
+      );
+    });
+
+    const cta = container.querySelector<HTMLButtonElement>('[data-primary]')!;
+    expect(container.querySelector('[data-tone="warn"]')).not.toBeNull();
+    await act(async () => { cta.click(); });
+
+    const snap = getMonetizationGateSnapshot();
+    expect(snap?.kind).toBe('balance');
+    await act(async () => { await snap?.onRecovered?.(); });
+
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
+    expect(container.querySelector('[data-tone="warn"]')).toBeNull();
+    expect(container.querySelector('[data-primary]')).toBeNull();
+    expect(container.textContent).toContain('额度已补充');
+    resetGateActionRecovered();
   });
 });

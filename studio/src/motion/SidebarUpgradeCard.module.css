@@ -56,6 +56,17 @@
     var(--motion-yearend-arcade-ink-deep);
 }
 
+:global([data-theme="paper"]) .card[data-campaign="year-end"]:hover {
+  background:
+    radial-gradient(
+      ellipse 126% 100% at 92% 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent) 48%,
+      transparent 82%
+    ),
+    var(--motion-inset);
+}
+
 .cardCollapsed {
   flex-direction: row;
   align-items: center;
@@ -82,11 +93,19 @@
   text-decoration: none;
 }
 
-.compactLink:focus-visible,
-:global(:root[data-motion-ui]) .compactLink:is(:focus, :focus-visible),
-:global(:root[data-motion-ui]) .toggleBtn:is(:focus, :focus-visible),
-:global(:root[data-motion-ui]) .cta:is(:focus, :focus-visible) {
+.compactLink:focus:not(:focus-visible),
+:global(:root[data-motion-ui]) .compactLink:focus:not(:focus-visible),
+:global(:root[data-motion-ui]) .toggleBtn:focus:not(:focus-visible),
+:global(:root[data-motion-ui]) .cta:focus:not(:focus-visible) {
   outline: none;
+}
+
+.compactLink:focus-visible,
+:global(:root[data-motion-ui]) .compactLink:focus-visible,
+:global(:root[data-motion-ui]) .toggleBtn:focus-visible,
+:global(:root[data-motion-ui]) .cta:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
 }
 
 .compactLink .price,
@@ -97,7 +116,7 @@
 
 .header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--motion-space-6);
   min-width: 0;
@@ -105,7 +124,7 @@
 
 .titleGroup {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--motion-space-6);
   min-width: 0;
 }
@@ -148,6 +167,11 @@
   font-weight: var(--motion-weight-semibold);
   line-height: var(--motion-leading-tight);
   letter-spacing: -0.01em;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.cardCollapsed .title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,7 +258,8 @@
 }
 
 .toggleBtn:focus-visible {
-  outline: none;
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
   background: color-mix(in srgb, var(--motion-text) 10%, transparent);
 }
 
@@ -278,9 +303,8 @@
 
 .perkText {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .perkText strong {
@@ -325,7 +349,8 @@
 }
 
 .cta:focus-visible {
-  outline: none;
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
 }
 
 /* Crisp pure-white primary CTA paired with the obsidian-violet campaign card */

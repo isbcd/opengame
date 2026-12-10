@@ -125,7 +125,7 @@ it('registers every reported campaign event in the closed schema', () => {
 });
 
 it('shows the campaign only inside its window and drops campaign fields afterwards', async () => {
-  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-12-10T00:00:00+08:00'));
+  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-12-10T17:00:00+08:00'));
   expect(BLACK_FRIDAY_ENDS_AT).toBe(Date.parse('2027-01-02T00:00:00+08:00'));
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT)).toBe(true);
@@ -215,20 +215,20 @@ it('keeps the Pricing entry plain without promo or Free credits badge before the
   expect(container.textContent).toContain('Pricing');
 });
 
-it('repeats a 12-hour countdown anchored at 2026-12-10 00:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
-  expect(readBlackFridayCountdown(Date.parse('2026-12-10T00:00:00+08:00'))).toEqual({
+it('repeats a 12-hour countdown anchored at 2026-12-10 17:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T17:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-10T06:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T23:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-10T11:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T04:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-10T12:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T05:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T00:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T17:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
   expect(readBlackFridayCountdown(Date.parse('2027-01-01T18:00:00+08:00'))).toEqual({
@@ -405,6 +405,21 @@ it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-
   expect(ultraLink.textContent).toBe('Pricing');
   expect(ultraLink.textContent).not.toContain('-60%');
   vi.unstubAllGlobals();
+});
+
+it('falls back to neutral Pricing for signed-in Free–Max accounts outside the campaign window', async () => {
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'plus', user: { email: 'ada@example.com' } })));
+  try {
+    await act(async () => { root.render(<I18nProvider key="off-season" initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const link = container.querySelector('a')!;
+    expect(link.getAttribute('data-campaign')).toBe('standard');
+    expect(link.textContent).toBe('定价');
+    expect(link.getAttribute('aria-label')).toBe('定价');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('navigates Pricing links in the same tab in a top-level browser and uses _blank in the desktop app', () => {

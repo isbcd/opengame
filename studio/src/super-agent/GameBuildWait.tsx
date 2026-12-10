@@ -127,7 +127,7 @@ export function GameBuildWaitStage({
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
-  const { account } = useAccountSummary({ eager: false });
+  const { account } = useAccountSummary();
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   const showYearEndStrip = campaign && !(account?.state === 'signed-in' && isUltraPlanTier(account.plan));
   const yearEndHref = campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'game', modality: 'all' });

@@ -11,6 +11,7 @@ import {
 import {
   extractSuperAgentChoiceCardFromText,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   resolveSuperAgentTurnTrack,
   sanitizeSuperAgentChoiceCard,
@@ -67,7 +68,11 @@ test('dual-track resolver locks eval/failFast/template/remix/follow-up/handoff/U
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, hasExternalHandoff: true }).interactionTrack, 'direct');
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, promptText: 'Make a game like https://example.com/demo' }).interactionTrack, 'direct');
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, isCoding: true, mode: 'coding' }).interactionTrack, 'direct');
-  assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'motion', resolvedIntent: 'video' }).interactionTrack, 'direct');
+  assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'audio', resolvedIntent: 'audio' }).interactionTrack, 'direct');
+  assert.deepEqual(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'motion', resolvedIntent: 'video' }), {
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
 
   // Clear classic genres lock direct (both EN and ZH), while open-ended genres remain creative-align.
   for (const classic of [
@@ -370,20 +375,22 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   assert.equal(afterTurn1.state, 'idle');
   assert.equal(afterTurn1.interactionTrack, 'creative-align');
   assert.equal(afterTurn1.supportsChoiceCard, true);
-  assert.match(capturedPrompts[0], /interaction track: creative-align \(supportsChoiceCard=true, conceptArtOptionAllowed=true\)/);
+  // Card-capable Turn 1 omits <clarification> from L4 so the Agent decides freely per L1.
+  assert.doesNotMatch(capturedPrompts[0], /<clarification>/);
+  assert.match(capturedPrompts[0], /<opendesign_turn_context><entry_mode>game<\/entry_mode>/);
 
   const turn1Assistant = afterTurn1.messages.find(m => m.role === 'assistant');
   assert.ok(turn1Assistant);
   assert.equal(turn1Assistant.text, 'Let us align the core direction before I start building:');
   assert.ok(turn1Assistant.choiceCard);
   assert.equal(turn1Assistant.choiceCard.id, 'align-cozy-cafe');
-  assert.equal(turn1Assistant.choiceCard.conceptArtOption?.enabled, true);
-  assert.equal(turn1Assistant.choiceCard.conceptArtOption?.defaultChecked, false);
+  // Concept art switch is retired from Choice Cards.
+  assert.equal(turn1Assistant.choiceCard.conceptArtOption, undefined);
   assert.equal(turn1Assistant.choiceCard.submitted, undefined);
 
-  // Turn 2 submits choiceCardResponse with concept art opted in WITHOUT resending mode/contextTags/hiddenInstructions;
-  // server-side fallback MUST preserve the originating Turn 1 Studio mode and directives for the build turn.
-  nextReply = 'Starting build with your chosen direction and concept art anchor.';
+  // Turn 2 submits choiceCardResponse WITHOUT resending mode/contextTags/hiddenInstructions;
+  // server-side fallback MUST preserve the originating Turn 1 Studio mode and directives and forbid further clarification in L4.
+  nextReply = 'Starting build with your chosen direction.';
   await manager.start(chat.id, {
     requestId: 'req-turn-2',
     text: 'Proceed with these choices:\n- Core loop: Cozy decorating',
@@ -402,8 +409,8 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   assert.equal(afterTurn2.supportsChoiceCard, false);
   assert.match(capturedPrompts[1], /Mode\/Skill: game \| Selected parameters: Portrait 9:16/);
   assert.match(capturedPrompts[1], /Orientation preference: portrait 9:16/);
-  assert.match(capturedPrompts[1], /interaction track: direct \(supportsChoiceCard=false\)/);
-  assert.match(capturedPrompts[1], /Turn 2 concept art style anchor opted in/);
+  assert.match(capturedPrompts[1], /<clarification>forbid<\/clarification>/);
+  assert.doesNotMatch(capturedPrompts[1], /Turn 2 concept art style anchor opted in/);
 
   const persistedTurn2User = [...afterTurn2.messages].reverse().find(m => m.role === 'user');
   assert.equal(persistedTurn2User?.mode, 'game');
@@ -413,27 +420,25 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   const persistedTurn1Assistant = afterTurn2.messages.find(m => m.id === turn1Assistant.id);
   assert.ok(persistedTurn1Assistant?.choiceCard?.submitted);
   assert.deepEqual(persistedTurn1Assistant.choiceCard.submitted.selections, { loop: ['idle-decor'] });
-  assert.equal(persistedTurn1Assistant.choiceCard.submitted.generateConceptArt, true);
+  assert.equal(persistedTurn1Assistant.choiceCard.submitted.generateConceptArt, false);
   assert.equal(persistedTurn1Assistant.choiceCard.submitted.usedDefaults, false);
 
-  // 2) paidGenerationPolicy === 'forbid' strips conceptArtOption even when media is available.
+  // 2) Non-card client on blank Turn 1 emits <clarification>no_card</clarification> and never attaches a Choice Card.
   nextReply = emittedCardBlock;
-  const forbidChat = await manager.create({ engine: 'claude', intent: 'game' });
-  await manager.start(forbidChat.id, {
-    requestId: 'req-forbid-1',
+  const noCardChat = await manager.create({ engine: 'claude', intent: 'game' });
+  await manager.start(noCardChat.id, {
+    requestId: 'req-nocard-1',
     text: 'Make a cozy cat cafe management game',
     mode: 'game',
-    interactionTrack: 'creative-align',
-    supportsChoiceCard: true,
-    paidGenerationPolicy: 'forbid',
+    supportsChoiceCard: false,
   }, runtime);
-  const afterForbid = await manager.waitForChat(forbidChat.id);
-  const forbidAssistant = afterForbid.messages.find(m => m.role === 'assistant');
-  assert.ok(forbidAssistant?.choiceCard);
-  assert.equal(forbidAssistant.choiceCard.conceptArtOption, undefined);
-  assert.match(capturedPrompts[2], /conceptArtOptionAllowed=false/);
+  const afterNoCard = await manager.waitForChat(noCardChat.id);
+  const noCardAssistant = afterNoCard.messages.find(m => m.role === 'assistant');
+  assert.ok(noCardAssistant);
+  assert.equal(noCardAssistant.choiceCard, undefined);
+  assert.match(capturedPrompts[2], /<clarification>no_card<\/clarification>/);
 
-  // 3) failFastOnApproval: true (eval run) LOCKS direct and NEVER attaches a choiceCard even if model emits one.
+  // 3) failFastOnApproval: true (eval run) LOCKS direct, emits <clarification>forbid</clarification>, and NEVER attaches a choiceCard.
   const evalChat = await manager.create({ engine: 'claude', intent: 'game' });
   await manager.start(evalChat.id, {
     requestId: 'req-eval-1',
@@ -446,12 +451,13 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   const afterEval = await manager.waitForChat(evalChat.id);
   assert.equal(afterEval.interactionTrack, 'direct');
   assert.equal(afterEval.supportsChoiceCard, false);
+  assert.match(capturedPrompts[3], /<clarification>forbid<\/clarification>/);
   const evalAssistant = afterEval.messages.find(m => m.role === 'assistant');
   assert.ok(evalAssistant);
   assert.equal(evalAssistant.choiceCard, undefined);
   assert.doesNotMatch(evalAssistant.text, /opendesign-choice-card/);
 
-  // 4) Clear classic genre ("Build Tetris") LOCKS direct even in interactive Studio creative-align.
+  // 4) Clear classic genre ("Build Tetris") LOCKS direct and emits <clarification>forbid</clarification>.
   const tetrisChat = await manager.create({ engine: 'claude', intent: 'game' });
   await manager.start(tetrisChat.id, {
     requestId: 'req-tetris-1',
@@ -463,9 +469,23 @@ test('SuperAgentConversations runs stateless 2-turn Choice Card flow, enforces c
   const afterTetris = await manager.waitForChat(tetrisChat.id);
   assert.equal(afterTetris.interactionTrack, 'direct');
   assert.equal(afterTetris.supportsChoiceCard, false);
+  assert.match(capturedPrompts[4], /<clarification>forbid<\/clarification>/);
   assert.equal(afterTetris.messages.find(m => m.role === 'assistant')?.choiceCard, undefined);
 
-  // 5) Media unavailable strips conceptArtOption even when paidGenerationPolicy is 'auto'.
+  // 5) Blank zero-cue super-agent entry with card-capable client allows Choice Card without emitting <clarification>.
+  const zeroCueChat = await manager.create({ engine: 'claude' });
+  await manager.start(zeroCueChat.id, {
+    requestId: 'req-zerocue-1',
+    text: 'Make something about cats',
+    supportsChoiceCard: true,
+  }, runtime);
+  const afterZeroCue = await manager.waitForChat(zeroCueChat.id);
+  assert.equal(afterZeroCue.interactionTrack, 'creative-align');
+  assert.equal(afterZeroCue.supportsChoiceCard, true);
+  assert.doesNotMatch(capturedPrompts[5], /<clarification>/);
+  assert.ok(afterZeroCue.messages.find(m => m.role === 'assistant')?.choiceCard);
+
+  // 6) Media unavailable still emits Choice Card cleanly with no conceptArtOption.
   const offlineMediaManager = new SuperAgentConversations(store, {
     resolve: async () => '/usr/local/bin/claude',
     runClaude: runClaudeMock,
@@ -608,7 +628,10 @@ test('SuperAgentConversations strips streaming choice-card fences from live read
   const liveAssistant = liveSnapshot.messages.find(m => m.role === 'assistant');
   assert.ok(liveAssistant);
   assert.equal(liveAssistant.text, 'Pick a direction before I build:');
+  assert.equal(liveAssistant.choiceCardStreaming, true);
   assert.doesNotMatch(liveAssistant.text, /opendesign-choice-card|stream-card-1/);
+  assert.equal(hasStreamingChoiceCardFence('Intro\n```opendesign-choice-card\n{"id":"x"'), true);
+  assert.equal(hasStreamingChoiceCardFence('Plain code:\n```ts\nconst x = 1;\n```'), false);
 
   releaseMidStream();
   const completed = await manager.waitForChat(chat.id);
@@ -616,6 +639,7 @@ test('SuperAgentConversations strips streaming choice-card fences from live read
   assert.equal(completed.state, 'idle');
   assert.equal(finalAssistant?.text, 'Pick a direction before I build:');
   assert.equal(finalAssistant?.choiceCard?.id, 'stream-card-1');
+  assert.equal(finalAssistant?.choiceCardStreaming, undefined);
 
   // 2) Interrupted/truncated Turn 1 strips unclosed choice-card JSON from persisted message text.
   mode = 'truncated-error';
@@ -660,8 +684,11 @@ test('harmonized dual-track alignment rules remove unconditional Never-ask defau
   }
 
   for (const instructions of [SUPER_AGENT_INSTRUCTIONS, CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
-    assert.match(instructions, /creative-align/);
+    assert.match(instructions, /Bounded clarification \(max 1 turn\)/);
+    assert.match(instructions, /<clarification>/);
     assert.match(instructions, /opendesign-choice-card/);
-    assert.match(instructions, /conceptArtOptionAllowed=true/);
+    assert.match(instructions, /no `conceptArtOption`/);
+    assert.match(instructions, /<clarification>no_card<\/clarification>/);
+    assert.match(instructions, /<clarification>forbid<\/clarification>/);
   }
 });
