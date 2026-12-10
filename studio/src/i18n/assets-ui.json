@@ -478,7 +478,16 @@
     "Generated (asset picker)": "生成",
     "Try preset": "试拍",
     "Collapse composer": "收起生成框",
-    "Expand composer": "展开生成框"
+    "Expand composer": "展开生成框",
+    "@Reference image": "@参考图",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "镜头环绕 {reference}，雨滴悬停在城市夜色中。",
+    "Add references": "添加参考",
+    "Add character and scene references to set the style of your video.": "添加人物、场景等参考，确定视频风格。",
+    "Enter a prompt": "输入提示词",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "描述镜头运动与画面内容，并设置时长、比例与清晰度。",
+    "Preview your video, download it or keep refining it.": "预览成片，一键下载或继续迭代优化。",
+    "Recreate this shot": "试拍同款",
+    "Video preview": "视频预览"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -628,7 +637,16 @@
     "Generated (asset picker)": "生成",
     "Try preset": "試す",
     "Collapse composer": "作成バーを折りたたむ",
-    "Expand composer": "作成バーを展開"
+    "Expand composer": "作成バーを展開",
+    "@Reference image": "@参照画像",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "カメラが{reference}の周りを回り、夜の街に雨粒が浮かんでいる。",
+    "Add references": "参照素材を追加",
+    "Add character and scene references to set the style of your video.": "人物やシーンの参照素材を追加し、動画のスタイルを決めます。",
+    "Enter a prompt": "プロンプトを入力",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "カメラの動きと映像の内容を記述し、長さ、縦横比、解像度を設定します。",
+    "Preview your video, download it or keep refining it.": "動画をプレビューしてダウンロードするか、さらに調整します。",
+    "Recreate this shot": "同じショットを試す",
+    "Video preview": "動画プレビュー"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -778,7 +796,16 @@
     "Generated (asset picker)": "생성",
     "Try preset": "체험",
     "Collapse composer": "생성 창 접기",
-    "Expand composer": "생성 창 펼치기"
+    "Expand composer": "생성 창 펼치기",
+    "@Reference image": "@참조 이미지",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "카메라가 {reference} 주위를 돌고, 밤의 도시 위로 빗방울이 공중에 멈춰 있다.",
+    "Add references": "참조 자료 추가",
+    "Add character and scene references to set the style of your video.": "인물과 장면의 참조 자료를 추가해 영상 스타일을 정하세요.",
+    "Enter a prompt": "프롬프트 입력",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "카메라 움직임과 장면을 설명하고 길이, 화면비, 해상도를 설정하세요.",
+    "Preview your video, download it or keep refining it.": "영상을 미리 보고 다운로드하거나 계속 다듬으세요.",
+    "Recreate this shot": "같은 장면 만들기",
+    "Video preview": "동영상 미리보기"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -928,7 +955,16 @@
     "Generated (asset picker)": "Erstellt",
     "Try preset": "Testen",
     "Collapse composer": "Eingabefeld einklappen",
-    "Expand composer": "Eingabefeld ausklappen"
+    "Expand composer": "Eingabefeld ausklappen",
+    "@Reference image": "@Referenzbild",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "Die Kamera umkreist {reference}, während Regentropfen über der nächtlichen Stadt schweben.",
+    "Add references": "Referenzen hinzufügen",
+    "Add character and scene references to set the style of your video.": "Lege den Stil deines Videos mit Figuren- und Szenenreferenzen fest.",
+    "Enter a prompt": "Prompt eingeben",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Beschreibe Kamerafahrt und Handlung. Wähle dann Dauer, Seitenverhältnis und Auflösung.",
+    "Preview your video, download it or keep refining it.": "Sieh dir dein Video an, lade es herunter oder verfeinere es weiter.",
+    "Recreate this shot": "Diese Aufnahme nachstellen",
+    "Video preview": "Videovorschau"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1078,7 +1114,16 @@
     "Generated (asset picker)": "Généré",
     "Try preset": "Essayer",
     "Collapse composer": "Réduire la barre de création",
-    "Expand composer": "Développer la barre de création"
+    "Expand composer": "Développer la barre de création",
+    "@Reference image": "@Image de référence",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "La caméra tourne autour de {reference} tandis que les gouttes de pluie restent suspendues au-dessus de la ville la nuit.",
+    "Add references": "Ajouter des références",
+    "Add character and scene references to set the style of your video.": "Ajoutez des références de personnages et de décors pour définir le style de la vidéo.",
+    "Enter a prompt": "Saisir un prompt",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Décrivez le mouvement de caméra et l’action, puis réglez la durée, le format et la résolution.",
+    "Preview your video, download it or keep refining it.": "Visionnez la vidéo, téléchargez-la ou continuez à la retoucher.",
+    "Recreate this shot": "Recréer ce plan",
+    "Video preview": "Aperçu vidéo"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1228,7 +1273,16 @@
     "Generated (asset picker)": "Создано",
     "Try preset": "Пробовать",
     "Collapse composer": "Свернуть панель создания",
-    "Expand composer": "Развернуть панель создания"
+    "Expand composer": "Развернуть панель создания",
+    "@Reference image": "@Референс",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "Камера движется вокруг {reference}, а капли дождя висят в воздухе над ночным городом.",
+    "Add references": "Добавьте референсы",
+    "Add character and scene references to set the style of your video.": "Задайте стиль видео с помощью референсов персонажей и сцен.",
+    "Enter a prompt": "Введите промпт",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Опишите движение камеры и действие, задайте длительность, формат и разрешение.",
+    "Preview your video, download it or keep refining it.": "Посмотрите видео, скачайте его или продолжите доработку.",
+    "Recreate this shot": "Повторить этот кадр",
+    "Video preview": "Предпросмотр видео"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1378,7 +1432,16 @@
     "Generated (asset picker)": "Generado",
     "Try preset": "Probar",
     "Collapse composer": "Contraer barra de creación",
-    "Expand composer": "Expandir barra de creación"
+    "Expand composer": "Expandir barra de creación",
+    "@Reference image": "@Imagen de referencia",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "La cámara gira alrededor de {reference} mientras las gotas de lluvia quedan suspendidas sobre la ciudad de noche.",
+    "Add references": "Añadir referencias",
+    "Add character and scene references to set the style of your video.": "Añade referencias de personajes y escenarios para definir el estilo del vídeo.",
+    "Enter a prompt": "Escribir un prompt",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Describe el movimiento de la cámara y la acción, y ajusta la duración, el formato y la resolución.",
+    "Preview your video, download it or keep refining it.": "Previsualiza el vídeo, descárgalo o sigue ajustándolo.",
+    "Recreate this shot": "Recrear esta toma",
+    "Video preview": "Vista previa del vídeo"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1540,7 +1603,16 @@
     "Generated (asset picker)": "Gerado",
     "Try preset": "Testar",
     "Collapse composer": "Recolher barra de criação",
-    "Expand composer": "Expandir barra de criação"
+    "Expand composer": "Expandir barra de criação",
+    "@Reference image": "@Imagem de referência",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "A câmera gira em torno de {reference} enquanto gotas de chuva ficam suspensas sobre a cidade à noite.",
+    "Add references": "Adicionar referências",
+    "Add character and scene references to set the style of your video.": "Adicione referências de personagens e cenários para definir o estilo do vídeo.",
+    "Enter a prompt": "Inserir um prompt",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Descreva o movimento da câmera e a ação. Depois, ajuste a duração, a proporção e a resolução.",
+    "Preview your video, download it or keep refining it.": "Veja a prévia, baixe o vídeo ou continue fazendo ajustes.",
+    "Recreate this shot": "Recriar esta cena",
+    "Video preview": "Pré-visualização do vídeo"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1690,7 +1762,16 @@
     "Generated (asset picker)": "Generato",
     "Try preset": "Prova",
     "Collapse composer": "Comprimi barra di creazione",
-    "Expand composer": "Espandi barra di creazione"
+    "Expand composer": "Espandi barra di creazione",
+    "@Reference image": "@Immagine di riferimento",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "La camera ruota intorno a {reference} mentre le gocce di pioggia restano sospese sulla città di notte.",
+    "Add references": "Aggiungi riferimenti",
+    "Add character and scene references to set the style of your video.": "Aggiungi riferimenti per personaggi e scene per definire lo stile del video.",
+    "Enter a prompt": "Inserisci un prompt",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Descrivi il movimento della camera e l’azione, poi imposta durata, formato e risoluzione.",
+    "Preview your video, download it or keep refining it.": "Guarda l’anteprima, scarica il video o continua a perfezionarlo.",
+    "Recreate this shot": "Ricrea questa scena",
+    "Video preview": "Anteprima video"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -1840,6 +1921,15 @@
     "Generated (asset picker)": "Oluşturulan",
     "Try preset": "Dene",
     "Collapse composer": "Oluşturma çubuğunu daralt",
-    "Expand composer": "Oluşturma çubuğunu genişlet"
+    "Expand composer": "Oluşturma çubuğunu genişlet",
+    "@Reference image": "@Referans görsel",
+    "The camera orbits {reference} as raindrops hang over the city at night.": "Kamera {reference} etrafında dönerken yağmur damlaları gece şehrin üzerinde havada asılı kalır.",
+    "Add references": "Referans ekle",
+    "Add character and scene references to set the style of your video.": "Videonun tarzını belirlemek için karakter ve sahne referansları ekleyin.",
+    "Enter a prompt": "İstem gir",
+    "Describe the camera movement and action, then set the duration, aspect ratio and resolution.": "Kamera hareketini ve sahnedeki eylemi tarif edin, ardından süreyi, en boy oranını ve çözünürlüğü ayarlayın.",
+    "Preview your video, download it or keep refining it.": "Videonuzu önizleyin, indirin veya düzenlemeye devam edin.",
+    "Recreate this shot": "Bu çekimi yeniden oluştur",
+    "Video preview": "Video önizlemesi"
   }
 }

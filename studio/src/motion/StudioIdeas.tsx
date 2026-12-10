@@ -6,6 +6,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
 import { type StudioDestination } from './creativeStudios';
 import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase';
+import { CreateVideoGuide } from './CreateVideoGuide';
 import { skillPreviewSnapshot } from './skillCatalog';
 import { useSkillPreview } from './useSkillPreview';
 import { isXVideoUrl, xVideoDocument } from './xVideoEmbed';
@@ -398,6 +399,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         <p className="om-muted">{remixExample.prompt}</p>
       </div>
     </section>;
+  }
+  if (destination.studio.id === 'cinema' && scene.id === 'text-to-video') {
+    return <CreateVideoGuide active={active} onPrompt={onPrompt} />;
   }
   if (scene.id === 'image-edit') return (
     <SceneComparisonGuide src={sofaEdit} width={1506} height={1032}
