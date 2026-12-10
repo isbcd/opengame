@@ -30,6 +30,7 @@ import {
   getMimeType,
 } from '../etag.ts';
 import { assertValidUuid, loadProjectOrThrow } from '../../services/project-files-service.ts';
+import { loadExportArchives, type ExportArchiveStatus } from '../../services/export-archive.ts';
 
 type RenderFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 
@@ -108,6 +109,7 @@ function readResultFilename(
 function formatRenderAttempt(
   row: typeof jobs.$inferSelect,
   aliveWorkers: readonly RenderWorkerHealth[] | null = null,
+  archive?: ExportArchiveStatus,
 ): Record<string, unknown> {
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;
   const result = (row.resultJson ?? {}) as Record<string, unknown>;
@@ -141,6 +143,7 @@ function formatRenderAttempt(
     ...(input.settings ? { settings: input.settings } : {}),
     ...(sizeBytes !== undefined ? { bytes: sizeBytes, sizeBytes } : {}),
     ...(typeof result.sha256 === 'string' ? { sha256: result.sha256 } : {}),
+    ...(archive ? { archive } : {}),
   };
 }
 
@@ -523,7 +526,12 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
       ? await readAliveRenderWorkers(deps)
       : null;
 
-    return c.json({ renders: rows.map((row) => formatRenderAttempt(row, aliveWorkers)) });
+    const archives = await loadExportArchives(
+      deps.db,
+      auth.workspaceId,
+      rows.filter((row) => row.state === 'completed').map((row) => row.id),
+    );
+    return c.json({ renders: rows.map((row) => formatRenderAttempt(row, aliveWorkers, archives.get(row.id))) });
   });
 
   // GET /api/render/:jobId/progress — SSE progress stream backed by PG replay + Redis `om:job:{jobId}`.

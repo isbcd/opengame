@@ -2,7 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
-import type { QueueService } from '../infra/queues.ts';
+import type { MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import { deterministicUuid } from './shelf-asset-store.ts';
 
 /**
@@ -11,6 +11,11 @@ import { deterministicUuid } from './shelf-asset-store.ts';
  * that records the source project and the frozen project version. The render worker requests the save when an export
  * completes, and the export API requests it again to retry a failed save or to save an older export.
  */
+
+/** Queues the media worker job; the API, Studio and render worker queue services all fit. */
+export interface ExportArchiveQueue {
+  enqueueMediaIngest(name: 'export_archive', payload: MediaIngestPayloadMap['export_archive']): Promise<unknown>;
+}
 
 export type ExportArchiveState = 'queued' | 'running' | 'completed' | 'failed';
 
@@ -83,7 +88,7 @@ export async function loadExportArchives(
  * checks that the export is completed and that the user may write.
  */
 export async function requestExportArchive(
-  deps: { db: Database; queues: Pick<QueueService, 'enqueueMediaIngest'> },
+  deps: { db: Database; queues: ExportArchiveQueue },
   input: { workspaceId: string; exportJobId: string; projectId: string | null },
 ): Promise<ExportArchiveStatus> {
   const archiveJobId = exportArchiveJobId(input.exportJobId);
