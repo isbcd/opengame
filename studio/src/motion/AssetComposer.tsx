@@ -6,7 +6,7 @@ import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type Libra
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
-import { HappyWanGeneratingOffer, HappyWanParamsOffer, isHappyWanModel } from './HappyWanOffer';
+import { HappyWanGeneratingOffer, happyWanUpgradeOptions, isHappyWanModel } from './HappyWanOffer';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -857,10 +857,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   let providerNotice;
   let setup;
   const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
+  // hw_03: HappyWan options beyond HappyWan Lite, named in the sign-in or plan card that already blocks generating.
+  const happyWanOptions = accountGuide && draft.modality === 'video' && parameterModel && isHappyWanModel(parameterModel.id, parameterModel.label)
+    ? happyWanUpgradeOptions({
+      resolution: parameters.values.resolution,
+      duration: parameters.values.duration,
+      ratio: parameters.values.aspect_ratio ?? parameters.values.ratio,
+      references: draft.references.length,
+    }, t)
+    : undefined;
   if (studio && accountGuide === 'sign-in') {
-    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} />;
+    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} happyWanOptions={happyWanOptions} />;
   } else if (studio && accountGuide === 'upgrade') {
-    setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} />;
+    setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} happyWanOptions={happyWanOptions} />;
   } else setup = <>
       {unconfiguredPreferred && (imageWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
@@ -898,14 +907,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {modelPickerNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
-  // HappyWan touchpoints: options beyond HappyWan Lite (hw_03) and a queued or generating job on Plus (hw_04).
-  const happyWanModel = draft.modality === 'video' && isHappyWanModel(parameterModel?.id, parameterModel?.label, preferred?.id);
-  const happyWanParamsOffer = happyWanModel && <HappyWanParamsOffer studioId={effectiveStudioId} selection={{
-    resolution: parameters.values.resolution ?? parameterModel?.defaults?.resolution,
-    duration: parameters.values.duration,
-    ratio: parameters.values.aspect_ratio ?? parameters.values.ratio,
-    references: draft.references.length,
-  }} />;
+  // hw_04: a queued or generating HappyWan job on Plus offers the high-speed queue.
   const happyWanGeneratingOffer = latest && (latest.state === 'queued' || latest.state === 'running') && isHappyWanModel(latest.model?.id, latest.model?.label)
     && <HappyWanGeneratingOffer studioId={effectiveStudioId} />;
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
@@ -1406,7 +1408,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 </Tooltip>
               )}
               {modelPickerControl && <div className="om-creation-model om-dock-model-slot">{modelPickerControl}</div>}
-              {generationSettings}{happyWanParamsOffer}
+              {generationSettings}
             </div>
             <div className="om-dock-actions">
               {generate}
@@ -1443,7 +1445,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {renderReferenceSection()}
               {renderCapabilityControls()}
               {promptField}
-              {generationSettings}{happyWanParamsOffer}
+              {generationSettings}
               {setup}
               {modelNotice}
               {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
@@ -1463,11 +1465,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             {promptField}
             {!mediaWorkspace && <><div className="om-creation-model">{modelPicker}</div>{setup}{modelNotice}</>}
             {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
-            {!mediaWorkspace && generationSettings}{!mediaWorkspace && happyWanParamsOffer}
+            {!mediaWorkspace && generationSettings}
           </div>
           {mediaWorkspace && <>
             <div className="om-creation-submit om-media-parameters">
-              {generationSettings}{happyWanParamsOffer}
+              {generationSettings}
               <div className="om-creation-model">{modelPicker}</div>
               {setup}
               {modelNotice}

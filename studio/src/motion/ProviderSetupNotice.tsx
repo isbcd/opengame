@@ -40,7 +40,16 @@ function generationOfferCopy({ scene, model }: StudioDestination, kind: OfferKin
   };
 }
 
-export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit }: { visit?: OfferVisit; destination: StudioDestination; onError: (message: string) => void; onUpgrade: () => void }) {
+/**
+ * hw_03 · HappyWan options beyond HappyWan Lite (for example 1080p or 30 s) chosen by a guest or a plan without video:
+ * the card names them in its title and reports itself as touchpoint hw_03.
+ */
+function happyWanOptionsCopy(options: readonly string[] | undefined, t: ReturnType<typeof useI18n>['t']) {
+  if (!options?.length) return undefined;
+  return { title: t('HappyWan {options} needs Plus or above', { options: options.join(' · ') }), touchpoint: { touchpoint_id: 'hw_03' as const, offer_variant: 'needs_plus' as const } };
+}
+
+export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit, happyWanOptions }: { visit?: OfferVisit; destination: StudioDestination; onError: (message: string) => void; onUpgrade: () => void; happyWanOptions?: readonly string[] }) {
   const { t } = useI18n();
   const prevPlanRef = useRef<Promise<string | undefined> | undefined>(undefined);
   const subscription = useSubscriptionOpener(
@@ -60,24 +69,27 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
     },
   };
   const { title, details } = generationOfferCopy(destination, 'upgrade');
+  const options = happyWanOptionsCopy(happyWanOptions, t);
   return <MultimodalUpgradeCard
     subscription={trackedSubscription}
     visit={visit}
     model={destination.model ?? undefined}
     onUpgrade={onUpgrade}
-    title={t(title)}
+    touchpoint={options?.touchpoint}
+    title={options?.title ?? t(title)}
     details={t(details)}
     buttonLabel={t('Upgrade', undefined, 'generation offer')}
     manage
   />;
 }
 
-export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void }) {
+export function GenerationSignInNotice({ destination, onSignIn, visit, happyWanOptions }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; happyWanOptions?: readonly string[] }) {
   const { t } = useI18n(), toast = useToast();
   const { state, busy, action, trackBrowserSignIn } = useAccountSignIn(destination, toast.showToast);
   const retry = !state.account && state.error;
   const { title, details } = generationOfferCopy(destination, 'sign_in');
-  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? visit : undefined} title={t(title)} details={t(details)}>
+  const options = happyWanOptionsCopy(happyWanOptions, t);
+  const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? visit : undefined} touchpoint={options?.touchpoint} title={options?.title ?? t(title)} details={t(details)}>
     <Button variant="plain" className={styles.signInButton} disabled={state.account ? busy : !state.error} onClick={onClick}>
       {t(retry ? 'Retry' : 'Sign in now')}
       <RemixIcon name={retry ? 'refresh-line' : 'arrow-right-up-line'} size={12} />
@@ -86,7 +98,7 @@ export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit
   return <>
     {state.account ? <AccountStatus account={state.account} busy={busy} showToast={toast.showToast} onOpenBrowserSignIn={trackBrowserSignIn} renderSignIn={() => signInCard(() => {
         onSignIn();
-        void action('login', visit && reportOfferClick(visit, 'sign_in', destination.model));
+        void action('login', visit && reportOfferClick(visit, 'sign_in', destination.model, 'sign_in', options?.touchpoint));
       })}
       action={name => { if (name === 'login') onSignIn(); return action(name); }} />
       : signInCard(() => void state.refresh())}

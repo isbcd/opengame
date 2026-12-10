@@ -12,7 +12,8 @@ import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndField
 import styles from './HappyWanOffer.module.css';
 
 /**
- * HappyWan video touchpoints (hw_01–hw_05). Each one tells the viewer what HappyWan can do on a paid plan and, where the
+ * HappyWan video touchpoints (hw_01, hw_02, hw_04, hw_05; hw_03 lives in the composer's sign-in and plan cards,
+ * ProviderSetupNotice). Each one tells the viewer what HappyWan can do on a paid plan and, where the
  * viewer can act on it, opens the console plans dialog the same way the Year-End touchpoints do (`routeUpgradeClick`:
  * a guest signs in first; public Pricing is the fallback). Tracking follows the Year-End three steps: `surface_view`
  * (exposure), `ui_click` (click with its landing) and the checkout return (`entitlement_refresh_result`), joined by
@@ -79,16 +80,15 @@ function audienceForTier(tier: NonNullable<ReturnType<typeof normalizePlanTier>>
   return 'unknown';
 }
 
-export type HappyWanTouchpoint = 'hw_02' | 'hw_03' | 'hw_04' | 'hw_05';
+export type HappyWanTouchpoint = 'hw_02' | 'hw_04' | 'hw_05';
 export type HappyWanVariant = 'sign_in_first' | 'needs_plus' | 'go_annual' | 'high_speed_queue';
 
 const SOURCE: Record<HappyWanTouchpoint, CampaignEntrySource> = {
   hw_02: 'opengame_happywan_hub',
-  hw_03: 'opengame_happywan_params',
   hw_04: 'opengame_happywan_generating',
   hw_05: 'opengame_happywan_result',
 };
-const HOOK = { hw_02: 'happywan_hub', hw_03: 'happywan_params', hw_04: 'happywan_generating', hw_05: 'happywan_result' } as const;
+const HOOK = { hw_02: 'happywan_hub', hw_04: 'happywan_generating', hw_05: 'happywan_result' } as const;
 const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'month' | 'year' }> = {
   sign_in_first: { tier: 'plus' },
   needs_plus: { tier: 'plus' },
@@ -180,24 +180,6 @@ export function HappyWanHubOffer() {
     </ul>
     {offer && <HappyWanOffer touchpoint="hw_02" page="model_hub" studioId="model-hub" layout="bar" account={account} campaign={campaign} {...offer} />}
   </div>;
-}
-
-/**
- * hw_03 · Composer parameters: a guest, Free or Go account chose a HappyWan option beyond HappyWan Lite. Names the
- * options and the plan that makes them. Nothing shows for Plus and above, or while every choice is within Lite.
- */
-export function HappyWanParamsOffer({ selection, studioId }: { selection: HappyWanSelection; studioId: string }) {
-  const { t } = useI18n();
-  const { account } = useAccountSummary();
-  const campaign = useBlackFridayActive();
-  const { audience } = happyWanAudience(account);
-  const options = happyWanUpgradeOptions(selection, t);
-  if ((audience !== 'guest' && audience !== 'needs_plus') || options.length === 0) return null;
-  const variant = audience === 'guest' ? 'sign_in_first' as const : 'needs_plus' as const;
-  return <HappyWanOffer touchpoint="hw_03" variant={variant} page="creative_studio" studioId={studioId} account={account} campaign={campaign}
-    testId="happywan-params-offer"
-    copy={t('HappyWan {options} needs Plus or above', { options: options.join(' · ') })}
-    cta={variant === 'sign_in_first' ? t('Sign in to unlock') : t('Upgrade')} />;
 }
 
 /** hw_04 · A HappyWan job is queued or generating on Plus: Pro and above use the high-speed queue. */

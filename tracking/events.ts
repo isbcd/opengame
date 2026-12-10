@@ -223,9 +223,9 @@ export const entitlementHookIds = [
   'agent_media_gate',
   // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
   'bf_modal_image', 'bf_modal_discount',
-  // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): Explore card, model hub, composer parameters,
-  // a generating job and a finished video.
-  'happywan_card', 'happywan_hub', 'happywan_params', 'happywan_generating', 'happywan_result',
+  // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): Explore card, model hub, a generating job and a
+  // finished video. hw_03 (options beyond HappyWan Lite) reports through the composer's existing offer cards.
+  'happywan_card', 'happywan_hub', 'happywan_generating', 'happywan_result',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.

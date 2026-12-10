@@ -148,3 +148,37 @@ it('attributes settings impressions and handoffs to the section and counts each 
     vi.useRealTimers();
   }
 });
+
+it('hw_03: a HappyWan card naming options beyond Lite reports itself as hw_03 on exposure and click', async () => {
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  let intersect: (ratio: number) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) { intersect = ratio => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]); }
+    disconnect() {}
+  });
+  vi.useFakeTimers();
+  vi.mocked(gatewayRequest).mockImplementation(async path => path.endsWith('subscription') ? { opened: true } : { state: 'signed-out' });
+  await loadReportingTransport();
+  try {
+    const base = mediaEditorDestination('video-camera-control');
+    const destination = { ...base, model: 'account:happywan' };
+    const visit = createOfferVisit({ studio: destination.studio.id, scene: 'video-camera-control' });
+    vi.mocked(trackMotion).mockClear();
+    await act(async () => root.render(<GenerationUpgradeNotice destination={destination} visit={visit} onUpgrade={() => {}} onError={() => {}} happyWanOptions={['1080p', '30s']} />));
+    expect(container.querySelector('h3')?.textContent).toBe('HappyWan {options} needs Plus or above');
+    intersect!(1); act(() => { vi.advanceTimersByTime(1000); });
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-generation-offer] button')!.click());
+    const packets = vi.mocked(trackMotion).mock.calls;
+    expect(packets.map(([event]) => event)).toEqual(['surface_view', 'ui_click']);
+    for (const [event, props] of packets) {
+      expect(props).toMatchObject({ touchpoint_id: 'hw_03', offer_variant: 'needs_plus', offer_kind: 'upgrade' });
+      expect(validProperties(studioEvents, event, props)).toBe(true);
+    }
+    expect(packets[1][1]).toMatchObject({ model_id: expect.stringContaining('happywan') });
+  } finally {
+    await act(async () => root.unmount()); container.remove();
+    vi.unstubAllGlobals(); vi.useRealTimers();
+  }
+});

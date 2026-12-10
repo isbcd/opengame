@@ -8,7 +8,7 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
-  HappyWanGeneratingOffer, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer,
+  HappyWanGeneratingOffer, HappyWanHubOffer, HappyWanResultOffer,
   canSwitchToAnnual, happyWanAudience, happyWanUpgradeOptions, isHappyWanModel, useHappyWanCardOffer,
 } from './HappyWanOffer';
 import { trackMotion } from './tracking';
@@ -133,28 +133,6 @@ it('hw_02: outside Year-End a monthly plan sees no annual offer and Free sees no
   await render(<HappyWanHubOffer key="free" />);
   expect(container.textContent).toContain('HappyWan needs Plus or above');
   expect(container.textContent).not.toContain('60%');
-});
-
-it('hw_03: names the chosen options beyond Lite for Free, asks guests to sign in, and stays hidden on Plus', async () => {
-  const selection = { resolution: '1080p', duration: 30, ratio: '16:9', references: 0 };
-  account(FREE);
-  await render(<HappyWanParamsOffer key="free" studioId="cinema" selection={selection} />);
-  expect(container.textContent).toContain('HappyWan 1080p · 30s needs Plus or above');
-  await clickCta();
-  expectValid();
-  expect(calls().find(([name]) => name === 'ui_click')?.[1]).toMatchObject({ touchpoint_id: 'hw_03', hook_id: 'happywan_params', page_name: 'creative_studio' });
-
-  account(GUEST);
-  await render(<HappyWanParamsOffer key="guest" studioId="cinema" selection={selection} />);
-  expect(container.querySelector('a')?.textContent).toContain('Sign in to unlock');
-
-  account(FREE);
-  await render(<HappyWanParamsOffer key="lite" studioId="cinema" selection={{ resolution: '480p', duration: 5, ratio: '9:16' }} />);
-  expect(container.querySelector('[role="note"]')).toBeNull();
-
-  account(PLUS_MONTHLY);
-  await render(<HappyWanParamsOffer key="plus" studioId="cinema" selection={selection} />);
-  expect(container.querySelector('[role="note"]')).toBeNull();
 });
 
 it('hw_04: only Plus sees the high-speed queue offer while a HappyWan job runs', async () => {
