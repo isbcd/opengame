@@ -532,12 +532,7 @@ test('successful generic CLI Super Agent turns transition to idle instead of can
       origin: 'http://127.0.0.1:4173',
       phase1: () => ({ call: async () => ({}) }) as any,
     });
-    let snap = await service.get(chat.id);
-    for (let i = 0; i < 80; i++) {
-      snap = await service.get(chat.id);
-      if (snap.state !== 'running') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const snap = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(snap.state, 'idle');
     assert.ok(snap.messages.some(m => m.role === 'assistant' && m.text.includes('Generic CLI reply ok')));
   } finally {

@@ -9,6 +9,7 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
@@ -2438,6 +2439,9 @@ function WorkspaceFileArtifactView({
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
   const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
+  // `assets_name.png` (OPEND-6755).
+  const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
 
   const handleCopyText = async (value: string, markCopied = false) => {
     try {
@@ -2514,7 +2518,7 @@ function WorkspaceFileArtifactView({
               <a
                 className="motion-icon-button"
                 href={downloadHref}
-                download={artifact.title}
+                download={downloadName}
                 aria-label={t('Download')}
               >
                 <RemixIcon name="download-2-line" size={14} />
@@ -2590,7 +2594,7 @@ function WorkspaceFileArtifactView({
               {[data?.mimeType || artifact.mimeType, sizeLabel].filter(Boolean).join(' · ')}
             </p>
             {downloadHref && (
-              <a className="om-button" href={downloadHref} download={artifact.title}>
+              <a className="om-button" href={downloadHref} download={downloadName}>
                 {t('Download')}
               </a>
             )}
@@ -3779,8 +3783,13 @@ export function ArtifactBrowserPane({
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
     : undefined;
-  const downloadHref = activeArtifact?.downloadUrl
-    ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+  const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportPlayUrl(activeArtifact, cloud)
+    : undefined;
+  const downloadHref = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
+    : activeArtifact?.downloadUrl
+      ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
 
   const isGameStudio = studioMode === 'game';
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
@@ -5424,9 +5433,9 @@ export function ArtifactBrowserPane({
               : undefined}
             onNotify={onNotify}
           />
-        ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
+        ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.downloadUrl} />
+            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ModelAssetPreview
