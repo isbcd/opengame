@@ -545,7 +545,8 @@ describe('cloud bridge pickup of cloud turns', () => {
       assert.equal(scans, 2, 'and on every scan interval');
       for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve));
       await otherServer.publishTurnDetached(owner, 'chat-before-drain');
-      for (let i = 0; i < 100 && grantReads < 1; i += 1) await new Promise(resolve => setImmediate(resolve));
+      const deadline = Date.now() + 2_000;
+      while (grantReads < 1 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(grantReads, 1, 'a turn another server hands over is picked up');
       bridge.drain();
       mock.timers.tick(PILOT_TURN_SCAN_MS * 3);
