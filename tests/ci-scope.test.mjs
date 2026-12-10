@@ -172,7 +172,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
   assert(studioStep.includes("steps.scope.outputs.full == 'true'"));
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the 600s budget so ci-timing can report the overrun).
