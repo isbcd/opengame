@@ -20,6 +20,7 @@ import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
+import { NanoBananaModelHubView } from './NanoBananaModelHubView';
 import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
@@ -351,6 +352,19 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     openDestination(item.destination, draft);
   };
 
+  if (hub.kind === 'nano-banana-3') {
+    return (
+      <NanoBananaModelHubView
+        hub={hub}
+        preferredModelId={preferredModelId}
+        onLaunchDraft={(destination, draft) => {
+          track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
+          if (onScene) onScene(destination, draft);
+          else onUse();
+        }}
+      />
+    );
+  }
   const eyebrowText = t(hub.eyebrow);
   const summaryText = t(hub.summary);
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });

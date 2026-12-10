@@ -575,24 +575,24 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         onOpenGameStudio={() => openGame()}
       />
     )}
-    {isExploreHome && showYearEndHero && (
-      <div className="om-discovery-page om-home-editorial-band">
-        <header className="om-discovery-heading om-discovery-heading-compact">
-          <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
-        </header>
-        <ExploreBlackFridaySpotlight
-          active={props.active}
-          onOpenBlackFriday={props.onOpenBlackFriday}
-          onNavigate={props.onNavigate}
-          onOpenMotionEditor={props.onOpenMotionEditor}
-          motionEditorDisabled={props.motionEditorDisabled}
-          onModelHub={props.onModelHub}
-          onOpenGame={openGame}
-        />
-      </div>
-    )}
     {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn} onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
+      afterModelsSlot={showYearEndHero ? (
+        <div className="om-discovery-page om-home-editorial-band">
+          <header className="om-discovery-heading om-discovery-heading-compact">
+            <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
+          </header>
+          <ExploreBlackFridaySpotlight
+            active={props.active}
+            onOpenBlackFriday={props.onOpenBlackFriday}
+            onNavigate={props.onNavigate}
+            onOpenMotionEditor={props.onOpenMotionEditor}
+            motionEditorDisabled={props.motionEditorDisabled}
+            onModelHub={props.onModelHub}
+            onOpenGame={openGame}
+          />
+        </div>
+      ) : undefined}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}
     {showBlackFridayHero && !showYearEndHero && !isExploreHome && (
       <ExploreBlackFridayHero
