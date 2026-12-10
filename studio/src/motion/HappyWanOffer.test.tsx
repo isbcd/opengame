@@ -10,6 +10,7 @@ import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
   HappyWanGeneratingOffer, HappyWanGuestSignIn, HappyWanHubOffer, HappyWanParamsOffer, HappyWanResultOffer, happyWanBeyondLite,
   canSwitchToAnnual, happyWanAudience, happyWanUpgradeOptions, isHappyWanModel,
+  startHappyWanSignIn,
 } from './HappyWanOffer';
 import { gatewayRequest } from './gatewayClient';
 import { SIGN_IN_FREE_QUOTA } from './signInFreeQuota';
@@ -238,4 +239,11 @@ it('hw_08: the video guide names both sign-in perks to guests only, and its clic
   account(FREE);
   await render(<HappyWanGuestSignIn key="free" studioId="cinema" />);
   expect(container.querySelector('[data-testid="happywan-guest-sign-in"]')).toBeNull();
+});
+
+it('treats a sign-in the service refused as a failure, so the click falls back', async () => {
+  vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'signed-out', errorCode: 'login_backoff' });
+  await expect(startHappyWanSignIn({ hookId: 'happywan_signin', entryId: 'e1' })).rejects.toThrow();
+  vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'authorizing' });
+  await expect(startHappyWanSignIn({ hookId: 'happywan_signin', entryId: 'e2' })).resolves.toBeUndefined();
 });

@@ -131,9 +131,23 @@ export function happyWanOfferFields(touchpoint: 'hw_06' | HappyWanTouchpoint, va
  * touchpoint's attribution. Guests are offered the sign-in perk only, so nothing opens after the sign-in.
  */
 export async function startHappyWanSignIn(attribution: { hookId: string; entryId: string; studioId?: string; modality?: string }) {
-  await gatewayRequest('settings/account/login', 'POST', attribution);
+  const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   notifyProvidersChanged();
   window.dispatchEvent(new Event('motion:account-changed'));
+  const activationUrl = typeof started?.authorizationUrl === 'string' ? started.authorizationUrl.trim() : '';
+  if (started?.state === 'authorizing' && started.browserOpened === false && activationUrl) {
+    window.open(activationUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  // A sign-in the service refused (a backoff after a failed attempt, say) answers 200 without starting: let the caller
+  // fall back.
+  if (started?.state !== 'authorizing' && started?.state !== 'signed-in') throw new Error('OpenDesign sign-in did not start');
+}
+
+/** Pricing fallback after an async failure: a new window may be blocked by then, so a top-level browser navigates. */
+export function openHappyWanFallback(url: string) {
+  if (pricingLinkTargetProps().target) void openExternalUrl(url).catch(() => {});
+  else window.location.assign(url);
 }
 
 /** The guest sign-in perk on a HappyWan touchpoint, from `signInFreeQuota.ts`. */
@@ -197,7 +211,7 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
       const fallback = event.currentTarget.href;
       event.preventDefault();
       report('sign_in', 'sign_in');
-      void startHappyWanSignIn(campaignPlansAttribution(source, clickedId, context)).catch(() => openExternalUrl(fallback)).catch(() => {});
+      void startHappyWanSignIn(campaignPlansAttribution(source, clickedId, context)).catch(() => openHappyWanFallback(fallback));
       onUpgrade?.();
       window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
       return;
