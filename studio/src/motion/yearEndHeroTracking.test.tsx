@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -22,6 +22,8 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// Load the lazy report transport up front so every report lands before the assertions that follow it.
+beforeAll(async () => { await (await import('./reporting')).loadReportingTransport(); });
 
 let container: HTMLDivElement;
 let root: Root;
@@ -205,6 +207,26 @@ it('reports the Hot Games rail view once and leaves arrow browsing unreported', 
   await flush();
   expect(calls().filter(call => call.event === 'ui_click')).toHaveLength(0);
   for (const call of calls()) {
+    const { event, ...props } = call;
+    expect(validProperties(studioEvents, event, props)).toBe(true);
+  }
+});
+
+it('reports each perk channel once while it is on screen, after the screen is revealed', async () => {
+  const { hero } = renderHero();
+  await flush();
+  const entryId = calls().find(call => call.event === 'surface_view')?.entry_id;
+  const crt = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
+  for (let i = 0; i < 6; i++) act(() => crt.click());
+  await flush();
+  const slides = calls().filter(call => call.event === 'surface_view' && call.element === 'slide');
+  expect(slides.length).toBeGreaterThanOrEqual(1);
+  // Coming back to a channel does not report it again.
+  expect(new Set(slides.map(call => call.slide_id)).size).toBe(slides.length);
+  for (const call of slides) {
+    expect(call).toMatchObject({ page_name: 'explore', area: 'campaign_banner', hook_id: 'explore_bf_hero', campaign_id: 'year_end_2026', entry_id: entryId });
+    expect(call.slide_id).toMatch(/^(year-end-60|nano-banana-happywan|play-remix-studio|plans-from-7)$/);
+    expect(call.position).toBeGreaterThanOrEqual(1);
     const { event, ...props } = call;
     expect(validProperties(studioEvents, event, props)).toBe(true);
   }

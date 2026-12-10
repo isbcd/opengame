@@ -917,6 +917,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const resolutionKey = ['resolution', 'size'].find(key => key in value.values || key in parameters.values);
         if (ratioKey && value.values[ratioKey] !== parameters.values[ratioKey]) generationTracking.reportAspectSelect(generationContext, value.values[ratioKey]);
         if (resolutionKey && value.values[resolutionKey] !== parameters.values[resolutionKey]) generationTracking.reportResolutionSelect(generationContext, value.values[resolutionKey], false);
+        if ('duration' in value.values && value.values.duration !== parameters.values.duration) generationTracking.reportDurationSelect(generationContext, value.values.duration);
       }
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
@@ -976,13 +977,22 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const renderReferenceSection = () => {
     if (!showReferenceSection || !scene) return null;
     if (isVideoSidebar) {
-      const clearReferences = () => setDraft(current => ({ ...current, references: [] }));
+      const clearReferences = () => {
+        if (generationContext) generationTracking.reportReferenceClear(generationContext, draft.references.length);
+        setDraft(current => ({ ...current, references: [] }));
+      };
+      /** Opens the asset picker for one slot; the click is reported with how many references the draft already holds. */
+      const addVideoReference = (role: 'reference' | 'first_frame' | 'last_frame', pickerRole: 'reference' | 'first_frame' | 'last_frame' | undefined = role) => {
+        if (generationContext) generationTracking.reportReferenceAdd(generationContext, role, draft.references.length);
+        onReference(pickerRole);
+      };
       const removeReference = (target: AssetDraft['references'][number]) => setDraft(current => ({
         ...current,
         references: current.references.filter(reference => reference !== target),
       }));
       const switchVideoMediaMode = (nextMode: 'reference' | 'frames') => {
         if (nextMode === videoMediaMode) return;
+        if (generationContext) generationTracking.reportReferenceModeSwitch(generationContext, nextMode);
         setVideoMediaMode(nextMode);
         setDraft(current => {
           if (!current.references.length) return current;
@@ -1055,7 +1065,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   <div className="om-video-frame-slot" data-filled={Boolean(videoFirstFrameItem) || undefined}>
                     {videoFirstFrameItem ? (
                       <>
-                        <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('First frame')} onClick={() => onReference('first_frame')}>
+                        <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('First frame')} onClick={() => addVideoReference('first_frame')}>
                           <img src={assetMediaUrl(videoFirstFrameItem.reference.assetId, videoFirstFrameItem.reference.versionId)} alt="" />
                           <span className="om-video-frame-scrim" aria-hidden="true" />
                           <span className="om-video-frame-tag">{t('First frame')}</span>
@@ -1074,7 +1084,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         className="om-video-frame-empty-btn"
                         disabled={uploadingReferences}
                         aria-busy={uploadingReferences || undefined}
-                        onClick={() => onReference('first_frame')}
+                        onClick={() => addVideoReference('first_frame')}
                       >
                         <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                         <span>{t('Add first frame')}</span>
@@ -1104,7 +1114,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     <div className="om-video-frame-slot" data-filled={Boolean(videoLastFrameItem) || undefined}>
                       {videoLastFrameItem ? (
                         <>
-                          <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('End frame')} onClick={() => onReference('last_frame')} disabled={!videoSupportsEndFrame}>
+                          <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('End frame')} onClick={() => addVideoReference('last_frame')} disabled={!videoSupportsEndFrame}>
                             <img src={assetMediaUrl(videoLastFrameItem.reference.assetId, videoLastFrameItem.reference.versionId)} alt="" />
                             <span className="om-video-frame-scrim" aria-hidden="true" />
                             <span className="om-video-frame-tag">{t(videoSupportsEndFrame ? 'End frame' : 'First frame only')}</span>
@@ -1123,7 +1133,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           className="om-video-frame-empty-btn"
                           disabled={uploadingReferences}
                           aria-busy={uploadingReferences || undefined}
-                          onClick={() => onReference('last_frame')}
+                          onClick={() => addVideoReference('last_frame')}
                         >
                           <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                           <span>{t('Add end frame')}</span>
@@ -1153,7 +1163,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         aria-label={t('Choose an asset')}
                         disabled={uploadingReferences}
                         aria-busy={uploadingReferences || undefined}
-                        onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}
+                        onClick={() => addVideoReference('reference', attachableReferences > 1 ? 'reference' : undefined)}
                       >
                         <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                         <span className="sr-only">{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>

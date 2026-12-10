@@ -1046,6 +1046,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     promptText: string,
     sourceHubId: MediaShowcaseHubId | null,
     aspectLabel: string,
+    position?: number,
   ) => {
     if (!studio) return;
     pendingBannerHubRef.current = null;
@@ -1055,7 +1056,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
     const trimmedPrompt = promptText.trim();
     if (sourceHubId) {
-      reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId });
+      // hub_video_id and position identify the remixed case (e.g. a HappyWan showcase video).
+      reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId, video: item.id, ...(position ? { position } : {}) });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
     const currentPinned = studio.destination.model

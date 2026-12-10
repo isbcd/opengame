@@ -97,7 +97,8 @@ export interface StudioCommunityShowcaseProps {
   selectedHubId: MediaShowcaseHubId | null;
   visible?: boolean;
   onSelectHub: (hubId: MediaShowcaseHubId | null) => void;
-  onRemix: (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string) => void;
+  /** `position` is the case's 1-based place in the gallery shown (reporting only). */
+  onRemix: (item: ShowcaseCaseEntry, promptText: string, sourceHubId: MediaShowcaseHubId | null, aspectLabel: string, position?: number) => void;
   onToast?: (message: string, tone: 'info' | 'error') => void;
 }
 
@@ -322,7 +323,8 @@ export function StudioCommunityShowcase({
         active={visible}
         onToast={onToast}
         onRemix={(item, promptText) => {
-          onRemix(item, promptText, resolveItemHub(item), aspectRatioLabel(item.aspectRatio));
+          const index = cases.findIndex(entry => entry.id === item.id);
+          onRemix(item, promptText, resolveItemHub(item), aspectRatioLabel(item.aspectRatio), index >= 0 ? index + 1 : undefined);
         }}
       />
     </div>

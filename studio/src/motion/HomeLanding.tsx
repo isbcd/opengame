@@ -6,7 +6,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
-import { send, slugField } from './reporting';
+import { newTrackingId, send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useRotatingIndex } from './HomePromptBox';
@@ -223,6 +223,27 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   }, []);
   const track = (extra: Record<string, string>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
+  // Model hub card exposure (HappyWan's featured card among them): once per hub while Explore stays active, when the card is
+  // at least half visible in the rail. The click carries the exposure's entry_id so the two join in one funnel.
+  const modelsRef = useRef<HTMLElement>(null);
+  const cardEntryIds = useRef(new Map<string, string>());
+  useEffect(() => {
+    const section = modelsRef.current;
+    if (!active) { cardEntryIds.current.clear(); return; }
+    if (!section || typeof IntersectionObserver !== 'function') return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const hubId = (entry.target as HTMLElement).dataset.hub;
+        if (!entry.isIntersecting || !hubId || cardEntryIds.current.has(hubId)) continue;
+        const entryId = newTrackingId();
+        cardEntryIds.current.set(hubId, entryId);
+        send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId });
+        observer.unobserve(entry.target);
+      }
+    }, { threshold: 0.5 });
+    section.querySelectorAll<HTMLElement>('[data-hub]').forEach(card => { if (!cardEntryIds.current.has(card.dataset.hub ?? '')) observer.observe(card); });
+    return () => observer.disconnect();
+  }, [active]);
 
   return (
     <div className="om-home-landing">
@@ -236,10 +257,14 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           }} />
         </div>
       )}
-      <section className="om-home-row-studios-section" aria-label={t('Models')}>
+      <section ref={modelsRef} className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
           {modelHubCards.map(hub => (
-            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
+            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={() => {
+              const entryId = cardEntryIds.current.get(hub.id);
+              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(entryId ? { entry_id: entryId } : {}) } as Record<string, string>);
+              onOpenModelHub(hub.id);
+            }} />
           ))}
         </HorizontalRail>
       </section>

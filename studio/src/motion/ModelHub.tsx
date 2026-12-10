@@ -158,7 +158,9 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       },
       references: [],
     };
-    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
+    // A case's Remix is the same open_in_studio as the hero CTA; hub_video_id and its 1-based position tell the two apart.
+    const position = (hub.cases ?? []).findIndex(entry => entry.id === item.id);
+    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id, video: item.id, ...(position >= 0 ? { position: position + 1 } : {}) });
     openDestination(item.destination, draft);
   };
 
