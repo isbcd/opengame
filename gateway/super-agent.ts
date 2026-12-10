@@ -1410,6 +1410,7 @@ function validateTurnInput(
 function queuedItemToTurnInput(
   item: SuperAgentQueuedMessage,
   followUpBehavior?: SuperAgentFollowUpMode,
+  options?: { omitModel?: boolean },
 ): SuperAgentTurnInput {
   return {
     requestId: item.requestId,
@@ -1419,7 +1420,7 @@ function queuedItemToTurnInput(
     ...(item.workingDir ? { workingDir: item.workingDir } : {}),
     ...(item.runtimeId ? { runtimeId: item.runtimeId } : {}),
     ...(item.engine ? { engine: item.engine } : {}),
-    ...(item.model ? { model: item.model } : {}),
+    ...(!options?.omitModel && item.model ? { model: item.model } : {}),
     ...(item.reasoning ? { reasoning: item.reasoning } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
     ...(item.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: item.paidGenerationPolicy } : {}),
@@ -5795,6 +5796,7 @@ export class SuperAgentConversations {
           throw new Error('Queue limit reached (max 50 messages)');
         }
         const now = Date.now();
+        const isCloudMode = deploymentMode() === 'cloud';
         const trimmedModel = typeof input.model === 'string' ? input.model.trim() : undefined;
         const trimmedReasoning = typeof input.reasoning === 'string' ? input.reasoning.trim() : undefined;
         const trimmedDir = clientDirectory(input.workingDir);
@@ -5807,7 +5809,7 @@ export class SuperAgentConversations {
           ...(trimmedDir ? { workingDir: trimmedDir } : {}),
           ...(input.runtimeId?.trim() ? { runtimeId: input.runtimeId.trim() } : {}),
           ...(input.engine ? { engine: input.engine } : {}),
-          ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
+          ...(!isCloudMode && trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
           ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
           ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
@@ -5906,7 +5908,9 @@ export class SuperAgentConversations {
         if (patch.engine) item.engine = patch.engine;
         else delete item.engine;
       }
-      if (patch.model !== undefined) {
+      if (deploymentMode() === 'cloud') {
+        delete item.model;
+      } else if (patch.model !== undefined) {
         const trimmedModel = patch.model.trim();
         if (trimmedModel && trimmedModel !== 'default') item.model = trimmedModel;
         else delete item.model;
@@ -5971,7 +5975,12 @@ export class SuperAgentConversations {
     const chat = live ? live.chat : await this.get(id);
     const item = chat.queuedMessages?.find(entry => entry.id === queueId);
     if (!item) throw new Error('Queued message is no longer pending');
-    return await this.start(id, queuedItemToTurnInput(item, 'steer'), runtime, { consumeQueuedId: queueId });
+    return await this.start(
+      id,
+      queuedItemToTurnInput(item, 'steer', { omitModel: deploymentMode() === 'cloud' }),
+      runtime,
+      { consumeQueuedId: queueId },
+    );
   }
 
   private async drainNextQueued(id: string, runtime: SuperAgentRuntimeContext): Promise<void> {
@@ -5991,7 +6000,12 @@ export class SuperAgentConversations {
       if (runtime.pilotAccess && !pilotAccess) {
         throw new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Send the queued message again from an active session.');
       }
-      await this.start(id, queuedItemToTurnInput(next), { ...runtime, pilotAccess }, { consumeQueuedId: next.id });
+      await this.start(
+        id,
+        queuedItemToTurnInput(next, undefined, { omitModel: deploymentMode() === 'cloud' }),
+        { ...runtime, pilotAccess },
+        { consumeQueuedId: next.id },
+      );
     } catch (error) {
       if (!this.active.has(id)) {
         await this.changeChat(id, (current, live) => {

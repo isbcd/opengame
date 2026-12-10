@@ -2054,7 +2054,11 @@ export function SuperAgentWorkspace({
         meta?.onTargetChat?.(activeChat.id);
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
         if (effectiveBehavior === 'queue') {
-          const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
+          const { model: _queuedModel, ...cloudQueuePayload } = turnPayload;
+          const result = await enqueueSuperAgentMessage(
+            activeChat.id,
+            selection.runtimeId === PILOT_RUNTIME_ID ? cloudQueuePayload : turnPayload,
+          );
           applyChatSnapshot(result.conversation, false);
           if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
           if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
@@ -2171,7 +2175,7 @@ export function SuperAgentWorkspace({
         ...(patch.workingDir !== undefined ? { workingDir: patch.workingDir } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
         engine: selection.engine,
-        model: selection.model,
+        ...(selection.runtimeId === PILOT_RUNTIME_ID ? {} : { model: selection.model }),
         reasoning: selection.reasoning,
         permissionMode,
       });

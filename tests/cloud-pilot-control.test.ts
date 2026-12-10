@@ -3797,3 +3797,123 @@ test('OPEND-6402: model switch while a cloud turn is still preparing past the wa
     await service().waitForChat(chat.id);
   });
 }));
+
+test('OPEND-6402: queued cloud messages follow the latest switched model across drainNextQueued, retired old models, legacy stored item.model, and sendQueuedMessageNow', () => fixture(async store => {
+  const pilot = new FakePilot();
+  pilot.models = [
+    { provider: 'vela', id: 'model-a', label: 'Model A', default: true },
+    { provider: 'vela', id: 'model-b', label: 'Model B', default: false },
+  ];
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Queued model switch', model: 'vela/model-a' });
+
+    // 1. Enqueue while Turn 1 runs on model-a (even if caller passes model-a), edit with model-a, then switch mid-turn to model-b.
+    await service().start(chat.id, { requestId: 'q-turn-1', text: 'Turn 1' }, runtime);
+    const req1 = pilotInputRequestId(chat.id, 'q-turn-1');
+    await until(() => pilot.inputs.has(req1), 'Turn 1 started');
+
+    const queued1 = await service().enqueueMessage(
+      chat.id,
+      { requestId: 'q-msg-1', text: 'Follow up after switch', model: 'vela/model-a' },
+      runtime.pilotAccess,
+    );
+    assert.equal(queued1.queuedMessages?.length, 1);
+    assert.equal(queued1.queuedMessages?.[0]?.model, undefined, 'cloud enqueueMessage must not pin item.model');
+    const q1Id = queued1.queuedMessages![0].id;
+
+    const edited1 = await service().updateQueuedMessage(chat.id, q1Id, {
+      text: 'Edited follow up after switch',
+      model: 'vela/model-a',
+    });
+    assert.equal(edited1.queuedMessages?.[0]?.model, undefined, 'cloud updateQueuedMessage must not pin item.model');
+
+    const switched1 = await service().switchModel(chat.id, { model: 'vela/model-b' }, runtime);
+    assert.equal(switched1.model, 'vela/model-b');
+    assert.equal(switched1.remote?.session?.modelId, 'model-b');
+
+    // Finish Turn 1 -> drainNextQueued starts q-msg-1 and keeps model-b without reverting to model-a.
+    pilot.emit(reply('1', 'Turn 1 done'));
+    pilot.finish(req1, 'completed');
+    const reqQ1 = pilotInputRequestId(chat.id, 'q-msg-1');
+    await until(() => pilot.inputs.has(reqQ1), 'Queued message 1 drained');
+    assert.equal(pilot.sentModels[1], undefined, 'drained queued message must not send stale model-a');
+    pilot.emit(reply('2', 'Queued 1 done'));
+    pilot.finish(reqQ1, 'completed');
+    const afterQ1 = await service().waitForChat(chat.id);
+    assert.equal(afterQ1.state, 'idle');
+    assert.equal(afterQ1.model, 'vela/model-b');
+    assert.equal(afterQ1.remote?.session?.modelId, 'model-b');
+    assert.equal(afterQ1.queuedMessages?.length ?? 0, 0);
+
+    // 2. Old model retired after queueing (including legacy stored item.model on disk): switching to model-a lets drainNextQueued succeed.
+    await service().start(chat.id, { requestId: 'q-turn-2', text: 'Turn 2 on model-b' }, runtime);
+    const req2 = pilotInputRequestId(chat.id, 'q-turn-2');
+    await until(() => pilot.inputs.has(req2), 'Turn 2 started');
+
+    const queued2 = await service().enqueueMessage(
+      chat.id,
+      { requestId: 'q-msg-2', text: 'Queued before model-b retirement' },
+      runtime.pilotAccess,
+    );
+    const q2Id = queued2.queuedMessages![0].id;
+    // Simulate a legacy queued item saved with model-b by an older build/replica.
+    const liveTurn2 = service().active.get(chat.id)!;
+    liveTurn2.chat.queuedMessages![0].model = 'vela/model-b';
+    const rawOnDisk = await onDisk(service(), chat.id);
+    rawOnDisk.queuedMessages![0].model = 'vela/model-b';
+    await writeFile(await service().file(chat.id), JSON.stringify(rawOnDisk));
+
+    // Retire model-b from the catalog and switch mid-turn to model-a.
+    pilot.models = [{ provider: 'vela', id: 'model-a', label: 'Model A', default: true }];
+    const switched2 = await service().switchModel(chat.id, { model: 'vela/model-a' }, runtime);
+    assert.equal(switched2.model, 'vela/model-a');
+    assert.equal(switched2.remote?.session?.modelId, 'model-a');
+    assert.equal(q2Id, queued2.queuedMessages![0].id);
+
+    pilot.emit(reply('3', 'Turn 2 done'));
+    pilot.finish(req2, 'completed');
+    const reqQ2 = pilotInputRequestId(chat.id, 'q-msg-2');
+    await until(() => pilot.inputs.has(reqQ2), 'Queued message 2 drained despite retired legacy item.model');
+    assert.equal(pilot.sentModels[3], undefined, 'drained legacy item must ignore retired item.model');
+    pilot.emit(reply('4', 'Queued 2 done'));
+    pilot.finish(reqQ2, 'completed');
+    const afterQ2 = await service().waitForChat(chat.id);
+    assert.equal(afterQ2.state, 'idle');
+    assert.equal(afterQ2.error, undefined);
+    assert.equal(afterQ2.model, 'vela/model-a');
+    assert.equal(afterQ2.remote?.session?.modelId, 'model-a');
+    assert.equal(afterQ2.queuedMessages?.length ?? 0, 0);
+
+    // 3. sendQueuedMessageNow also ignores legacy stored item.model and stays on the newly switched model.
+    pilot.models = [
+      { provider: 'vela', id: 'model-a', label: 'Model A', default: true },
+      { provider: 'vela', id: 'model-b', label: 'Model B', default: false },
+    ];
+    await service().start(chat.id, { requestId: 'q-turn-3', text: 'Turn 3 on model-a' }, runtime);
+    const req3 = pilotInputRequestId(chat.id, 'q-turn-3');
+    await until(() => pilot.inputs.has(req3), 'Turn 3 started');
+
+    const queued3 = await service().enqueueMessage(
+      chat.id,
+      { requestId: 'q-msg-3', text: 'Promote now after switch' },
+      runtime.pilotAccess,
+    );
+    const q3Id = queued3.queuedMessages![0].id;
+    service().active.get(chat.id)!.chat.queuedMessages![0].model = 'vela/model-a';
+
+    await service().switchModel(chat.id, { model: 'vela/model-b' }, runtime);
+    await service().sendQueuedMessageNow(chat.id, q3Id, runtime);
+
+    const reqQ3 = pilotInputRequestId(chat.id, 'q-msg-3');
+    await until(() => pilot.inputs.has(reqQ3), 'Promoted queued message 3 started');
+    assert.equal(pilot.inputs.get(req3)?.state, 'cancelled');
+    assert.equal(pilot.sentModels[5], undefined, 'sendQueuedMessageNow must not revert to legacy item.model');
+    pilot.emit(reply('5', 'Promoted done'));
+    pilot.finish(reqQ3, 'completed');
+    const afterQ3 = await service().waitForChat(chat.id);
+    assert.equal(afterQ3.state, 'idle');
+    assert.equal(afterQ3.model, 'vela/model-b');
+    assert.equal(afterQ3.remote?.session?.modelId, 'model-b');
+    assert.equal(afterQ3.queuedMessages?.length ?? 0, 0);
+  });
+}));
