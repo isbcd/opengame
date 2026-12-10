@@ -453,8 +453,19 @@ it('hides unrelated generation placeholders during library search so zero-match 
   await flush();
   const results = container.querySelector('.om-asset-results')!;
   expect(results.querySelector('.om-placeholder-stage')).not.toBeNull();
+  expect(lastShowCurrentJob).toBe(false);
 
   const input = container.querySelector<HTMLInputElement>('[aria-label="Search library assets"]')!;
+  // Even when a search matches the running job prompt, hiding the gallery placeholder keeps current job progress visible in the composer.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Neon');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await flush();
+  expect(results.querySelector('.om-placeholder-stage')).toBeNull();
+  expect(lastShowCurrentJob).toBe(true);
+
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zz-no-match-99.png');
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -462,6 +473,7 @@ it('hides unrelated generation placeholders during library search so zero-match 
   });
   await flush();
   expect(results.querySelector('.om-placeholder-stage')).toBeNull();
+  expect(lastShowCurrentJob).toBe(true);
   expect(results.textContent).toContain('No matching assets');
 
   const failure = deferred<{ assets: LibraryAsset[]; total: number; nextOffset: null }>();
@@ -518,7 +530,7 @@ it('preserves the selected model filter in MediaGenerationHistory while a search
   const runningBetaJob: import('../../../shared/gateway').GenerationJob = {
     id: 'job-beta-running',
     modality: 'image',
-    prompt: 'Beta work',
+    prompt: 'Alpha preview',
     state: 'running',
     model: modelB,
     parameters: {},

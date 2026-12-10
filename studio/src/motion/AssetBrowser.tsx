@@ -112,7 +112,10 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   const [page, setPage] = useState(0);
   if (previous !== signature) { setPrevious(signature); setPage(0); }
   const requestKey = `${signature}|${page}`;
-  const submitted = search.submitBaseKey === baseKey && page === 0;
+  if (search.submitBaseKey && (search.submitBaseKey !== baseKey || page !== 0 || !active)) {
+    setSearch(prev => (prev.submitBaseKey ? { ...prev, submitBaseKey: null } : prev));
+  }
+  const submitted = search.submitBaseKey === baseKey && page === 0 && active;
   const submitSeq = submitted ? search.submitSeq : 0;
   const setQuery = useCallback((next: string | ((prev: string) => string)) => {
     setSearch(prev => {

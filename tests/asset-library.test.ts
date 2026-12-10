@@ -1181,4 +1181,11 @@ test('full media filename queries with spaces match strictly without fuzzy false
   const accentedMiss = await library.list({ query: 'Caf\u00e9 Banner 02.png' });
   assert.equal(accentedMiss.total, 0);
   assert.deepEqual(accentedMiss.assets, []);
+
+  // Audio .oga files also take the exact filename path so prefix variants never falsely match.
+  const ogaTarget = await library.importFile(sample, { requestId: 'oga-exact-1', name: 'theme.oga' });
+  await library.importFile(sample, { requestId: 'oga-exact-2', name: 'intro-theme.oga' });
+  const ogaHit = await library.list({ query: 'theme.oga' });
+  assert.equal(ogaHit.total, 1);
+  assert.deepEqual(ogaHit.assets.map(asset => asset.id), [ogaTarget.id]);
 }, false));
