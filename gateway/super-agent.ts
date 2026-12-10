@@ -298,6 +298,11 @@ import {
   type StoredUpload,
 } from '../src/contracts/agent-conversations.ts';
 import { PILOT_TURN_HOLD_TTL_MS, type PilotTurnStore, type StoredPilotGrant } from '../src/contracts/pilot-turns.ts';
+import {
+  reportSuperAgentTurnEnd,
+  reportSuperAgentTurnSaveFailure,
+  type SuperAgentTurnContext,
+} from '../src/observability/super-agent.ts';
 import { resolveAssetPresentation, type AssetPresentationSource } from './asset-presentation.ts';
 import { acquireCatalogFile, catalogDimension, catalogQuery, getBuiltInKitMeta } from './model-catalog.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
@@ -5229,6 +5234,12 @@ export class SuperAgentConversations {
         // Conflicts are retried by saveTurnChat; only a failing store is retried here.
         if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
           console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
+          reportSuperAgentTurnSaveFailure({
+            context: this.turnObservabilityContext(active),
+            conflict: message === CHAT_SAVE_CONFLICT,
+            attempts: attempt,
+            detail: { message: redactDiagnostic(message, process.env), cause: error },
+          });
           return 'failed';
         }
         console.warn('[super-agent] Retrying a failed conversation save', { chatId: active.chat.id, attempt, error: message });
@@ -5254,7 +5265,7 @@ export class SuperAgentConversations {
    * picked up by the next request for the conversation, which asks Pilot how the input ended and stores that result;
    * any other turn is shown as interrupted when the conversation is read.
    */
-  private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
+  private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<TurnSaveResult> {
     const id = active.chat.id;
     clearTimeout(this.emitTimers.get(id));
     this.emitTimers.delete(id);
@@ -5268,13 +5279,41 @@ export class SuperAgentConversations {
       active.savingEnd = false;
     }
     // Another process holds the turn now, or the conversation was deleted: what it shows is not this process's to say.
-    if (saved === 'released') return;
+    if (saved === 'released') return saved;
     if (saved === 'failed') {
       active.chat.state = 'failed';
       active.chat.error = TURN_END_NOT_SAVED;
       active.chat.errorCode = undefined;
     }
     this.scheduleNotify(active, true);
+    return saved;
+  }
+
+  /**
+   * The IDs and studio a turn's failure and end reports carry (OPEND-6849). The studio follows the projects the turn
+   * touched, as the turn's tracking event does.
+   */
+  private turnObservabilityContext(active: ActiveSuperAgentChat): SuperAgentTurnContext {
+    const latestArtifact = [...active.chat.artifacts].reverse()
+      .find(item => item.kind === 'game-project' || item.kind === 'motion-project' || item.kind === 'design-project');
+    const { studio } = resolveSuperAgentWorkContext({
+      latestGameId: [...(active.touchedGameIds ?? [])].at(-1),
+      latestMotionId: [...(active.touchedMotionIds ?? [])].at(-1),
+      latestDesignId: [...(active.touchedDesignIds ?? [])].at(-1),
+      latestArtifact,
+      intent: active.chat.intent,
+    });
+    const pilotInputId = active.pilotRequestId;
+    return {
+      chatId: active.chat.id,
+      turnId: active.v2TurnId || (pilotInputId ? canonicalV2TurnId(pilotInputId) : undefined) || active.turnUserMessageId,
+      pilotInputId,
+      pilotSessionId: active.chat.remote?.activeInput?.sessionId
+        ?? (active.runtimeId === PILOT_RUNTIME_ID ? active.chat.threadId : undefined),
+      trackingTraceId: active.v2TraceId,
+      runtime: superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId),
+      studio,
+    };
   }
 
   private persist(active: ActiveSuperAgentChat, immediate: true): Promise<TurnSaveResult>;
@@ -12625,7 +12664,31 @@ export class SuperAgentConversations {
       && !options?.skipAutoDequeue;
     const runtimeCtx = active.runtime;
     try {
-      if (!active.deleted) await this.saveTurnEnd(active);
+      const endSaved = active.deleted ? undefined : await this.saveTurnEnd(active);
+      // A turn another process now holds is reported by that process when it ends there (OPEND-6849).
+      if (endSaved !== 'released') {
+        reportSuperAgentTurnEnd({
+          end: {
+            state,
+            failed: Boolean(error),
+            errorCode: errorAttribution?.error_code,
+            turnLimitReached: active.chat.turnLimitReached === true,
+            queueTimeout: rawError === PILOT_MESSAGES.queueTimeout,
+            turnLost: rawError === PILOT_MESSAGES.turnLost,
+            endNotSaved: endSaved === 'failed',
+          },
+          context: this.turnObservabilityContext(active),
+          durationMs: active.chat.lastTurnDurationMs ?? 0,
+          detail: {
+            errorCode: errorAttribution?.error_code,
+            errorDomain: errorAttribution?.error_domain,
+            errorDetail: errorAttribution?.error_detail,
+            errorSignature,
+            message: error,
+            cause: failure,
+          },
+        });
+      }
     } finally {
       await Promise.all([rpcClosePromise, revocation]);
       if (active.rpc && active.rpc !== initialRpc) {
