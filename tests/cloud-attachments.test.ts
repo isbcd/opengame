@@ -123,7 +123,8 @@ test('the Shelf store writes each file under its own ID in one workspace project
   const pruned = shelfAttachmentStore({ client: pruning, workspaceKey: 'ws-1' });
   await pruned.copyToGame('game-q', [{ from: { ...one.shelf!, revision: 'r-old', etag: 'e' }, contentType: 'text/plain', path: 'library/x.txt' }]);
   assert.equal(new TextDecoder().decode(shelf.files.get('game-q:.openmotion/attachments/library/x.txt')), 'first');
-  await assert.rejects(pruned.copyToGame('game-q', [{ from: { ...two.shelf!, revision: 'r-old', etag: 'changed' }, contentType: 'text/plain', path: 'library/y.txt' }]));
+  await assert.rejects(pruned.copyToGame('game-q', [{ from: { ...two.shelf!, revision: 'r-old', etag: 'changed' }, contentType: 'text/plain', path: 'library/y.txt' }]),
+    { message: 'UPLOAD_NOT_FOUND' });
   assert.equal(shelf.has('game-q', '.openmotion/attachments/library/y.txt'), false);
 
   const full = shelfAttachmentStore({ client: fakeShelf({ full: true }).client, workspaceKey: 'ws-1' });
