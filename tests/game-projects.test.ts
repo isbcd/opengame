@@ -636,15 +636,15 @@ test('single-player 3D racing creates and reuses a blank draft with vendor libra
   assert.equal(await service.isUntouchedDraft(game.id), false);
 }));
 
-test('portrait drafts include input helpers without loading a game',()=>fixture(async(_,workspace)=>{
+test('portrait drafts stay blank on reuse until the author adds a helper',()=>fixture(async(_,workspace)=>{
   const {service}=await fakeKits(workspace);
   const {game}=await service.create(brief);
   const portrait = await service.reuseDraft(game.id, {...brief, orientation:'portrait', playableAd:true});
   assert.equal(portrait?.game.id, game.id);
   const detail = await service.detail(game.id);
-  assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json').sort(), ['index.html', 'kits/OneHandInput.js']);
+  assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json').sort(), ['index.html']);
   assert.equal(await service.isUntouchedDraft(game.id), true);
-  await service.write(game.id, [{path:'kits/OneHandInput.js',content:'// custom controls'}]);
+  await service.write(game.id, [{path:'kits/OneHandInput.js',content:'// touch controls'}]);
   assert.equal(await service.isUntouchedDraft(game.id), false);
 }));
 
@@ -652,6 +652,7 @@ test('legacy arcade validation compares its own logic baseline and warns below 2
   const {service,soloLogic}=await fakeKits(workspace);const {game}=await service.create(brief);
   await installLegacyArcade(service, game.id);
   assert.equal(await service.isUntouchedDraft(game.id), true);
+  assert.equal(await service.reuseDraft(game.id, {...brief, prompt:'Build a portrait racer', orientation:'portrait'}), null);
   const remix = await service.remix(game.id);
   assert.equal((await service.read(remix.game.id, 'assets/marker.txt')).content, 'arcade asset');
   await service.write(game.id, [{ path: 'index.html', content: '<script type="module" src="./logic.js"></script>' }]);
@@ -1439,6 +1440,7 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
     if(relative!=='game.json'&&!relative.startsWith('.'))starter.set(relative,await readFile(path.join(local,relative)));
   const entry=starter.get('index.html')!.toString();
   const revisions=new Map<string,Map<string,Buffer>>([
+    ['legacy-blank',new Map([['index.html',Buffer.from(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game draft</title><canvas id="game" width="800" height="600"></canvas><script>const c=document.querySelector('canvas'),g=c.getContext('2d');function draw(t){g.clearRect(0,0,c.width,c.height);g.fillRect(200+100*Math.sin(t/1000),250,30,30);requestAnimationFrame(draw)}requestAnimationFrame(draw);</script></html>`)]])],
     ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
     ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
     ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
@@ -1455,6 +1457,7 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
   assert.deepEqual((await readdir(path.join(service.root,game.id))).filter(name=>!name.startsWith('.')),['game.json']);
   assert.equal((await service.validate(game.id,{revision:'passing'})).passed,true);
   assert(reads.length>0&&reads.every(revision=>revision==='passing'),'every file is read at the requested revision');
+  assert.equal((await service.promoteIfValid(game.id, 'legacy-blank')).status, 'draft');
   assert.equal((await service.validate(game.id)).passed,false,'without a revision the latest one is validated');
   // A delivery of failing files leaves the game unready; one that passes makes it ready.
   await service.recordShelfDelivery(game.id,'digest-broken',true,'broken');

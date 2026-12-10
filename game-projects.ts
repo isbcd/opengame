@@ -1048,6 +1048,10 @@ const starterCanvas = '<!doctype html><html lang="en"><meta charset="utf-8"><met
 // Older minimal drafts used an animated square. Recognize their exact contents when resuming.
 const legacySoloDraftHtml = starterCanvas + `<script>const c=document.querySelector('canvas'),g=c.getContext('2d');function draw(t){g.clearRect(0,0,c.width,c.height);g.fillRect(200+100*Math.sin(t/1000),250,30,30);requestAnimationFrame(draw)}requestAnimationFrame(draw);</script></html>`;
 
+function isBlankSoloEntry(html: string): boolean {
+  return html === soloDraftHtml || html === legacySoloDraftHtml;
+}
+
 function starter(multiplayer: boolean): { path: string; content: string }[] {
   if (!multiplayer) return [{ path: 'index.html', content: soloDraftHtml }];
   return [{ path: 'index.html', content: starterCanvas + '<p>Room: <span id="room-code"></span></p><button id="invite">Copy invite link</button><button id="start">Start</button><script src="./client.js"></script></html>' }, { path: 'logic.js', content: starterLogic }, { path: 'client.js', content: `const inviteUrl=new URL(location.href);
@@ -3341,19 +3345,7 @@ export class GameProjects {
     }
     return files;
   }
-  private async soloLibraries(style: GameBrief['style'], orientation: GameBrief['orientation']) {
-    const files = style === '3d' ? await this.kitFolderFiles('vendor', 'vendor') : [];
-    if (orientation === 'portrait') {
-      const helpers = 'arcade-2d/kits';
-      const present = await lstat(path.join(this.kits, helpers)).catch(error => {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      });
-      if (present) files.push(...await this.kitFolderFiles(helpers, 'kits'));
-    }
-    return files;
-  }
-  private async starterFiles(brief: Pick<GameBrief, 'multiplayer' | 'style' | 'genre' | 'orientation'>) {
+  private async starterFiles(brief: Pick<GameBrief, 'multiplayer' | 'style' | 'genre'>) {
     const coop = brief.multiplayer && (brief.genre === 'shooter' || brief.genre === null || brief.style === '3d');
     const kit = coop ? 'coop-3d' : 'starter';
     const files: StarterFile[] = [];
@@ -3363,7 +3355,7 @@ export class GameProjects {
       }
     } else {
       for (const file of starter(brief.multiplayer)) files.push({ path: file.path, body: file.content });
-      if (!brief.multiplayer) files.push(...await this.soloLibraries(brief.style, brief.orientation));
+      if (!brief.multiplayer && brief.style === '3d') files.push(...await this.kitFolderFiles('vendor', 'vendor'));
     }
     return { kit, files } as const;
   }
@@ -3511,12 +3503,11 @@ export class GameProjects {
     for (const file of files) {
       if (file.path === 'index.html') {
         const html = await readFile(await safeFile(dir, file.path), 'utf8');
-        if (html !== soloDraftHtml && html !== legacySoloDraftHtml) return false;
+        if (!isBlankSoloEntry(html)) return false;
         continue;
       }
-      if (!file.path.startsWith('kits/') && !file.path.startsWith('vendor/')) return false;
-      const sourceRoot = file.path.startsWith('kits/') ? path.join(this.kits, 'arcade-2d') : this.kits;
-      const shipped = await safeFile(sourceRoot, file.path).then(source => readFile(source)).catch(() => null);
+      if (!file.path.startsWith('vendor/')) return false;
+      const shipped = await safeFile(this.kits, file.path).then(source => readFile(source)).catch(() => null);
       if (!shipped || !shipped.equals(await readFile(await safeFile(dir, file.path)))) return false;
     }
     return true;
@@ -3536,6 +3527,7 @@ export class GameProjects {
     if (!(await this.isUntouchedDraftUnlocked(id))) return null;
     const { dir } = await this.locate(id, true);
     const stored = await this.storedGame(id);
+    if (stored.kit === 'arcade-2d') return null;
     const nextGenre = raw?.genre != null ? brief.genre! : (stored.genre ?? 'casual');
     const nextStyle = raw?.style != null ? brief.style : (stored.style ?? brief.style ?? null);
     const nextSetting = raw?.setting != null ? brief.setting : (stored.setting ?? null);
@@ -3543,10 +3535,12 @@ export class GameProjects {
     const nextPlayableAd = raw?.playableAd != null
       ? (raw.playableAd === true && nextOrientation === 'portrait')
       : (nextOrientation === 'portrait' ? Boolean(stored.playableAd) : false);
-    for (const file of await this.soloLibraries(nextStyle, nextOrientation)) {
-      const target = path.join(dir, file.path);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, file.body);
+    if (nextStyle === '3d') {
+      for (const file of await this.kitFolderFiles('vendor', 'vendor')) {
+        const target = path.join(dir, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.body);
+      }
     }
     const rawPrompt = formatGameBriefPrompt(brief.prompt, { orientation: nextOrientation, playableAd: nextPlayableAd });
     const now = new Date().toISOString();
@@ -3884,7 +3878,7 @@ export class GameProjects {
       : originalMeta.rawPrompt;
     let scaffoldKit = originalMeta.kit;
     if (overrides.cleanScaffold) {
-      const { kit, files } = await this.starterFiles({ genre, style, orientation, multiplayer: false });
+      const { kit, files } = await this.starterFiles({ genre, style, multiplayer: false });
       scaffoldKit = kit;
       for (const file of files) {
         if (shelfFiles) shelfFiles.set(file.path, Buffer.from(file.body));
@@ -5415,7 +5409,7 @@ server.listen(port, '127.0.0.1', () => {
       const logicRequired = game.multiplayer || moduleGraph.importsLogic || (Boolean(baseline) && !hasCustomEntry);
       if (logicRequired || logicReadError.code !== 'ENOENT') diagnostics.push({ path: 'logic.js', message: logicReadError.message });
     }
-    if (indexHtmlSource === soloDraftHtml) {
+    if (isBlankSoloEntry(indexHtmlSource)) {
       warnings.push("The entry still equals the starter kit's blank HTML page. Implement the requested game before previewing.");
     }
     if (kitCompareError) {

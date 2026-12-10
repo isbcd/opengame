@@ -486,7 +486,7 @@ describe('cloud game tools', () => {
     for (const genre of ['casual', 'racing'] as const) {
       const fields = genre === 'racing'
         ? { prompt: 'Build a 3D racing game', genre, style: '3d' as const }
-        : { prompt: 'Catch coins for 30 seconds', genre };
+        : { prompt: 'Catch coins for 30 seconds in portrait', genre, orientation: 'portrait' as const };
       const created = await creator.createGame(claims({ chatId: `blank-${genre}` }), { action: 'create', requestId: genre, fields });
       const { files } = shelf.snapshot(mounted.at(-1)!, 'r1');
       assert.equal(created.mount.writable, true);
