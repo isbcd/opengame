@@ -15,6 +15,7 @@ import { detectMonetizationGateFromError, openMonetizationGate } from './monetiz
 import { newTrackingId, reportEntitlementGateClick } from './pageTracking';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openEntitlementModal } from './entitlementModalBus';
 import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
@@ -45,6 +46,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const { t } = useI18n();
   const toast = useToast();
   const cloudGuest = useIsKnownCloudGuest();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const editing = request.intent === 'edit' && request.selection?.modality === 'image';
   const [data, setData] = useState<{ status: GatewayStatus; models: Model[] } | null>(null);
   const [projectId, setProjectId] = useState('');
@@ -198,7 +200,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const nativeProjectId = request.target?.projectId;
   const visibleJobs = editing ? jobs.filter(job => job.reference?.path === request.selection?.path) : jobs;
   return <aside ref={popover.ref} className="motion-generator motion-media-surface" style={popover.style} role="dialog" aria-labelledby="media-generator-title" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
-    <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row"><Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button><IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
+    <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
     {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
     <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
     <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => setSelected(event.target.value)} aria-label={t('Generation model')}>
@@ -209,7 +211,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
     <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
-    {data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => {
+    {modelProvidersEnabled && data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => {
       trackV2ElementClicked(
         { page: 'studio', scene: 'video', area: 'media_generator', element: 'connect_provider' },
         { studio: 'motion', workType: 'motion' },

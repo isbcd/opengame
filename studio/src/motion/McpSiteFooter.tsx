@@ -17,7 +17,7 @@ export function McpSiteFooter({
   onScrollTo: (id: string) => void;
   onOpenSkill: (skillId: string) => void;
   onOpenLibrary: (trigger?: HTMLElement) => void;
-  onOpenProviders: () => void;
+  onOpenProviders?: () => void;
   onCommunityClick: () => void;
   onDocClick: (doc: 'skills' | 'mcp_tools' | 'docs_home' | 'repository') => void;
   onReportIssue: () => void;
@@ -61,7 +61,7 @@ export function McpSiteFooter({
               <h4>{t('Connect')}</h4>
               <ul>
                 <li><Button variant="plain" className="om-mcp-footer-current" onClick={() => onScrollTo('mcp-title')}>{t('MCP · Connect Agent')}</Button></li>
-                <li><Button variant="plain" onClick={onOpenProviders}>{t('Manage providers')}</Button></li>
+                {onOpenProviders && <li><Button variant="plain" onClick={onOpenProviders}>{t('Manage providers')}</Button></li>}
                 <li><Button variant="plain" onClick={() => onScrollTo('dev-drawer')}>{t('Developer technical reference')}</Button></li>
                 <li><Button variant="plain" onClick={() => onScrollTo('mcp-faq')}>{t('Frequently asked questions')}</Button></li>
               </ul>
