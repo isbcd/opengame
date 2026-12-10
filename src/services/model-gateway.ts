@@ -194,11 +194,13 @@ export class GatewayError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
   readonly outcomeUnknown: boolean;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 
   constructor(
     code: string,
     message?: string,
-    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean } = {},
+    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean; upstreamCode?: string } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
     this.name = 'GatewayError';
@@ -206,6 +208,7 @@ export class GatewayError extends Error {
     this.status = options.status;
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
+    this.upstreamCode = options.upstreamCode;
   }
 }
 

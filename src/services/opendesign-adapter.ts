@@ -348,6 +348,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
+      const upstreamCode = parsedErr.code ?? `http_${response.status}`;
       const code =
         parsedErr.code ??
         (response.status === 401
@@ -363,6 +364,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
                   : 'invalid_request');
       throw new GatewayError(code, normalizeGatewayErrorMessage(code, response.status), {
         status: response.status,
+        upstreamCode,
         retryable:
           parsedErr.retryable ??
           (response.status === 408 || response.status === 429 || response.status >= 500),
@@ -588,7 +590,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw new GatewayError(
         'provider_error',
         `OpenDesign reference upload storage HTTP ${putResponse.status}; generation was not submitted`,
-        { status: putResponse.status },
+        { status: putResponse.status, upstreamCode: `http_${putResponse.status}` },
       );
     }
 

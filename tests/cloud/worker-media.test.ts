@@ -1233,6 +1233,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         async downloadOutput() { throw new Error('no output'); },
       };
 
+      const cancelTracked: Array<Record<string, unknown>> = [];
       const cancelRes = await processMediaGenerateJob(
         {
           db: cancelDb,
@@ -1249,6 +1250,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           gateway: cancelGateway,
           pollIntervalMs: 1,
           tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              cancelTracked.push(props);
+              return true;
+            },
+          } as never,
         },
         'resume_generation',
         { jobId: JID_A, workspaceId: WID_A, remoteId: 'remote_cancel_1' },
@@ -1257,6 +1265,14 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.ok(cancelDbUpdates.some((u) => u.state === 'cancelled'));
       assert.equal(cancelEvents.filter((e) => e.state === 'cancelled').length, 1);
       assert.equal(cancelEvents.filter((e) => e.state === 'failed').length, 0);
+      // Upstream-initiated cancel without local user cancel must be tracked as upstream failure (never dropped as user cancel).
+      assert.equal(cancelTracked.length, 1);
+      assert.equal(cancelTracked[0]?.outcome, 'failure');
+      assert.equal(cancelTracked[0]?.failure_stage, 'upstream');
+      assert.equal(cancelTracked[0]?.failure_code, 'upstream_error');
+      assert.equal(cancelTracked[0]?.failure_category, 'upstream');
+      assert.equal(cancelTracked[0]?.upstream_error_code, 'user_cancelled');
+      assert.equal(cancelTracked[0]?.remote_task_id, 'remote_cancel_1');
 
       // 2. Upstream failed -> exactly ONE failed SSE event carrying upstream errorCode (never duplicate STORAGE_ERROR).
       const failEvents: Array<Record<string, unknown>> = [];
@@ -1323,6 +1339,177 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(failedPublished.length, 1, 'Must emit exactly one failed event (no duplicate catch event)');
       assert.equal(failedPublished[0].errorCode, 'insufficient_balance');
       assert.equal(failedPublished[0].remoteTerminal, true);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks real failure stage, poll timeout, and http_<status> upstream_error_code without leaking internal CloudError codes', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-v2-diag-'));
+    try {
+      const storage = new InMemoryStorage();
+      const makeDb = (jobId: string, remoteId: string | null) =>
+        createFakeDb({
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              return [
+                {
+                  id: jobId,
+                  workspaceId: WID_A,
+                  projectId: null,
+                  state: 'running',
+                  claimToken: v.claimToken,
+                  remoteId,
+                  inputPayload: {
+                    modality: 'image',
+                    mode: 'text-to-image',
+                    modelId: 'nano-banana-3-lite',
+                    prompt: 'Diag test',
+                    parameters: {},
+                    assetName: 'Diag Test',
+                  },
+                },
+              ];
+            }
+            return [{ id: jobId }];
+          },
+        });
+      const noopBus = {
+        publish: async () => 1,
+        subscribe: async () => async () => {},
+      };
+
+      // 1. Uncoded HTTP 502 on submit -> upstream_error / upstream + upstream_error_code='http_502'
+      const tracked502: Array<Record<string, unknown>> = [];
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(JID_A, null),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() {
+                throw new GatewayError('provider_error', 'Bad Gateway', { status: 502, upstreamCode: 'http_502' });
+              },
+              async pollTask() { throw new Error('unused'); },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                tracked502.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'generate_media',
+          { jobId: JID_A, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(tracked502.length, 1);
+      assert.equal(tracked502[0]?.failure_stage, 'upstream');
+      assert.equal(tracked502[0]?.failure_code, 'upstream_error');
+      assert.equal(tracked502[0]?.failure_category, 'upstream');
+      assert.equal(tracked502[0]?.upstream_error_code, 'http_502');
+      assert.equal(tracked502[0]?.remote_task_id, undefined);
+
+      // 2. Download stage failure -> failure_stage='download', failure_code='download_failed', failure_category='infra', remote_task_id preserved, no internal code leak
+      const trackedDl: Array<Record<string, unknown>> = [];
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(JID_B, 'mit_dl_fail_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_dl_fail_1',
+                  status: 'succeeded',
+                  outputs: [{ downloadUrl: 'https://cdn.example/out.png', mimeType: 'image/png' }],
+                };
+              },
+              async downloadOutput() {
+                throw new Error('CDN stream reset');
+              },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedDl.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'resume_generation',
+          { jobId: JID_B, workspaceId: WID_A, remoteId: 'mit_dl_fail_1' },
+        ),
+      );
+      assert.equal(trackedDl.length, 1);
+      assert.equal(trackedDl[0]?.failure_stage, 'download');
+      assert.equal(trackedDl[0]?.failure_code, 'download_failed');
+      assert.equal(trackedDl[0]?.failure_category, 'infra');
+      assert.equal(trackedDl[0]?.upstream_error_code, undefined);
+      assert.equal(trackedDl[0]?.remote_task_id, 'mit_dl_fail_1');
+
+      // 3. Poll timeout -> failure_code='upstream_timeout', failure_category='upstream', remote_task_id preserved, no SERVICE_UNAVAILABLE leak
+      const trackedTimeout: Array<Record<string, unknown>> = [];
+      const timeoutJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(timeoutJobId, 'mit_timeout_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return { remoteTaskId: 'mit_timeout_1', status: 'running' };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            maxPollMs: 5,
+            pollIntervalMs: 10,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedTimeout.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'resume_generation',
+          { jobId: timeoutJobId, workspaceId: WID_A, remoteId: 'mit_timeout_1' },
+        ),
+      );
+      assert.equal(trackedTimeout.length, 1);
+      assert.equal(trackedTimeout[0]?.failure_stage, 'upstream');
+      assert.equal(trackedTimeout[0]?.failure_code, 'upstream_timeout');
+      assert.equal(trackedTimeout[0]?.failure_category, 'upstream');
+      assert.equal(trackedTimeout[0]?.upstream_error_code, undefined);
+      assert.equal(trackedTimeout[0]?.remote_task_id, 'mit_timeout_1');
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
