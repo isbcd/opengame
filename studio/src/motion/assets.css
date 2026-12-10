@@ -92,7 +92,8 @@
   transform: none;
   width: min(680px, var(--available-width));
   height: auto;
-  max-height: min(460px, var(--anchor-height), var(--available-height));
+  min-height: min(400px, var(--anchor-height), var(--available-height));
+  max-height: min(520px, var(--anchor-height), var(--available-height));
 }
 .om-upload-picker-dialog > header { flex: none; }
 .om-upload-picker-dialog .om-asset-picker,
