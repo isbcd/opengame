@@ -302,7 +302,7 @@ it('reports a stream that stops reconnecting to a conversation that is no longer
     updatedAt: 3000,
     messages: [
       { id: 'm1', role: 'user', text: PROMPT, createdAt: 1000, status: 'completed', trackingTurnId: 'turn-6849' },
-      { id: 'm2', role: 'assistant', text: 'Working', createdAt: 1001, status: 'streaming' },
+      { id: 'm2', role: 'assistant', text: `Calling the API with Bearer ${FAKE_TOKEN}`, createdAt: 1001, status: 'streaming' },
     ],
   });
   installFetch(running, () => undefined);
@@ -333,4 +333,5 @@ it('reports a stream that stops reconnecting to a conversation that is no longer
     turn_id: 'turn-6849',
   });
   expect(context.extra).toMatchObject({ reconnects: 1 });
+  expectNoSecrets(superAgentCaptures(sdk));
 });
