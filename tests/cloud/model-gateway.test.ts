@@ -437,6 +437,42 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(result.remoteTaskId, 'custom-task');
   });
 
+  it('pollTask populates upstreamCode only from AMR error.code or error.status, never from synthesized defaults', async () => {
+    const responses: Array<Record<string, unknown>> = [
+      { status: 'failed', error: { message: 'Provider crashed without code' } },
+      { status: 'cancelled' },
+      { status: 'failed', error: { status: 503, message: 'Service unavailable' } },
+      { status: 'failed', error: { code: 'provider_concurrency_exceeded', status: 429 } },
+    ];
+    let idx = 0;
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      fetcher: async () => Response.json(responses[idx++]!),
+    });
+    const ctx = { workspaceId: 'ws-poll-test' };
+
+    const synthFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_1' });
+    assert.equal(synthFailed.status, 'failed');
+    assert.equal(synthFailed.error?.code, 'provider_error');
+    assert.equal(synthFailed.error?.upstreamCode, undefined);
+
+    const synthCancelled = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_2' });
+    assert.equal(synthCancelled.status, 'cancelled');
+    assert.equal(synthCancelled.error?.code, 'cancelled');
+    assert.equal(synthCancelled.error?.upstreamCode, undefined);
+
+    const statusOnlyFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_3' });
+    assert.equal(statusOnlyFailed.status, 'failed');
+    assert.equal(statusOnlyFailed.error?.code, 'provider_error');
+    assert.equal(statusOnlyFailed.error?.upstreamCode, 'http_503');
+
+    const codedFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_4' });
+    assert.equal(codedFailed.status, 'failed');
+    assert.equal(codedFailed.error?.code, 'provider_concurrency_exceeded');
+    assert.equal(codedFailed.error?.upstreamCode, 'provider_concurrency_exceeded');
+  });
+
   it('fetches the media catalog without expand=schema, preserves actor scope, and surfaces HTTP errors', async () => {
     const calls: string[] = [];
     let status = 200;

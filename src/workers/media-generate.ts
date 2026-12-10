@@ -105,6 +105,7 @@ export interface GatewayTaskPollResult {
     readonly message: string;
     readonly retryable?: boolean;
     readonly outcomeUnknown?: boolean;
+    readonly upstreamCode?: string;
   };
 }
 
@@ -416,8 +417,8 @@ export function classifyMediaGenerationFailure(
 } {
   const code = (rawCode ?? '').toUpperCase();
   const upstreamUpper = (options?.upstreamCode ?? '').toUpperCase();
-  const mappedStage: V2GenerationFailureStage =
-    stage === 'saving' || stage === 'save' || savePending
+  const explicitStage: V2GenerationFailureStage | null =
+    stage === 'saving' || stage === 'save'
       ? 'save'
       : stage === 'downloading' || stage === 'download'
         ? 'download'
@@ -425,7 +426,10 @@ export function classifyMediaGenerationFailure(
           ? 'validation'
           : stage === 'enqueue' || stage === 'queue'
             ? 'queue'
-            : 'upstream';
+            : stage === 'upstream' || stage === 'generate' || stage === 'generating'
+              ? 'upstream'
+              : null;
+  const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
 
   if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
     return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
@@ -509,7 +513,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let claimedJob: typeof jobs.$inferSelect | null = null;
   let terminalHandled = false;
   let savePending = retrySave;
-  let currentStage: V2GenerationFailureStage = retrySave ? 'save' : 'upstream';
+  let currentStage: V2GenerationFailureStage = 'upstream';
   let pollTimedOut = false;
   let trackedRemoteId: string | null = null;
   let parsedModality: AssetModality | null = null;
@@ -810,6 +814,22 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_CANCELLED';
         const errorMessage =
           pollResult.error?.message ?? `Upstream generation task cancelled (${errorCode})`;
+        let userCancelled: boolean = abortController.signal.aborted;
+        if (!userCancelled) {
+          try {
+            const stateQuery = deps.db
+              .select({ state: jobs.state })
+              .from(jobs)
+              .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            const stateRows = typeof stateQuery?.limit === 'function' ? await stateQuery.limit(1) : await stateQuery;
+            const currentRow = Array.isArray(stateRows) ? (stateRows[0] as { state?: unknown } | undefined) : undefined;
+            if (currentRow?.state === 'cancelling' || currentRow?.state === 'cancelled') {
+              userCancelled = true;
+            }
+          } catch {
+            // Best-effort job state check; fall back to abort signal alone.
+          }
+        }
         const terminalNow = new Date();
         await deps.db
           .update(jobs)
@@ -834,15 +854,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           errorMessage,
           remoteTerminal: !outcomeUnknown,
         });
-        const userCancelled = abortController.signal.aborted || claimedJob.state === 'cancelling';
-        if (userCancelled) {
+        if (userCancelled || abortController.signal.aborted) {
           emitMediaResult('cancelled', 0);
         } else {
           // Upstream-initiated cancellation is not a user cancel and must remain in the failure denominator.
           emitMediaResult('failed', 0, {
             errorCode,
             stage: 'upstream',
-            upstreamErrorCode: pollResult.error?.code ?? 'remote_task_cancelled',
+            upstreamErrorCode: pollResult.error?.upstreamCode,
           });
         }
         terminalHandled = true;
@@ -916,8 +935,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           });
           emitMediaResult('failed', 0, {
             errorCode,
-            stage: outcomeUnknown && savePending ? 'saving' : 'upstream',
-            upstreamErrorCode: pollResult.error?.code,
+            stage: 'upstream',
+            upstreamErrorCode: pollResult.error?.upstreamCode,
           });
         }
         terminalHandled = true;
@@ -1262,12 +1281,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             remoteTerminal: false,
           });
           const rawUpstreamCode =
-            error instanceof GatewayError || error instanceof ProviderError
-              ? (error.upstreamCode ?? (typeof error.status === 'number' ? `http_${error.status}` : undefined))
-              : undefined;
+            error instanceof GatewayError
+              ? error.upstreamCode
+              : error instanceof ProviderError
+                ? (error.upstreamCode ?? (typeof error.status === 'number' ? `http_${error.status}` : undefined))
+                : undefined;
           emitMediaResult('failed', 0, {
             errorCode: pollTimedOut ? 'UPSTREAM_TIMEOUT' : errorCode,
-            stage: savePending ? 'save' : currentStage,
+            stage: currentStage,
             upstreamErrorCode: rawUpstreamCode,
           });
         }

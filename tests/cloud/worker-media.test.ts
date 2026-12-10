@@ -1227,7 +1227,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           return {
             remoteTaskId: 'remote_cancel_1',
             status: 'cancelled',
-            error: { code: 'USER_CANCELLED', message: 'Cancelled upstream' },
+            error: { code: 'USER_CANCELLED', upstreamCode: 'user_cancelled', message: 'Cancelled upstream' },
           };
         },
         async downloadOutput() { throw new Error('no output'); },
@@ -1510,6 +1510,271 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedTimeout[0]?.failure_category, 'upstream');
       assert.equal(trackedTimeout[0]?.upstream_error_code, undefined);
       assert.equal(trackedTimeout[0]?.remote_task_id, 'mit_timeout_1');
+
+      // 4. retry_save_generation remote failure with synthesized gateway code -> stays upstream (not forced to save) and never emits synthesized code
+      const trackedRetryFail: Array<Record<string, unknown>> = [];
+      const retryFailJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retryFailJobId, 'mit_retry_fail_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_retry_fail_1',
+                  status: 'failed',
+                  error: { code: 'provider_error', message: 'Upstream failed without AMR error code' },
+                };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetryFail.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retryFailJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetryFail.length, 1);
+      assert.equal(trackedRetryFail[0]?.failure_stage, 'upstream');
+      assert.equal(trackedRetryFail[0]?.failure_code, 'upstream_error');
+      assert.equal(trackedRetryFail[0]?.failure_category, 'upstream');
+      assert.equal(trackedRetryFail[0]?.upstream_error_code, undefined);
+      assert.equal(trackedRetryFail[0]?.remote_task_id, 'mit_retry_fail_1');
+
+      // 5. retry_save_generation poll timeout -> upstream_timeout / upstream (not save / timeout / infra)
+      const trackedRetryTimeout: Array<Record<string, unknown>> = [];
+      const retryTimeoutJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retryTimeoutJobId, 'mit_retry_timeout_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return { remoteTaskId: 'mit_retry_timeout_1', status: 'running' };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            maxPollMs: 5,
+            pollIntervalMs: 10,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetryTimeout.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retryTimeoutJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetryTimeout.length, 1);
+      assert.equal(trackedRetryTimeout[0]?.failure_stage, 'upstream');
+      assert.equal(trackedRetryTimeout[0]?.failure_code, 'upstream_timeout');
+      assert.equal(trackedRetryTimeout[0]?.failure_category, 'upstream');
+      assert.equal(trackedRetryTimeout[0]?.upstream_error_code, undefined);
+
+      // 6. retry_save_generation actual save failure -> save / storage_failed / infra
+      const trackedRetrySaveFail: Array<Record<string, unknown>> = [];
+      const retrySaveFailJobId = randomUUID();
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+      const failingLibrary = new FakeLibraryFileStore();
+      failingLibrary.failNextPut = new Error('Shelf write rejected');
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retrySaveFailJobId, 'mit_retry_save_fail_1'),
+            storage,
+            library: failingLibrary,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_retry_save_fail_1',
+                  status: 'succeeded',
+                  outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+                };
+              },
+              async downloadOutput(_ctx, output) {
+                return new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(new Uint8Array(output.inlineBytes!));
+                    controller.close();
+                  },
+                });
+              },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            generateThumbnailBuffer: async () => null,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetrySaveFail.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retrySaveFailJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetrySaveFail.length, 1);
+      assert.equal(trackedRetrySaveFail[0]?.failure_stage, 'save');
+      assert.equal(trackedRetrySaveFail[0]?.failure_code, 'storage_failed');
+      assert.equal(trackedRetrySaveFail[0]?.failure_category, 'infra');
+      assert.equal(trackedRetrySaveFail[0]?.upstream_error_code, undefined);
+
+      // 7. Upstream cancel with synthesized code (no upstreamCode) -> failure, upstream_error_code omitted
+      const trackedSynthCancel: Array<Record<string, unknown>> = [];
+      const synthCancelJobId = randomUUID();
+      await processMediaGenerateJob(
+        {
+          db: makeDb(synthCancelJobId, 'mit_synth_cancel_1'),
+          storage,
+          eventBus: noopBus,
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-diag',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { throw new Error('unused'); },
+            async pollTask() {
+              return {
+                remoteTaskId: 'mit_synth_cancel_1',
+                status: 'cancelled',
+                error: { code: 'cancelled', message: 'Task cancelled without AMR code' },
+              };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              trackedSynthCancel.push(props);
+              return true;
+            },
+          } as never,
+        },
+        'resume_generation',
+        { jobId: synthCancelJobId, workspaceId: WID_A, remoteId: 'mit_synth_cancel_1' },
+      );
+      assert.equal(trackedSynthCancel.length, 1);
+      assert.equal(trackedSynthCancel[0]?.outcome, 'failure');
+      assert.equal(trackedSynthCancel[0]?.failure_stage, 'upstream');
+      assert.equal(trackedSynthCancel[0]?.failure_code, 'upstream_error');
+      assert.equal(trackedSynthCancel[0]?.failure_category, 'upstream');
+      assert.equal(trackedSynthCancel[0]?.upstream_error_code, undefined);
+      assert.equal(trackedSynthCancel[0]?.remote_task_id, 'mit_synth_cancel_1');
+
+      // 8. Local cancel already recorded as 'cancelling' in PG before Redis abort arrives -> outcome='cancelled'
+      const trackedPgCancelling: Array<Record<string, unknown>> = [];
+      const pgCancelJobId = randomUUID();
+      const pgCancellingDb = createFakeDb({
+        selectQueue: [[{ state: 'cancelling' }]],
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            return [
+              {
+                id: pgCancelJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: v.claimToken,
+                remoteId: 'mit_pg_cancel_1',
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'nano-banana-3-lite',
+                  prompt: 'PG cancel race test',
+                  parameters: {},
+                  assetName: 'PG Cancel Test',
+                  externalWorkspaceId: 'ext_ws_1',
+                },
+              },
+            ];
+          }
+          return [{ id: pgCancelJobId }];
+        },
+      });
+      await processMediaGenerateJob(
+        {
+          db: pgCancellingDb,
+          storage,
+          eventBus: noopBus,
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-diag',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { throw new Error('unused'); },
+            async pollTask() {
+              return {
+                remoteTaskId: 'mit_pg_cancel_1',
+                status: 'cancelled',
+                error: { code: 'cancelled', message: 'Cancelled' },
+              };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              trackedPgCancelling.push(props);
+              return true;
+            },
+          } as never,
+        },
+        'resume_generation',
+        { jobId: pgCancelJobId, workspaceId: WID_A, remoteId: 'mit_pg_cancel_1' },
+      );
+      assert.equal(trackedPgCancelling.length, 1);
+      assert.equal(trackedPgCancelling[0]?.outcome, 'cancelled');
+      assert.equal(trackedPgCancelling[0]?.failure_stage, undefined);
+      assert.equal(trackedPgCancelling[0]?.failure_code, undefined);
+      assert.equal(trackedPgCancelling[0]?.failure_category, undefined);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

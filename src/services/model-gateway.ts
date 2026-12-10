@@ -73,6 +73,8 @@ export interface GatewayTaskError {
   readonly message: string;
   readonly retryable?: boolean;
   readonly outcomeUnknown?: boolean;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 }
 
 export interface GatewayTaskPollResult {

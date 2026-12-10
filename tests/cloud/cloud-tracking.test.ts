@@ -7255,6 +7255,21 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(downloadFail.failureCode, 'download_failed');
     assert.equal(downloadFail.failureCategory, 'infra');
 
+    const explicitUpstreamOverSavePending = classifyMediaGenerationFailure('provider_error', 'upstream', true);
+    assert.equal(explicitUpstreamOverSavePending.failureStage, 'upstream');
+    assert.equal(explicitUpstreamOverSavePending.failureCode, 'upstream_error');
+    assert.equal(explicitUpstreamOverSavePending.failureCategory, 'upstream');
+
+    const explicitTimeoutOverSavePending = classifyMediaGenerationFailure('UPSTREAM_TIMEOUT', 'upstream', true);
+    assert.equal(explicitTimeoutOverSavePending.failureStage, 'upstream');
+    assert.equal(explicitTimeoutOverSavePending.failureCode, 'upstream_timeout');
+    assert.equal(explicitTimeoutOverSavePending.failureCategory, 'upstream');
+
+    const fallbackSavePending = classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', undefined, true);
+    assert.equal(fallbackSavePending.failureStage, 'save');
+    assert.equal(fallbackSavePending.failureCode, 'storage_failed');
+    assert.equal(fallbackSavePending.failureCategory, 'infra');
+
     for (const entitlementCode of [
       'tier_model_not_entitled',
       'tier_request_kind_not_entitled',
