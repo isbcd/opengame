@@ -709,7 +709,7 @@ describe('tracertClient adapter', () => {
     }
   });
 
-  it('activates @powerformer/tracert Option B webPerformance.resources by default via @powerformer/lens@0.1.6', async () => {
+  it('activates @powerformer/tracert Option B webPerformance.resources by default via @powerformer/lens@0.1.7', async () => {
     const { calls, mod } = createFakeTracertModule();
     const webPerformanceSpy = vi.fn((opts: unknown) => ({ name: 'web-performance', opts }));
     setTracertSdkLoaderForTests(async () => ({
