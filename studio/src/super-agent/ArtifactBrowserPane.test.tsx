@@ -1504,6 +1504,8 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
     expect(container.querySelector('iframe[title="Half Built"]')).toBeNull();
     expect(container.textContent).toContain('The Agent stopped before finishing this game.');
+    // OPEND-6782: an unfinished game offers neither Publish nor Share.
+    expect(container.querySelector('.om-sa-share-trigger')).toBeNull();
   });
 
   it('OPEND-5975: unlocks early playable preview during building, auto-updates while untouched, and defers reload to topbar pill + toast after user interaction', async () => {

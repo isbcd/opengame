@@ -3783,7 +3783,8 @@ export function ArtifactBrowserPane({
   const canCloudShare = !showNewTab && (
     (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)))
+    // A game the Agent stopped before finishing has nothing to share yet (OPEND-6782).
+    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -4169,7 +4170,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild ? (
     <Button
       variant="plain"
       type="button"

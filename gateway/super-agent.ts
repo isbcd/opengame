@@ -2487,6 +2487,13 @@ function trimChatArtifacts(chat: SuperAgentChat, storedId?: string) {
   removeChatArtifacts(chat, new Set(oldest.map(item => item.id)));
 }
 
+// A game card that is not playable offers no revision to play, publish or export (OPEND-6782). The revision is set to
+// undefined rather than deleted so that upserting the card over an earlier one with the same id clears it too.
+function clearPlayableRevision(item: SuperAgentArtifact) {
+  item.playableRevision = undefined;
+  if (item.url) item.url = item.url.replace(/([?&])(?:revision|rev)=[^&#]*&?/g, '$1').replace(/[?&](#|$)/, '$1');
+}
+
 function upsertChatArtifact(
   chat: SuperAgentChat,
   artifact: SuperAgentArtifact,
@@ -4789,6 +4796,19 @@ export class SuperAgentConversations {
     if (active.chat.activeArtifactId && dropped.has(active.chat.activeArtifactId)) {
       if (replacementId) active.chat.activeArtifactId = replacementId;
       else delete active.chat.activeArtifactId;
+    }
+  }
+
+  // A game that is still not ready when the turn ends keeps its cards from this turn as unfinished: they lose any
+  // playable revision and pinned play URL, so no card offers an undelivered revision for play, publish or export
+  // (OPEND-6782).
+  private markGameCardsUnfinished(active: ActiveSuperAgentChat, gameId: string) {
+    for (const item of active.chat.artifacts) {
+      if (item.id !== `game:${gameId}` && !item.id.startsWith(`game:${gameId}@`)) continue;
+      if (item.buildPhase !== 'building' && item.buildPhase !== 'playable_preview') continue;
+      if (item.presentedAt !== undefined && !active.turnArtifactIds?.has(item.id) && !active.presentedArtifactIds?.has(item.id)) continue;
+      item.buildPhase = 'building';
+      clearPlayableRevision(item);
     }
   }
 
@@ -10146,7 +10166,9 @@ export class SuperAgentConversations {
       }
       const artifact = await this.resolvePresentedArtifact(rawArgs);
       if (gameValidationFailed && artifact.kind === 'game-project') {
+        // A game that failed its check has nothing playable to present yet (OPEND-6782).
         artifact.buildPhase = 'building';
+        clearPlayableRevision(artifact);
       }
       const stored = await this.presentChatArtifact(active, artifact);
       const designVisualVerification = artifact.kind === 'design-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()
@@ -10210,7 +10232,9 @@ export class SuperAgentConversations {
           }
           const artifact = await this.resolvePresentedArtifact({ kind: 'game-project', projectId });
           if (gameValidationFailed && artifact.kind === 'game-project') {
+            // A game that failed its check has nothing playable to present yet (OPEND-6782).
             artifact.buildPhase = 'building';
+            clearPlayableRevision(artifact);
           }
           const stored = await this.presentChatArtifact(active, artifact);
           const game = await games.detail(projectId).catch(() => current);
@@ -11738,7 +11762,9 @@ export class SuperAgentConversations {
           const presented = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId }).catch(() => null);
           if (presented) {
             if (gameValidationFailed && presented.kind === 'game-project') {
+              // A game that failed its check has nothing playable to present yet (OPEND-6782).
               presented.buildPhase = 'building';
+              clearPlayableRevision(presented);
             }
             return this.presentChatArtifact(active, presented);
           }
@@ -11916,9 +11942,12 @@ export class SuperAgentConversations {
           && gameCard.source === 'mine'
           && !gameCard.remixOf && !gameCard.multiplayer && !alreadyInChat;
         if (shouldOpenBuildStage || (waitingForPlayable && titleUpdated)) {
-          // Expose the waiting stage without recording the starter kit as a delivered game.
+          // Expose the waiting stage without recording the starter kit as a delivered game: the stage card carries no
+          // playable revision, so a turn that ends before a delivery passes validation shows an unfinished game
+          // instead of offering the starter kit for play, publish or export (OPEND-6782).
+          const { playableRevision: _starterRevision, ...stageDraft } = artifactDraft;
           upsertChatArtifact(active.chat, {
-            ...artifactDraft,
+            ...stageDraft,
             id: `game:${gameId}`,
             buildPhase: 'building',
           }, shouldOpenBuildStage);
@@ -12114,7 +12143,10 @@ export class SuperAgentConversations {
             deliveryUnreadable = true;
             return current;
           });
-          if (game.status !== 'ready' && game.status !== 'published') continue;
+          if (game.status !== 'ready' && game.status !== 'published') {
+            this.markGameCardsUnfinished(active, gameId);
+            continue;
+          }
         }
         const pinnedRevision = deliveredRevision ?? (
           game.source === 'mine' && game.shelfProjectId
@@ -12131,7 +12163,10 @@ export class SuperAgentConversations {
           gameReadyAfterTurn = true;
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
-        if (!isReady) continue;
+        if (!isReady) {
+          this.markGameCardsUnfinished(active, gameId);
+          continue;
+        }
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
         const previous = existing ?? latestForGame;
         const preservedTitle = previous?.title && previous.title !== 'Game Project' ? previous.title : undefined;
@@ -12181,6 +12216,19 @@ export class SuperAgentConversations {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });
+      }
+    } else if (!active.deleted) {
+      // A turn the user stopped or that failed does not check its deliveries, so a game it leaves not ready keeps this
+      // turn's cards unfinished instead of offering an undelivered revision (OPEND-6782).
+      const games = gameProjectsFor(this.store.directory);
+      const turnGameIds = new Set<string>([
+        ...(active.writtenGameCodeIds ?? []),
+        ...(active.revalidateGameIds ?? []),
+        ...(active.mutatedGameIds ?? []),
+      ]);
+      for (const gameId of turnGameIds) {
+        const game = await games.get(gameId).catch(() => null);
+        if (game && game.status !== 'ready' && game.status !== 'published') this.markGameCardsUnfinished(active, gameId);
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {

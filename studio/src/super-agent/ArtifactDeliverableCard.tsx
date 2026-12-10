@@ -459,6 +459,14 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   return candidates;
 }
 
+/**
+ * A game whose turn ended while it was still building and never produced a playable revision (OPEND-6782): the card
+ * reports it as unfinished instead of offering the starter kit for play, publish, share or export.
+ */
+function isUnfinishedGameArtifact(artifact: SuperAgentArtifact): boolean {
+  return artifact.kind === 'game-project' && artifact.buildPhase === 'building' && !artifact.playableRevision;
+}
+
 export function ArtifactDeliverableCard({
   artifact,
   previewGallery,
@@ -486,11 +494,14 @@ export function ArtifactDeliverableCard({
 
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
-  const subtitleText = formatArtifactCardSubtitle(artifact, t);
+  const unfinishedGame = isUnfinishedGameArtifact(artifact);
+  const subtitleText = unfinishedGame
+    ? t('The Agent stopped before finishing this game.')
+    : formatArtifactCardSubtitle(artifact, t);
   const cloud = useCloudDisklessMode();
-  const cloudTarget = !cloud || artifact.kind === 'motion-project' ? resolveArtifactCloudTarget(artifact) : null;
+  const cloudTarget = !unfinishedGame && (!cloud || artifact.kind === 'motion-project') ? resolveArtifactCloudTarget(artifact) : null;
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
-  const publishGameId = resolvePublishableGameId(artifact);
+  const publishGameId = unfinishedGame ? null : resolvePublishableGameId(artifact);
   const publishSession = useGamePublishSession(publishGameId ? artifact.id : null);
   const publishPanelOpen = Boolean(publishGameId && isActiveInViewer && publishSession?.open);
 
@@ -524,7 +535,7 @@ export function ArtifactDeliverableCard({
   };
 
   const coverCandidates = buildCoverCandidates(artifact);
-  const thumbUrl = coverCandidates[coverIdx] ?? null;
+  const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
   const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
     ? (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/') ?? null
     : null;
@@ -532,21 +543,25 @@ export function ArtifactDeliverableCard({
   const isPortraitCover = Boolean(thumbUrl && artifact.kind === 'game-project' && artifact.scenario === 'portrait');
   const isPortraitCapture = Boolean(isPortraitCover && thumbUrl && /\/assets\/cover\.png(?:$|\?)/i.test(thumbUrl));
   const isWideThumb = Boolean(thumbUrl && artifact.kind === 'game-project' && !isPortraitCover);
-  const isPlayableStage = artifact.kind === 'game-project'
+  const isPlayableStage = (artifact.kind === 'game-project' && !unfinishedGame)
     || artifact.kind === 'motion-export'
     || artifact.kind === 'asset-video';
   const showViewerActiveState = !usesInlinePreview && isActiveInViewer;
   const isMotionProjectOpen = showViewerActiveState && artifact.kind === 'motion-project';
   const primaryLabel = inlineAudio
     ? t(audio.playing ? 'Pause' : 'Play')
-    : isMotionProjectOpen
+    : unfinishedGame
+      ? t('Open')
+      : isMotionProjectOpen
       ? t('Editable project open')
       : showViewerActiveState
         ? t(artifact.kind === 'game-project' ? 'Playing in Viewer' : 'Previewing in Viewer')
         : t(meta.primaryActionLabel);
   const primaryIcon = inlineAudio
     ? (audio.playing ? 'pause-fill' : 'play-fill')
-    : showViewerActiveState
+    : unfinishedGame
+      ? 'eye-line'
+      : showViewerActiveState
       ? 'check-line'
       : meta.primaryActionIcon;
 
@@ -650,7 +665,7 @@ export function ArtifactDeliverableCard({
       ) : inlineAudio ? (
         <RemixIcon name={audio.playing ? 'pause-fill' : meta.icon} size={20} />
       ) : (
-        <RemixIcon name={meta.icon} size={20} />
+        <RemixIcon name={unfinishedGame ? 'error-warning-line' : meta.icon} size={20} />
       )}
     </span>
   );
@@ -727,7 +742,7 @@ export function ArtifactDeliverableCard({
         />
       )}
 
-      {artifact.kind === 'game-project' && artifact.projectId && (
+      {artifact.kind === 'game-project' && artifact.projectId && !unfinishedGame && (
         <Button
           variant="plain"
           type="button"
@@ -867,6 +882,7 @@ export function ArtifactDeliverableCard({
       <div
         className="om-sa-deliverable-card"
         data-kind={artifact.kind}
+        data-unfinished={unfinishedGame || undefined}
         data-layout={isHero ? 'hero' : undefined}
         data-has-stage={hasVisualStage || undefined}
         data-wide-cover={isWideThumb || undefined}
