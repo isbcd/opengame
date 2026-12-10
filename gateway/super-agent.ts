@@ -4297,6 +4297,29 @@ export class SuperAgentConversations {
     }, null, 2)}\n</openmotion-referenced-conversations>`;
   }
 
+  /**
+   * Removes a game's build-stage placeholder cards (`game:<id>` and `game:<id>@<revision>`) that were never presented,
+   * except `keepId`, and points the open artifact at `replacementId` when it showed one of them (OPEND-6782).
+   */
+  private dropGameBuildPlaceholders(active: ActiveSuperAgentChat, gameId: string, keepId: string | undefined, replacementId: string | undefined) {
+    const dropped = new Set(active.chat.artifacts
+      .filter(item => item.id !== keepId
+        && (item.id === `game:${gameId}` || item.id.startsWith(`game:${gameId}@`))
+        && item.buildPhase === 'building'
+        && item.presentedAt === undefined)
+      .map(item => item.id));
+    if (!dropped.size) return;
+    active.chat.artifacts = active.chat.artifacts.filter(item => !dropped.has(item.id));
+    for (const id of dropped) {
+      active.presentedArtifactIds?.delete(id);
+      active.turnArtifactIds?.delete(id);
+    }
+    if (active.chat.activeArtifactId && dropped.has(active.chat.activeArtifactId)) {
+      if (replacementId) active.chat.activeArtifactId = replacementId;
+      else delete active.chat.activeArtifactId;
+    }
+  }
+
   private upsertTurnArtifact(
     active: ActiveSuperAgentChat,
     artifact: SuperAgentArtifact,
@@ -7645,8 +7668,8 @@ export class SuperAgentConversations {
 
   /**
    * After a completed Pilot turn, compares the game's Shelf files with the last delivery (OPEND-6092). A
-   * playable change marks the game as written this turn, so ending the turn sets it ready and shows the
-   * delivery card through the same path local Agents use.
+   * playable change marks the game as written this turn, so ending the turn validates the delivered revision and,
+   * when it passes, sets the game ready and shows the delivery card through the same path local Agents use.
    */
   private async deliverPilotGame(active: ActiveSuperAgentChat, gameId: string, selection?: SuperAgentResourceAttachment, revision?: string) {
     const result = await checkPilotDelivery({
@@ -11268,7 +11291,16 @@ export class SuperAgentConversations {
         ...(active.writtenGameCodeIds ?? []),
         ...(active.mutatedGameIds ?? []),
       ]);
-      for (const gameId of candidateGameIds) {
+      // A game duplicated this turn from a game that was not ready replaces it (OPEND-6782): duplicates are settled
+      // first, and a source that is still not ready while its duplicate is gets no card and loses its build stage.
+      const turnGames = new Map<string, Awaited<ReturnType<typeof games.get>> | null>();
+      for (const gameId of candidateGameIds) turnGames.set(gameId, await games.get(gameId).catch(() => null));
+      const isTurnDuplicate = (gameId: string) => {
+        const source = turnGames.get(gameId)?.remixOf;
+        return Boolean(source && source !== gameId && turnGames.has(source));
+      };
+      const readyGameIds = new Set<string>();
+      for (const gameId of [...candidateGameIds].sort((a, b) => Number(isTurnDuplicate(b)) - Number(isTurnDuplicate(a)))) {
         const deliveredRevision = active.deliveredGameRevisions?.get(gameId);
         const latestForGame = [...active.chat.artifacts]
           .reverse()
@@ -11283,17 +11315,24 @@ export class SuperAgentConversations {
         const wroteToDeliveredGame = wroteAnyFiles && latestForGame
           && (latestForGame.buildPhase !== 'building' || latestForGame.presentedAt !== undefined);
         if ((isTimeout || malformedDeepSeekTurn) && !wroteRunnable && !presentedForGameThisTurn && !wroteToDeliveredGame) continue;
-        let game = await games.get(gameId).catch(() => null);
+        let game = turnGames.get(gameId);
         if (!game) continue;
-        // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, timeouts):
-        // require passing server-side validation and reject unmodified starter kits, while preserving games that are
-        // already `ready`/`published` (including Fast Path built-in template remixes or explicit set_status("ready")).
-        if (game.source === 'mine' && (game.status === 'building' || game.status === 'draft') && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
-          const validation = await games.validate(gameId).catch(() => null);
-          const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
-            || await games.isUntouchedDraft(gameId).catch(() => false);
-          if (!validation?.passed || isUnmodifiedStarter) continue;
-          game = await games.status(gameId, 'ready').catch(() => game);
+        const notReady = game.source === 'mine' && (game.status === 'building' || game.status === 'draft');
+        const replacement = notReady ? [...readyGameIds].find(id => turnGames.get(id)?.remixOf === gameId) : undefined;
+        if (replacement) {
+          const replacementCard = [...active.chat.artifacts].reverse()
+            .find(item => item.kind === 'game-project' && item.projectId === replacement);
+          this.dropGameBuildPlaceholders(active, gameId, undefined, replacementCard?.id);
+          continue;
+        }
+        // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, Pilot,
+        // timeouts): require passing server-side validation of the delivered files and reject unmodified starter kits,
+        // while preserving games that are already `ready`/`published` (including Fast Path built-in template remixes
+        // or explicit set_status("ready")).
+        if (notReady && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
+          const current = game;
+          game = await games.promoteIfValid(gameId, deliveredRevision).catch(() => current);
+          if (game.status !== 'ready' && game.status !== 'published') continue;
         }
         const pinnedRevision = deliveredRevision ?? (
           game.source === 'mine' && game.shelfProjectId
@@ -11304,6 +11343,7 @@ export class SuperAgentConversations {
         const existing = active.chat.artifacts.find(item => item.id === artifactId);
         const alreadyPresentedThisTurn = Boolean(active.presentedArtifactIds?.has(artifactId));
         const isReady = game.status === 'ready' || game.status === 'published';
+        if (isReady) readyGameIds.add(gameId);
         const updatedThisTurn = Boolean(active.turnArtifactIds?.has(artifactId));
         if (isReady && (wroteRunnable || wroteAnyFiles || presentedForGameThisTurn || updatedThisTurn)) {
           gameReadyAfterTurn = true;
@@ -11320,6 +11360,7 @@ export class SuperAgentConversations {
           ...(pinnedRevision ? { shelfRevision: pinnedRevision } : {}),
         }).catch(() => null);
         if (artifact) {
+          this.dropGameBuildPlaceholders(active, gameId, artifact.id, artifact.id);
           if (pinnedRevision) {
             // Drop any mutable unversioned `game:<id>` card created earlier in this turn (e.g. a
             // building stage placeholder) so this turn resolves to a single pinned revision card.

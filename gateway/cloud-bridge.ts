@@ -494,8 +494,12 @@ export async function createCloudBridge(
     async refreshGameDelivery(owner, gameId) {
       if (!isCloudDataOwner(owner)) throw new games.GameError('Invalid workspace', 400);
       const store = await storeFor(owner);
-      const delivery = await checkPilotDelivery({ games: games.gameProjectsFor(store.directory), gameId, shelf: shelf ?? null });
+      const service = games.gameProjectsFor(store.directory);
+      let delivered: string | undefined;
+      const delivery = await checkPilotDelivery({ games: service, gameId, shelf: shelf ?? null, onDelivered: revision => { delivered = revision; } });
       if (delivery === 'unreadable' || delivery === 'not-in-shelf') throw new games.GameError('Cannot refresh the game delivery', 503);
+      // Delivered files make the game ready only when they pass validation (OPEND-6782).
+      if (delivered) await service.promoteIfValid(gameId, delivered).catch(() => undefined);
     },
     async importGameProp(owner, gameId, catalogId, palette) {
       const store = await storeFor(owner);

@@ -8022,6 +8022,79 @@ test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves al
   }
 }));
 
+test('a Pilot turn ends with one delivery card: build placeholders go, unvalidated games and replaced sources get none (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const source = (await games.create({ prompt: 'Tile Match', multiplayer: false, genre: 'casual' }, 'Tile Match')).game.id;
+  const copy = (await games.create({ prompt: 'Tile Match copy', multiplayer: false, genre: 'casual' }, 'Tile Match copy')).game.id;
+  const statuses = new Map<string, string>();
+  const remixOf = new Map<string, string>([[copy, source]]);
+  const passing = new Set<string>();
+  const promoted: string[] = [];
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    const status = statuses.get(id);
+    if (!status) return card;
+    return { ...card, status, shelfProjectId: `shelf-${id}`, shelfRevision: '1', remixOf: remixOf.get(id) ?? null } as typeof card;
+  };
+  games.promoteIfValid = async (id: string) => {
+    promoted.push(id);
+    if (passing.has(id)) statuses.set(id, 'ready');
+    return games.get(id);
+  };
+  const service = new SuperAgentConversations(store);
+  // Runs a Pilot turn that delivered the given revisions over a chat holding versioned build placeholders.
+  const runTurn = async (delivered: Record<string, string>, placeholders: string[]) => {
+    const chat = await service.create({ title: 'OPEND-6782', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'pilot';
+    const now = Date.now();
+    for (const gameId of placeholders) {
+      loaded.artifacts.push({
+        id: `game:${gameId}@1`, kind: 'game-project', title: 'Tile Match', projectId: gameId, buildPhase: 'building',
+        url: `/motion-api/games/${gameId}/play/index.html?revision=1`, createdAt: now, updatedAt: now,
+      } as (typeof loaded.artifacts)[number]);
+    }
+    if (placeholders.length) loaded.activeArtifactId = `game:${placeholders[0]}@1`;
+    const active: any = {
+      chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+      deliveredGameRevisions: new Map(Object.entries(delivered)), writtenGameCodeIds: new Set(Object.keys(delivered)),
+    };
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    return (await service.get(chat.id))!;
+  };
+  try {
+    // A building game whose delivered files fail validation gets no ready card.
+    statuses.set(source, 'building');
+    const failed = await runTurn({ [source]: '4' }, []);
+    assert.deepEqual(promoted, [source]);
+    assert.equal(failed.artifacts.some(item => item.kind === 'game-project' && item.buildPhase === 'ready'), false);
+
+    // One that passes is delivered as a single pinned card, replacing its versioned build placeholder.
+    passing.add(source);
+    const single = await runTurn({ [source]: '4' }, [source]);
+    assert.deepEqual(single.artifacts.filter(item => item.kind === 'game-project').map(item => item.id), [`game:${source}@4`]);
+    assert.equal(single.activeArtifactId, `game:${source}@4`);
+
+    // A not-ready game duplicated this turn into a ready game is replaced by it: the duplicate is the only card.
+    statuses.set(source, 'building');
+    statuses.set(copy, 'ready');
+    promoted.length = 0;
+    const replaced = await runTurn({ [source]: '4', [copy]: '7' }, [source]);
+    assert.deepEqual(replaced.artifacts.filter(item => item.kind === 'game-project').map(item => item.id), [`game:${copy}@7`]);
+    assert.equal(replaced.activeArtifactId, `game:${copy}@7`);
+    assert.deepEqual(promoted, [], 'the replaced source is not promoted');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
 test('SuperAgentConversations pins Shelf-backed game delivery artifacts to distinct per-revision IDs and URLs (SA-09)', () => fixture(async store => {
   const games = gameProjectsFor(store.directory);
   const created = await games.create({ prompt: 'Neon Runner', multiplayer: false, genre: 'casual' }, 'Neon Runner');

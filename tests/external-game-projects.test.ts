@@ -76,6 +76,11 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
       if (failDelivery) return Response.json({ error: { code: 'unavailable', message: 'Busy' } }, { status: 503 });
       return Response.json(await shelf.list({ projectId: binding }));
     }
+    if (new URL(url).pathname === `/v1/projects/${binding}/file`) {
+      const query = new URL(url).searchParams;
+      const read = await shelf.read({ projectId: binding, path: query.get('path')!, revision: query.get('revision') ?? undefined });
+      return new Response(read.body, { headers: { ETag: read.etag, 'X-Shelf-Revision': read.revision } });
+    }
     assert.equal(String(url), `${shelfOrigin}/v1/projects`);
     assert.equal(init.method, 'POST');
     const body = JSON.parse(String(init.body));

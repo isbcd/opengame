@@ -95,7 +95,7 @@ test('in the cloud the starter files go to one Shelf project and the game folder
 
     assert.equal(renamed.deliveredShelfRevision, undefined);
     const delivered = await games.recordShelfDelivery(game.id, 'digest-1', true, '2');
-    assert.equal(delivered?.status, 'ready');
+    assert.equal(delivered?.status, 'draft', 'recording a delivery does not make the game ready (OPEND-6782)');
     assert.equal(delivered.deliveredShelfRevision, '2');
     assert.equal(delivered.shelfRevision, '1');
     assert.deepEqual(await games.shelfProject(game.id), { projectId: 'p-1', filesDigest: 'digest-1' });

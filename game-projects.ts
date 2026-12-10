@@ -3379,8 +3379,8 @@ export class GameProjects {
     stored.visualRevision = randomUUID();
     delete stored.visualVerification;
     if (playable) {
+      // The game becomes ready only through validation of these files (OPEND-6782), not by being delivered.
       stored.deliveredShelfRevision = revision;
-      if (stored.status !== 'published') stored.status = 'ready';
       if (playableDigest && isStoredSelfTestVerification(stored.selfTestVerification)) {
         if (stored.selfTestVerification.playableSourceDigest !== playableDigest && stored.selfTestVerification.outcome !== 'exempt') {
           stored.selfTestVerification = {
@@ -5223,8 +5223,46 @@ server.listen(port, '127.0.0.1', () => {
       return this.get(id);
     });
   }
-  async validate(id: string, options: { selfTestReport?: GameSelfTestReport } = {}) {
+  /**
+   * Validates the game's files. A game that keeps its files in Shelf is validated against a copy of one Shelf revision
+   * (the latest unless `revision` names one), laid out like a local game folder: its own folder holds only metadata.
+   */
+  async validate(id: string, options: { selfTestReport?: GameSelfTestReport; revision?: string } = {}) {
     if (options.selfTestReport !== undefined) validateSelfTestReportInput(options.selfTestReport);
+    const { source, resolvedId } = await this.locateCard(id);
+    const projectId = source === 'mine' ? await this.getShelfBinding(resolvedId) : undefined;
+    if (!projectId) return this.validateFiles(id, options);
+    const snapshot = await this.listShelfFiles(projectId, options.revision);
+    if (snapshot.files.reduce((sum, file) => sum + file.bytes, 0) > maxGameExportBytes) throw new GameError('Game files exceed 64 MiB', 413, 'GAME_TOO_LARGE');
+    const copy = await copyGameRevision({
+      gameId: resolvedId, metadata: await this.readMetadata(resolvedId), files: snapshot.files, runtimeRoot: this.runtimeRoot,
+      read: relative => this.readShelfFile(projectId, relative, snapshot.revision),
+    });
+    let validation;
+    try { validation = await copy.service.validateFiles(resolvedId); }
+    finally { await copy.dispose(); }
+    if (options.selfTestReport === undefined) return validation;
+    const updated = await this.recordSelfTestReport(id, options.selfTestReport);
+    return {
+      ...validation,
+      ...(updated.selfTestVerification ? { selfTestVerification: updated.selfTestVerification } : {}),
+      ...(updated.gameplayScreenshots ? { gameplayScreenshots: updated.gameplayScreenshots } : {}),
+    };
+  }
+  /**
+   * Sets a draft or building game ready when its files pass validation and are not the untouched starter kit. A game
+   * that keeps its files in Shelf is validated at `revision`, or its latest revision. Returns the card either way.
+   */
+  async promoteIfValid(id: string, revision?: string): Promise<GameCard> {
+    const game = await this.get(id);
+    if (game.source !== 'mine' || (game.status !== 'draft' && game.status !== 'building')) return game;
+    const validation = await this.validate(id, revision ? { revision } : {}).catch(() => null);
+    const untouched = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
+      || await this.isUntouchedDraft(id).catch(() => false);
+    if (!validation?.passed || untouched) return game;
+    return this.status(id, 'ready');
+  }
+  private async validateFiles(id: string, options: { selfTestReport?: GameSelfTestReport } = {}) {
     const game = await this.get(id), diagnostics: { path: string; message: string; code?: string; line?: number; fix?: string }[] = [], warnings: string[] = [];
     const { dir } = await this.locate(id);
     // Playable ads may name app-store destinations for a user-initiated CTA.
