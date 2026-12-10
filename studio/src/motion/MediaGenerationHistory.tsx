@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { assetMediaUrl, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob, Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
-import { HappyWanResultOffer, isHappyWanModel } from './HappyWanOffer';
+import { HappyWanGeneratingOffer, HappyWanResultOffer, isHappyWanModel } from './HappyWanOffer';
 import {
   DEFAULT_VIRTUALIZE_THRESHOLD,
   packJustifiedGenerationRows,
@@ -1052,6 +1052,7 @@ export function MediaGenerationHistory({
                 {t('{count} generating', { count: activeCount })}
               </Button>
             )}
+            {visibleJobs.some(job => (job.state === 'queued' || job.state === 'running') && isHappyWanModel(job.model?.id, job.model?.label)) && <HappyWanGeneratingOffer studioId="cinema" />}
             {hasFilters && (
               <Button variant="plain" className="om-nav-item" onClick={() => { track('filter_reset'); setQuery(''); setSearchOpen(false); resetLocalFilters(); }}>
                 {t('Clear filters')}
