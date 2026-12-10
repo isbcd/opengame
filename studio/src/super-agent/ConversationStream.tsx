@@ -3287,7 +3287,8 @@ export function ConversationStream({
                 </Button>
               )}
 
-              {activeMode?.id === 'game' && (
+              {/* The mode clears after the first message, so existing game conversations count too. */}
+              {(activeMode?.id === 'game' || isGameStudioRoute || chat?.intent === 'game') && (
                 <GameCapabilityMenu
                   draftText={text}
                   disabled={loading || hasPendingApproval}
