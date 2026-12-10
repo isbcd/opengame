@@ -617,7 +617,7 @@ export function NanoBananaModelHubView({
                     setAestheticLimit(INITIAL_AESTHETIC_VISIBLE);
                   }}
                 >
-                  <span>{t(cat.en)}</span>
+                  <span>{t(cat.en, undefined, 'visual template category')}</span>
                 </Button>
               ))}
             </div>
@@ -788,7 +788,7 @@ export function NanoBananaModelHubView({
                     <span>{hub.latestModel}</span>
                     <span>{(() => {
                       const cat = aestheticCategoryMap.get(activeItem.category);
-                      return cat ? t(cat.en) : activeItem.category;
+                      return cat ? t(cat.en, undefined, 'visual template category') : activeItem.category;
                     })()}</span>
                     <span>{aspectRatioLabel(activeItem.aspectRatio)}</span>
                   </div>

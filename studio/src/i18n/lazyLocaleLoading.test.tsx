@@ -5,7 +5,7 @@ import ts from 'typescript';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST } from '../router/lazyPages';
+import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST, resolveInitialI18nNamespaces } from '../router/lazyPages';
 import { ConversationRowContent, TASK_STATUS_LABELS } from '../super-agent/ConversationSidebar';
 import { repositorySupportLinks } from '../motion/githubRepository';
 import {
@@ -228,6 +228,19 @@ describe('per-locale lazy i18n loading', () => {
         expect(translate(locale, label), `${locale}: ${label}`).not.toBe(label);
       }
     }
+  });
+
+  it('localizes Nano Banana 3 controls and feedback on a cold model hub route', async () => {
+    const routeNamespaces = resolveInitialI18nNamespaces('/model-hub/nano-banana-3', '');
+    const copyError = 'Could not copy. Select and copy the text manually.';
+
+    await ensureLocaleNamespaces('de', ['core', ...routeNamespaces]);
+    expect(translate('de', 'Architecture', {}, 'visual template category')).toBe('Architektur');
+    expect(translate('de', 'Compare')).toBe('Vergleichen');
+    expect(translate('de', copyError)).toBe('Kopieren fehlgeschlagen. Markieren und kopieren Sie den Text manuell.');
+
+    await ensureLocaleNamespaces('ja', ['core', ...routeNamespaces]);
+    expect(translate('ja', 'Zoom')).toBe('ズーム');
   });
 
   it('localizes the game asset description and copyable instructions using only the MCP route namespaces', async () => {

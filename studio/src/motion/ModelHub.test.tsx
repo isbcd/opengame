@@ -281,11 +281,19 @@ it('localizes the Nano Banana 3 workbench and template controls in German', asyn
   expect(container.querySelector('.om-nb3-core-title')?.textContent).toBe('Kernfunktionen');
   expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.placeholder).toBe('Bildvorlagen suchen …');
   expect(container.querySelector('.om-nb3-more-btn')?.textContent).toBe('Mehr laden (noch 243)');
-  const inpaint = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    .find(button => button.textContent === 'Lokale Bildkorrektur');
+  const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.some(button => button.textContent === 'Architektur')).toBe(true);
+  const inpaint = tabs.find(button => button.textContent === 'Lokale Bildkorrektur');
   expect(inpaint).toBeDefined();
   await act(async () => inpaint!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Vergleichen');
   expect(container.querySelector('[aria-label="Vergleichsregler für die lokale Bildkorrektur"]')).not.toBeNull();
+
+  const upscale = tabs.find(button => button.textContent === '8K-Hochskalierung');
+  expect(upscale).toBeDefined();
+  await act(async () => upscale!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Zoom');
+  expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
 });
 
 it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
