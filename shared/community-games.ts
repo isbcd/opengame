@@ -213,6 +213,24 @@ export function formatCommunityRemixPrompt(
   return `${lead}\nReference description of the original (gameplay and vibe inspiration only—implementation notes about tech stack, file layout, or how the original's art/audio was made describe the source game, not the user's asset or format requirements): ${game.description}`;
 }
 
+/** Return whether an external community showcase entry has a structured remix brief. */
+export function hasCommunityShowcaseBrief(rawId: string): boolean {
+  const slug = rawId.trim().toLowerCase().replace(/^community-/, '');
+  return Boolean(slug && Object.hasOwn(COMMUNITY_GAME_BRIEFS, slug));
+}
+
+/**
+ * Return curated + social-media community showcase games as canonical GameCards,
+ * deduplicated by slug and ordered by creator post views descending.
+ */
+export function listCommunityShowcaseCards(options?: { embeddableOnly?: boolean }): GameCard[] {
+  return [...communityShowcaseBySlug.values()]
+    .filter(entry => Boolean(entry?.id && entry.url) && gameGenres.includes(entry.genre))
+    .filter(entry => !options?.embeddableOnly || Boolean(entry.embeddable))
+    .sort((a, b) => (b.views?.value ?? 0) - (a.views?.value ?? 0))
+    .map(entry => buildCommunityGameCard(entry));
+}
+
 /** Resolve an external community showcase entry (with or without `community-` prefix) as a read-only detail payload. */
 export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseDetail | null {
   const slug = rawId.trim().toLowerCase().replace(/^community-/, '');
@@ -230,7 +248,4 @@ export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseD
 }
 
 /** Embeddable market cards ordered by the original community post's view count. */
-export const communityGames: GameCard[] = [...communityShowcaseBySlug.values()]
-  .filter(entry => entry.embeddable && gameGenres.includes(entry.genre))
-  .sort((a, b) => (b.views?.value ?? 0) - (a.views?.value ?? 0))
-  .map(entry => buildCommunityGameCard(entry));
+export const communityGames: GameCard[] = listCommunityShowcaseCards({ embeddableOnly: true });
