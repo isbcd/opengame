@@ -12,7 +12,7 @@
  * a game and the project is no longer mounted.
  */
 import { projectMountPath } from '../../../shared/agent-projects.ts';
-import type { SuperAgentChat } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent.ts';
 import type { ShelfClient } from './client.ts';
 
 /** The sandbox name of the outputs project. Project IDs never start with `_`. */
@@ -37,6 +37,12 @@ export function chatOutputsShelfProject(chat: Pick<SuperAgentChat, 'remote'> | n
 /** The root key the file panel and file reads use for the outputs project: the conversation's own workspace. */
 export function chatOutputsRootKey(chatId: string): string {
   return `workspace:${chatId}`;
+}
+
+/** The URL that reads a file of the conversation's outputs project, by its path there. */
+export function chatOutputsFileUrl(chatId: string, path: string): string {
+  const params = new URLSearchParams({ chatId, rootKey: chatOutputsRootKey(chatId), path, raw: '1' });
+  return `${SUPER_AGENT_API}/file-content?${params.toString()}`;
 }
 
 /**

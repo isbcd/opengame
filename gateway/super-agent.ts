@@ -262,7 +262,7 @@ import {
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
-import { gameShelf } from './cloud/shelf/client.ts';
+import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
@@ -270,7 +270,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsRootKey, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -7882,6 +7882,7 @@ export class SuperAgentConversations {
       onEvent: this.runEventHandler(active, runtime).handle,
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
       getGameId: () => this.resolveActivePilotGameId(active),
+      outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
@@ -7912,11 +7913,32 @@ export class SuperAgentConversations {
         }
       }
       await this.deliverPilotDesigns(active, outcome);
+      await this.indexPilotOutputs(active, outcome);
     }
     if (active.stopped) return;
     const stop = active.pilotStop;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     await this.stop(active.chat.id, error, outcome.state, { ...stop?.options, pilotAnswered: true });
+  }
+
+  /**
+   * Lists the media the Agent saved into the conversation's outputs project this turn in the workspace's library
+   * (OPEND-6755). The library points at the files where they are; files whose content was already listed are skipped.
+   * A failure only leaves them out of the library.
+   */
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: Extract<PilotTurnOutcome, { state: 'idle' }>) {
+    const projectId = chatOutputsShelfProject(active.chat);
+    const revision = projectId ? outcome.revisions?.[projectId] : undefined;
+    const index = libraryAccessFor(this.store.directory)?.index;
+    const shelf = gameShelf();
+    if (!projectId || !revision || !index || !shelf) return;
+    try {
+      const { files } = await listShelfFilesAt(shelf, projectId, undefined, revision);
+      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
+      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
+    } catch (error) {
+      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
+    }
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */

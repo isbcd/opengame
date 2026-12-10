@@ -351,11 +351,14 @@ export function formatTurnContext(
   others: readonly PilotContextProject[],
   options: readonly string[] = [],
   clarification?: TurnContextClarification,
+  /** The sandbox folder for what the Agent makes, when the conversation has no project it may write (OPEND-6755). */
+  outputs?: string,
 ): string {
   return renderTurnContext({
     entryMode,
     ...(clarification ? { clarification } : {}),
     ...(options.length ? { options } : {}),
+    ...(outputs ? { outputs } : {}),
     ...(active ? { active: contextProject(active) } : {}),
     references: others.slice(0, TURN_CONTEXT_MAX_REFERENCES).map(contextProject),
   });
