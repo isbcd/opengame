@@ -11,6 +11,7 @@ import { canReadGameDraft, type GamePlayContentSource, type GameProjectReadPort,
 import type { GamePublication, GamePublicationStore } from './game-publication-store.ts';
 import { isGameWebFile, type GameBundleFiles } from './game-bundle-files.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from './game-play-service.ts';
+import { fileContentVersion } from '../studio/etag.ts';
 
 const forbidden = () => new CloudError('FORBIDDEN', 'You do not have access to this game.');
 const notFound = () => new CloudError('NOT_FOUND', 'Game share was not found.');
@@ -31,6 +32,10 @@ export function publicationRecord(row: GamePublication, kind: 'game' | 'motion',
   };
 }
 
+const MAX_SHARE_ASSET_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_SHARE_ASSET_CACHE_ENTRIES = 512;
+const MAX_SHARE_ASSET_CACHE_ITEM_BYTES = 8 * 1024 * 1024;
+
 export class GameWebPublishService implements GameShareSnapshotPort, GamePlayContentSource {
   readonly kind = 'share' as const;
   readonly files: GameBundleFiles;
@@ -40,6 +45,9 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   private readonly retire?: (projectId: string) => Promise<void>;
   private readonly cloudTracking?: CloudTrackingHandle;
   private readonly analytics?: WebFallbackAnalyticsOptions;
+  private readonly assetCache = new Map<string, { data: Buffer; etag: string }>();
+  private assetCacheBytes = 0;
+  private readonly inFlightAssetReads = new Map<string, Promise<{ data: Buffer; etag: string }>>();
   constructor(options: {
     files: GameBundleFiles; projects: GameProjectReadPort; store: GamePublicationStore;
     origin: string; retire?: (projectId: string) => Promise<void>;
@@ -220,31 +228,78 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       externalUrl: `${this.origin}/share/game/${slug}/index.html` };
   }
 
+  private readCachedFrozenAsset(location: { id: string; workspaceId: string; ownerUserId: string; shelfProjectId?: string | null }, asset: string, revision: string): Promise<{ data: Buffer; etag: string }> {
+    const scope = location.shelfProjectId
+      ? `shelf:${location.shelfProjectId}`
+      : `disk:${location.workspaceId}:${location.ownerUserId}:${location.id}`;
+    const key = `${scope}\0${revision}\0${asset}`;
+    const cached = this.assetCache.get(key);
+    if (cached) {
+      // Refresh LRU recency.
+      this.assetCache.delete(key);
+      this.assetCache.set(key, cached);
+      return Promise.resolve(cached);
+    }
+    const existing = this.inFlightAssetReads.get(key);
+    if (existing) return existing;
+    const promise = this.files.read(location, asset, revision).then((buf) => {
+      const entry = { data: buf, etag: fileContentVersion(buf) };
+      if (buf.byteLength <= MAX_SHARE_ASSET_CACHE_ITEM_BYTES) {
+        const prior = this.assetCache.get(key);
+        if (prior) {
+          this.assetCacheBytes -= prior.data.byteLength;
+          this.assetCache.delete(key);
+        }
+        while (
+          this.assetCache.size >= MAX_SHARE_ASSET_CACHE_ENTRIES
+          || (this.assetCacheBytes + buf.byteLength > MAX_SHARE_ASSET_CACHE_BYTES && this.assetCache.size > 0)
+        ) {
+          const oldest = this.assetCache.entries().next().value;
+          if (!oldest) break;
+          this.assetCache.delete(oldest[0]);
+          this.assetCacheBytes -= oldest[1].data.byteLength;
+        }
+        this.assetCache.set(key, entry);
+        this.assetCacheBytes += buf.byteLength;
+      }
+      return entry;
+    }).finally(() => {
+      if (this.inFlightAssetReads.get(key) === promise) {
+        this.inFlightAssetReads.delete(key);
+      }
+    });
+    this.inFlightAssetReads.set(key, promise);
+    return promise;
+  }
+
   private async readShareFile(slug: string, path: string, options?: GameSourceReadOptions) {
     const snapshot = await this.getShareSnapshot(slug);
     if (!snapshot || snapshot.status !== 'active' || (options?.revision && snapshot.revision !== options.revision)) return null;
     if (snapshot.location.shelfProjectId && !this.files.shelf) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.');
     const asset = normalizeGamePlayAssetPath(path);
     if (!isGameWebFile(asset)) throw notFound();
-    const data = await this.files.read(snapshot.location, asset, snapshot.revision);
+    const { data: rawData, etag: rawEtag } = await this.readCachedFrozenAsset(snapshot.location, asset, snapshot.revision);
+    const shouldInjectFallback = asset === 'index.html' && snapshot.webSdkFallback;
+    const data = shouldInjectFallback
+      ? injectWebFallbackSdkHtml(rawData, {
+          gameId: snapshot.gameId,
+          ...(this.analytics
+            ? {
+                publicationId: snapshot.slug,
+                publishVersion: `v${snapshot.version}`,
+                channel: 'web_publish',
+                analytics: this.analytics,
+              }
+            : {}),
+        })
+      : rawData;
     return {
       path: asset,
       revision: snapshot.revision,
       mime: gameMimeForPath(asset),
       gameId: snapshot.gameId,
-      data: asset === 'index.html' && snapshot.webSdkFallback
-        ? injectWebFallbackSdkHtml(data, {
-            gameId: snapshot.gameId,
-            ...(this.analytics
-              ? {
-                  publicationId: snapshot.slug,
-                  publishVersion: `v${snapshot.version}`,
-                  channel: 'web_publish',
-                  analytics: this.analytics,
-                }
-              : {}),
-          })
-        : data,
+      etag: shouldInjectFallback ? undefined : rawEtag,
+      data,
     };
   }
 
@@ -258,6 +313,12 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const file = await this.readShareFile(slug, path);
     if (!file) throw notFound();
     return { data: file.data, projectId: file.gameId };
+  }
+
+  async readShareWithEtag(slug: string, path: string) {
+    const file = await this.readShareFile(slug, path);
+    if (!file) throw notFound();
+    return { data: file.data, etag: file.etag };
   }
 
   async readShare(slug: string, path: string) {
