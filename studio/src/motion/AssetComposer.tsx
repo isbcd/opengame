@@ -177,7 +177,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? 'expired' : nb3Provider?.signupGrantState;
   const giftDoesNotCoverLite = grantState === 'active' && nb3Provider?.signupGrantCoversLite === false;
   const refreshGift = nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted');
-  const nb3LiteWithoutGiftStatus = selected?.id === `opendesign:${NB3_LITE_MODEL}` && grantState === 'unknown';
+  const nb3WithoutGiftStatus = Boolean(selected && (nb3Hub || nb3Model) && grantState === 'unknown');
   const nb3GrantMessage = nb3Blocked && !nb3FlagshipLocked
     ? nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
       ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
@@ -547,7 +547,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   useEffect(() => {
     // A restored guest request was made with the expectation of a signup gift.
     // When its funding is unknown, let the signed-in user explicitly submit it.
-    if (autoSubmitDraftKey && active && nb3LiteWithoutGiftStatus) {
+    if (autoSubmitDraftKey && active && nb3WithoutGiftStatus) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
       return;
     }
@@ -559,7 +559,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
-  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3LiteWithoutGiftStatus, account?.state]);
+  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 

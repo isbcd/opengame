@@ -3212,21 +3212,26 @@ it.each([
   } else expect(generate).not.toHaveBeenCalled();
 });
 
-it.each(['active', 'unknown'] as const)('handles a restored NB3 hub auto-submit when the live gift is %s', async grantState => {
+it.each(['active', 'unknown', 'billing-unavailable', 'billing-unavailable-pinned-flagship'] as const)('handles a restored NB3 hub auto-submit when the live gift is %s', async grantState => {
   const { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit } = await import('./authRecoveryStore');
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
   const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
   const lite: Model = { ...preview, source: 'live' };
+  const flagship: Model = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3', label: 'Nano Banana 3' };
+  const billingUnavailable = grantState.startsWith('billing-unavailable');
+  const pinnedFlagship = grantState === 'billing-unavailable-pinned-flagship';
   const provider: ProviderState = {
-    ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included',
-    signupGrantState: grantState,
+    ...unifiedCloudProvider, plan: billingUnavailable ? undefined : 'free',
+    mediaEntitlement: billingUnavailable ? 'unknown' : 'not-included',
+    signupGrantState: grantState === 'active' ? 'active' : 'unknown',
     ...(grantState === 'active' ? { signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString() } : {}),
-    entitledModelIds: grantState === 'active' ? [lite.id] : [],
+    entitledModelIds: grantState === 'active' ? [lite.id] : billingUnavailable ? [flagship.id] : [],
   };
   const draftKey = 'nb3-test-draft';
   const restoredDraft: AssetDraft = {
     modality: 'image', prompt: 'Restored guest idea', preferredModel: 'hub:nano-banana-3',
+    ...(pinnedFlagship ? { model: flagship.id } : {}),
     references: [], parameters: { aspect_ratio: '3:2', resolution: '1K', quality: 'low' },
   };
   const renderCatalog = (models: Model[], providers: ProviderState[]) => root.render(<AssetComposer {...props} draft={restoredDraft} studio={{
@@ -3239,17 +3244,19 @@ it.each(['active', 'unknown'] as const)('handles a restored NB3 hub auto-submit 
     // Public preview cannot submit, despite having the same ID and complete parameter controls.
     await act(async () => renderCatalog([preview], []));
     expect(generate).not.toHaveBeenCalled();
-    await act(async () => renderCatalog([lite], [provider]));
-    if (grantState === 'unknown') {
+    await act(async () => renderCatalog([flagship, lite], [provider]));
+    if (grantState !== 'active') {
       expect(generate).not.toHaveBeenCalled();
       await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
     }
-    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: lite.id, prompt: restoredDraft.prompt }));
-    const parameters = generate.mock.calls[0][0].parameters;
-    expect(JSON.stringify(parameters)).toContain('3:2');
-    expect(JSON.stringify(parameters)).toContain('1K');
-    expect(parameters).not.toHaveProperty('quality');
-    await act(async () => renderCatalog([lite], [provider]));
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: pinnedFlagship ? flagship.id : lite.id, prompt: restoredDraft.prompt }));
+    if (!pinnedFlagship) {
+      const parameters = generate.mock.calls[0][0].parameters;
+      expect(JSON.stringify(parameters)).toContain('3:2');
+      expect(JSON.stringify(parameters)).toContain('1K');
+      expect(parameters).not.toHaveProperty('quality');
+    }
+    await act(async () => renderCatalog([flagship, lite], [provider]));
     expect(generate).toHaveBeenCalledTimes(1);
   } finally {
     clearGuestStudioAutoSubmit(draftKey);
