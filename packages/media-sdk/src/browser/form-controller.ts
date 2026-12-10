@@ -27,6 +27,7 @@ import type {
 } from '../capabilities/types.ts';
 import { SUPPORTED_UPLOAD_MIME_TYPES } from '../media-type.ts';
 import type {
+  MediaFrontendEstimateRequest,
   MediaFrontendReferenceInput,
   MediaFrontendSubmitRequest,
 } from '../protocol/index.ts';
@@ -114,6 +115,7 @@ export interface MediaFormController {
     resolvedReferences?: readonly MediaFrontendReferenceInput[],
     options?: { readonly idempotencyKey?: string; readonly maskAssetId?: string },
   ): MediaFrontendSubmitRequest;
+  buildEstimateRequest(): MediaFrontendEstimateRequest | null;
 }
 
 const DEFAULT_REF_CONSTRAINTS: MediaFormReferenceConstraints = {
@@ -705,7 +707,7 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
                 kind: r.kind,
                 ...(r.role ? { role: r.role } : {}),
               }));
-      const isEdit = state.modality === 'image' && refs.length > 0;
+      const isEdit = state.modality === 'image' && (refs.length > 0 || state.references.length > 0);
       const prepared = prepareModelParameters(state.selectedModel, state.values, {
         mode: isEdit ? 'edit' : 'generate',
         operation: state.operation,
@@ -727,6 +729,56 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         ...(refs.length > 0 ? { references: refs } : {}),
         ...(reqOpts?.maskAssetId ? { maskAssetId: reqOpts.maskAssetId } : {}),
         ...(reqOpts?.idempotencyKey ? { idempotencyKey: reqOpts.idempotencyKey } : {}),
+      };
+    },
+
+    buildEstimateRequest() {
+      if (!state.selectedModel) return null;
+      const vals = state.values;
+      const resolution =
+        typeof vals.resolution === 'string' && vals.resolution.trim()
+          ? vals.resolution.trim()
+          : typeof vals.size === 'string' && vals.size.trim()
+            ? vals.size.trim()
+            : undefined;
+      const ratio =
+        typeof vals.aspect_ratio === 'string' && vals.aspect_ratio.trim()
+          ? vals.aspect_ratio.trim()
+          : typeof vals.ratio === 'string' && vals.ratio.trim()
+            ? vals.ratio.trim()
+            : undefined;
+      const rawDuration = vals.duration ?? vals.duration_seconds;
+      const duration =
+        typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration > 0
+          ? rawDuration
+          : typeof rawDuration === 'string' && Number.isFinite(Number(rawDuration)) && Number(rawDuration) > 0
+            ? Number(rawDuration)
+            : undefined;
+      const quality =
+        typeof vals.quality === 'string' && vals.quality.trim()
+          ? vals.quality.trim()
+          : undefined;
+      const audio =
+        typeof vals.generate_audio === 'boolean'
+          ? (vals.generate_audio ? 'on' : 'off')
+          : typeof vals.audio === 'string' && vals.audio.trim()
+            ? vals.audio.trim()
+            : undefined;
+      const imageRefs = state.references.filter(r => !r.kind || r.kind === 'image').length;
+      const hasVideoInput = state.references.some(r => r.kind === 'video');
+      const isSpeechModel = state.modality === 'audio' && state.selectedModel.audio?.audioKind === 'speech';
+      const isMusicOrSfx = state.modality === 'audio' && !isSpeechModel;
+      return {
+        model: state.selectedModel.model,
+        ...(resolution ? { resolution } : {}),
+        ...(ratio ? { ratio } : {}),
+        ...(duration !== undefined && !isMusicOrSfx ? { duration } : {}),
+        ...(imageRefs > 0 ? { inputImages: imageRefs } : {}),
+        ...(hasVideoInput ? { hasVideoInput: true } : {}),
+        ...(audio ? { audio } : {}),
+        ...(quality ? { quality } : {}),
+        ...(isSpeechModel && state.prompt.trim() ? { inputCharacters: state.prompt.trim().length } : {}),
+        ...(isMusicOrSfx && duration !== undefined ? { audioDurationMillis: Math.round(duration * 1000) } : {}),
       };
     },
   };

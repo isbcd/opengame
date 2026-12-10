@@ -296,6 +296,51 @@ export function toMediaFrontendError(error: unknown): MediaFrontendError {
 
   const rawMessage = error instanceof Error ? error.message : String(error ?? 'Media request failed');
   const message = redactSecrets(rawMessage || 'Media request failed');
+  if (error && typeof error === 'object') {
+    const e = error as Record<string, unknown>;
+    const rawStatus =
+      typeof e.status === 'number'
+        ? e.status
+        : typeof e.statusCode === 'number'
+          ? e.statusCode
+          : undefined;
+    const status = rawStatus !== undefined && rawStatus >= 400 && rawStatus < 600 ? rawStatus : undefined;
+    const rawCode = typeof e.code === 'string' && e.code.trim() ? e.code.trim() : undefined;
+    if (status !== undefined || rawCode !== undefined) {
+      const code =
+        rawCode ??
+        (status === 401
+          ? 'unauthorized'
+          : status === 402
+            ? 'insufficient_credits'
+            : status === 403
+              ? 'forbidden'
+              : status === 404
+                ? 'not_found'
+                : status === 429
+                  ? 'rate_limited'
+                  : status && status < 500
+                    ? 'invalid_request'
+                    : 'internal_error');
+      const category = classifyMediaErrorCategory({ code, status, message });
+      const retryable =
+        typeof e.retryable === 'boolean'
+          ? e.retryable
+          : status !== undefined
+            ? status === 429 || status >= 500
+            : category === 'provider_capacity' || category === 'infra_error';
+      const uiAction = classifyMediaUiAction({ category, code, status, retryable, message });
+      return {
+        code,
+        category,
+        uiAction,
+        message,
+        ...(status !== undefined ? { status } : {}),
+        retryable,
+        ...(typeof e.retryAfterMs === 'number' ? { retryAfterMs: e.retryAfterMs } : {}),
+      };
+    }
+  }
   return {
     code: 'internal_error',
     category: 'infra_error',
