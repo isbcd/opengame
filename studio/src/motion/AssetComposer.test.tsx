@@ -2892,7 +2892,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   const counts = imageOptions('Output count');
   expect(counts.map(option => option.textContent)).toEqual(['1', '2', '3', '4']);
   await act(async () => counts[1].click());
-  expect(settingsTrigger.textContent).toContain('2×');
+  expect(settingsTrigger.textContent).toContain('x2');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);

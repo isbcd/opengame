@@ -687,11 +687,12 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const countVal = count ? Number(value(count) ?? countMin) : Math.max(countMin, Math.min(countMax, batchCount ?? 1));
     const ratioLabel = dockRatioField ? label(dockRatioField) : t('Fixed ratio');
     const resolutionLabel = dockResolutionField && label(dockResolutionField);
-    const renderSection = (title: string, selection: string, content: ReactNode, field?: GenerationOption) => (
+    const countLabel = hasDockBatch ? `x${countVal}` : undefined;
+    const renderSection = (title: string, selection: string | null, content: ReactNode, field?: GenerationOption) => (
       <div className="om-image-setting">
         <div className="om-image-setting-head">
           <strong>{title}</strong>
-          <span>{selection}</span>
+          {selection && <span>{selection}</span>}
           {field && Object.hasOwn(draft.values, field.key) && (
             <IconButton variant="plain" aria-label={t('Reset {name}', { name: title })}
               onClick={() => set(field, undefined)} icon={<RemixIcon name="refresh-line" size={13} />} />
@@ -703,13 +704,13 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     return <div className="om-dock-params">
       <Popover side="top" align="start" aria-label={settingsLabel} className={cn('om-image-settings-popover', popupClassName)}
         open={openPopover === 'image-settings'} onOpenChange={popoverOpenChange('image-settings')}
-        trigger={<Button variant="plain" className="om-image-settings-trigger" aria-label={[settingsLabel, ratioLabel, resolutionLabel, hasDockBatch && `${countVal}×`].filter(Boolean).join(', ')}>
+        trigger={<Button variant="plain" className="om-image-settings-trigger" aria-label={[settingsLabel, ratioLabel, resolutionLabel, countLabel].filter(Boolean).join(', ')}>
           <RatioGlyph label={ratioLabel} size={14} /><span>{ratioLabel}</span>
           {resolutionLabel && <span className="om-image-setting-summary-part">{resolutionLabel}</span>}
-          {hasDockBatch && <span className="om-image-setting-summary-part">{countVal}×</span>}
+          {countLabel && <span className="om-image-setting-summary-part">{countLabel}</span>}
           <SelectArrow />
         </Button>}>
-        {renderSection(t('Aspect ratio'), ratioLabel, dockRatioField ? renderRatioTiles(dockRatioField) :
+        {renderSection(t('Aspect ratio'), null, dockRatioField ? renderRatioTiles(dockRatioField) :
           <div className="om-fixed-ratio-copy">
             <p className="om-muted">{t('This model outputs a fixed aspect ratio.')}</p>
             {onSwitchRatioModel && <Button variant="plain" className="om-button om-fixed-ratio-switch"
@@ -717,8 +718,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
               <RemixIcon name="refresh-line" size={14} /><span>{t('Switch to a multi-ratio model')}</span>
             </Button>}
           </div>, dockRatioField)}
-        {dockResolutionField && renderSection(t('Resolution'), label(dockResolutionField), renderChoicePills(dockResolutionField), dockResolutionField)}
-        {hasDockBatch && renderSection(t('Output count'), `${countVal}/${countMax}`,
+        {dockResolutionField && renderSection(t('Resolution'), null, renderChoicePills(dockResolutionField), dockResolutionField)}
+        {hasDockBatch && renderSection(t('Output count'), null,
           <div className="om-option-pills" role="group" aria-label={t('Output count')}>
             {Array.from({ length: countMax - countMin + 1 }, (_, i) => {
               const n = countMin + i;

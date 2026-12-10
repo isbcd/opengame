@@ -1332,7 +1332,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {showDockAddButton && (
                 <Tooltip label={t('Choose an asset')} wrap>
                   <IconButton
-                    variant="plain"
+                    variant="ghost"
                     className="om-dock-add-btn"
                     aria-label={t('Choose an asset')}
                     disabled={uploadingReferences || draft.references.length >= attachableReferences}

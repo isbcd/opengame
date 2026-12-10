@@ -983,32 +983,40 @@
   box-shadow: var(--motion-shadow-lg);
   display: grid;
   place-items: center;
-  transition: transform var(--motion-duration-normal) var(--motion-ease-out),
+  transform: var(--card-pose) scale(var(--card-scale, 1));
+  transition: transform var(--motion-duration-normal) var(--ease-out-quint),
     border-color var(--motion-duration-fast) var(--motion-ease-out);
 }
 .om-canvas-card[data-rel="-2"] {
-  transform: translate(-178%, 5px) rotate(-9deg);
+  --card-pose: translate(-178%, 5px) rotate(-9deg);
   z-index: 3;
 }
 .om-canvas-card[data-rel="-1"] {
-  transform: translate(-89%, -5px) rotate(5deg);
+  --card-pose: translate(-89%, -5px) rotate(5deg);
   z-index: 1;
 }
 .om-canvas-card[data-rel="0"] {
-  transform: translateY(7px) rotate(-3deg);
+  --card-pose: translateY(7px) rotate(-3deg);
   z-index: 4;
   border-color: color-mix(in srgb, var(--motion-creation-home-accent) 42%, var(--ea-border-strong, var(--motion-border)));
 }
 .om-canvas-card[data-rel="1"] {
-  transform: translate(89%, -6px) rotate(7deg);
+  --card-pose: translate(89%, -6px) rotate(7deg);
   z-index: 1;
 }
 .om-canvas-card[data-rel="2"] {
-  transform: translate(178%, 2px) rotate(-5deg);
+  --card-pose: translate(178%, 2px) rotate(-5deg);
   z-index: 2;
 }
-.om-canvas-card:is(:hover, :has(:focus-visible)) {
+.om-canvas-card:has(:focus-visible) {
+  --card-scale: 1.28;
   z-index: 5;
+}
+@media (hover: hover) and (pointer: fine) {
+  .om-canvas-card:hover {
+    --card-scale: 1.28;
+    z-index: 6;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-motion-studio] .om-canvas-card { transition: none; }
@@ -3417,7 +3425,8 @@ video.om-step-output-art {
   max-width: 102px;
 }
 .om-image-setting-summary-part {
-  padding-inline-start: var(--motion-space-6);
+  margin-inline-start: var(--motion-space-6);
+  padding-inline-start: var(--motion-space-12);
   border-inline-start: 1px solid var(--motion-border);
   line-height: 1;
 }
