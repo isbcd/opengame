@@ -28,9 +28,15 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       ['google', '/explore', 'light', { width: 1366, height: 768 }],
       ['google', '/explore', 'dark', { width: 390, height: 844 }],
       ['restart', '/explore', 'dark', { width: 1366, height: 960 }],
-      ['turnstile', '/studios/game', 'light', { width: 390, height: 844 }],
+      ['turnstile-missing', '/studios/game', 'light', { width: 390, height: 844 }],
+      ['turnstile-password', '/studios/game', 'light', { width: 390, height: 844 }],
+      ['turnstile-password', '/explore', 'dark', { width: 1366, height: 960 }],
+      ['turnstile-register', '/explore', 'dark', { width: 1366, height: 960 }],
     ]) {
       const context = await browser.newContext({ viewport, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' });
+      const protectedEmail = method === 'turnstile-password' || method === 'turnstile-register';
+      const registration = method === 'register' || method === 'turnstile-register';
+      const seenChallenges = new Set();
       let signedIn = false;
       const writes = [];
       let passwordAttempts = 0, otpAttempts = 0, beginAttempts = 0, startAttempts = 0;
@@ -50,7 +56,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           if (pathname === '/explore' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
               '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
-              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin }));
+              'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true }));
           }
           if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
             try {
@@ -61,12 +67,21 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           }
           if (pathname === '/auth/embedded/begin') return json({
             providers: method === 'apple' ? ['email', 'github', 'apple'] : ['github', 'email', 'google'], attemptId: 'fixture-' + ++beginAttempts,
-            embeddedEmailEnabled: method !== 'turnstile', turnstile: { enabled: method === 'turnstile' },
+            embeddedEmailEnabled: method !== 'turnstile-missing', turnstile: { enabled: protectedEmail || method === 'turnstile-missing', ...(protectedEmail ? { siteKey: 'fixture-site' } : {}) },
           });
+          if (protectedEmail && ['/auth/embedded/start', '/auth/embedded/password'].includes(pathname)) {
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            const { turnstileToken } = JSON.parse(Buffer.concat(chunks).toString());
+            if (typeof turnstileToken !== 'string' || !turnstileToken.startsWith('fixture-challenge-') || seenChallenges.has(turnstileToken)) {
+              return json({ code: 'TURNSTILE_FAILED' }, 403);
+            }
+            seenChallenges.add(turnstileToken);
+          }
           if (pathname === '/auth/embedded/start') {
             startAttempts++;
             if (method === 'restart' && startAttempts === 1) return json({ code: 'EMAIL_FLOW_EXPIRED' }, 400);
-            return json({ kind: method === 'register' ? 'register' : 'password' });
+            return json({ kind: registration ? 'register' : 'password' });
           }
           if (pathname === '/auth/embedded/resend') return json({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 60 }, 429);
           if (pathname === '/auth/embedded/verify') return ++otpAttempts === 1 ? json({ code: 'INVALID_OTP' }, 400) : json({ stage: 'profile', needsName: true });
@@ -109,6 +124,31 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         origin = 'http://127.0.0.1:' + product.address().port;
         idp = 'http://127.0.0.1:' + identity.address().port;
         await context.route('**/*', route => [origin, idp].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+        if (protectedEmail) {
+          // Completely synthetic provider script; no real Turnstile traffic or token.
+          await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => route.fulfill({
+            contentType: 'application/javascript',
+            body: `let count = 0;
+              const widgets = new Map();
+              window.turnstile = {
+                render(node, options) {
+                  if (options.sitekey !== 'fixture-site' || options.action !== 'embedded_email') throw Error('Wrong widget contract');
+                  const id = String(++count);
+                  const button = document.createElement('button');
+                  button.type = 'button';
+                  button.textContent = 'Complete fixture security check';
+                  button.dataset.fixtureTheme = options.theme;
+                  button.style.width = '100%';
+                  button.style.height = '65px';
+                  button.onclick = () => { button.disabled = true; options.callback('fixture-challenge-' + id); };
+                  node.append(button);
+                  widgets.set(id, button);
+                  return id;
+                },
+                remove(id) { widgets.get(id)?.remove(); widgets.delete(id); }
+              };`,
+          }));
+        }
         await context.addInitScript(preference => {
           window.__documentMarker = crypto.randomUUID();
           window.__cspViolations = [];
@@ -183,7 +223,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         assert.ok(providerLayout.every(Boolean), 'provider buttons and hosted redirect notices fit the form');
         assert.deepEqual(await modal.locator('[data-auth-provider]').evaluateAll(buttons => buttons.map(button => button.dataset.authProvider)),
           method === 'apple' ? ['github', 'apple'] : ['google', 'github']);
-        if (method !== 'turnstile') {
+        if (method !== 'turnstile-missing') {
           if (!wide) assert.equal(await modal.getByLabel('Email address', { exact: true }).getAttribute('placeholder'), 'Enter your email address');
           const inputHeight = await modal.getByLabel('Email address', { exact: true }).evaluate(node => node.getBoundingClientRect().height);
           const actionHeight = await modal.getByRole('button', { name: 'Continue', exact: true }).evaluate(node => node.getBoundingClientRect().height);
@@ -206,10 +246,10 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           await page.emulateMedia({ reducedMotion: 'no-preference' });
           await showcase.getByRole('heading', { name: 'Sign in to create it all' }).waitFor();
         }
-        if (method === 'github' || method === 'apple' || method === 'google' || method === 'turnstile') {
+        if (method === 'github' || method === 'apple' || method === 'google' || method === 'turnstile-missing') {
           const provider = { github: 'GitHub', apple: 'Apple', google: 'Google' }[method];
           assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'initial document has no CSP violation');
-          if (method === 'turnstile') {
+          if (method === 'turnstile-missing') {
             assert.equal(await modal.getByLabel('Email address', { exact: true }).count(), 0);
             const headingBeforeNotice = await modal.locator('.amr-auth-surface').evaluate(surface => {
               const heading = surface.querySelector('h1');
@@ -230,6 +270,14 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           assert.equal(navigations, 2);
         } else {
           await modal.getByLabel('Email address', { exact: true }).fill('fixture@example.test');
+          const challenge = modal.getByRole('button', { name: 'Complete fixture security check' });
+          if (protectedEmail) {
+            await challenge.waitFor();
+            assert.equal(await challenge.getAttribute('data-fixture-theme'), theme);
+            assert.equal(await modal.getByRole('button', { name: 'Continue', exact: true }).isDisabled(), true);
+            assert.equal(startAttempts, 0);
+            await challenge.click();
+          }
           await modal.getByRole('button', { name: 'Continue', exact: true }).click();
           if (method === 'restart') {
             await modal.getByRole('alert').getByText('This code has expired. Send a new code.').waitFor();
@@ -240,7 +288,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             assert.ok(cancelledAttempts.includes('fixture-1'));
             await modal.getByRole('button', { name: 'Continue', exact: true }).click();
           }
-          if (method === 'register') {
+          if (registration) {
             assert.equal(await modal.getByRole('button', { name: /Resend in \d+s/ }).isDisabled(), true, 'registration starts with a resend cooldown');
             await modal.getByLabel('Verification code').fill('000000');
             await modal.getByRole('button', { name: 'Verify email', exact: true }).click();
@@ -252,11 +300,21 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             await modal.getByRole('button', { name: 'Create your account' }).click();
           } else {
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
+            if (protectedEmail) {
+              await challenge.waitFor();
+              assert.equal(await modal.getByRole('button', { name: 'Log in', exact: true }).isDisabled(), true);
+              await challenge.click();
+            }
             await modal.getByRole('button', { name: 'Log in', exact: true }).click();
             await modal.getByRole('alert').getByText('Incorrect password.').waitFor();
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
+            if (protectedEmail) {
+              assert.equal(await modal.getByRole('button', { name: 'Log in', exact: true }).isDisabled(), true);
+              await challenge.click();
+            }
             await modal.getByRole('button', { name: 'Log in', exact: true }).click();
           }
+          if (protectedEmail) assert.equal(seenChallenges.size, registration ? 1 : 3);
           await modal.waitFor({ state: 'hidden' });
           assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
           assert.equal(navigations, 0);

@@ -12,6 +12,7 @@ import { AuthRightShowcase } from '@powerformer-internal/auth-ui/showcase';
 import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
+import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import './EmbeddedLoginModal.css';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
@@ -187,6 +188,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
         }} transport={transport}
+          renderChallenge={challenge => <EmbeddedTurnstile {...challenge} theme={theme} />}
           onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
           hostedRecoveryLabel={t('Continue on OpenDesign')} showReturnNotice compactEmailPlaceholder={!showcaseVisible}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}

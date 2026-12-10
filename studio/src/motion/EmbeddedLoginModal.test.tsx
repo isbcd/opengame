@@ -237,7 +237,7 @@ it('restarts a consumed BFF attempt after a service failure without replaying th
   expect(host.querySelector<HTMLInputElement>('input[type="email"]')?.value).toBe('');
 });
 
-it('keeps challenge-gated email sign-in on the hosted page', async () => {
+it('keeps email sign-in with a missing required site key on the hosted page', async () => {
   fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
     ? Response.json({ ...defaultBegin, embeddedEmailEnabled: false, turnstile: { enabled: true } })
     : new Response(null, { status: 204 }));
@@ -254,6 +254,74 @@ it('keeps challenge-gated email sign-in on the hosted page', async () => {
   } finally {
     assign.mockRestore();
   }
+});
+
+it('requires a fresh challenge for email start and each password attempt, and ignores callbacks from removed widgets', async () => {
+  type Widget = { callback: (token: string) => void; 'expired-callback': () => void; 'error-callback': () => void };
+  const widgets: Widget[] = [];
+  const remove = vi.fn();
+  vi.stubGlobal('turnstile', {
+    render: (_node: HTMLElement, options: Widget) => {
+      widgets.push(options);
+      return String(widgets.length);
+    }, remove,
+  });
+  let passwords = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } });
+    if (url.endsWith('/start')) return Response.json({ kind: 'password' });
+    if (url.endsWith('/password')) return ++passwords === 1
+      ? Response.json({ code: 'TURNSTILE_FAILED' }, { status: 403 })
+      : Response.json({ authenticated: true });
+    return new Response(null, { status: 204 });
+  });
+  const onCompleted = vi.fn();
+  const sent = (action: string) => fetcher.mock.calls.filter(([url]) => url.endsWith('/' + action));
+  await render({ onCompleted });
+  expect(widgets[0]).toMatchObject({ sitekey: 'fixture-site', action: 'embedded_email', appearance: 'always' });
+  await fill('email', 'fixture@example.test');
+  await submit();
+  expect(sent('start')).toHaveLength(0);
+  await act(async () => { widgets[0].callback('fixture-expired'); widgets[0]['expired-callback'](); });
+  await submit();
+  expect(sent('start')).toHaveLength(0);
+  await act(async () => { widgets[0].callback('fixture-start'); });
+  await submit();
+  expect(JSON.parse(sent('start')[0][1].body)).toMatchObject({ turnstileToken: 'fixture-start' });
+  expect(remove).toHaveBeenCalledWith('1');
+  expect(widgets.at(-1)).toMatchObject({ appearance: 'interaction-only' });
+  await fill('password', 'fixture-password');
+  await act(async () => { widgets[0].callback('fixture-stale'); });
+  await submit();
+  expect(sent('password')).toHaveLength(0);
+  await act(async () => { widgets.at(-1)!.callback('fixture-first-password'); });
+  await submit();
+  expect(onCompleted).not.toHaveBeenCalled();
+  expect(JSON.parse(sent('password')[0][1].body)).toMatchObject({ turnstileToken: 'fixture-first-password' });
+  await submit();
+  expect(sent('password')).toHaveLength(1);
+  await act(async () => { widgets.at(-1)!.callback('fixture-second-password'); });
+  await submit();
+  expect(JSON.parse(sent('password')[1][1].body)).toMatchObject({ turnstileToken: 'fixture-second-password' });
+  expect(confirmed).toHaveBeenCalledTimes(1);
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+});
+
+it('keeps challenge failure fail-closed and removes the widget when the modal closes', async () => {
+  let widget: { 'error-callback': () => void; callback: (token: string) => void } | undefined;
+  const remove = vi.fn();
+  vi.stubGlobal('turnstile', { render: (_node: HTMLElement, options: typeof widget) => { widget = options; return 'fixture'; }, remove });
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } })
+    : new Response(null, { status: 204 }));
+  await render();
+  await fill('email', 'fixture@example.test');
+  await act(async () => { widget!.callback('fixture-invalidated'); widget!['error-callback'](); });
+  expect(host.textContent).toContain('Sign-in failed.');
+  await submit();
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+  await render({ open: false });
+  expect(remove).toHaveBeenCalledWith('fixture');
 });
 
 it('orders only configured providers as on hosted login and preserves Google hosted fallback', async () => {
