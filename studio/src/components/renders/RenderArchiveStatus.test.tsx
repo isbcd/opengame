@@ -57,6 +57,24 @@ describe("export library save status", () => {
     vi.useRealTimers();
   });
 
+  it("checks the save again after a retry, even once polling for the stuck save has stopped", async () => {
+    vi.useFakeTimers();
+    const stuck = { state: "running", updatedAt: Date.now() - 11 * 60_000 };
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => (
+      String(url).endsWith("/archive")
+        ? new Response(JSON.stringify({ archive: stuck }), { status: 202 })
+        : new Response(JSON.stringify({ job: { archive: stuck } }), { status: 200 })
+    ));
+    render(stuck as RenderArchive);
+    for (let i = 0; i < 200; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    const polls = () => fetch.mock.calls.filter(([url]) => !String(url).endsWith("/archive")).length;
+    const stopped = polls();
+    await act(async () => { button("Try again")!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(polls()).toBe(stopped + 1);
+    vi.useRealTimers();
+  });
+
   it("explains an oversized video and offers no retry", () => {
     render({ state: "failed", errorCode: "ASSET_TOO_LARGE", updatedAt: Date.now() });
     expect(host.textContent).toContain("Too large to save to Assets");

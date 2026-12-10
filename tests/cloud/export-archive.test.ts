@@ -17,7 +17,7 @@ const EXPORT_V1 = '44444444-4444-4444-8444-444444444444';
 const EXPORT_V2 = '55555555-5555-4555-8555-555555555555';
 
 /** A queue-driven stand-in for the Drizzle calls the archive service makes. */
-function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = []) {
+function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], created = false) {
   const queue = [...selectQueue];
   const inserts: unknown[] = [];
   const updates: unknown[] = [];
@@ -46,7 +46,7 @@ function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = []) {
     insert: () => ({
       values(values: unknown) {
         inserts.push(values);
-        return thenable([]);
+        return thenable(created ? [{ id: (values as { id: string }).id }] : []);
       },
     }),
     update: () => ({
@@ -93,11 +93,12 @@ describe('export archive: requestExportArchive', () => {
   });
 
   it('records a queued archive job and queues the media worker under the derived job ID', async () => {
-    const { db, inserts } = fakeDb([[archiveRow('queued')]]);
+    const { db, inserts, updates } = fakeDb([[archiveRow('queued')]], [], true);
     const { queues, enqueued } = recordingQueue();
     const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
 
     assert.equal(status.state, 'queued');
+    assert.equal(updates.length, 0);
     assert.equal(inserts.length, 1);
     const inserted = inserts[0] as Record<string, unknown>;
     assert.equal(inserted.id, exportArchiveJobId(EXPORT_V1));
@@ -138,6 +139,20 @@ describe('export archive: requestExportArchive', () => {
 
     assert.equal(status.state, 'queued');
     assert.equal((updates[0] as Record<string, unknown>).resultJson, null);
+    // A new save generation gives the save new library IDs (see handleExportArchiveJob).
+    assert.deepEqual((updates[0] as Record<string, unknown>).inputPayload, { exportJobId: EXPORT_V1, saveGeneration: 1 });
+    assert.equal(enqueued.length, 1);
+  });
+
+  it('queues an existing unfinished save again and marks the new request without changing its state', async () => {
+    const touched = { ...archiveRow('running'), updatedAt: new Date() };
+    const { db, updates } = fakeDb([[archiveRow('running')]], [touched]);
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
+
+    assert.equal(status.state, 'running');
+    assert.deepEqual(Object.keys(updates[0] as object), ['updatedAt']);
+    assert.equal(status.updatedAt, touched.updatedAt.getTime());
     assert.equal(enqueued.length, 1);
   });
 

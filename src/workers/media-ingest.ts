@@ -23,6 +23,7 @@ import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { exportArchiveGeneration } from '../services/export-archive.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import type {
@@ -1031,6 +1032,8 @@ async function promoteFileToLibraryOrProject(
     ingestSource?: 'mcp_upload' | 'mcp_url' | 'web_upload';
     /** A library save of a cloud export: the version is a `render` version of this project version. */
     renderSource?: { projectId: string; projectVersionId: string };
+    /** Seeds the library asset and version IDs instead of the job ID, for a job that saves more than once. */
+    libraryIdSeed?: string;
   },
 ): Promise<{
   assetId?: string;
@@ -1141,8 +1144,9 @@ async function promoteFileToLibraryOrProject(
   // The asset and version IDs are fixed before the write so a retried job writes the same Shelf file once.
   const toLibrary = params.purpose === 'library_asset';
   let libraryLocation: LibraryFileLocation | undefined;
-  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${params.jobId}:asset`) : undefined;
-  const libraryVersionId = toLibrary ? deterministicUuid(`${params.jobId}:version`) : undefined;
+  const libraryIdSeed = params.libraryIdSeed ?? params.jobId;
+  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${libraryIdSeed}:asset`) : undefined;
+  const libraryVersionId = toLibrary ? deterministicUuid(`${libraryIdSeed}:version`) : undefined;
   if (toLibrary) {
     if (!probed) {
       throw new CloudError('INVALID_ARGUMENT', 'Library assets must be image, video, or audio media', {
@@ -1928,7 +1932,7 @@ export async function handleExportArchiveJob(
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
   try {
     const [archiveJob] = await deps.db
-      .select({ state: jobs.state, resultJson: jobs.resultJson })
+      .select({ state: jobs.state, resultJson: jobs.resultJson, inputPayload: jobs.inputPayload })
       .from(jobs)
       .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)))
       .limit(1);
@@ -1936,6 +1940,7 @@ export async function handleExportArchiveJob(
       throw new CloudError('NOT_FOUND', `Export archive job ${payload.jobId} not found`, { status: 404 });
     }
     if (archiveJob.state === 'completed' && archiveJob.resultJson) return archiveJob.resultJson;
+    const generation = exportArchiveGeneration(archiveJob.inputPayload);
 
     const [exportJob] = await deps.db
       .select({
@@ -2001,6 +2006,8 @@ export async function handleExportArchiveJob(
       purpose: 'library_asset',
       sourceSha256: streamed.sha256,
       renderSource: { projectId: exportJob.projectId, projectVersionId: exportJob.versionId },
+      // A save after the earlier saved version was deleted writes a new asset and version.
+      ...(generation > 0 ? { libraryIdSeed: `${payload.jobId}:${generation}` } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Saving the export to the library failed';

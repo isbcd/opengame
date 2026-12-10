@@ -3440,6 +3440,18 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
       } finally {
         await rm(again.tmpRoot, { recursive: true, force: true });
       }
+
+      // A later save, after the saved version was deleted, writes a new asset and version rather than replaying the
+      // deleted version's Shelf commit or colliding with an asset that kept other versions.
+      const resave = await runArchive({ archiveRow: { state: 'queued', resultJson: null, inputPayload: { saveGeneration: 1 } } });
+      try {
+        const third = await resave.run();
+        assert.notEqual(third.assetId, result.assetId);
+        assert.notEqual(third.versionId, result.versionId);
+        assert.deepEqual(resave.library.bytesAt(`${third.assetId}/${third.versionId}/media.mp4`), ctx.bytes);
+      } finally {
+        await rm(resave.tmpRoot, { recursive: true, force: true });
+      }
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }

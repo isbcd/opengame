@@ -28,6 +28,8 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
   const [current, setCurrent] = useState(archive ?? undefined);
   const [checked, setChecked] = useState(archive !== undefined);
   const [saving, setSaving] = useState(false);
+  /** Bumped by each save request so polling restarts even when the state it reports is unchanged. */
+  const [requests, setRequests] = useState(0);
 
   useEffect(() => {
     if (archive !== undefined) {
@@ -62,7 +64,7 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cloud, jobId, pending]);
+  }, [cloud, jobId, pending, requests]);
 
   if (!cloud || !checked) return null;
 
@@ -77,6 +79,7 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
       const next = res.ok ? readRenderArchive(body.archive) : undefined;
       if (!next) throw new Error("save failed");
       setCurrent(next);
+      setRequests((count) => count + 1);
     } catch {
       onError("Could not save to Assets. Please try again.");
     } finally {

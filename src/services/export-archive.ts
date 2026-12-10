@@ -61,7 +61,17 @@ const archiveColumns = {
   errorCode: jobs.errorCode,
   errorMessage: jobs.errorMessage,
   updatedAt: jobs.updatedAt,
+  inputPayload: jobs.inputPayload,
 };
+
+/**
+ * Which save of the export this is. Each save after the saved version was deleted gets new library asset and version
+ * IDs, because the deleted ones remain bound to their earlier Shelf commits.
+ */
+export function exportArchiveGeneration(inputPayload: unknown): number {
+  const generation = (inputPayload as { saveGeneration?: unknown } | null)?.saveGeneration;
+  return typeof generation === 'number' && Number.isInteger(generation) && generation > 0 ? generation : 0;
+}
 
 /** The save status of each listed export that has one; exports never saved are absent. */
 export async function loadExportArchives(
@@ -115,7 +125,7 @@ export async function requestExportArchive(
 ): Promise<ExportArchiveStatus> {
   const archiveJobId = exportArchiveJobId(input.exportJobId);
   const now = new Date();
-  await deps.db
+  const created = await deps.db
     .insert(jobs)
     .values(
       asInsert(jobs, {
@@ -133,7 +143,8 @@ export async function requestExportArchive(
         updatedAt: now,
       }),
     )
-    .onConflictDoNothing({ target: jobs.id });
+    .onConflictDoNothing({ target: jobs.id })
+    .returning({ id: jobs.id });
 
   const [row] = await deps.db
     .select(archiveColumns)
@@ -145,12 +156,19 @@ export async function requestExportArchive(
   if (saved) return toStatus(row);
 
   let current: ArchiveJobRow = row;
-  // A failed save, or a completed one whose asset version was deleted, starts again under the same IDs.
-  if (row.state === 'failed' || row.state === 'cancelled' || row.state === 'completed') {
+  // A failed save starts again under the same IDs; a completed one whose asset version was deleted starts a new save.
+  // An existing queued or running save is queued again in case its queue job was lost, and its timestamp marks the
+  // new request.
+  if (created.length === 0) {
+    const resave = row.state === 'completed';
+    const restart = row.state === 'failed' || row.state === 'cancelled' || resave;
     const [reset] = await deps.db
       .update(jobs)
       .set(
-        asUpdate(jobs, {
+        asUpdate(jobs, restart ? {
+          ...(resave
+            ? { inputPayload: { exportJobId: input.exportJobId, saveGeneration: exportArchiveGeneration(row.inputPayload) + 1 } }
+            : {}),
           state: 'queued',
           stage: 'export_archive',
           progress: 0,
@@ -160,7 +178,7 @@ export async function requestExportArchive(
           resultJson: null,
           terminalAt: null,
           updatedAt: now,
-        }),
+        } : { updatedAt: now }),
       )
       .where(and(eq(jobs.id, archiveJobId), eq(jobs.workspaceId, input.workspaceId), eq(jobs.state, row.state)))
       .returning(archiveColumns);
