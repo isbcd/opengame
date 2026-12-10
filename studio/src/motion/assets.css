@@ -917,7 +917,7 @@
 .om-picker-footer { border-top: 1px solid var(--motion-border-subtle); padding-top: var(--motion-space-6); }
 [data-motion-studio] .om-picker-footer .om-nav-item { width: 100%; justify-content: flex-start; gap: var(--motion-space-8); font-size: var(--motion-text-xs); color: var(--motion-muted); }
 
-/* Centered Higgsfield-inspired Canvas Hero & Grand 5-Card Curated Visual Exhibition */
+/* Example gallery and image creation heading. */
 .om-canvas-ideas { position: relative; isolation: isolate; margin: auto; max-width: 680px; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; justify-items: center; text-align: center; gap: var(--motion-space-10); padding-block: var(--motion-space-16); }
 .om-canvas-ideas[data-curated="true"] { max-width: 1120px; gap: var(--motion-space-20); padding: var(--motion-space-12) var(--motion-space-12) var(--motion-space-24); }
 .om-canvas-ideas[data-curated="true"]::before {
@@ -960,19 +960,22 @@
 .om-canvas-deck img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .om-canvas-deck .om-scene-credit { font-size: var(--motion-text-step-9); }
 
-/* 5-Card Interactive Curated Exhibition Fan */
+/* One shared grid cell keeps the card offsets relative to their own size. */
 .om-canvas-deck[data-curated="true"] {
-  position: relative;
-  height: clamp(276px, 34vw, 336px);
-  max-width: 1020px;
-  padding: 0;
-  overflow: visible;
+  --card-width: clamp(192px, 21vw, 256px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  max-width: 1120px;
+  padding: var(--motion-space-20) 0;
+  isolation: isolate;
 }
 [data-motion-studio] .om-canvas-card {
-  position: absolute;
-  width: clamp(192px, 21vw, 256px);
-  height: clamp(236px, 26vw, 312px);
-  padding: 0;
+  position: relative;
+  grid-area: 1 / 1;
+  width: var(--card-width);
+  max-width: 21%;
+  aspect-ratio: 4 / 5;
   border-radius: var(--motion-radius-step-20);
   overflow: hidden;
   border: 1px solid var(--ea-border-strong, var(--motion-border));
@@ -981,43 +984,34 @@
   display: grid;
   place-items: center;
   transition: transform var(--motion-duration-normal) var(--motion-ease-out),
-    border-color var(--motion-duration-fast) var(--motion-ease-out),
-    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+    border-color var(--motion-duration-fast) var(--motion-ease-out);
 }
-[data-motion-studio] .om-canvas-card[data-rel="0"] {
-  transform: translate3d(0, -6px, 0) scale(1);
+.om-canvas-card[data-rel="-2"] {
+  transform: translate(-178%, 5px) rotate(-9deg);
+  z-index: 3;
+}
+.om-canvas-card[data-rel="-1"] {
+  transform: translate(-89%, -5px) rotate(5deg);
+  z-index: 1;
+}
+.om-canvas-card[data-rel="0"] {
+  transform: translateY(7px) rotate(-3deg);
+  z-index: 4;
   border-color: color-mix(in srgb, var(--motion-creation-home-accent) 42%, var(--ea-border-strong, var(--motion-border)));
-  z-index: 30;
 }
-[data-motion-studio] .om-canvas-card[data-rel="-1"] {
-  transform: translate3d(-196px, 14px, 0) rotate(-6deg) scale(0.86);
-  z-index: 20;
+.om-canvas-card[data-rel="1"] {
+  transform: translate(89%, -6px) rotate(7deg);
+  z-index: 1;
 }
-[data-motion-studio] .om-canvas-card[data-rel="1"] {
-  transform: translate3d(196px, 14px, 0) rotate(6deg) scale(0.86);
-  z-index: 20;
+.om-canvas-card[data-rel="2"] {
+  transform: translate(178%, 2px) rotate(-5deg);
+  z-index: 2;
 }
-[data-motion-studio] .om-canvas-card[data-rel="-2"] {
-  transform: translate3d(-356px, 34px, 0) rotate(-11deg) scale(0.73);
-  z-index: 10;
+.om-canvas-card:is(:hover, :has(:focus-visible)) {
+  z-index: 5;
 }
-[data-motion-studio] .om-canvas-card[data-rel="2"] {
-  transform: translate3d(356px, 34px, 0) rotate(11deg) scale(0.73);
-  z-index: 10;
-}
-.om-canvas-card img {
-  filter: brightness(0.76) contrast(1.03) saturate(0.92);
-  transition: filter var(--motion-duration-normal) var(--motion-ease-out);
-}
-.om-canvas-card[data-rel="0"] img {
-  filter: brightness(0.98) contrast(1.06) saturate(1.04);
-}
-.om-canvas-card[data-rel="-2"] img,
-.om-canvas-card[data-rel="2"] img {
-  filter: brightness(0.6) contrast(1.02) saturate(0.85);
-}
-.om-canvas-card:hover img {
-  filter: brightness(0.96) contrast(1.05) saturate(1.02);
+@media (prefers-reduced-motion: reduce) {
+  [data-motion-studio] .om-canvas-card { transition: none; }
 }
 .om-canvas-card-scrim {
   position: absolute;
@@ -1067,16 +1061,13 @@
     pointer-events: none;
   }
 }
-@container asset-gallery (max-width: 780px) {
-  [data-motion-studio] .om-canvas-card[data-rel="-2"],
-  [data-motion-studio] .om-canvas-card[data-rel="2"] {
-    visibility: hidden;
+@container asset-gallery (max-width: 640px) {
+  [data-motion-studio] .om-canvas-card {
+    max-width: 34%;
   }
-  [data-motion-studio] .om-canvas-card[data-rel="-1"] {
-    transform: translate3d(-132px, 12px, 0) rotate(-6deg) scale(0.84);
-  }
-  [data-motion-studio] .om-canvas-card[data-rel="1"] {
-    transform: translate3d(132px, 12px, 0) rotate(6deg) scale(0.84);
+  .om-canvas-card[data-rel="-2"],
+  .om-canvas-card[data-rel="2"] {
+    display: none;
   }
 }
 @container model-controls (min-width: 301px) {
@@ -2968,11 +2959,7 @@ video.om-step-output-art {
   gap: var(--motion-space-6);
 }
 .om-assets-page[data-image-dock="true"] .om-canvas-deck[data-curated="true"] {
-  height: clamp(216px, min(28vw, 30vh), 312px);
-}
-[data-motion-studio] .om-assets-page[data-image-dock="true"] .om-canvas-card {
-  width: clamp(168px, min(19vw, 22vh), 240px);
-  height: clamp(202px, min(24vw, 27vh), 290px);
+  --card-width: clamp(168px, min(19vw, 22vh), 240px);
 }
 .om-assets-page[data-image-dock="true"] .om-scene-comparison {
   inline-size: min(100%, 440px);
