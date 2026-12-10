@@ -11,6 +11,7 @@ import {
   captureBrowserException,
   captureReactBoundaryError,
   createReactRootErrorHandlers,
+  describeBrowserRoute,
   flushBrowserObservability,
   initBrowserObservability,
   isBrowserObservabilityEnabled,
@@ -86,13 +87,74 @@ describe('@openmotion/observability/browser', () => {
       '/motion-api/project-archives/a/file', '/motion-api/exports/j/view', '/api/render/j/view?frame=1', '/api/render/j/download',
       '/api/templates/t/poster', '/motion-api/templates/t/source/assets/font.woff2', '/api/template-source/t/logo.svg',
       'https://storage.example.test/catalog/blobs/b',
+      // Both servers accept `/cloud-api/` for every route, so its storage redirects stay excluded (OPEND-6849).
+      '/cloud-api/assets/a/versions/v/file', '/cloud-api/assets/a/versions/v/thumbnail?w=1',
+      '/cloud-api/projects/p/preview/assets/soundtrack.m4a', '/cloud-api/projects/p/thumbnail?time=1',
+      '/cloud-api/project-archives/a/file', '/cloud-api/exports/j/download', '/cloud-api/render/j/view',
+      '/cloud-api/templates/t/poster', '/cloud-api/template-source/t/logo.svg',
+      `${origin}/cloud-api/assets/a/versions/v/file`,
     ]) expect(propagates(path), path).toBe(false);
     for (const path of [
       '/motion-api/projects', '/api/projects/p/waveform/assets/soundtrack.m4a',
       '/api/projects/p/file-source?path=assets/soundtrack.m4a', '/motion-api/preview/open',
       '/api/render/j/progress', '/motion-api/templates/t/clone',
+      '/cloud-api/super-agent/chats', '/cloud-api/super-agent/chats/c1/turn',
+      '/cloud-api/super-agent/chats/c1/queue/q1/send', '/cloud-api/super-agent/chats/c1?fresh=1',
+      '/cloud-api/games/g1/preview-url?revision=r1&kind=project', '/cloud-api/agent-runtimes',
+      `${origin}/cloud-api/super-agent/chats/c1/stop`,
     ]) expect(propagates(path), path).toBe(true);
     expect(propagates('https://services.example.test/health')).toBe(custom);
+    // A cross-origin `/cloud-api/` URL is never a same-origin pathname target.
+    expect(propagates('https://other.example.test/cloud-api/super-agent/chats')).toBe(false);
+  });
+
+  it('describes routes without identifiers, query strings or fragments', () => {
+    expect(describeBrowserRoute('/')).toBe('/');
+    expect(describeBrowserRoute('/agent')).toBe('/agent');
+    expect(describeBrowserRoute('/agent/2f1c7a7e-1b2d-4c1e-9f00-1234567890ab')).toBe('/agent/:id');
+    expect(describeBrowserRoute('/settings/models?token=secret#x')).toBe('/settings/models');
+    expect(describeBrowserRoute('/game/My%20Game/edit')).toBe('/game/:id/edit');
+    expect(describeBrowserRoute('/templates/abc123/x/y/z')).toBe('/templates/:id/x/y/…');
+    expect(describeBrowserRoute('/user@example.com')).toBe('/:id');
+  });
+
+  it('passes per-event boundary context, severity and fingerprint without changing the default calls', () => {
+    const { sdk } = createFakeSdk();
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+    captureReactBoundaryError(new Error('route crash'), { componentStack: '\n in Page' }, 'RouteErrorBoundary', {
+      tags: { route: '/agent/:id' },
+    });
+    expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'RouteErrorBoundary');
+    expect(sdk.captureReactException).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: 'route crash' }),
+      { componentStack: '\n in Page' },
+      { tags: { route: '/agent/:id' } },
+    );
+    captureReactBoundaryError(new Error('plain crash'), { componentStack: '\n in Other' });
+    expect(sdk.captureReactException).toHaveBeenLastCalledWith(expect.any(Error), { componentStack: '\n in Other' });
+
+    captureBrowserException(new Error('stalled'), {
+      area: 'super_agent', tags: { k: 'v' }, level: 'warning', fingerprint: ['super-agent', 'stream_stalled'],
+    });
+    expect(sdk.captureException).toHaveBeenLastCalledWith(expect.any(Error), {
+      tags: { k: 'v', area: 'super_agent' }, level: 'warning', fingerprint: ['super-agent', 'stream_stalled'],
+    });
+  });
+
+  it('replays buffered boundary context once the lazy SDK loads', async () => {
+    const { sdk } = createFakeSdk();
+    initBrowserObservability({ loader: async () => sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+    captureReactBoundaryError(new Error('early'), { componentStack: '\n in Settings' }, 'SettingsSurfaceBoundary', {
+      tags: { route: '/settings' },
+    });
+    captureBrowserException(new Error('early send'), { level: 'warning', fingerprint: ['a', 'b'] });
+    expect(await waitForBrowserObservabilityReady()).toBe(true);
+    expect(sdk.captureReactException).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'early' }),
+      { componentStack: '\n in Settings' },
+      { tags: { route: '/settings' } },
+    );
+    expect(sdk.captureException).toHaveBeenCalledWith(expect.any(Error), { level: 'warning', fingerprint: ['a', 'b'] });
   });
 
   it('stays completely disabled (no-op) and never triggers lazy loader when runtime config is absent', async () => {

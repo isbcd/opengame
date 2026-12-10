@@ -3,6 +3,11 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  initBrowserObservability,
+  resetBrowserObservabilityForTests,
+  type SentryBrowserSdkLike,
+} from '@openmotion/observability/browser';
 import { I18nProvider, ensureLocaleLoaded, translate, type Locale } from '../i18n/I18n';
 import { discord } from '../motion/CommunityLink';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
@@ -47,7 +52,28 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   consoleError.mockRestore();
+  resetBrowserObservabilityForTests();
+  window.history.replaceState(null, '', '/');
 });
+
+/** Turns on browser observability with a recording SDK; the boundaries report through the real capture path. */
+function recordSentry() {
+  const sdk = {
+    init: vi.fn(),
+    browserTracingIntegration: vi.fn(() => ({ name: 'BrowserTracing' })),
+    captureException: vi.fn(() => 'evt'),
+    captureReactException: vi.fn(() => 'react-evt'),
+    reactErrorHandler: vi.fn(() => vi.fn()),
+    setUser: vi.fn(),
+    setTag: vi.fn(),
+    setContext: vi.fn(),
+    addBreadcrumb: vi.fn(),
+    flush: vi.fn(async () => true),
+    metrics: { count: vi.fn(), gauge: vi.fn(), distribution: vi.fn() },
+  } as unknown as SentryBrowserSdkLike;
+  initBrowserObservability({ sdk, config: { dsn: 'https://key@sentry.example.invalid/1', environment: 'test', tracesSampleRate: 0 } });
+  return sdk;
+}
 
 async function renderRoute(pathname: string, overrides: Partial<Props> = {}, locale?: Locale) {
   const noop = () => {};
@@ -134,4 +160,36 @@ it('keeps the settings error for a failing settings route', async () => {
   expect(container.querySelector('[data-route-error]')).toBeNull();
   expect(container.querySelector('[data-route-error-community]')).toBeNull();
   expect(recordBrowserDiagnostic).toHaveBeenCalledWith('settings_error', 'Settings page exploded', expect.any(String));
+});
+
+// OPEND-6849: React stops a caught render error at the boundary, so the boundary itself reports it.
+it('reports a page render failure to Sentry once with its route and still shows the recovery page', async () => {
+  const sdk = recordSentry();
+  window.history.replaceState(null, '', '/agent/2f1c7a7e-1b2d-4c1e-9f00-1234567890ab?prompt=secret');
+  await renderRoute('/studios/game');
+  expect(container.querySelector('[data-route-error]')).toBeTruthy();
+  expect(container.textContent).toContain('This page ran into a problem');
+  expect(sdk.captureReactException).toHaveBeenCalledTimes(1);
+  expect(sdk.captureReactException).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Game page exploded' }),
+    { componentStack: expect.any(String) },
+    { tags: { route: '/agent/:id' } },
+  );
+  expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'RouteErrorBoundary');
+  expect(JSON.stringify(vi.mocked(sdk.captureReactException).mock.calls[0]?.[2])).not.toContain('secret');
+});
+
+it('reports a settings render failure to Sentry once from the settings boundary', async () => {
+  const sdk = recordSentry();
+  window.history.replaceState(null, '', '/settings/general');
+  const page = readWorkspacePage('', '', '/settings/general');
+  await renderRoute('/settings/general', { page, visibleSettings: 'general' });
+  expect(container.textContent).toContain('Could not load settings');
+  expect(sdk.captureReactException).toHaveBeenCalledTimes(1);
+  expect(sdk.captureReactException).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Settings page exploded' }),
+    { componentStack: expect.any(String) },
+    { tags: { route: '/settings/general' } },
+  );
+  expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'SettingsSurfaceBoundary');
 });

@@ -10,6 +10,12 @@ import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setClou
 import { gameApi } from '../motion/game/gameCatalog';
 import * as gameTracking from '../motion/game/gameTracking';
 import { ArtifactBrowserPane, NEW_VIEWER_TAB_ID } from './ArtifactBrowserPane';
+import {
+  initBrowserObservability,
+  resetBrowserObservabilityForTests,
+  type SentryBrowserSdkLike,
+} from '@openmotion/observability/browser';
+import { rememberSuperAgentTurn, resetSuperAgentObservabilityForTests } from './superAgentObservability';
 
 // Keep the real module surface so newly added cloud-runtime exports (such as
 // useIsKnownCloudGuest) stay available to transitively imported components.
@@ -714,6 +720,54 @@ describe('cloud game preview error fallback and narrow mobile viewport scaling (
       await act(async () => pane.root.unmount());
       setPrivateSwrIdentity(null);
       setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('reports a failed preview load to Sentry once with conversation, turn and status, without the server text (OPEND-6849)', async () => {
+    const sdk = {
+      init: vi.fn(), browserTracingIntegration: vi.fn(() => ({ name: 'BrowserTracing' })),
+      captureException: vi.fn(() => 'evt'), captureReactException: vi.fn(), reactErrorHandler: vi.fn(),
+      setUser: vi.fn(), setTag: vi.fn(), setContext: vi.fn(), addBreadcrumb: vi.fn(), flush: vi.fn(async () => true),
+      metrics: { count: vi.fn(), gauge: vi.fn(), distribution: vi.fn() },
+    } as unknown as SentryBrowserSdkLike;
+    initBrowserObservability({ sdk, config: { dsn: 'https://key@sentry.example.invalid/1', environment: 'test', tracesSampleRate: 0 } });
+    onTestFinished(() => { resetBrowserObservabilityForTests(); resetSuperAgentObservabilityForTests(); });
+    rememberSuperAgentTurn('chat-6849', 'turn-6849');
+    const pane = ownedGamePane('ready');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        return new Response(JSON.stringify({ error: 'Make my secret racing game; Bearer sk-live-FAKE0123456789' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render({ chatId: 'chat-6849' });
+      expect(pane.container.querySelector('[role="alert"]')?.textContent).toContain('Could not load game files');
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(sdk.captureException).toHaveBeenCalledTimes(1);
+      const [error, context] = vi.mocked(sdk.captureException).mock.calls[0] as unknown as [Error, { tags: Record<string, string>; extra: Record<string, unknown> }];
+      expect(error.message).toBe('Super Agent preview failed to load');
+      expect(context.tags).toMatchObject({
+        super_agent_failure: 'preview_load_failed',
+        super_agent_stage: 'project_preview_url',
+        super_agent_error_code: 'http_503',
+        http_status: '503',
+        conversation_id: 'chat-6849',
+        turn_id: 'turn-6849',
+      });
+      expect(context.extra).toMatchObject({ project_id: 'owned-runner', artifact_id: 'game:owned-runner' });
+      const serialized = JSON.stringify([error.message, context]);
+      expect(serialized).not.toContain('secret racing');
+      expect(serialized).not.toContain('sk-live-FAKE0123456789');
+      expect(serialized).not.toContain('Bearer');
+    } finally {
+      await act(async () => pane.root.unmount());
     }
   });
 
