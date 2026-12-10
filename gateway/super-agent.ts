@@ -10193,7 +10193,9 @@ export class SuperAgentConversations {
           }
           const artifact = await this.resolvePresentedArtifact({ kind: 'game-project', projectId });
           if (gameValidationFailed && artifact.kind === 'game-project') {
+            // A game that failed its check has nothing playable to present yet (OPEND-6782).
             artifact.buildPhase = 'building';
+            clearPlayableRevision(artifact);
           }
           const stored = await this.presentChatArtifact(active, artifact);
           const game = await games.detail(projectId).catch(() => current);
