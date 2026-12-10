@@ -39,7 +39,7 @@ import {
   toolFailureDimensions,
 } from './tool-field-enums.ts';
 import type { Entry, Registry } from './core.ts';
-import { pricingExperimentHooks, pricingExperimentId } from '../shared/pricing-experiment.ts';
+import { pricingExperimentHooks, pricingExperimentId, pricingSurfaces, pricingCampaignStates } from '../shared/pricing-experiment.ts';
 import { studioUsageEvents } from './studio-events.ts';
 import { templateEntries } from '../shared/template-attribution.ts';
 import { OPENDESIGN_KERNEL_ALL_TOOL_NAMES } from '../shared/opendesign-kernel-tool-names.ts';
@@ -384,6 +384,7 @@ export const omEvents = {
     experiment_id: [pricingExperimentId], experiment_phase: ['baseline', 'aa'],
     experiment_arm: ['control', 'treatment', 'unassigned'], hook_id: pricingExperimentHooks,
     entry_id: 'uuid', entry_occurred_at: 'timestamp',
+    pricing_surface: pricingSurfaces, pricing_campaign_state: pricingCampaignStates,
   }, required: ['experiment_id', 'experiment_phase', 'experiment_arm', 'hook_id', 'entry_id', 'entry_occurred_at'] },
   // One per finished OpenDesign sign-in attempt. `replaced` is an interrupted attempt the service refused; the same
   // sign-in continues with a new attempt. Times are milliseconds since the click. Stage values come from the connector

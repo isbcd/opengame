@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { uuid } from '../tracking/core.ts';
 import { loadDeviceIdentity, type DeviceIdentity } from '../tracking/device.ts';
 import { currentProductId } from './product-identity.ts';
-import { isPricingExperimentHook, pricingExperimentId, type PricingExperimentHook } from './pricing-experiment.ts';
+import { isPricingExperimentHook, pricingExperimentId, pricingSurfaces, pricingCampaignStates, type PricingSurface, type PricingCampaignState, type PricingExperimentHook } from './pricing-experiment.ts';
+import { YEAR_END_ENDS_AT } from './year-end-campaign.ts';
 import type { OmTracking } from './tracking.ts';
 import type { DeploymentMode } from './agent-runtimes.ts';
 import type { AccountSummary } from './provider-directory.ts';
@@ -26,6 +27,8 @@ type PricingEntry = {
   state: AccountSummary['state'];
   hookId: unknown;
   entryId: unknown;
+  surface?: unknown;
+  campaignState?: unknown;
 };
 
 function eligible(input: PricingEntry): input is PricingEntry & { hookId: PricingExperimentHook; entryId: string } {
@@ -34,14 +37,32 @@ function eligible(input: PricingEntry): input is PricingEntry & { hookId: Pricin
     && typeof input.entryId === 'string' && uuid.test(input.entryId);
 }
 
+function closedValue<T extends string>(value: unknown, choices: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (choices as readonly string[]).includes(value) ? value as T : fallback;
+}
+
+function entrySurface(input: PricingEntry): PricingSurface {
+  const surface = closedValue(input.surface, pricingSurfaces, 'unknown');
+  return (surface === 'header' || surface === 'sidebar') && input.hookId !== 'header_pricing' ? 'unknown' : surface;
+}
+
+/** Permanent surface eligibility is shared by QA A/A and the subsequent fleet rollout gate. */
+export function isPostCampaignPricingEntry(input: PricingEntry & { occurredAt: string }): boolean {
+  const surface = entrySurface(input);
+  return eligible(input) && (surface === 'header' || surface === 'sidebar')
+    && input.campaignState === 'inactive' && Date.parse(input.occurredAt) >= YEAR_END_ENDS_AT;
+}
+
 export function pricingEntryFields(input: PricingEntry & { occurredAt: string; device: DeviceIdentity }) {
   if (!eligible(input)) return undefined;
-  const aa = pricingExperimentEnabled(input.env);
+  const aa = pricingExperimentEnabled(input.env) && isPostCampaignPricingEntry(input);
   return {
     experiment_id: pricingExperimentId,
     experiment_phase: aa ? 'aa' : 'baseline',
     experiment_arm: aa ? pricingExperimentArm(input.device) : 'control',
     hook_id: input.hookId,
+    pricing_surface: entrySurface(input),
+    pricing_campaign_state: closedValue<PricingCampaignState>(input.campaignState, pricingCampaignStates, 'unknown'),
     entry_id: input.entryId,
     entry_occurred_at: input.occurredAt,
   } as const;
@@ -54,9 +75,11 @@ export async function trackPricingEntry(
   tracking: OmTracking | undefined, state: AccountSummary['state'], params: URLSearchParams, dnt: boolean, mode: DeploymentMode,
 ) {
   if (dnt || !tracking?.enabled()) return;
+  const single = (key: string) => params.getAll(key).length === 1 ? params.get(key) : null;
   const input: PricingEntry = {
     product: currentProductId(), env: process.env, state, mode,
-    hookId: params.get('pricing_hook_id'), entryId: params.get('pricing_entry_id'),
+    hookId: single('pricing_hook_id'), entryId: single('pricing_entry_id'),
+    surface: single('pricing_surface'), campaignState: single('pricing_campaign_state'),
   };
   if (!eligible(input)) return;
   const occurredAt = new Date().toISOString();

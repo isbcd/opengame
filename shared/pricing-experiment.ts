@@ -10,3 +10,8 @@ export function isPricingExperimentHook(value: unknown): value is PricingExperim
 }
 
 export const pricingExperimentId = 'opengame_pricing_first_v1';
+
+export const pricingSurfaces = ['header', 'sidebar', 'other', 'unknown'] as const;
+export type PricingSurface = typeof pricingSurfaces[number];
+export const pricingCampaignStates = ['inactive', 'active', 'preview', 'unknown'] as const;
+export type PricingCampaignState = typeof pricingCampaignStates[number];

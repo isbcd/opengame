@@ -53,7 +53,8 @@ for device-level pricing enrollment. The source checkout has opt-in environment 
 existing remote device-bucketing service. The landing site's experiment
 facilities do not configure local OpenGame. Use the existing opt-in
 server environment mechanism for this preparation:
-`OPENGAME_PRICING_AA_ENABLED=1` labels A/A assignments; unset, false
+`OPENGAME_PRICING_AA_ENABLED=1` permits A/A labels for eligible permanent
+post-campaign entries; unset, false
 or invalid means baseline, not enrolled. A/A activation needs an approved
 distribution/configuration mechanism for local installations; setting an
 environment variable on a cloud server won't reach them. Do not change
@@ -84,6 +85,21 @@ Fields:
 - `experiment_id=opengame_pricing_first_v1`, `experiment_phase=baseline|aa`,
   `experiment_arm=control|treatment|unassigned`. Baseline is always
   control and is not experimental data; unknown device in A/A is unassigned.
+- Optional `pricing_surface=header|sidebar|other|unknown` and
+  `pricing_campaign_state=inactive|active|preview|unknown` distinguish
+  the two permanent callers of `header_pricing` without changing the
+  billing hook. Header refers to the PricingEntry component, including
+  its sidebar layout; sidebar refers to SidebarUpgradeCard, including
+  its collapsed layout. Other callers retain baseline measurement. The
+  authoritative local account read accepts only closed values; missing,
+  invalid or ambiguous parameters and historical events without surface
+  metadata are unknown, never inferred from hook or URL. Only explicit
+  header/sidebar entries with inactive campaign state and server time
+  on or after the main campaign end can receive A/A labels. Preview,
+  active and unknown campaign states remain baseline. Surface is a
+  descriptive slice, not a second randomization: enroll once per device,
+  stratify by first entry, include later qualifying entries from either
+  surface and report cross-surface exposure separately.
 - `hook_id`, `entry_id` (raw UUID), `entry_occurred_at` (authoritative
   read time). The existing tracking sender adds product, environment,
   installation, hashed platform device, version and platform fields.

@@ -327,6 +327,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'model_picker', modality: pickerModality });
     markYearEndCheckoutReturn(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other',
       context: { studioId: 'model_picker', modality: pickerModality },
       report: destination => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
         ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, modality: pickerModality,

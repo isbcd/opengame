@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { pricingEntryFields, pricingExperimentArm, pricingExperimentEnabled, trackPricingEntry } from '../shared/pricing-experiment-tracking.ts';
 import { pricingExperimentHooks } from '../shared/pricing-experiment.ts';
+import { YEAR_END_STARTS_AT, YEAR_END_ENDS_AT } from '../shared/year-end-campaign.ts';
 import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { deploymentMode } from '../gateway/agent-runtimes.ts';
@@ -28,21 +29,52 @@ test('default is a non-enrolled control baseline, using only the existing entry 
   assert.equal(JSON.stringify(fields).includes(input.device.device_id), false);
 });
 
-test('A/A assigns the same device across entries and hooks, with no synthetic identity fallback', () => {
+test('A/A assigns the same device across permanent surfaces and entries, including new sessions', () => {
   const env = { OPENGAME_PRICING_AA_ENABLED: '1' };
-  const first = pricingEntryFields({ ...input, env })!;
-  for (const hookId of pricingExperimentHooks) {
-    const next = pricingEntryFields({ ...input, env, hookId, entryId: '00000000-0000-4000-8000-000000000002' })!;
+  const at = new Date(YEAR_END_ENDS_AT).toISOString();
+  const eligible = { ...input, env, occurredAt: at, surface: 'header', campaignState: 'inactive' };
+  const first = pricingEntryFields(eligible)!;
+  for (const surface of ['header', 'sidebar']) {
+    const next = pricingEntryFields({ ...eligible, surface, entryId: '00000000-0000-4000-8000-000000000002', device: device(1) })!;
     assert.equal(next.experiment_phase, 'aa');
     assert.equal(next.experiment_arm, first.experiment_arm);
+    assert.equal(next.hook_id, 'header_pricing');
+    assert.equal(next.pricing_surface, surface);
     assert.equal(validProperties(omEvents, 'pricing_entry_attribution', next), true);
   }
-  assert.equal(pricingEntryFields({ ...input, env, device: unknownDevice })!.experiment_arm, 'unassigned');
+  assert.equal(pricingEntryFields({ ...eligible, device: unknownDevice })!.experiment_arm, 'unassigned');
   assert.equal(pricingExperimentArm({ device_id: 'unknown', device_id_source: 'platform' }), 'unassigned');
   const arms = Array.from({ length: 1000 }, (_, i) => pricingExperimentArm(device(i)));
   const controls = arms.filter(arm => arm === 'control').length;
   assert.ok(controls > 450 && controls < 550);
   assert.equal(arms.filter(arm => arm === 'unassigned').length, 0);
+});
+
+test('requires the exclusive campaign end on the server and explicit inactive permanent surfaces', () => {
+  const env = { OPENGAME_PRICING_AA_ENABLED: '1' };
+  const eligible = { ...input, env, surface: 'header', campaignState: 'inactive', occurredAt: new Date(YEAR_END_ENDS_AT).toISOString() };
+  for (const now of [YEAR_END_STARTS_AT - 1, YEAR_END_STARTS_AT, YEAR_END_ENDS_AT - 1]) {
+    assert.equal(pricingEntryFields({ ...eligible, occurredAt: new Date(now).toISOString() })!.experiment_phase, 'baseline');
+  }
+  assert.equal(pricingEntryFields(eligible)!.experiment_phase, 'aa');
+  for (const patch of [
+    { campaignState: 'active' }, { campaignState: 'preview' }, { campaignState: 'unknown' },
+    { campaignState: undefined }, { campaignState: 'forged' }, { surface: 'other' },
+    { surface: 'unknown' }, { surface: undefined }, { surface: 'forged' }, { occurredAt: 'invalid' },
+    ...pricingExperimentHooks.filter(hookId => hookId !== 'header_pricing').map(hookId => ({ hookId })),
+  ]) {
+    const fields = pricingEntryFields({ ...eligible, ...patch })!;
+    assert.equal(fields.experiment_phase, 'baseline');
+    assert.equal(fields.experiment_arm, 'control');
+  }
+  assert.equal(pricingEntryFields({ ...eligible, surface: 'forged' })!.pricing_surface, 'unknown');
+  assert.equal(pricingEntryFields({ ...eligible, hookId: 'bf_banner' })!.pricing_surface, 'unknown');
+  assert.equal(pricingEntryFields({ ...eligible, campaignState: 'forged' })!.pricing_campaign_state, 'unknown');
+  const { pricing_surface, pricing_campaign_state, ...legacyFields } = pricingEntryFields(input)!;
+  assert.equal(pricing_surface, 'unknown');
+  assert.equal(pricing_campaign_state, 'unknown');
+  assert.equal(validProperties(omEvents, 'pricing_entry_attribution', legacyFields), true);
+  assert.equal(validProperties(omEvents, 'pricing_entry_attribution', { ...legacyFields, pricing_surface: 'forged' }), false);
 });
 
 test('excludes noneligible products, runtime, account states, and invalid entry data', () => {
@@ -83,6 +115,8 @@ test('respects telemetry opt-out and browser DNT before recording a guest entry'
   assert.equal(events[0].properties.entry_id, input.entryId);
   assert.equal(events[0].properties.experiment_phase, 'baseline');
   assert.equal(events[0].properties.experiment_arm, 'control');
+  assert.equal(events[0].properties.pricing_surface, 'unknown');
+  assert.equal(events[0].properties.pricing_campaign_state, 'unknown');
   assert.equal('device_id' in events[0].properties, false);
 });
 
@@ -123,6 +157,20 @@ test('records only a local guest read through the account HTTP route and honors 
       assert.equal(events.length, 1);
       assert.equal(events[0].event, 'pricing_entry_attribution');
       assert.equal(events[0].properties.entry_id, input.entryId);
+      assert.equal(events[0].properties.pricing_surface, 'unknown');
+      for (const surface of ['header', 'sidebar', 'other']) {
+        const query = path + '&pricing_surface=' + surface + '&pricing_campaign_state=inactive';
+        assert.deepEqual(await (await http(query)).json(), guest);
+        await tracking.flush();
+        assert.equal(events.at(-1)?.properties.pricing_surface, surface);
+      }
+      await http(path + '&pricing_surface=header&pricing_surface=sidebar&pricing_campaign_state=inactive');
+      await tracking.flush();
+      assert.equal(events.at(-1)?.properties.pricing_surface, 'unknown');
+      const before = events.length;
+      await http(path + '&pricing_hook_id=header_pricing');
+      await tracking.flush();
+      assert.equal(events.length, before);
     } finally { tracking.close(); }
   });
 });

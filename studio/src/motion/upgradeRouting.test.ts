@@ -7,7 +7,7 @@ vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 const { gatewayRequest } = await import('./gatewayClient');
 const { UPGRADE_PLANS_OPENED_EVENT, setMotionSignedIn } = await import('./trackingContext');
 const { resetPendingUpgradeSignIn, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
-const { campaignPricingUrl } = await import('./campaignAttribution');
+const { campaignPricingUrl, BLACK_FRIDAY_ENDS_AT, pricingCampaignState, YEAR_END_HERO_PREVIEW_KEY, YEAR_END_CAMPAIGN_PREVIEW_KEY } = await import('./campaignAttribution');
 const { studioEvents } = await import('../../../tracking/events.ts');
 const { validProperties } = await import('../../../tracking/core.ts');
 
@@ -270,9 +270,11 @@ it('registers destination in the closed click schema', () => {
 it('attributes a public guest click at the authoritative check without changing its CLI route', async () => {
   setMotionSignedIn(false);
   serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
-  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId, { pricingSurface: 'header' });
   await flush();
-  expect(request).toHaveBeenCalledWith('settings/account?pricing_hook_id=header_pricing&pricing_entry_id=' + entryId);
+  expect(request).toHaveBeenCalledWith('settings/account?pricing_hook_id=header_pricing&pricing_entry_id=' + entryId + '&pricing_surface=header&pricing_campaign_state=inactive');
   expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'header_pricing', entryId, studioId: 'header', modality: 'all' });
   expect(window.open).not.toHaveBeenCalled();
 });
@@ -295,4 +297,28 @@ it('preserves account reads without attribution for DNT and feature gates', asyn
   await flush();
   expect(request).toHaveBeenCalledWith('settings/account');
   expect(request.mock.calls.some(call => call[0].includes('pricing_entry_id'))).toBe(false);
+});
+
+it('reads both preview modes at click time, including stale rendered activity and unreadable storage', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  expect(pricingCampaignState()).toBe('inactive');
+  expect(pricingCampaignState(true)).toBe('active');
+  for (const [param, key] of [['yearend', YEAR_END_CAMPAIGN_PREVIEW_KEY], ['yearend-hero', YEAR_END_HERO_PREVIEW_KEY]]) {
+    window.history.replaceState({}, '', '/?preview=' + param);
+    expect(pricingCampaignState()).toBe('preview');
+    window.history.replaceState({}, '', '/');
+    localStorage.setItem(key, '1');
+    expect(pricingCampaignState()).toBe('preview');
+    window.history.replaceState({}, '', '/?preview=off');
+    expect(pricingCampaignState()).toBe('inactive');
+    localStorage.removeItem(key);
+  }
+  window.history.replaceState({}, '', '/');
+  vi.stubGlobal('localStorage', { getItem() { throw new Error('storage unavailable'); } });
+  try {
+    expect(pricingCampaignState()).toBe('unknown');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

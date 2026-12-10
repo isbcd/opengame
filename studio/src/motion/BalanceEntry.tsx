@@ -110,6 +110,7 @@ export function YearEndAccountMenuItem({
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'account_menu', modality: 'all' });
     onCheckout?.(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other',
       context: { studioId: 'account_menu', modality: 'all' },
       report: destination => {
         if (trackingPage) {

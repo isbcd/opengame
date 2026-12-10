@@ -81,7 +81,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
     markCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, pricingContext);
-    routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { report: destination => void trackMotion('ui_click', {
+    routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { pricingSurface: 'other', report: destination => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
       campaign_id: YEAR_END_CAMPAIGN, entry_id: clickedId, destination, interaction_method: interactionMethod,
     }) });
