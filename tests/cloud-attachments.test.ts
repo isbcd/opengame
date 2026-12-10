@@ -28,6 +28,7 @@ import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catal
 import { sanitizeBrowserAnnotation } from '../shared/preview-bridge.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
 import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
@@ -70,6 +71,12 @@ function fakeShelf(options: { full?: boolean } = {}) {
     async stat(input: { projectId: string; path: string }) {
       const body = files.get(key(input.projectId, input.path));
       return body ? { path: input.path, size: body.byteLength, etag: 'e' } : null;
+    },
+    async list(input: { projectId: string; revision?: string }) {
+      const prefix = `${input.projectId}:`;
+      const entries = [...files].filter(([name]) => name.startsWith(prefix))
+        .map(([name, body]) => ({ kind: 'file', path: name.slice(prefix.length), size: body.byteLength, etag: `e-${name}` }));
+      return { revision: input.revision ?? 'r-latest', entries };
     },
   } as unknown as ShelfClient;
   return {
@@ -349,12 +356,30 @@ test('a preview annotation picks the game of the turn', () => {
   assert.equal(attachedGameId([{ id: 'u-1', kind: 'file', title: 'a', rootKey: 'upload' }]), undefined);
 });
 
+let pilotPort = 0;
+
+/**
+ * Starts a Pilot stand-in. The process-wide Pilot client keeps the address it was first created with, so every
+ * stand-in in this file listens on the same port.
+ */
+async function listenPilot(server: ReturnType<typeof createServer>): Promise<void> {
+  await new Promise<void>(resolve => server.listen(pilotPort, '127.0.0.1', resolve));
+  pilotPort = (server.address() as AddressInfo).port;
+}
+
+type PilotProject = { name: string; shelfProjectId: string; access: string };
+
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
-function startPilot() {
+function startPilot(options: {
+  /** Runs when an input arrives, as the Agent's work on it. */
+  onInput?: (projects: readonly PilotProject[]) => void;
+  /** The end of the input as Pilot reports it; completed by default. */
+  final?: (projects: readonly PilotProject[]) => Record<string, unknown>;
+} = {}) {
   const received: { text: string; attachments?: { uri: string }[] }[] = [];
   const mounts: { name: string; shelfProjectId: string; access: string; remount?: boolean }[] = [];
   const created = new Set<string>();
-  const sessionProjects: { name: string; shelfProjectId: string; access: string }[] = [];
+  const sessionProjects: PilotProject[] = [];
   const reply = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -379,6 +404,7 @@ function startPilot() {
     if (req.method === 'POST' && url.pathname === '/v1/sessions/s-1/inputs') {
       const body = await readBody(req);
       received.push({ text: body.text, ...(body.attachments ? { attachments: body.attachments } : {}) });
+      options.onInput?.([...sessionProjects, ...mounts]);
       return reply(res, 200, { commandId: 'cmd-1' });
     }
     const mounted = (mount: { name: string; shelfProjectId: string; access: string }) => ({
@@ -396,7 +422,10 @@ function startPilot() {
       return reply(res, 200, { sessionId: 's-1', mounts: [...new Map([...sessionProjects, ...mounts].map(mount => [mount.name, mounted(mount)])).values()] });
     }
     if (url.pathname === '/v1/sessions/s-1/inputs') {
-      return reply(res, 200, { requestId: url.searchParams.get('requestId'), state: 'completed', finalCursor: '1', reason: null });
+      return reply(res, 200, {
+        requestId: url.searchParams.get('requestId'), state: 'completed', finalCursor: '1', reason: null,
+        ...options.final?.([...sessionProjects, ...mounts]),
+      });
     }
     return reply(res, 404, { error: { code: 'not_found' } });
   });
@@ -407,7 +436,7 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
   const saved = { ...process.env };
   const shelf = fakeShelf();
   const pilot = startPilot();
-  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  await listenPilot(pilot.server);
   setGameShelfForTesting(shelf.client);
   try {
     process.env.APP_DEPLOYMENT_MODE = 'cloud';
@@ -468,6 +497,60 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
     });
   } finally {
     process.env = saved;
+    setGameShelfForTesting(undefined);
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+// What the Agent saves into a conversation's outputs project reaches the library however the turn ends (OPEND-6755).
+test('a cloud turn without a game lists what the Agent saved into the outputs project in the library, also when the turn fails', () => fixture(async store => {
+  const saved = { ...process.env };
+  const shelf = fakeShelf();
+  let ending: 'completed' | 'failed' = 'completed';
+  let drawn = 0;
+  const outputsOf = (projects: readonly PilotProject[]) => projects.find(project => project.name === '_outputs')?.shelfProjectId;
+  const pilot = startPilot({
+    onInput: projects => {
+      const projectId = outputsOf(projects);
+      if (projectId) shelf.files.set(`${projectId}:assets/drawing-${++drawn}.png`, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    },
+    // Pilot commits every writable mount when an input completes and reports the revisions.
+    final: projects => ending === 'completed'
+      ? { revisions: Object.fromEntries(projects.filter(project => project.access === 'rw').map(project => [project.shelfProjectId, 'r-1'])) }
+      : { state: 'failed', reason: 'model_error' },
+  });
+  await listenPilot(pilot.server);
+  setGameShelfForTesting(shelf.client);
+  const indexed: LibraryIndexInput[] = [];
+  setLibraryAccess(store.directory, {
+    index: async input => { indexed.push(input); return { queued: input.files.length }; },
+    versionFile: async () => null,
+  });
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const service = new SuperAgentConversations(store);
+    const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); } } as any;
+    const chat = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+
+    await service.start(chat.id, { requestId: 'req-1', text: 'Draw a pixel tree' }, runtime);
+    const first = await service.waitForChat(chat.id);
+    assert.equal(first.state, 'idle', first.error);
+    const outputsProject = shelf.projectOf('og-chat-outputs:');
+    assert.ok(outputsProject);
+    assert.deepEqual(indexed.map(input => [input.projectId, input.revision, input.source, input.files.map(file => file.path)]),
+      [[outputsProject, 'r-1', 'generated', ['assets/drawing-1.png']]]);
+
+    ending = 'failed';
+    await service.start(chat.id, { requestId: 'req-2', text: 'And a bush' }, runtime);
+    assert.equal((await service.waitForChat(chat.id)).state, 'failed');
+    assert.equal(indexed.length, 2, 'a failed turn still lists what was saved');
+    assert.deepEqual([indexed[1].projectId, indexed[1].revision, indexed[1].source], [outputsProject, 'r-latest', 'generated']);
+    assert.deepEqual(indexed[1].files.map(file => file.path).sort(), ['assets/drawing-1.png', 'assets/drawing-2.png']);
+  } finally {
+    process.env = saved;
+    setLibraryAccess(store.directory, undefined);
     setGameShelfForTesting(undefined);
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
@@ -872,7 +955,7 @@ test('uploads enforce conversation ownership across start, enqueueMessage, and u
   const saved = { ...process.env };
   const shelf = fakeShelf();
   const pilot = startPilot();
-  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  await listenPilot(pilot.server);
   setGameShelfForTesting(shelf.client);
   let service: SuperAgentConversations | undefined;
   try {

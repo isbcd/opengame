@@ -12,7 +12,7 @@ import { gameShelf, listShelfFiles, type ShelfClient } from './cloud/shelf/clien
 import { accountDirectory } from './account-directory.ts';
 import { isLocalDirectEnabled } from './agent-runtimes.ts';
 import { chatOutputsRootKey, chatOutputsShelfProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
-import { SANDBOX_PROJECTS_DIR } from '../shared/agent-projects.ts';
+import { SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../shared/agent-projects.ts';
 import { detectGameAssetPreview, MAX_PREVIEW_JSON_BYTES } from '../shared/game-asset-preview.ts';
 import {
   buildUnifiedDiffPreview,
@@ -1503,14 +1503,14 @@ function isWithinRootLexical(rootDir: string, candidateAbs: string): boolean {
 }
 
 /**
- * The Shelf-backed root and path of a file the cloud Agent names by its sandbox path,
- * `/workspace/projects/<mount>/<path>` (OPEND-6755): the `_outputs` mount is the conversation's own workspace, any
- * other mount the game or design project of that ID. Undefined when no such root is open to the caller.
+ * The Shelf-backed root and path of a file the cloud Agent names by its sandbox path, `/workspace/projects/<mount>/<path>`
+ * or `/workspace/refs/<mount>/<path>` (OPEND-6755): the `_outputs` mount is the conversation's own workspace, any other
+ * mount the game or design project of that ID. Undefined when no such root is open to the caller.
  */
 function sandboxProjectFile(raw: string, roots: readonly TaskProjectRoot[]): { root: TaskProjectRoot; path: string } | undefined {
-  const prefix = `${SANDBOX_PROJECTS_DIR}/`;
   const normalized = raw.replace(/\\/g, '/');
-  if (!normalized.startsWith(prefix)) return undefined;
+  const prefix = [`${SANDBOX_PROJECTS_DIR}/`, `${SANDBOX_REFS_DIR}/`].find(item => normalized.startsWith(item));
+  if (!prefix) return undefined;
   const [mount, ...rest] = normalized.slice(prefix.length).split('/');
   const relPath = normalizeRelPath(rest.join('/'));
   if (!mount || !relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
@@ -1518,6 +1518,10 @@ function sandboxProjectFile(raw: string, roots: readonly TaskProjectRoot[]): { r
     ? item.kind === 'workspace'
     : item.key === `game:${mount}` || item.key === `design:${mount}`));
   return root ? { root, path: relPath } : undefined;
+}
+
+function isOutputsRoot(root: TaskProjectRoot): boolean {
+  return root.kind === 'workspace' && Boolean(root.shelfProjectId);
 }
 
 export async function openTaskWorkspaceFile(
@@ -1590,7 +1594,10 @@ export async function openTaskWorkspaceFile(
   if (!relPath || relPath.split('/').some(seg => seg === '..')) {
     throw new Error('INVALID_FILE_PATH');
   }
-  for (const root of roots) {
+  // The conversation's outputs project (OPEND-6755) is looked in last: a path the game or design project also has
+  // names the file the conversation works on now.
+  const outputsLast = [...roots.filter(root => !isOutputsRoot(root)), ...roots.filter(isOutputsRoot)];
+  for (const root of outputsLast) {
     if (root.shelfProjectId) {
       const found = await openShelfFile(root, relPath).catch(error => {
         if ((error as Error).message === 'FILE_NOT_FOUND') return null;

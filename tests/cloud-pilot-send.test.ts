@@ -1487,7 +1487,10 @@ test('pilot client: onGameBound hook runs when a bound game is loaded and forwar
 });
 
 test('the turn context names the outputs folder of a conversation without a writable project (OPEND-6755)', () => {
-  const block = formatTurnContext('super-agent', undefined, [], [], undefined, '/workspace/projects/_outputs/');
+  const block = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/projects/_outputs/', access: 'rw' });
   assert.match(block, /<outputs path="\/workspace\/projects\/_outputs\/">Save the images, audio, video and other files you make for the user in this folder/);
   assert.doesNotMatch(formatTurnContext('super-agent', undefined, []), /<outputs/);
+  // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
+  const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
+  assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only/);
 });

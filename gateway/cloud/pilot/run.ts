@@ -1140,7 +1140,7 @@ export async function runPilotTurn(
         listed,
         turnOptions(turn),
         clarification,
-        current.outputs ? projectMountPath(OUTPUTS_MOUNT, 'rw') : undefined,
+        current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
     };
 

@@ -29,6 +29,7 @@ import {
   resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_REFERENCES,
   TURN_CONTEXT_MAX_SCREENSHOTS,
+  type TurnContext,
   type TurnContextClarification,
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
@@ -351,8 +352,8 @@ export function formatTurnContext(
   others: readonly PilotContextProject[],
   options: readonly string[] = [],
   clarification?: TurnContextClarification,
-  /** The sandbox folder for what the Agent makes, when the conversation has no project it may write (OPEND-6755). */
-  outputs?: string,
+  /** The sandbox folder of the conversation's outputs project and how it is mounted (OPEND-6755). */
+  outputs?: TurnContext['outputs'],
 ): string {
   return renderTurnContext({
     entryMode,

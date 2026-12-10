@@ -7904,6 +7904,7 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
+    await this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'stopped' || active.stopped) return;
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
@@ -7913,7 +7914,6 @@ export class SuperAgentConversations {
         }
       }
       await this.deliverPilotDesigns(active, outcome);
-      await this.indexPilotOutputs(active, outcome);
     }
     if (active.stopped) return;
     const stop = active.pilotStop;
@@ -7922,18 +7922,21 @@ export class SuperAgentConversations {
   }
 
   /**
-   * Lists the media the Agent saved into the conversation's outputs project this turn in the workspace's library
-   * (OPEND-6755). The library points at the files where they are; files whose content was already listed are skipped.
+   * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
+   * however the turn ended: a turn stopped or failed after generating media still made it. A completed turn reports
+   * the revision Pilot committed, and lists nothing when it did not commit the project; otherwise the latest revision
+   * is listed. The library points at the files where they are; files whose content was already listed are skipped.
    * A failure only leaves them out of the library.
    */
-  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: Extract<PilotTurnOutcome, { state: 'idle' }>) {
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
     const projectId = chatOutputsShelfProject(active.chat);
-    const revision = projectId ? outcome.revisions?.[projectId] : undefined;
     const index = libraryAccessFor(this.store.directory)?.index;
     const shelf = gameShelf();
-    if (!projectId || !revision || !index || !shelf) return;
+    if (!projectId || !index || !shelf) return;
+    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
+    if (outcome.state === 'idle' && !committed) return;
     try {
-      const { files } = await listShelfFilesAt(shelf, projectId, undefined, revision);
+      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
       const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
       if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
     } catch (error) {

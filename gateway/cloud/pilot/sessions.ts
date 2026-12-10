@@ -38,7 +38,7 @@ import { runtimeEnv, type RuntimeEnv } from '../../../shared/runtime-env.ts';
 import type { SuperAgentChat, SuperAgentPilotMount, SuperAgentPilotSession } from '../../../shared/super-agent.ts';
 import { conversationDigest } from '../../conversation-digest.ts';
 import { observePilotRequest } from '../../../src/observability/metrics.ts';
-import { projectMountPath } from '../../../shared/agent-projects.ts';
+import { projectMountPath, type ProjectAccess } from '../../../shared/agent-projects.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
@@ -126,8 +126,11 @@ export function pilotMcpUrl(env: RuntimeEnv = runtimeEnv): string | undefined {
 
 export type PilotSession = {
   sessionId: string;
-  /** True when the conversation's outputs project is mounted writable in the session (OPEND-6755). */
-  outputs?: boolean;
+  /**
+   * How the conversation's outputs project is mounted in the session (OPEND-6755): writable while the conversation has
+   * no project to write, read-only once it has one, so the Agent can still read what it made earlier.
+   */
+  outputs?: ProjectAccess;
   /** True when the session was just created, so it has none of the earlier conversation. */
   fresh: boolean;
   /** The game the conversation currently works on; absent when the conversation has none. */
@@ -497,18 +500,30 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
   }
 
   /**
-   * The conversation's outputs mount (OPEND-6755): wanted when the person may write and no project of the
-   * conversation is mounted writable, so the Agent has one place to save what it makes. The project is created on
-   * first need and its ID kept with the conversation. When it cannot be created the turn goes on without it.
+   * The conversation's outputs mount (OPEND-6755). Writable when the person may write and no project of the
+   * conversation is mounted writable, so the Agent has one place to save what it makes; the project is then created
+   * on first need and its ID kept with the conversation. Otherwise a project made earlier is mounted read-only, so
+   * the Agent can still read those files. When the project cannot be created by the turn's deadline the turn goes on
+   * without it.
    */
   async function outputsMount(turn: PilotTurn, projects: readonly ChatProjectRecord[], writable: boolean): Promise<SuperAgentPilotMount | undefined> {
-    if (!writable || !deps.outputsProject || projects.some(project => mountOf(project)?.access === 'rw')) return undefined;
     const { chat } = turn;
     let shelfProjectId = chat.remote?.outputsShelfProjectId;
+    if (!writable || !deps.outputsProject || projects.some(project => mountOf(project)?.access === 'rw')) {
+      return shelfProjectId ? { projectId: OUTPUTS_MOUNT, shelfProjectId, access: 'ro' } : undefined;
+    }
     if (!shelfProjectId) {
+      const deadline = turnDeadline(turn);
       try {
-        shelfProjectId = await deps.outputsProject(chat.id);
+        shelfProjectId = await Promise.race([
+          deps.outputsProject(chat.id),
+          new Promise<never>((_, reject) => {
+            if (deadline.aborted) reject(deadline.reason);
+            deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+          }),
+        ]);
       } catch (error) {
+        turn.abortController?.signal.throwIfAborted();
         log('Could not create the conversation outputs project', { chatId: chat.id, error: (error as Error)?.message ?? null });
         return undefined;
       }
@@ -595,7 +610,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           mounts: mounts.length,
           skillsVersion: skills?.version ?? null,
         });
-        return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: true } : {}) };
+        return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: outputs.access } : {}) };
       } catch (error) {
         signal?.throwIfAborted();
         const code = errorCode(error);
@@ -657,11 +672,13 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       const skills = effectivePilotSkills(deps.skills, chat, env);
       const current = chat.remote?.session;
       // A project mounted with other access (the person lost or regained write access) needs a new session. So does
-      // an outputs mount no longer wanted: beside a writable project it would leave Pilot two places to save media.
+      // an outputs mount whose access changed: writable beside a writable project it would leave Pilot two places to
+      // save media.
+      const currentOutputs = current?.mounts?.find(mount => mount.projectId === OUTPUTS_MOUNT);
       if (
         chat.threadId && current && !current.pendingRequestId && current.mounts && currentSetup(current, skills)
         && !remountNeeded(current.mounts, projects)
-        && (outputs !== undefined || !current.mounts.some(mount => mount.projectId === OUTPUTS_MOUNT))
+        && (!currentOutputs || (outputs !== undefined && sameMount(currentOutputs, outputs)))
       ) {
         const sessionId = chat.threadId;
         const signal = turn.abortController?.signal;
@@ -697,7 +714,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           if (!current.shelfProjectId) delete current.shelfProjectId;
           await deps.persist(turn);
         }
-        return { sessionId, fresh: false, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: true } : {}) };
+        return { sessionId, fresh: false, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: outputs.access } : {}) };
       }
       const reason: SessionReason = !current
         ? 'first'

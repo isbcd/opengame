@@ -480,6 +480,16 @@ test('a conversation reads its outputs project as its workspace and by sandbox p
     const gameFile = await openTaskWorkspaceFile(roots, '', `/workspace/projects/${game.id}/src/main.js`);
     assert.deepEqual([gameFile.rootKey, gameFile.path], [`game:${game.id}`, 'src/main.js']);
     await gameFile.handle.close();
+    const byRefs = await openTaskWorkspaceFile(roots, '', '/workspace/refs/_outputs/assets/tree.png');
+    assert.deepEqual([byRefs.rootKey, byRefs.path], ['workspace:chat-outputs', 'assets/tree.png']);
+    await byRefs.handle.close();
+    // A path in both the game and the earlier outputs opens the game's file: the game is what the conversation works on.
+    stored.get('p-1')!.set('assets/tree.png', Buffer.from('game tree'));
+    const shared = await openTaskWorkspaceFile(roots, '', 'assets/tree.png');
+    assert.equal(shared.rootKey, `game:${game.id}`);
+    await shared.handle.close();
+    const onlyOutputs = await openTaskWorkspaceFile(roots, '', 'assets/tree-only.png').catch(error => (error as Error).message);
+    assert.equal(onlyOutputs, 'FILE_NOT_FOUND');
     await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/projects/_outputs/../secret.png'), /INVALID_FILE_PATH/);
     await assert.rejects(openTaskWorkspaceFile(roots, '', '/workspace/exports/tree.png'), /INVALID_FILE_PATH|FILE_NOT_FOUND/);
 

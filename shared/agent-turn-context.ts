@@ -94,10 +94,11 @@ export type TurnContext = {
   /** In order of relevance; the first TURN_CONTEXT_MAX_REFERENCES are listed, sorted by ID. */
   references?: readonly TurnContextProject[];
   /**
-   * The writable folder for what the Agent makes in a conversation without a project it may write (OPEND-6755):
-   * files saved there are shown in the conversation and their media listed in the library.
+   * The folder of the conversation's outputs project (OPEND-6755). Writable while the conversation has no project the
+   * Agent may write: files saved there are shown in the conversation and their media listed in the library.
+   * Read-only once it has one, holding what the Agent made earlier.
    */
-  outputs?: string;
+  outputs?: { path: string; access: 'rw' | 'ro' };
 };
 
 const encoder = new TextEncoder();
@@ -156,9 +157,11 @@ export function renderTurnContext(context: TurnContext): string {
     `<entry_mode>${escape(context.entryMode)}</entry_mode>`,
     ...(context.clarification ? [`<clarification>${escape(context.clarification)}</clarification>`] : []),
     ...(options.length ? [`<requested_options>${options.map(item => `<option>${escape(item)}</option>`).join('')}</requested_options>`] : []),
-    ...(context.outputs
-      ? [`<outputs path="${escape(context.outputs)}">Save the images, audio, video and other files you make for the user in this folder, not in another sandbox directory: the user sees them in the conversation and in Assets.</outputs>`]
-      : []),
+    ...(context.outputs?.access === 'rw'
+      ? [`<outputs path="${escape(context.outputs.path)}">Save the images, audio, video and other files you make for the user in this folder, not in another sandbox directory: the user sees them in the conversation and in Assets.</outputs>`]
+      : context.outputs
+        ? [`<outputs path="${escape(context.outputs.path)}" access="ro">Files you made for the user earlier in this conversation, read-only. Save new files in the project you are working on.</outputs>`]
+        : []),
   ];
   const references = (context.references ?? []).slice(0, TURN_CONTEXT_MAX_REFERENCES)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
