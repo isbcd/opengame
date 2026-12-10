@@ -13,6 +13,7 @@ import {
   rememberSuperAgentTurn,
   reportSuperAgentFailure,
   resetSuperAgentObservabilityForTests,
+  superAgentReportRecordCountForTests,
   SUPER_AGENT_STALL_THRESHOLD_MS,
   SuperAgentTurnWatch,
 } from './superAgentObservability';
@@ -503,12 +504,66 @@ describe('SuperAgentTurnWatch', () => {
       watch.dispose();
     });
 
+    it('keeps a running turn deduplicated after switching away while hundreds of running conversations report', () => {
+      const report = vi.fn();
+      const watch = new SuperAgentTurnWatch({ report, now: () => now });
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(1);
+
+      // Every other record is a running turn too, and there are more of them than the limit.
+      for (let index = 0; index < 600; index += 1) {
+        const id = `running-${index}`;
+        watch.observe(chat({ id }));
+        watch.noteStreamExhausted(id, { attempts: 6, reason: 'retry_budget' });
+      }
+      expect(report).toHaveBeenCalledTimes(601);
+      expect(superAgentReportRecordCountForTests()).toBe(601);
+
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 2);
+      expect(report).toHaveBeenCalledTimes(601);
+
+      watch.observe(nextTurn(100));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(602);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ conversationId: 'chat-1', turnId: 'turn-2' }));
+      watch.dispose();
+    });
+
+    it('lets records of running turns go once they have been out of sight longer than a turn can run', () => {
+      const report = vi.fn();
+      const watch = new SuperAgentTurnWatch({ report, now: () => now });
+      for (let index = 0; index < 600; index += 1) {
+        const id = `running-${index}`;
+        watch.observe(chat({ id }));
+        watch.noteStreamExhausted(id, { attempts: 6, reason: 'retry_budget' });
+      }
+      watch.observe(null);
+      expect(superAgentReportRecordCountForTests()).toBe(600);
+
+      // Within 24 hours of last being seen running, nothing is pruned.
+      advance(23 * 60 * 60_000);
+      watch.observe(chat({ id: 'later-1' }));
+      watch.noteStreamExhausted('later-1', { attempts: 6, reason: 'retry_budget' });
+      expect(superAgentReportRecordCountForTests()).toBe(601);
+
+      // After that the turns have ended (the server's limit is at most 24 hours), so the oldest records go.
+      advance(2 * 60 * 60_000);
+      watch.observe(chat({ id: 'later-2' }));
+      watch.noteStreamExhausted('later-2', { attempts: 6, reason: 'retry_budget' });
+      expect(superAgentReportRecordCountForTests()).toBe(512);
+      watch.dispose();
+    });
+
     it('never prunes the record of a conversation on screen, even when every record has a running turn', () => {
       const report = vi.fn();
       const shown = new SuperAgentTurnWatch({ report, now: () => now });
       shown.observe(chat());
       advance(SUPER_AGENT_STALL_THRESHOLD_MS);
       expect(report).toHaveBeenCalledTimes(1);
+      // The page stays open on it without a new snapshot for longer than a turn can run.
+      advance(25 * 60 * 60_000);
 
       // Another watch sees 600 conversations each stall while running and leaves them running.
       const other = new SuperAgentTurnWatch({ report, now: () => now });

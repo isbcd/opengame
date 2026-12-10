@@ -130,11 +130,20 @@ describe('@openmotion/observability/browser', () => {
           {
             type: 'Error',
             value: 'typed prompt amr-tmp-0123456789abcdef',
+            mechanism: { type: 'instrument', handled: false, data: { function: 'setTimeout', handler: 'typedHandler' } },
             stacktrace: { frames: [
-              { filename: 'https://app.test/assets/a.js?v=typed', abs_path: 'https://app.test/assets/a.js#typed' },
+              // Built Studio assets keep their path for source maps; the function name is dropped.
+              { filename: `${window.location.origin}/editor-assets/index-AbC_12-z.js?v=typed`, abs_path: `${window.location.origin}/editor-assets/index-AbC_12-z.js`, function: 'Object.typedMethod', lineno: 3, colno: 7, in_app: true, context_line: 'typed prompt' },
+              { filename: 'https://r.open-design.ai/opengame/editor-assets/vendor-react-D4e5F6g7.js', function: 'typedComponent', lineno: 1, colno: 2 },
               // An inline script names the page itself.
-              { filename: `${page}?q=typed`, abs_path: page },
-              { filename: '<anonymous>' },
+              { filename: `${page}?q=typed`, abs_path: page, lineno: 9 },
+              // A same-origin script outside the build, or another origin's script, may have a dynamic path.
+              { filename: `${window.location.origin}/qa/amr-tmp-0123456789abcdef.js`, function: 'typedLilacLantern', lineno: 4 },
+              { filename: 'https://typed.example.test/typed/amr-tmp-0123456789abcdef.js', lineno: 5 },
+              { filename: 'blob:https://app.test/typed-0123', lineno: 6 },
+              { filename: 'data:text/javascript,typed prompt', lineno: 7 },
+              { filename: '<anonymous>', function: 'typedLilacLantern' },
+              { filename: 'typed prompt amr-tmp-0123456789abcdef' },
             ] },
           },
           { type: 'TypeError', value: "Cannot read properties of undefined (reading 'typedLilacLantern')" },
@@ -147,6 +156,10 @@ describe('@openmotion/observability/browser', () => {
           { type: 'Error', value: 'Non-Error value thrown (string)' },
           { type: 'RangeError', value: 'Maximum call stack size exceeded' },
         ] },
+        debug_meta: { images: [
+          { type: 'sourcemap', code_file: `${window.location.origin}/editor-assets/index-AbC_12-z.js`, debug_id: '00000000-0000-4000-8000-000000000001' },
+          { type: 'sourcemap', code_file: `${window.location.origin}/qa/amr-tmp-0123456789abcdef.js`, debug_id: '00000000-0000-4000-8000-000000000002' },
+        ] },
         request: { url: 'https://app.test/agent/plantedmarker?q=typed', headers: { 'User-Agent': 'UA', Referer: 'https://app.test/?q=typed' }, query_string: 'q=typed' },
         breadcrumbs: [
           { category: 'console', level: 'warning', message: 'typed prompt', data: { arguments: ['typed prompt'], logger: 'console' } },
@@ -154,7 +167,16 @@ describe('@openmotion/observability/browser', () => {
           { category: 'ui.click', message: 'button[title="typed prompt"]' },
           { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats?prompt=typed#x', request_body_size: 9 } },
           { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: `/api/projects/typed-project/files/${encodeURIComponent('typed name amr-tmp-0123456789abcdef.ts')}` } },
+          // A file or project named like a route word is still a parameter.
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/api/projects/draft/files/draft' } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/projects/preview/files/preview/draft/index.html' } },
           { category: 'xhr', type: 'http', data: { method: 'GET', url: `${window.location.origin}/cloud-api/super-agent/chats/typedchat/queue/typedqueue/send` } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/cloud-api/super-agent/uploads/typed-upload' } },
+          // Unlisted routes keep the prefix and a known first word only; unknown first words keep the prefix only.
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/games/draft/tuning/commit' } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/draft/preview' } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/editor-assets/typed-AbCdEfGh.js' } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', url: '/draft/typed' } },
           { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: 'https://typed.example.test/typed/path' } },
           { category: 'navigation', data: { from: '/agent/plantedmarker?q=typed', to: '/somewhere/plantedmarker' } },
         ],
@@ -176,9 +198,24 @@ describe('@openmotion/observability/browser', () => {
         ['RangeError', 'Maximum call stack size exceeded'],
       ]);
       expect(redacted.exception.values[0].stacktrace.frames).toEqual([
-        { filename: 'https://app.test/assets/a.js', abs_path: 'https://app.test/assets/a.js' },
-        { filename: `${window.location.origin}/agent/:chatId`, abs_path: `${window.location.origin}/agent/:chatId` },
+        {
+          filename: `${window.location.origin}/editor-assets/index-AbC_12-z.js`,
+          abs_path: `${window.location.origin}/editor-assets/index-AbC_12-z.js`,
+          lineno: 3, colno: 7, in_app: true,
+        },
+        { filename: 'https://r.open-design.ai/opengame/editor-assets/vendor-react-D4e5F6g7.js', lineno: 1, colno: 2 },
+        { filename: `${window.location.origin}/agent/:chatId`, abs_path: `${window.location.origin}/agent/:chatId`, lineno: 9 },
+        { filename: `${window.location.origin}/*`, lineno: 4 },
+        { filename: '<external>', lineno: 5 },
+        { filename: 'blob:', lineno: 6 },
+        { filename: 'data:', lineno: 7 },
         { filename: '<anonymous>' },
+        { filename: '<redacted>' },
+      ]);
+      expect(redacted.exception.values[0].mechanism).toEqual({ type: 'instrument', handled: false });
+      expect(redacted.debug_meta.images).toEqual([
+        { type: 'sourcemap', code_file: `${window.location.origin}/editor-assets/index-AbC_12-z.js`, debug_id: '00000000-0000-4000-8000-000000000001' },
+        { type: 'sourcemap', code_file: `${window.location.origin}/*`, debug_id: '00000000-0000-4000-8000-000000000002' },
       ]);
       expect(redacted.request).toEqual({ url: `${window.location.origin}/agent/:chatId`, headers: { 'User-Agent': 'UA' } });
       expect(redacted.breadcrumbs).toEqual([
@@ -187,12 +224,19 @@ describe('@openmotion/observability/browser', () => {
         { category: 'ui.click' },
         { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats' } },
         { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: '/api/projects/*/files/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/api/projects/*/files/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/projects/*/files/*' } },
         { category: 'xhr', type: 'http', data: { method: 'GET', url: '/cloud-api/super-agent/chats/*/queue/*/send' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/cloud-api/super-agent/uploads/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/games/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/motion-api/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', url: '/editor-assets/*' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET' } },
         // Another origin's URL may name anything, so it is left out.
         { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200 } },
         { category: 'navigation', data: { from: '/agent/:chatId', to: '(unresolved)' } },
       ]);
-      expect(JSON.stringify(redacted)).not.toMatch(/typed|Typed|plantedmarker|amr-tmp|LilacLantern/);
+      expect(JSON.stringify(redacted)).not.toMatch(/typed|Typed|plantedmarker|amr-tmp|LilacLantern|draft/);
 
       // Events of errors reported without `strictPrivacy` keep Lens's sanitization only.
       const plain = beforeSend(event(), { originalException: new Error('typed prompt') })!;

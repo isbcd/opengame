@@ -35,10 +35,15 @@ const MARKER = 'plantedpathmarker';
 /** A word the person typed, used as a property name and as an error class name. */
 const TYPED_KEY = 'LilacLanternPlanted';
 const TYPED_ERROR_NAME = 'QaProjectTitlePlanted';
+/** A word the person typed, used as a method name. */
+const TYPED_METHOD = 'QAVioletKeyPlanted';
+const PROJECT_ID = 'qaprojectplanted';
 const FILE_NAME = `${PROMPT} ${TICKET}.ts`;
+/** A same-origin script outside the build whose path carries a ticket. */
+const DYNAMIC_SCRIPT_PATH = `/qa/${TICKET}.js`;
 const PLANTED = [
   PROMPT, 'Planted prompt', 'Planted%20prompt', 'Planted+prompt', '城堡', TICKET, '5f3c9e1d2b7a4c6e', MARKER, TYPED_KEY,
-  TYPED_ERROR_NAME, 'Planted',
+  TYPED_ERROR_NAME, TYPED_METHOD, PROJECT_ID, '/qa/', 'Planted', 'planted',
   ...[PROMPT, FILE_NAME, '城堡'].flatMap(text => [encodeURIComponent(text), encodeURI(text), encodeURIComponent(encodeURIComponent(text))]),
 ];
 
@@ -71,6 +76,21 @@ function Thrower({ name }: { name?: string }): never {
 function StringThrower(): never {
   // eslint-disable-next-line no-throw-literal -- what is thrown is the case under test
   throw `${PROMPT} ${TICKET}`;
+}
+
+/** Calls a same-origin script whose file name carries a ticket; it throws fixed text. */
+function DynamicScriptThrower(): null {
+  // `sourceURL` gives the function a script URL, as a separately loaded file would have.
+  const run = new Function(`throw new Error('Fixed failure');\n//# sourceURL=${window.location.origin}${DYNAMIC_SCRIPT_PATH}`);
+  run();
+  return null;
+}
+
+/** Throws fixed text from a method named by what the person typed. */
+function TypedMethodThrower(): null {
+  const holder: Record<string, () => void> = { [TYPED_METHOD]() { throw new Error('Fixed failure'); } };
+  holder[TYPED_METHOD]!();
+  return null;
 }
 
 /** Reads a missing object by a key the person typed; the engine message names the key. */
@@ -154,9 +174,14 @@ beforeAll(async () => {
 
   // Breadcrumbs the later events carry: reading a project file named by what the person typed, a request with a
   // query, a navigation and a console line.
-  const read = await readCurrentProjectSource('project-6849', FILE_NAME);
+  const read = await readCurrentProjectSource(PROJECT_ID, FILE_NAME);
   expect(read.response.ok).toBe(true);
   expect(requests.some(request => request.url.endsWith(`/files/${encodeURIComponent(FILE_NAME)}`))).toBe(true);
+  // Files named exactly like route words.
+  for (const name of ['draft', 'preview']) {
+    expect((await readCurrentProjectSource(PROJECT_ID, name)).response.ok).toBe(true);
+    expect(requests.some(request => request.url === `/api/projects/${PROJECT_ID}/files/${name}`)).toBe(true);
+  }
   await fetch(`/cloud-api/super-agent/chats?prompt=${encodeURIComponent(PROMPT)}&token=${TICKET}`);
   window.history.pushState(null, '', `/agent/${MARKER}2?q=${encodeURIComponent(PROMPT)}`);
   console.warn(PROMPT, TICKET);
@@ -165,6 +190,8 @@ beforeAll(async () => {
     <RouteErrorBoundary><Thrower /></RouteErrorBoundary>
     <SettingsSurfaceBoundary><StringThrower /></SettingsSurfaceBoundary>
     <SettingsSurfaceBoundary><Thrower name={TYPED_ERROR_NAME} /></SettingsSurfaceBoundary>
+    <RouteErrorBoundary><DynamicScriptThrower /></RouteErrorBoundary>
+    <RouteErrorBoundary><TypedMethodThrower /></RouteErrorBoundary>
   </>);
   expect(late.querySelector('[data-route-error]')).toBeTruthy();
 
@@ -214,6 +241,8 @@ it('sends one event per boundary crash and Super Agent failure, buffered ones in
   expect(events.map(event => event.tags?.error_boundary ?? event.tags?.super_agent_failure).sort()).toEqual([
     'RouteErrorBoundary',
     'RouteErrorBoundary',
+    'RouteErrorBoundary',
+    'RouteErrorBoundary',
     'SettingsSurfaceBoundary',
     'SettingsSurfaceBoundary',
     'SettingsSurfaceBoundary',
@@ -251,6 +280,32 @@ it('reports a thrown string as an Error naming only its kind, buffered and live'
     expect(event.message).toBeUndefined();
     expect(values(event).map(value => value.type)).toEqual(['React ErrorBoundary Error', 'Error']);
     expect(event.extra?.__serialized__).toBeUndefined();
+  }
+});
+
+it('keeps stack frames as built asset or origin, line and column, without function names or dynamic paths', () => {
+  const allowedFile = new RegExp(
+    `^(?:<anonymous>|<external>|<redacted>|native|\\[native code\\]|[a-z][a-z0-9+.-]*:|${window.location.origin.replace(/[.:/]/g, '\\$&')}/(?:\\*|agent/:chatId|editor-assets/[A-Za-z0-9_.-]+))$`,
+  );
+  const frames = events.flatMap(event => values(event).flatMap(value => value.stacktrace?.frames ?? []));
+  expect(frames.length).toBeGreaterThan(0);
+  for (const frame of frames) {
+    expect(Object.keys(frame).filter(key => !['filename', 'abs_path', 'lineno', 'colno', 'in_app'].includes(key))).toEqual([]);
+    expect(frame.filename, JSON.stringify(frame)).toMatch(allowedFile);
+    if (frame.abs_path !== undefined) expect(frame.abs_path).toMatch(allowedFile);
+  }
+  // The script outside the build is still there, by origin, line and column.
+  const [, , dynamicScript, typedMethod] = boundaryEvents('RouteErrorBoundary');
+  const scriptFrames = values(dynamicScript!).at(-1)!.stacktrace.frames as Record<string, unknown>[];
+  expect(scriptFrames).toEqual(expect.arrayContaining([
+    expect.objectContaining({ filename: `${window.location.origin}/*`, lineno: expect.any(Number), colno: expect.any(Number) }),
+  ]));
+  expect(values(typedMethod!).at(-1)!.stacktrace.frames.length).toBeGreaterThan(0);
+  for (const event of [dynamicScript!, typedMethod!]) {
+    expect(values(event).map(value => [value.type, value.value])).toEqual([
+      ['React ErrorBoundary Error', '[redacted]'],
+      ['Error', '[redacted]'],
+    ]);
   }
 });
 
@@ -295,13 +350,17 @@ it('maps unknown codes and credential-shaped fields to fixed values in tags and 
 
 it('carries the file read, requests, earlier crashes, navigation and console lines as text-free breadcrumbs', () => {
   const later = events.slice(bufferedEventCount);
-  expect(later).toHaveLength(8);
+  expect(later).toHaveLength(10);
   for (const event of later) {
     const label = event.tags.error_boundary ?? event.tags.super_agent_failure;
     const crumbs = event.breadcrumbs as { category?: string; message?: string; data?: Record<string, unknown> }[];
     expect(crumbs.every(crumb => crumb.message === undefined), label).toBe(true);
     const urls = crumbs.filter(crumb => crumb.category === 'fetch').map(crumb => crumb.data?.url);
     expect(urls, label).toEqual(expect.arrayContaining(['/api/projects/*/files/*', '/cloud-api/super-agent/chats']));
+    // Three file reads, including the files named `draft` and `preview`, all become the same template.
+    expect(urls.filter(url => String(url).startsWith('/api/projects/')), label).toEqual([
+      '/api/projects/*/files/*', '/api/projects/*/files/*', '/api/projects/*/files/*',
+    ]);
     expect(urls.every(url => url === undefined || /^\/[a-z0-9*/-]*$/.test(String(url))), label).toBe(true);
   }
   const last = events.find(event => event.tags.super_agent_failure === 'turn_failed')!;
