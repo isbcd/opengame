@@ -44,6 +44,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openHome: () => void;
   openAssets: () => void;
+  /** Opens one asset (and optionally one version) in Assets. */
+  openAsset?: (assetId: string, assetVersion: string | null) => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
   /** Opens one existing Super Agent conversation. */
   openSuperAgentChat?: (chatId: string) => void;

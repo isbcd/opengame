@@ -70,7 +70,7 @@ import {
 import { injectGameAdsMockHtml } from './shared/game-sdk/preview-mock-script.ts';
 import { normalizeGameAdsManifest, readGameAdsManifest } from './shared/game-sdk/schema.ts';
 import type { GameAdsManifest } from './packages/opengame-sdk/src/modules/ads/types.ts';
-import { attachmentDisposition } from './shared/http-header.ts';
+import { attachmentDisposition, EDGE_NO_STORE_HEADERS } from './shared/http-header.ts';
 import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { readProjectZip } from './shared/project-zip.ts';
@@ -6024,7 +6024,12 @@ server.listen(port, '127.0.0.1', () => {
   }
   private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
-    await page.waitForSelector('canvas, #game',{timeout:selectorTimeoutMs});
+    // Wait for the surfaces the trailer cover can capture (canvas, #game, or a visible #app, #root, main or svg root),
+    // not only canvas/#game: DOM games pass the page check and must record too (OPEND-6533).
+    await page.waitForFunction(detectVisibleGameSurface,{timeout:selectorTimeoutMs},GAME_START_SELECTOR,GAME_DOM_ROOT_SELECTOR,false,true).then(handle=>handle.dispose(),(error:unknown)=>{
+      if((error as Error)?.name!=='TimeoutError')throw error;
+      throw new GameError(`Game page rendered no visible canvas, #game, #app, #root, main, or svg element to record within ${selectorTimeoutMs}ms.`,422,'GAME_ROOT_NOT_FOUND',false);
+    });
     await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:2000));
     const keys=['w','d','s','a'];
     const cx = Math.round(viewport.width / 2);
@@ -7661,6 +7666,8 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         'Content-Type': file.mime,
         'Content-Length': payload.length,
         'Cache-Control': cacheControl,
+        // Cloud serves private drafts here behind a CDN; tell it explicitly not to keep a copy for other visitors.
+        ...(cacheControl === 'no-store' ? EDGE_NO_STORE_HEADERS : {}),
         ...(etag ? { ETag: etag } : {}),
         'X-Content-Type-Options': 'nosniff',
         ...(executable ? { 'Content-Security-Policy': csp } : {}),

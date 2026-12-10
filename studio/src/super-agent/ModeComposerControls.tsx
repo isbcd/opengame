@@ -21,6 +21,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import {
   genreFigures,
   genreLabels,
@@ -1257,6 +1258,7 @@ export function ModeComposerTopBar({
   onOpenModelSettings: () => void;
 }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const needsMediaCatalog = active && (
     modeId === 'image'
     || modeId === 'media'
@@ -1532,25 +1534,27 @@ export function ModeComposerTopBar({
 
             {list.length === 0 && (
               <div className="om-sa-model-unavailable">
-                <p className="om-muted">{t('No configured models yet. Connect a provider in Settings.')}</p>
+                <p className="om-muted">{t(modelProvidersEnabled ? 'No configured models yet. Connect a provider in Settings.' : 'No models available')}</p>
               </div>
             )}
           </div>
-          <div className="om-sa-model-menu-foot">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-popover-link-row"
-              onClick={() => {
-                setOpenMenu(null);
-                onOpenModelSettings();
-              }}
-            >
-              <RemixIcon name="settings-3-line" size={15} />
-              <span>{t('Manage providers')}</span>
-              <RemixIcon name="arrow-right-up-line" size={14} />
-            </Button>
-          </div>
+          {modelProvidersEnabled && (
+            <div className="om-sa-model-menu-foot">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-popover-link-row"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenModelSettings();
+                }}
+              >
+                <RemixIcon name="settings-3-line" size={15} />
+                <span>{t('Manage providers')}</span>
+                <RemixIcon name="arrow-right-up-line" size={14} />
+              </Button>
+            </div>
+          )}
         </div>
       </Popover>
     );

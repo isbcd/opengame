@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkType } from '../design-projects.ts';
+import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
@@ -260,8 +260,9 @@ import {
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
+import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
-import { gameShelf } from './cloud/shelf/client.ts';
+import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
@@ -269,6 +270,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -411,6 +413,8 @@ interface ActiveSuperAgentChat {
   approvalMeta?: Map<string, { kind: SuperAgentApproval['kind']; requestedAt: number; forcePrompt?: boolean }>;
   approvalTimeoutMs?: number;
   paidGenerationPolicy?: PaidGenerationPolicy;
+  /** Optional per-turn tightening (e.g. a queued on-request item) that does not overwrite chat.permissionMode. */
+  permissionMode?: SuperAgentPermissionMode;
   failFastOnApproval?: boolean;
   turnApprovalCount?: number;
   threadLockRecovered?: boolean;
@@ -486,6 +490,7 @@ interface ActiveSuperAgentChat {
   v2IsWorkUsableBeforeTurn?: boolean;
   v2TraceId?: string;
   v2Actor?: CloudTrackingBridgeActor;
+  v2EmittedGenerationCallIds?: Set<string>;
   /** Resolved interaction track (`direct` vs `creative-align`) for this turn. */
   interactionTrack?: SuperAgentInteractionTrack;
   /** Whether this turn's client supports rendering an interactive Choice Card. */
@@ -3337,7 +3342,7 @@ export class SuperAgentConversations {
     } else if (next.autoMultimodalGeneration && effectivePolicy === 'auto') {
       // Turning automatic multimodal generation back on immediately unblocks waiting generation approvals in auto-mode chats.
       for (const active of this.active.values()) {
-        if (active.stopped || active.deleted || active.chat.permissionMode !== 'auto') continue;
+        if (active.stopped || active.deleted || this.resolveEffectivePermissionMode(active) !== 'auto') continue;
         if (active.paidGenerationPolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') continue;
         const resolvers: ((decision: ApprovalDecision) => void)[] = [];
         const resolvedIds = new Set<string>();
@@ -3386,6 +3391,13 @@ export class SuperAgentConversations {
       }
     }
     return DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS;
+  }
+
+  private resolveEffectivePermissionMode(active: ActiveSuperAgentChat): SuperAgentPermissionMode {
+    if (active.permissionMode === 'on-request' || active.chat.permissionMode === 'on-request') {
+      return 'on-request';
+    }
+    return active.chat.permissionMode;
   }
 
   private resolveEffectivePaidPolicy(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): PaidGenerationPolicy {
@@ -4402,16 +4414,20 @@ export class SuperAgentConversations {
     return shelf;
   }
 
+  /** The key that names this workspace in the Shelf create request IDs of its projects. */
+  private shelfWorkspaceKey(): string {
+    return dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
+  }
+
   private shelfAttachmentStore(): ShelfAttachmentStore | undefined {
     const client = gameShelf();
     if (!client) return undefined;
     if (this.shelfAttachments?.client !== client) {
-      const workspaceKey = dataDirKey(path.dirname(this.root), runtimeEnv.get('dataDir'));
       this.shelfAttachments = {
         client,
         store: shelfAttachmentStore({
           client,
-          workspaceKey,
+          workspaceKey: this.shelfWorkspaceKey(),
           indexLibrary: () => libraryAccessFor(this.store.directory)?.index,
         }),
       };
@@ -5294,7 +5310,7 @@ export class SuperAgentConversations {
   private newActiveTurn(chat: SuperAgentChat, init: {
     holdToken?: string;
     releaseControl?: () => Promise<void>;
-    turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval'>;
+    turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval' | 'permissionMode'>;
     pilotGrant?: PilotGrantLease;
     pilotAttachments?: PilotTurnDeps['attachments'];
     startedAt: number;
@@ -5321,6 +5337,7 @@ export class SuperAgentConversations {
       approvalTimers: new Map(),
       approvalTimeoutMs: init.turnOptions?.approvalTimeoutMs === undefined ? undefined : Math.floor(init.turnOptions.approvalTimeoutMs),
       paidGenerationPolicy: init.turnOptions?.paidGenerationPolicy,
+      permissionMode: init.turnOptions?.permissionMode,
       failFastOnApproval: init.turnOptions?.failFastOnApproval,
       ...(init.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
       ...(init.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
@@ -5711,9 +5728,14 @@ export class SuperAgentConversations {
           chat.reasoning = trimmed && trimmed !== 'default' ? trimmed : undefined;
         }
       }
+      let queuedPermissionMode: SuperAgentPermissionMode | undefined;
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
-        // A pending message must not undo a more restrictive permission chosen while it was queued.
-        if (!internalOptions?.consumeQueuedId || chat.permissionMode !== 'on-request' || input.permissionMode !== 'auto') {
+        if (internalOptions?.consumeQueuedId) {
+          // A queued item may only tighten this turn's effective permission; it must not overwrite chat.permissionMode.
+          if (input.permissionMode === 'on-request') {
+            queuedPermissionMode = 'on-request';
+          }
+        } else {
           chat.permissionMode = input.permissionMode;
         }
       }
@@ -5786,11 +5808,16 @@ export class SuperAgentConversations {
 
       // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
       // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
-      let turnOptions = effectiveInput;
+      let turnOptions: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval' | 'permissionMode'> = {
+        approvalTimeoutMs: effectiveInput.approvalTimeoutMs,
+        paidGenerationPolicy: effectiveInput.paidGenerationPolicy,
+        failFastOnApproval: effectiveInput.failFastOnApproval,
+        ...(queuedPermissionMode ? { permissionMode: queuedPermissionMode } : {}),
+      };
       if (internalOptions?.consumeQueuedId && effectiveInput.paidGenerationPolicy !== undefined) {
         const currentPolicy = this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
         if (currentPolicy === 'forbid' || (currentPolicy === 'ask' && effectiveInput.paidGenerationPolicy === 'auto')) {
-          turnOptions = { ...effectiveInput, paidGenerationPolicy: currentPolicy };
+          turnOptions = { ...turnOptions, paidGenerationPolicy: currentPolicy };
         }
       }
       startingPilot?.abort.signal.throwIfAborted();
@@ -5947,6 +5974,7 @@ export class SuperAgentConversations {
       active.deliveredDesignIds = new Set();
       active.mutatedDesignIds = new Set();
       active.touchedMotionIds = new Set();
+      active.v2EmittedGenerationCallIds = new Set();
       this.syncProjectDir(chat);
       chat.interactionTrack = resolvedTrack.interactionTrack;
       chat.supportsChoiceCard = resolvedTrack.supportsChoiceCard;
@@ -6322,10 +6350,11 @@ export class SuperAgentConversations {
     // disabling it in Settings (or switching the chat to on-request) restores per-call confirmation until Always allow is clicked for this chat.
     // Forced budget-cap approvals (`meta.forcePrompt`) never bypass via autoMultimodalGeneration or generationAutoApproved ("Always allow").
     if (!meta?.forcePrompt) {
+      const effectivePermissionMode = this.resolveEffectivePermissionMode(active);
       if (kind === 'generation') {
         if (active.chat.generationAutoApproved) return { accepted: true };
-        if (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') return { accepted: true };
-      } else if (active.chat.permissionMode === 'auto') {
+        if (effectivePermissionMode === 'auto' && paidPolicy === 'auto') return { accepted: true };
+      } else if (effectivePermissionMode === 'auto') {
         return { accepted: true };
       }
     }
@@ -6500,6 +6529,7 @@ export class SuperAgentConversations {
         }
       } else {
         active.chat.permissionMode = 'auto';
+        active.permissionMode = undefined;
         for (const [otherId, resolveOther] of active.approvals.entries()) {
           if (active.approvalMeta?.get(otherId)?.kind === 'generation') continue;
           active.approvals.delete(otherId);
@@ -7696,7 +7726,7 @@ export class SuperAgentConversations {
     const prefs = await this.getPreferences();
     const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
     const mode = paidPolicy === 'forbid' ? 'forbid'
-      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : active.chat.generationAutoApproved || (this.resolveEffectivePermissionMode(active) === 'auto' && paidPolicy === 'auto') ? 'auto'
       : 'ask';
     return { version: 1, mode };
   }
@@ -7828,6 +7858,11 @@ export class SuperAgentConversations {
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
+      outputsProject: chatId => {
+        const client = gameShelf();
+        if (!client) return Promise.reject(new Error('Shelf is not configured'));
+        return createChatOutputsProject(client, this.shelfWorkspaceKey(), chatId);
+      },
     });
     return active.pilotGrant
       ? makeSessions(active.pilotGrant)
@@ -7847,6 +7882,7 @@ export class SuperAgentConversations {
       onEvent: this.runEventHandler(active, runtime).handle,
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
       getGameId: () => this.resolveActivePilotGameId(active),
+      outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
@@ -7868,7 +7904,8 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
-    if (outcome.state === 'stopped' || active.stopped) return;
+    // The library listing of the conversation outputs comes after the turn's end, so a Stop is not held up by it.
+    if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
       if (selection?.publishTarget !== 'taptap' && selection?.publishAction !== 'guide') {
@@ -7878,10 +7915,37 @@ export class SuperAgentConversations {
       }
       await this.deliverPilotDesigns(active, outcome);
     }
-    if (active.stopped) return;
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     await this.stop(active.chat.id, error, outcome.state, { ...stop?.options, pilotAnswered: true });
+    await this.indexPilotOutputs(active, outcome);
+  }
+
+  /**
+   * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
+   * however the turn ended: a turn stopped or failed after generating media still made it. A completed turn reports
+   * the revision Pilot committed, and lists nothing when it did not commit the project; otherwise the latest revision
+   * is listed. The library points at the files where they are; files whose content was already listed are skipped.
+   * A failure only leaves them out of the library.
+   */
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
+    const projectId = chatOutputsShelfProject(active.chat);
+    const index = libraryAccessFor(this.store.directory)?.index;
+    const shelf = gameShelf();
+    if (!projectId || !index || !shelf) return;
+    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
+    if (outcome.state === 'idle' && !committed) return;
+    // A turn that did not complete lists the project only when the Agent could write it.
+    const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
+    if (outcome.state !== 'idle' && !writable) return;
+    try {
+      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
+      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
+      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
+    } catch (error) {
+      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
+    }
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */
@@ -8222,24 +8286,51 @@ export class SuperAgentConversations {
         const version = recorded?.version ?? null;
         if (shown && !version) continue;
         const detail = recorded?.project ?? await designs.get(project.projectId);
-        await this.presentChatArtifact(active, await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }), false);
+        const presented = await this.presentChatArtifact(
+          active,
+          await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }),
+          false,
+        );
         (active.touchedDesignIds ??= new Set()).add(project.projectId);
-        (active.deliveredDesignIds ??= new Set()).add(project.projectId);
         if (version) {
           (active.mutatedDesignIds ??= new Set()).add(project.projectId);
-        } else if (bridge && deliveryActor) {
-          const revisionKey = detail.versionId || detail.revision || 'delivered';
-          void Promise.resolve(bridge.hooks.onWorkUsableReached(deliveryActor, {
-            workId: project.projectId,
-            workType: designScenarioToV2WorkType(detail.scenario),
-            studio: 'design',
-            dedupKey: `design:${revisionKey}`.slice(0, 200),
-            verification: 'preview_verified',
-            hasManualEdit: false,
-            chatId: active.chat.id,
-            ...(turnId ? { turnId } : {}),
-            workCreatedAt: Number.isFinite(detail.createdAt) ? new Date(detail.createdAt) : null,
-          })).catch(() => {});
+        }
+
+        // Emit `work_usable_reached(verification="preview_verified")` only after all 3 server-verified gates pass:
+        // (1) real non-empty authored/template entry file persisted in snapshot (never an unedited blank starter stub),
+        // (2) previewable artifact resolved and not failed by headless visual verify for this revision,
+        // (3) artifact card delivered into the conversation stream.
+        const hasAuthoredContent = isAuthoredDesignProject({
+          source: detail.source,
+          versionLabel: detail.versionLabel,
+          hasNewVersion: Boolean(version),
+        });
+        const hasPersistedEntry = hasAuthoredContent && hasPersistedDesignEntry(detail);
+        const hasPreviewableCard = Boolean(presented?.url || detail.previewUrl)
+          && active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
+        let verificationBlocked = false;
+        if (hasPersistedEntry && hasPreviewableCard && detail.revision) {
+          const verifyStatus = await designs.getVisualVerificationStatus(project.projectId, detail.revision).catch(() => null);
+          if (verifyStatus?.status === 'failed') {
+            verificationBlocked = true;
+          }
+        }
+        if (hasPersistedEntry && hasPreviewableCard && !verificationBlocked) {
+          (active.deliveredDesignIds ??= new Set()).add(project.projectId);
+          if (bridge && deliveryActor) {
+            const revisionKey = detail.revision || detail.versionId || 'delivered';
+            void Promise.resolve(bridge.hooks.onWorkUsableReached(deliveryActor, {
+              workId: project.projectId,
+              workType: designScenarioToV2WorkType(detail.scenario),
+              studio: 'design',
+              dedupKey: `design:${revisionKey}`.slice(0, 200),
+              verification: 'preview_verified',
+              hasManualEdit: false,
+              chatId: active.chat.id,
+              ...(turnId ? { turnId } : {}),
+              workCreatedAt: Number.isFinite(detail.createdAt) ? new Date(detail.createdAt) : null,
+            })).catch(() => {});
+          }
         }
       } catch (error) {
         console.warn('[super-agent] Pilot design delivery failed', { projectId: project.projectId, error: (error as Error)?.message });
@@ -8336,7 +8427,7 @@ export class SuperAgentConversations {
       instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
       claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : CLAUDE_SUPER_AGENT_INSTRUCTIONS,
       dynamicTools: disableMcp ? [] : this.buildDynamicTools(),
-      permissionMode: active.chat.permissionMode,
+      permissionMode: this.resolveEffectivePermissionMode(active),
     };
 
     const events = this.runEventHandler(active, runtime);
@@ -8625,6 +8716,62 @@ export class SuperAgentConversations {
           createdAt: existingMsg?.createdAt ?? startedAt,
           toolEvent,
         }, true);
+        if (
+          isPilotBuiltinMediaTool(ev.tool) &&
+          (active.runtimeId === PILOT_RUNTIME_ID || active.chat.runtimeId === PILOT_RUNTIME_ID)
+        ) {
+          const mediaBridge = getCloudTrackingBridge(this.store.directory);
+          const mediaActor = active.v2Actor ?? mediaBridge?.actor;
+          if (mediaBridge?.hooks.onGenerationFinished && mediaActor) {
+            const rawBound = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(() => []);
+            const designs = designProjectsFor(this.store.directory);
+            const boundProjects: PilotMediaBoundProject[] = await Promise.all(
+              rawBound.map(async (project) => {
+                let scenario: string | null | undefined;
+                if (project.studio === 'design') {
+                  const existingArt = active.chat.artifacts.find(
+                    a => a.kind === 'design-project' && a.projectId === project.projectId && a.scenario,
+                  );
+                  scenario = existingArt?.scenario
+                    ?? (await designs.get(project.projectId).then(d => d.scenario).catch(() => undefined));
+                }
+                return {
+                  projectId: project.projectId,
+                  studio: project.studio,
+                  access: project.access,
+                  ...(scenario ? { scenario } : {}),
+                };
+              }),
+            );
+            const mediaTurnId =
+              active.v2TurnId ||
+              (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
+              active.turnUserMessageId;
+            const genEvents = extractPilotMediaGenerationEvents({
+              callId: ev.callId,
+              tool: ev.tool,
+              args: toolArgs,
+              output: ev.output,
+              ok: ev.ok,
+              summary,
+              durationMs: ev.durationMs ?? Math.max(0, finishedAt - startedAt),
+              chatId: active.chat.id,
+              ...(mediaTurnId ? { turnId: mediaTurnId } : {}),
+              traceId: active.v2TraceId ?? mediaTurnId ?? mediaActor.traceId ?? undefined,
+              boundProjects,
+              activeArtifacts: active.chat.artifacts,
+              touchedGameIds: active.touchedGameIds,
+              touchedMotionIds: active.touchedMotionIds,
+              touchedDesignIds: active.touchedDesignIds,
+            });
+            const emittedIds = (active.v2EmittedGenerationCallIds ??= new Set());
+            for (const genEvent of genEvents) {
+              if (emittedIds.has(genEvent.generationId)) continue;
+              emittedIds.add(genEvent.generationId);
+              void Promise.resolve(mediaBridge.hooks.onGenerationFinished(mediaActor, genEvent)).catch(() => {});
+            }
+          }
+        }
       } else if (ev.type === 'artifact.upsert' && ev.artifact?.kind && ALLOWED_ARTIFACT_KINDS.has(ev.artifact.kind)) {
         const now = Date.now();
         const validatedUrl = ev.artifact.kind === 'web'
@@ -8872,7 +9019,7 @@ export class SuperAgentConversations {
             model,
             reasoning,
             threadId: active.chat.threadId,
-            permissionMode: active.chat.permissionMode,
+            permissionMode: this.resolveEffectivePermissionMode(active),
             mcpServers,
             resolveBin: resolver,
             signal,
@@ -8888,7 +9035,7 @@ export class SuperAgentConversations {
               model,
               reasoning,
               threadId: active.chat.threadId,
-              permissionMode: active.chat.permissionMode,
+              permissionMode: this.resolveEffectivePermissionMode(active),
               signal,
               callbacks,
             });
@@ -9473,7 +9620,7 @@ export class SuperAgentConversations {
     } else if (id !== undefined && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
       active.codexHasEmittedOutput = true;
       const kind = method.includes('commandExecution') ? 'command' : 'file';
-      if (active.chat.permissionMode === 'auto') {
+      if (this.resolveEffectivePermissionMode(active) === 'auto') {
         const itemId = typeof p.itemId === 'string' && p.itemId.trim() ? p.itemId.trim() : undefined;
         const itemFiles = itemId ? active.codexToolMeta?.get(itemId)?.rawFiles : undefined;
         const guard = evaluateCodexAutoApproval(kind, p, {
@@ -10545,6 +10692,15 @@ export class SuperAgentConversations {
             }
           }
         }
+        if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
+          // A free catalog import from chat always lands in the current conversation (the kernel route needs a
+          // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
+          validateInput(toolDef.inputSchema, catalogArgs);
+          const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
+          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+        }
         if (result === undefined) {
           if (isKernelTool) {
             result = await runtime.phase1().callKernel(
@@ -10958,6 +11114,7 @@ export class SuperAgentConversations {
         name === 'openmotion_present_artifact'
         || name === 'opendesign_present'
         || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))
+        || (name === 'opendesign_asset_write' && String(args.action).trim() === 'acquire_catalog')
       )
       && value.artifact?.id
     ) {
@@ -12187,6 +12344,11 @@ export class SuperAgentConversations {
       const latestMotionId = [...(active.touchedMotionIds ?? [])].at(-1);
       const latestDesignId = [...(active.touchedDesignIds ?? [])].at(-1);
       const latestArtifact = [...active.chat.artifacts].reverse().find(a => a.kind === 'game-project' || a.kind === 'motion-project' || a.kind === 'design-project');
+      const latestDesignArtifact = latestDesignId
+        ? [...active.chat.artifacts].reverse().find(a => a.kind === 'design-project' && a.projectId === latestDesignId)
+        : latestArtifact?.kind === 'design-project'
+          ? latestArtifact
+          : undefined;
       const workId = latestGameId ?? latestMotionId ?? latestDesignId ?? latestArtifact?.projectId;
       const matchingDesignArtifact = latestDesignId
         ? [...active.chat.artifacts].reverse().find(a => a.kind === 'design-project' && a.projectId === latestDesignId)
@@ -12230,23 +12392,16 @@ export class SuperAgentConversations {
       const isWorkModified =
         turnChangedFileCount > 0 ||
         (active.mutatedGameIds?.size ?? 0) > 0 ||
+        (active.mutatedDesignIds?.size ?? 0) > 0 ||
         (active.writtenGameCodeIds?.size ?? 0) > 0 ||
         (active.wroteGameFilesIds?.size ?? 0) > 0 ||
         (active.mutatedDesignIds?.size ?? 0) > 0;
       const isWorkUsableBeforeTurn = Boolean(active.v2IsWorkUsableBeforeTurn);
-      const designReadyAfterTurn =
+      const isUsableAfterTurn = Boolean(
+        gameReadyAfterTurn ||
         (active.deliveredDesignIds?.size ?? 0) > 0 ||
-        Boolean(
-          active.turnArtifactIds?.size &&
-            active.touchedDesignIds?.size &&
-            active.chat.artifacts.some(
-              item =>
-                active.turnArtifactIds!.has(item.id) &&
-                item.kind === 'design-project' &&
-                Boolean(item.projectId && active.touchedDesignIds!.has(item.projectId)),
-            ),
-        );
-      const isUsableAfterTurn = Boolean(gameReadyAfterTurn || designReadyAfterTurn || isWorkUsableBeforeTurn);
+        isWorkUsableBeforeTurn,
+      );
 
       const v2Outcome =
         turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
@@ -12339,7 +12494,7 @@ export class SuperAgentConversations {
         runtime_kind: runtimeKind,
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
-        permission_mode: active.chat.permissionMode === 'auto' ? 'auto' : 'on-request',
+        permission_mode: this.resolveEffectivePermissionMode(active) === 'auto' ? 'auto' : 'on-request',
         intent: safeIntent,
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),

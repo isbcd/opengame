@@ -287,6 +287,105 @@ test('pilot SDK: a policy tightening fences transport retries before another HTT
   assert.deepEqual(bodies, [{ mediaPolicy: options.mediaPolicy, text: 'Text', requestId: 'fixture-request' }]);
 });
 
+test('pilot SDK compatibility fails closed to forbid and preserves beforeSendAttempt when mediaPolicy is missing or invalid (OPEND-6792)', async t => {
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json({ commandId: 'fixture-command' });
+  });
+  const client = createPilotClient({}, { getTicket: async () => 'fixture-ticket' }, ['https://pilot.invalid'])!;
+
+  // Omitting options altogether sends an explicit forbid mediaPolicy on the wire.
+  assert.deepEqual(await client.sendInput('fixture-session', 'No options', 'req-none').execute(), { commandId: 'fixture-command' });
+  assert.deepEqual(bodies.at(-1), {
+    mediaPolicy: { version: 1, mode: 'forbid' },
+    text: 'No options',
+    requestId: 'req-none',
+  });
+
+  // Omitting mediaPolicy with other options still defaults to forbid and invokes beforeSendAttempt without serializing it.
+  let fenceCalls = 0;
+  const withFence: PilotSendInputOptions = {
+    model: { provider: 'fixture-provider', id: 'fixture-model' },
+    beforeSendAttempt: async () => {
+      fenceCalls += 1;
+      return true;
+    },
+  };
+  assert.deepEqual(await client.sendInput('fixture-session', 'Missing policy', 'req-missing', withFence).execute(), { commandId: 'fixture-command' });
+  assert.equal(fenceCalls, 1);
+  assert.deepEqual(bodies.at(-1), {
+    model: { provider: 'fixture-provider', id: 'fixture-model' },
+    mediaPolicy: { version: 1, mode: 'forbid' },
+    text: 'Missing policy',
+    requestId: 'req-missing',
+  });
+
+  // Returning false from beforeSendAttempt without mediaPolicy must abort before any HTTP request is sent.
+  const countBeforeBlock = bodies.length;
+  let blockedFenceCalls = 0;
+  const blockedFence: PilotSendInputOptions = {
+    beforeSendAttempt: async () => {
+      blockedFenceCalls += 1;
+      return false;
+    },
+  };
+  await assert.rejects(client.sendInput('fixture-session', 'Blocked before send', 'req-blocked', blockedFence).execute());
+  assert.equal(blockedFenceCalls, 1);
+  assert.equal(bodies.length, countBeforeBlock);
+
+  // Invalid mediaPolicy payloads also fail closed to forbid while still invoking beforeSendAttempt.
+  for (const [index, badPolicy] of [
+    { version: 2, mode: 'auto' },
+    { version: 1, mode: 'allow' },
+    null,
+    'auto',
+  ].entries()) {
+    let badFenceCalls = 0;
+    const reqId = `req-bad-${index}`;
+    const opts = {
+      mediaPolicy: badPolicy as unknown as PilotSendInputOptions['mediaPolicy'],
+      beforeSendAttempt: async () => {
+        badFenceCalls += 1;
+        return true;
+      },
+    };
+    assert.deepEqual(await client.sendInput('fixture-session', 'Bad policy', reqId, opts).execute(), { commandId: 'fixture-command' });
+    assert.equal(badFenceCalls, 1);
+    assert.deepEqual(bodies.at(-1), {
+      mediaPolicy: { version: 1, mode: 'forbid' },
+      text: 'Bad policy',
+      requestId: reqId,
+    });
+  }
+});
+
+test('pilot SDK compatibility fences transport retries even when mediaPolicy is omitted (OPEND-6792)', async t => {
+  const retryBodies: unknown[] = [];
+  let retryAllowed = true;
+  let retryFenceCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    retryBodies.push(JSON.parse(String(init.body)));
+    retryAllowed = false;
+    return Response.json({ error: { code: 'unavailable' } }, { status: 503 });
+  });
+  const retryClient = createPilotClient({}, {
+    getTicket: async () => 'fixture-ticket', maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 5,
+  }, ['https://pilot.invalid'])!;
+  await assert.rejects(retryClient.sendInput('fixture-session', 'Retry missing policy', 'req-retry-missing', {
+    beforeSendAttempt: async () => {
+      retryFenceCalls += 1;
+      return retryAllowed;
+    },
+  }).execute());
+  assert.equal(retryFenceCalls, 2);
+  assert.deepEqual(retryBodies, [{
+    mediaPolicy: { version: 1, mode: 'forbid' },
+    text: 'Retry missing policy',
+    requestId: 'req-retry-missing',
+  }]);
+});
+
 test('cloud paid media policy reaches the real SDK HTTP body and policy denials are persisted as blocked tools', () => fixture(async store => {
   const env = { ...process.env };
   let service = new SuperAgentConversations(store);

@@ -88,6 +88,7 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
@@ -154,6 +155,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   model_access_denied:
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+  model_unavailable:
+    'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
   signup_grant_exhausted: 'No active signup gift remains.',
