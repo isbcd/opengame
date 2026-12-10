@@ -94,10 +94,9 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       return json({});
     });
     const page = await context.newPage();
-    await page.clock.setFixedTime(new Date('2026-12-09T12:00:00Z'));
-    await page.goto(origin + '/explore?od_bf_seen=1&' + incoming + '&access_token=not-attribution&unknown=not-attribution');
-    // Explore currently uses the full-width campaign hero. The workspace rail
-    // and top campaign banner are mounted on the Agent workspace.
+    // The Explore hero and Year-End pricing banner are both live on this date.
+    await page.clock.setFixedTime(new Date('2026-12-11T12:00:00+08:00'));
+    await page.goto(origin + '/explore?' + incoming + '&access_token=not-attribution&unknown=not-attribution');
     const hero = page.locator('a[href*="od_entry_source=explore_bf_hero"]').first();
     await hero.waitFor({ timeout: 15000 });
     assertAttribution(await hero.getAttribute('href'), origin);
@@ -105,8 +104,10 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     const sidebar = page.locator('a[data-layout="sidebar"]');
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();
     await sidebar.waitFor({ timeout: 15000 });
-    await banner.waitFor();
     assertAttribution(await sidebar.getAttribute('href'), origin);
+    // The Agent workspace shows the top banner when the upgrade rail is collapsed.
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+    await banner.waitFor();
     assertAttribution(await banner.getAttribute('href'), origin);
 
     // A direct settings navigation removes the query and reloads the app.

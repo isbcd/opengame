@@ -12036,9 +12036,13 @@ it('reloads a cloud deep link when the signed-in account identity is established
   const chatUrl = `${SUPER_AGENT_API}/chats/${CHAT_ID}`;
   let finishFirstGet!: (response: Response) => void;
   const firstGet = new Promise<Response>(resolve => { finishFirstGet = resolve; });
+  const identity = { userId: 'test-user', workspaceId: 'test-workspace' };
   let chatGets = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
+    if (String(input) === '/motion-api/account/summary') {
+      return Response.json({ authenticated: true, user: { id: identity.userId }, activeWorkspace: { id: identity.workspaceId } });
+    }
     return fallback(input, init);
   });
 
@@ -12059,7 +12063,7 @@ it('reloads a cloud deep link when the signed-in account identity is established
   // establishes its cache identity while the successful owner GET is still in flight.
   await act(async () => {
     setCloudAuthHint('authenticated');
-    expect(setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' })).toBe(true);
+    expect(setPrivateSwrIdentity(identity)).toBe(true);
     // Resolve the HTTP response in the same turn as the identity change, without
     // relying on the account-changed event or an already completed effect cleanup.
     finishFirstGet(Response.json({ conversation: sampleChat }));
