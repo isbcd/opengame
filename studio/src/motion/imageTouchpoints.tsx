@@ -14,6 +14,7 @@ import { normalizePlanTier } from './yearEndFlagships';
 import type { EntryAttribution } from './entitlementAttribution';
 import { isFreeAfterSignInImageModel, modelFamilyLabel } from './imageMenuModels';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
+import { SIGN_UP_CREDIT } from './signInPerks';
 
 /**
  * Sign-in perks and upgrade nudges (ig_01–ig_08). Same funnel as the Year-End touchpoints (#815):
@@ -26,6 +27,11 @@ import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndVi
  */
 
 export { SIGN_IN_FREE_MODELS } from './signInPerks';
+
+/** Appends the sign-up credit to a perk line once `SIGN_UP_CREDIT` is set; unchanged while it is pending. */
+export function withSignUpCredit(text: string, t: (key: string, values?: Record<string, string>) => string): string {
+  return SIGN_UP_CREDIT ? `${text} · ${t('{credit} sign-up bonus', { credit: SIGN_UP_CREDIT })}` : text;
+}
 
 /** Labels of the free-after-sign-in image models present in this catalog, in catalog order. */
 export function freeAfterSignInModelNames(models: ReadonlyArray<Model>): string[] {
@@ -171,7 +177,7 @@ export function GuestPerksLine({ models, names: knownNames, studioId, touchpoint
     : { area: 'asset_create', modality: 'image', page, ...(studioId ? { studioId } : {}) };
   return <div className="om-image-guest-perks" data-touchpoint={touchpoint}>
     <TouchpointHint compact icon="login-box-line" testId={touchpoint === 'ig_08' ? 'explore-guest-perks' : 'image-guest-perks'}
-      text={t('Sign in to create for free · {models}', { models: names.join(' · ') })} cta={t('Sign in')}
+      text={withSignUpCredit(t('Sign in to create for free · {models}', { models: names.join(' · ') }), t)} cta={t('Sign in')}
       onClick={event => {
         signInFromTouchpoint(event, place, fields, entryId, () => chrome?.openAccountSettings?.());
         window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);

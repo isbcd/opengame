@@ -15,7 +15,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "你的额度或本周额度快用完或已用完。充值或升级即可继续生成图片。",
     "Keep generating images": "继续生成图片",
     "Sign in to create for free": "登录免费创作",
-    "Free images": "免费生图"
+    "Free images": "免费生图",
+    "{credit} sign-up bonus": "注册送 {credit}"
   },
   "ja": {
     "Sign in to generate images for free": "ログインで画像を無料生成",
@@ -33,7 +34,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "クレジットまたは週間クォータが残りわずか、または使い切りました。追加またはアップグレードで画像生成を続けられます。",
     "Keep generating images": "画像生成を続ける",
     "Sign in to create for free": "サインインで無料作成",
-    "Free images": "無料で画像生成"
+    "Free images": "無料で画像生成",
+    "{credit} sign-up bonus": "登録で {credit} プレゼント"
   },
   "ko": {
     "Sign in to generate images for free": "로그인하고 이미지를 무료로 생성",
@@ -51,7 +53,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "크레딧 또는 주간 할당량이 얼마 남지 않았거나 모두 사용했습니다. 충전하거나 업그레이드하면 계속 생성할 수 있습니다.",
     "Keep generating images": "이미지 계속 생성",
     "Sign in to create for free": "로그인하고 무료로 만들기",
-    "Free images": "무료 이미지"
+    "Free images": "무료 이미지",
+    "{credit} sign-up bonus": "가입 시 {credit} 증정"
   },
   "de": {
     "Sign in to generate images for free": "Anmelden und Bilder kostenlos erstellen",
@@ -69,7 +72,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Dein Guthaben oder Wochenkontingent ist fast oder ganz aufgebraucht. Lade auf oder führe ein Upgrade durch, um weiter Bilder zu erstellen.",
     "Keep generating images": "Weiter Bilder erstellen",
     "Sign in to create for free": "Anmelden und kostenlos erstellen",
-    "Free images": "Gratis-Bilder"
+    "Free images": "Gratis-Bilder",
+    "{credit} sign-up bonus": "{credit} Startguthaben bei Anmeldung"
   },
   "fr": {
     "Sign in to generate images for free": "Connectez-vous pour générer des images gratuitement",
@@ -87,7 +91,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Vos crédits ou votre quota hebdomadaire sont presque ou totalement épuisés. Rechargez ou passez à l’offre supérieure pour continuer à générer des images.",
     "Keep generating images": "Continuer à générer des images",
     "Sign in to create for free": "Connectez-vous pour créer gratuitement",
-    "Free images": "Images gratuites"
+    "Free images": "Images gratuites",
+    "{credit} sign-up bonus": "{credit} offerts à l’inscription"
   },
   "ru": {
     "Sign in to generate images for free": "Войдите и создавайте изображения бесплатно",
@@ -105,7 +110,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Кредиты или недельная квота почти или полностью израсходованы. Пополните баланс или повысьте тариф, чтобы продолжить.",
     "Keep generating images": "Продолжить создавать изображения",
     "Sign in to create for free": "Войдите и создавайте бесплатно",
-    "Free images": "Бесплатные изображения"
+    "Free images": "Бесплатные изображения",
+    "{credit} sign-up bonus": "{credit} в подарок при регистрации"
   },
   "es": {
     "Sign in to generate images for free": "Inicia sesión para generar imágenes gratis",
@@ -123,7 +129,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Tus créditos o tu cuota semanal están por agotarse o ya se agotaron. Recarga o mejora tu plan para seguir generando imágenes.",
     "Keep generating images": "Seguir generando imágenes",
     "Sign in to create for free": "Inicia sesión y crea gratis",
-    "Free images": "Imágenes gratis"
+    "Free images": "Imágenes gratis",
+    "{credit} sign-up bonus": "{credit} de regalo al registrarte"
   },
   "pt-BR": {
     "Sign in to generate images for free": "Entre para gerar imagens de graça",
@@ -141,7 +148,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Seus créditos ou sua cota semanal estão acabando ou acabaram. Recarregue ou faça upgrade para continuar gerando imagens.",
     "Keep generating images": "Continuar gerando imagens",
     "Sign in to create for free": "Entre e crie grátis",
-    "Free images": "Imagens grátis"
+    "Free images": "Imagens grátis",
+    "{credit} sign-up bonus": "{credit} de bônus no cadastro"
   },
   "it": {
     "Sign in to generate images for free": "Accedi per generare immagini gratis",
@@ -159,7 +167,8 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "I tuoi crediti o la quota settimanale stanno per finire o sono finiti. Ricarica o passa a un piano superiore per continuare.",
     "Keep generating images": "Continua a generare immagini",
     "Sign in to create for free": "Accedi e crea gratis",
-    "Free images": "Immagini gratis"
+    "Free images": "Immagini gratis",
+    "{credit} sign-up bonus": "{credit} in regalo all’iscrizione"
   },
   "tr": {
     "Sign in to generate images for free": "Giriş yap, görselleri ücretsiz oluştur",
@@ -177,6 +186,7 @@
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Kredin veya haftalık kotan azaldı ya da tükendi. Görsel oluşturmaya devam etmek için yükle veya yükselt.",
     "Keep generating images": "Görsel oluşturmaya devam et",
     "Sign in to create for free": "Giriş yap, ücretsiz oluştur",
-    "Free images": "Ücretsiz görsel"
+    "Free images": "Ücretsiz görsel",
+    "{credit} sign-up bonus": "Kayıtta {credit} hediye"
   }
 }

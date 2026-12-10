@@ -43,7 +43,7 @@ import { useLastAccountSummary } from './AccountSettings';
 import { quotaShare } from './BalanceEntry';
 import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { TouchpointExposure, TouchpointHint, freeAfterSignInModelNames, signInFromTouchpoint, upgradeFromTouchpoint } from './imageTouchpoints';
-import { isFreeAfterSignInImageModel } from './imageMenuModels';
+import { isFreeAfterSignInModel } from './imageMenuModels';
 import { normalizePlanTier } from './yearEndFlagships';
 import { reportYearEndClick, yearEndFields } from './yearEndTracking';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
@@ -875,7 +875,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const touchpointPlace = { area: 'asset_create' as const, modality: touchpointModality, studioId: effectiveStudioId };
   const freeModelNames = useMemo(() => freeAfterSignInModelNames(compatible), [compatible]);
   const guestGenerate = Boolean(studio && (scene?.modality === 'image' || scene?.modality === 'video')) && accountGuide === 'sign-in';
-  const guestGenerateFree = Boolean(imageTouchpoints && preferred && isFreeAfterSignInImageModel(preferred));
+  const guestGenerateFree = Boolean(guestGenerate && preferred && isFreeAfterSignInModel(preferred));
   const [guestGenerateEntryId, setGuestGenerateEntryId] = useState(newCampaignEntryId);
   const lowQuotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const viewerTier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;

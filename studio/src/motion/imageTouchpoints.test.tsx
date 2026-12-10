@@ -152,3 +152,12 @@ it('ig_01 keeps the card entry from exposure through the sign-in click', async (
   await flush();
   expect(calls().find(call => call.event === 'ui_click')).toMatchObject({ element: 'sign_in', touchpoint_id: 'ig_01', entry_id: entryId });
 });
+
+it('shows only live sign-in perks; pending ones wait for a one-line switch', async () => {
+  const { SIGN_IN_FREE_MODEL_CONFIG, SIGN_UP_CREDIT, isLiveSignInFreeLabel } = await import('./signInPerks');
+  expect(SIGN_IN_FREE_MODELS).toEqual(['GPT Image 2.6 Flare', 'Seedream 5.0 Flash']);
+  expect(SIGN_IN_FREE_MODEL_CONFIG.filter(perk => perk.status === 'pending').map(perk => perk.name)).toEqual(['Nano Banana 3 Lite', 'HappyWan Lite']);
+  expect(isLiveSignInFreeLabel('Nano Banana 3 Lite', 'image')).toBe(false);
+  expect(isLiveSignInFreeLabel('Seedream 5.0 Flash', 'image')).toBe(true);
+  expect(SIGN_UP_CREDIT).toBeNull();
+});

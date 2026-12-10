@@ -12,7 +12,7 @@ import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { reportOfferClick, type OfferKind, type OfferVisit } from './offerTracking';
 import { useSubscriptionOpener } from './useSubscriptionOpener';
 import { RemixIcon } from '../icons/RemixIcons';
-import { useGuestSignInHandler } from './imageTouchpoints';
+import { useGuestSignInHandler, withSignUpCredit } from './imageTouchpoints';
 import { useBlackFridayActive } from './campaignAttribution';
 import { yearEndFields } from './yearEndTracking';
 import styles from './GenerationOffer.module.css';
@@ -82,7 +82,7 @@ export function GenerationSignInNotice({ destination, onSignIn, visit, freeModel
   const signInPerks = destination.scene.modality === 'image' && freeModels.length > 0;
   const offerCopy = generationOfferCopy(destination, 'sign_in');
   const title = signInPerks ? t('Sign in to generate images for free') : t(offerCopy.title);
-  const details = signInPerks ? t('Free after sign-in: {models}', { models: freeModels.join(' · ') }) : t(offerCopy.details);
+  const details = signInPerks ? withSignUpCredit(t('Free after sign-in: {models}', { models: freeModels.join(' · ') }), t) : t(offerCopy.details);
   const signedOut = state.account?.state === 'signed-out';
   useGuestSignInHandler(signedOut ? attribution => { onSignIn(); void action('login', attribution); } : null);
   // One entry per offer visit: the card is counted once per visit, so every sign-in from it joins that exposure.
