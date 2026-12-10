@@ -5,7 +5,8 @@ import { designCatalog } from '../../shared/design-catalog.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
-import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
+import { lookupCommunityShowcaseDetail } from '../../shared/community-games.ts';
+import { searchGameTemplateCards } from '../../shared/game-template-search.ts';
 import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
 import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
@@ -234,21 +235,8 @@ export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
   return out;
 }
 
-function filterGameTemplates(games: readonly GameCard[], query?: string, category?: string): GameCard[] {
-  return games.filter(game => {
-    if (category?.startsWith('genre:') && galleryGenreId(game) !== category.slice(6)) return false;
-    if (!query?.trim()) return true;
-    return matchesQuery([
-      game.id,
-      game.title,
-      game.description,
-      game.genre,
-      game.style ?? undefined,
-      ...(game.tags ?? []),
-      ...taxonomySearchTerms(game),
-      ...Object.values(game.i18n ?? {}).flatMap(copy => [copy.title, copy.description]),
-    ], query);
-  });
+async function getGameTemplateCard(id: string) {
+  return await getStatelessGameTemplateSource().getCard(id) ?? lookupCommunityShowcaseDetail(id);
 }
 
 async function listOrSearchMotionTemplates(
@@ -555,18 +543,17 @@ export async function dispatchCloudCatalog(
     }
 
     if (studio === 'game') {
-      const gameSource = getStatelessGameTemplateSource();
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for game template get.', 'id', 'missing');
-        const card = await gameSource.getCard(id);
+        const card = await getGameTemplateCard(id);
         if (!card) {
           throw new CloudError('NOT_FOUND', `Game template '${id}' not found`, { status: 404, applied: false });
         }
         return { studio: 'game', template: card };
       }
-      const catalog = await gameSource.catalog();
-      const filtered = filterGameTemplates(catalog.games, query, category);
-      const page = sliceCatalogItems(filtered, limit, cursor);
+      const catalog = await getStatelessGameTemplateSource().catalog();
+      const { matches } = searchGameTemplateCards(catalog.games, { query, category });
+      const page = sliceCatalogItems(matches, limit, cursor);
       return {
         kind: 'templates',
         studio: 'game',
@@ -593,7 +580,7 @@ export async function dispatchCloudCatalog(
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
       const designDetail = await readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
-      const gameCard = await getStatelessGameTemplateSource().getCard(id).catch(() => null);
+      const gameCard = await getGameTemplateCard(id).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameCard };
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Template '${id}' not found`, { status: 404, applied: false });
@@ -609,8 +596,8 @@ export async function dispatchCloudCatalog(
     ]);
     const designAll = design.templates({ scenario, q: query, limit: 200 });
     const designPage = design.templates({ scenario, q: query, limit: effectiveLimit, cursor });
-    const gameFiltered = filterGameTemplates(gameCatalog.games, query, category);
-    const gamePage = sliceCatalogItems(gameFiltered, effectiveLimit, cursor);
+    const { matches } = searchGameTemplateCards(gameCatalog.games, { query, category });
+    const gamePage = sliceCatalogItems(matches, effectiveLimit, cursor);
     return {
       kind: 'templates',
       ...(motionResult ? { motion: motionResult } : {}),
