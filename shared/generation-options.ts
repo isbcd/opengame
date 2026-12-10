@@ -7,13 +7,12 @@ import {
   formatResolutionLabel,
   normalizeMediaModel,
   sortQualityValues,
-  sortResolutions,
+  type NormalizedMediaModel,
 } from '../packages/media-sdk/src/capabilities/index.ts';
+import type { MediaModelKind, OutputProfileEnvelope } from '../packages/media-sdk/src/types.ts';
 import {
   AMR_VERIFIED_SPEECH_VOICES,
   getAmrVerifiedSpeechVoices,
-  getAmrVideoAudioFallback,
-  isAmrFirstFrameRatioModel,
 } from './amr-media-contract.ts';
 import type { ParameterTier, StandardParameterKey } from '../packages/multimodal-models/src/schema.ts';
 import {
@@ -106,100 +105,65 @@ export function modelDefaults(model: Model): Record<string, unknown> {
   return voice ? { voice, ...model.defaults } : { ...model.defaults };
 }
 
-/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
-export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
-  const images = { ...model.defaults, ...parameters }.images;
-  const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
-  return (hasInputImage || frameImage) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
-    && isAmrFirstFrameRatioModel(model.modelId);
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isOpenDesignMedia = (model: Model) => ['opendesign', 'account'].includes(model.provider);
 
-function publishedStrings(raw: unknown, fallbackFirst = false): { values: string[]; default?: string } | undefined {
-  const envelope = isRecord(raw) ? raw : undefined;
-  const rawValues = Array.isArray(raw) ? raw : Array.isArray(envelope?.values) ? envelope.values : undefined;
-  if (!rawValues) return undefined;
-  const values = [...new Set(rawValues.filter((value): value is string => typeof value === 'string').map(value => value.trim()).filter(Boolean))];
-  if (!values.length) return undefined;
-  const rawDefault = typeof envelope?.default === 'string' ? envelope.default.trim() : undefined;
-  const fallback = rawDefault && values.includes(rawDefault)
-    ? rawDefault
-    : fallbackFirst && Array.isArray(raw) ? values[0] : undefined;
-  return { values, ...(fallback !== undefined ? { default: fallback } : {}) };
-}
-
-function publishedDurations(raw: unknown): { values: number[]; default?: number; contiguous: boolean } | undefined {
-  const envelope = isRecord(raw) ? raw : undefined;
-  const rawValues = Array.isArray(raw) ? raw : Array.isArray(envelope?.values) ? envelope.values : undefined;
-  if (!rawValues) return undefined;
-  const unique = [...new Set(rawValues.filter((value): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0))];
-  if (!unique.length) return undefined;
-  // Extract default before sorting since AMR places the default duration first (e.g. [5, 4, 6, ...]).
-  // If the server's envelope default was a non-positive sentinel (e.g. -1), align with AMR video.ts (prefer 5s, else first).
-  const fallback = typeof envelope?.default === 'number' && unique.includes(envelope.default)
-    ? envelope.default
-    : typeof envelope?.default === 'number' && envelope.default <= 0
-      ? (unique.includes(5) ? 5 : unique[0])
-      : Array.isArray(raw) ? unique[0] : undefined;
-  const values = unique.sort((a, b) => a - b);
-  const contiguous = values.length > 4 && values.every((v, i) => v === values[0] + i);
-  return { values, ...(fallback !== undefined ? { default: fallback } : {}), contiguous };
-}
-
-type PublishedImageProfile = { aspect_ratio: string; resolution: string };
-type PublishedImageProfiles = {
-  profiles: PublishedImageProfile[];
-  default?: PublishedImageProfile;
-  legacyAliases?: Record<string, PublishedImageProfile>;
-};
-
-function parseProfileEnvelope(raw: unknown): PublishedImageProfiles | undefined {
-  if (!isRecord(raw) || !Array.isArray(raw.profiles)) return undefined;
-  const seen = new Set<string>(), profiles: PublishedImageProfile[] = [];
-  for (const item of raw.profiles) {
-    if (!isRecord(item) || typeof item.aspect_ratio !== 'string' || !item.aspect_ratio.trim() || typeof item.resolution !== 'string' || !item.resolution.trim()) continue;
-    const key = `${item.aspect_ratio}\0${item.resolution}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    profiles.push({ aspect_ratio: item.aspect_ratio, resolution: item.resolution });
+function amrKindForModel(model: Model): MediaModelKind {
+  if (model.modality === 'image') return 'image';
+  if (model.modality === 'video') return 'video';
+  if (model.modality === 'audio') {
+    if (isSpeechModel(model)) return 'audio_speech';
+    if (isSfxModel(model)) return 'audio_sound_effects';
+    return 'audio_music';
   }
-  if (!profiles.length) return undefined;
-  const rawDefault = isRecord(raw.default) ? raw.default : undefined;
-  const def = rawDefault && typeof rawDefault.aspect_ratio === 'string' && typeof rawDefault.resolution === 'string'
-    ? profiles.find(p => p.aspect_ratio === rawDefault.aspect_ratio && p.resolution === rawDefault.resolution)
-    : undefined;
-  let legacyAliases: Record<string, PublishedImageProfile> | undefined;
-  if (isRecord(raw.legacyAliases)) {
-    const aliases: Record<string, PublishedImageProfile> = {};
-    for (const [token, target] of Object.entries(raw.legacyAliases)) {
-      if (!token.trim() || !isRecord(target) || typeof target.aspect_ratio !== 'string' || typeof target.resolution !== 'string') continue;
-      const matched = profiles.find(p => p.aspect_ratio === target.aspect_ratio && p.resolution === target.resolution);
-      if (matched) aliases[token] = matched;
-    }
-    if (Object.keys(aliases).length) legacyAliases = aliases;
-  }
-  return { profiles, ...(def ? { default: def } : {}), ...(legacyAliases ? { legacyAliases } : {}) };
+  return model.modality;
 }
+
+/**
+ * Normalize any OpenDesign Cloud/account `Model` through `@opendesignai/media-sdk/capabilities`
+ * using live `model.nativeOptions` + `defaultAmrRegistry` (`snapshot: false` avoids bleeding
+ * unrequested baked-in advanced fields into OpenGame's slim model contracts).
+ */
+export function toNormalizedOpenDesignModel(model: Model): NormalizedMediaModel | undefined {
+  if (!isOpenDesignMedia(model)) return undefined;
+  return normalizeMediaModel(
+    {
+      model: model.modelId,
+      kind: amrKindForModel(model),
+      enabled: true,
+      capabilities: isRecord(model.nativeOptions) ? model.nativeOptions : {},
+    },
+    { snapshot: false },
+  );
+}
+
+/** Cloud models that derive first-frame video geometry from the input image (delegated to `@opendesignai/media-sdk/capabilities`). */
+export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
+  const images = { ...model.defaults, ...parameters }.images;
+  const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
+  if (!(hasInputImage || frameImage) || !isOpenDesignMedia(model) || model.modality !== 'video') return false;
+  return Boolean(toNormalizedOpenDesignModel(model)?.video?.firstFrameFollowsInputRatio);
+}
+
+type PublishedImageProfiles = OutputProfileEnvelope;
 
 function exactOperationImageProfiles(model: Model, isEdit = false): PublishedImageProfiles | undefined {
-  if (!isOpenDesignMedia(model) || model.modality !== 'image' || !isRecord(model.nativeOptions?.profiles)) return undefined;
-  const profiles = model.nativeOptions.profiles;
-  return isEdit ? parseProfileEnvelope(profiles.edits) : parseProfileEnvelope(profiles.generations);
+  const profiles = toNormalizedOpenDesignModel(model)?.image?.profiles;
+  if (!profiles) return undefined;
+  return isEdit ? profiles.edits : profiles.generations;
 }
 
 function publishedImageProfiles(model: Model, isEdit = false): PublishedImageProfiles | undefined {
-  if (!isOpenDesignMedia(model) || model.modality !== 'image' || !isRecord(model.nativeOptions?.profiles)) return undefined;
-  const profiles = model.nativeOptions.profiles;
-  const primary = isEdit ? parseProfileEnvelope(profiles.edits) : parseProfileEnvelope(profiles.generations);
-  return primary ?? parseProfileEnvelope(profiles.generations) ?? parseProfileEnvelope(profiles.edits);
+  const profiles = toNormalizedOpenDesignModel(model)?.image?.profiles;
+  if (!profiles) return undefined;
+  const primary = isEdit ? profiles.edits : profiles.generations;
+  return primary ?? profiles.generations ?? profiles.edits;
 }
 
 /** Only allow duration=-1 when the backend explicitly advertises `supports_auto_duration: true`.
  * Raw `-1` values leaked into `capabilities.durations` (e.g. happywan) are rejected by AMR's positive-int validator. */
 function supportsAutoVideoDuration(model: Model): boolean {
-  return model.modality === 'video' && model.nativeOptions?.supports_auto_duration === true;
+  return Boolean(model.modality === 'video' && toNormalizedOpenDesignModel(model)?.video?.supportsAutoDuration);
 }
 
 /** Shared AMR-aligned check for OpenDesign image `size`, using the exact operation's profile envelope without cross-operation fallback. */
@@ -211,7 +175,7 @@ function openDesignImageSizeError(
   if (typeof size !== 'string' || !size.trim()) {
     return 'parameters.size must be a non-empty string.';
   }
-  const publishedSizes = publishedStrings(model.nativeOptions?.sizes);
+  const publishedSizes = toNormalizedOpenDesignModel(model)?.image?.sizes;
   if (publishedSizes && !publishedSizes.values.includes(size)) {
     const hint = opProfiles ? ' (or use aspect_ratio and resolution)' : '';
     return `Size ${size} is not supported for ${model.id}. Supported sizes: ${publishedSizes.values.join(', ')}${hint}.`;
@@ -240,15 +204,7 @@ function toNormalizedOpenDesignImageModel(model: Model) {
   if (!isOpenDesignMedia(model) || model.modality !== 'image' || !isRecord(model.nativeOptions?.profiles)) {
     return undefined;
   }
-  return normalizeMediaModel(
-    {
-      model: model.modelId,
-      kind: 'image',
-      enabled: true,
-      capabilities: { profiles: model.nativeOptions.profiles },
-    },
-    { registry: false },
-  );
+  return toNormalizedOpenDesignModel(model);
 }
 
 /** Published resolutions valid for a chosen image aspect ratio, delegated to `@opendesignai/media-sdk/capabilities`. */
@@ -402,8 +358,8 @@ function hasMultiRatioProfiles(imageProfiles: PublishedImageProfiles | undefined
 }
 
 function seedreamSizes(model: Model): { values: string[]; default: string } {
-  const published = publishedStrings(model.nativeOptions?.sizes);
-  if (published) return { values: published.values, default: published.default ?? published.values[0] };
+  const published = toNormalizedOpenDesignModel(model)?.image?.sizes;
+  if (published) return { values: [...published.values], default: published.default ?? published.values[0] };
   const values = model.modelId === 'seedream-5.0-flash' ? ['1K', '1.5K', '2K'] : ['1K', '2K'];
   return { values, default: '1K' };
 }
@@ -421,7 +377,7 @@ function assertUnsupportedFixedOpenDesignImageParameters(
   if (/^gpt-image-2\.6-/.test(model.modelId)) {
     const unsupported = ['output', 'aspect_ratio', 'resolution', 'size', 'image_size', 'ratio'].filter(key => resolved[key] !== undefined);
     if (unsupported.length) {
-      const published = publishedStrings(model.nativeOptions?.quality);
+      const published = toNormalizedOpenDesignModel(model)?.image?.quality;
       const qualities = sortQualityValues(published?.values ?? [...qualityChoiceOrder]).join('|');
       throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: quality (${qualities}) and optional background ("transparent").`);
     }
@@ -479,19 +435,20 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
     if (resolved.ratio !== 'adaptive') delete resolved.ratio;
   }
   if (isOpenDesignMedia(model) && model.modality === 'video') {
-    const ratios = publishedStrings(model.nativeOptions?.ratios, true);
+    const videoCaps = toNormalizedOpenDesignModel(model)?.video;
+    const ratios = videoCaps?.ratios;
     if (resolved.ratio !== undefined && parameters.ratio === undefined) {
       if (typeof resolved.ratio !== 'string' || !resolved.ratio.trim() || (ratios && !ratios.values.includes(resolved.ratio))) {
         delete resolved.ratio;
       }
     }
-    const resolutions = publishedStrings(model.nativeOptions?.resolutions, true);
+    const resolutions = videoCaps?.resolutions;
     if (resolved.resolution !== undefined && parameters.resolution === undefined) {
       if (typeof resolved.resolution !== 'string' || !resolved.resolution.trim() || (resolutions && !resolutions.values.includes(resolved.resolution))) {
         delete resolved.resolution;
       }
     }
-    const durations = publishedDurations(model.nativeOptions?.durations);
+    const durations = videoCaps?.durations;
     const autoAllowed = resolved.duration === -1 && supportsAutoVideoDuration(model);
     if (resolved.duration !== undefined && parameters.duration === undefined && !autoAllowed) {
       const validBasic = typeof resolved.duration === 'number' && Number.isInteger(resolved.duration) && resolved.duration > 0;
@@ -578,55 +535,16 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
   return resolved;
 }
 
-function parseAudioBoolean(value: unknown): boolean | undefined {
-  if (typeof value === 'boolean') return value;
-  if (typeof value !== 'string') return undefined;
-  const normalized = value.trim().toLowerCase();
-  if (['true', 'on', 'with_audio', 'yes', '1'].includes(normalized)) return true;
-  if (['false', 'off', 'without_audio', 'no', '0'].includes(normalized)) return false;
-  return undefined;
-}
-
-function publishedAudioValues(raw: unknown): { values: boolean[]; default?: boolean } | undefined {
-  if (isRecord(raw) && raw.const !== undefined) {
-    const parsed = parseAudioBoolean(raw.const);
-    return parsed !== undefined ? { values: [parsed], default: parsed } : undefined;
-  }
-  if (isRecord(raw) && Array.isArray(raw.enum)) {
-    const values = [...new Set(raw.enum.map(parseAudioBoolean).filter((v): v is boolean => v !== undefined))];
-    if (!values.length) return undefined;
-    const def = parseAudioBoolean(raw.default);
-    return { values, ...(def !== undefined ? { default: def } : {}) };
-  }
-  const envelope = publishedStrings(raw, true);
-  if (!envelope) return undefined;
-  const values = [...new Set(envelope.values.map(parseAudioBoolean).filter((v): v is boolean => v !== undefined))];
-  if (!values.length) return undefined;
-  const def = envelope.default !== undefined ? parseAudioBoolean(envelope.default) : undefined;
-  return { values, ...(def !== undefined ? { default: def } : {}) };
-}
-
-function publishedAudioToggle(model: Model): { default: boolean } | undefined {
-  const published = publishedAudioValues(model.nativeOptions?.audio);
-  if (published) {
-    return published.values.length >= 2 ? { default: published.default ?? true } : undefined;
-  }
-  if (getAmrVideoAudioFallback(model.modelId) === 'toggle_on') return { default: true };
-  return undefined;
-}
-
-/** Whether an OpenDesign Cloud/account video model permanently generates native audio with no toggle. */
+/** Whether an OpenDesign Cloud/account video model permanently generates native audio with no toggle (delegated to `@opendesignai/media-sdk/capabilities`). */
 export function videoAudioAlwaysOn(model: Model): boolean {
   if (!isOpenDesignMedia(model) || model.modality !== 'video') return false;
-  const published = publishedAudioValues(model.nativeOptions?.audio);
-  if (published) return published.values.length === 1 && published.values[0] === true;
-  return getAmrVideoAudioFallback(model.modelId) === 'always_on';
+  return toNormalizedOpenDesignModel(model)?.video?.audioMode === 'always_on';
 }
 
-/** Whether an OpenDesign Cloud/account video model enables native audio when `generate_audio` is omitted. */
+/** Whether an OpenDesign Cloud/account video model enables native audio when `generate_audio` is omitted (delegated to `@opendesignai/media-sdk/capabilities`). */
 export function defaultVideoAudioEnabled(model: Model): boolean {
-  return isOpenDesignMedia(model) && model.modality === 'video'
-    && (publishedAudioToggle(model)?.default === true || videoAudioAlwaysOn(model));
+  if (!isOpenDesignMedia(model) || model.modality !== 'video') return false;
+  return Boolean(toNormalizedOpenDesignModel(model)?.video?.defaultAudioEnabled);
 }
 
 const qualityChoiceOrder = ['low', 'medium', 'high'] as const;
@@ -636,7 +554,7 @@ const qualityChoiceOrder = ['low', 'medium', 'high'] as const;
  * any ratio but 1:1, so neither shows one. `background` offers only "transparent", the value background removal sends. */
 function openDesignImageFields(model: Model): GenerationOption[] | undefined {
   if (/^gpt-image-2\.6-/.test(model.modelId)) {
-    const published = publishedStrings(model.nativeOptions?.quality);
+    const published = toNormalizedOpenDesignModel(model)?.image?.quality;
     const values = sortQualityValues(published?.values ?? [...qualityChoiceOrder]);
     return [
       choice('quality', 'Quality', values, published?.default ?? 'low'),
@@ -701,8 +619,9 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     ? openDesignImageFields(model)
     : undefined;
   if (fixedImageFields) fields = fixedImageFields;
-  // Cloud and account image models publish output profile pairs (`profiles`), legacy `sizes`, and optional `quality`.
+  // Cloud and account image models publish output profile pairs (`profiles`), legacy `sizes`, and optional `quality` (delegated to `@opendesignai/media-sdk/capabilities`).
   else if (isOpenDesignMedia(model) && model.modality === 'image') {
+    const imageCaps = toNormalizedOpenDesignModel(model)?.image;
     const imageFields: GenerationOption[] = [];
     const profiles = publishedForFixed;
     if (profiles) {
@@ -710,38 +629,31 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
       const resolutions = [...new Set(profiles.profiles.map(p => p.resolution))];
       if (ratios.length) imageFields.push(choice('aspect_ratio', 'Aspect ratio', ratios, profiles.default?.aspect_ratio, 'ratio'));
       if (resolutions.length) imageFields.push(choice('resolution', 'Resolution', resolutions, profiles.default?.resolution));
-    } else {
-      const sizes = publishedStrings(model.nativeOptions?.sizes);
-      if (sizes) {
-        const resolutionTiers = sizes.values.every(value => /^\d+(?:\.\d+)?K$/i.test(value));
-        imageFields.push(choice('size', resolutionTiers ? 'Resolution' : 'Image size', sizes.values, sizes.default));
-      }
+    } else if (imageCaps?.sizes) {
+      const resolutionTiers = imageCaps.sizes.values.every(value => /^\d+(?:\.\d+)?K$/i.test(value));
+      imageFields.push(choice('size', resolutionTiers ? 'Resolution' : 'Image size', [...imageCaps.sizes.values], imageCaps.sizes.default));
     }
-    const quality = publishedStrings(model.nativeOptions?.quality);
-    if (quality) imageFields.push(choice('quality', 'Quality', sortQualityValues(quality.values), quality.default));
+    if (imageCaps?.quality) imageFields.push(choice('quality', 'Quality', sortQualityValues(imageCaps.quality.values), imageCaps.quality.default));
     // GPT Image 2.6 supports background="transparent" (not published in ADR 0005 `capabilities`).
     if (/^gpt-image-2\.6-/.test(model.modelId)) {
       imageFields.push({ ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] });
     }
     if (imageFields.length) fields = imageFields;
   }
-  // Cloud and account video models publish allowed ratios, resolutions and integer durations via `capabilities`.
+  // Cloud and account video models publish allowed ratios, resolutions and integer durations via `capabilities` (delegated to `@opendesignai/media-sdk/capabilities`).
   if (isOpenDesignMedia(model) && model.modality === 'video') {
+    const videoCaps = toNormalizedOpenDesignModel(model)?.video;
     const videoFields: GenerationOption[] = [];
-    const ratios = publishedStrings(model.nativeOptions?.ratios, true);
-    if (ratios) videoFields.push(choice('ratio', 'Aspect ratio', ratios.values, ratios.default, 'ratio'));
-    const resolutions = publishedStrings(model.nativeOptions?.resolutions, true);
-    if (resolutions) videoFields.push(choice('resolution', 'Resolution', sortResolutions(resolutions.values), resolutions.default));
-    const durations = publishedDurations(model.nativeOptions?.durations);
-    if (durations) {
+    if (videoCaps?.ratios) videoFields.push(choice('ratio', 'Aspect ratio', [...videoCaps.ratios.values], videoCaps.ratios.default, 'ratio'));
+    if (videoCaps?.resolutions) videoFields.push(choice('resolution', 'Resolution', [...videoCaps.resolutions.values], videoCaps.resolutions.default));
+    if (videoCaps?.durations) {
       videoFields.push(
-        durations.contiguous
-          ? number('duration', 'Duration (seconds)', durations.default, durations.values[0], durations.values.at(-1)!, 1)
-          : choice('duration', 'Duration (seconds)', durations.values, durations.default),
+        videoCaps.durations.contiguous
+          ? number('duration', 'Duration (seconds)', videoCaps.durations.default, videoCaps.durations.values[0], videoCaps.durations.values.at(-1)!, 1)
+          : choice('duration', 'Duration (seconds)', [...videoCaps.durations.values], videoCaps.durations.default),
       );
     }
-    const audio = publishedAudioToggle(model);
-    if (audio) videoFields.push(toggle('generate_audio', 'Generate audio', audio.default));
+    if (videoCaps?.audioMode === 'optional') videoFields.push(toggle('generate_audio', 'Generate audio', videoCaps.defaultAudioEnabled));
     if (videoFields.length) fields = videoFields;
   }
   // Speech models use verified voices from `shared/amr-media-contract.ts` (unknown speech models fall back to a required Voice ID input).

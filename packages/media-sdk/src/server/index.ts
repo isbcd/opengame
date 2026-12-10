@@ -646,6 +646,10 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
     const estimate = await client.pricing.estimate({
       ...controls,
       model: body.model.trim(),
+      ...(body.operation !== undefined ? { operation: body.operation } : {}),
+      ...(body.taskOperation !== undefined ? { taskOperation: body.taskOperation } : {}),
+      ...(body.mode !== undefined ? { mode: body.mode } : {}),
+      ...(body.size !== undefined ? { size: body.size } : {}),
       ...(body.resolution !== undefined ? { resolution: body.resolution } : {}),
       ...(body.ratio !== undefined ? { ratio: body.ratio } : {}),
       ...(body.duration !== undefined ? { duration: body.duration } : {}),
@@ -653,6 +657,8 @@ export function createMediaServerHandler(options: MediaServerHandlerOptions): Me
       ...(body.hasVideoInput !== undefined ? { hasVideoInput: body.hasVideoInput } : {}),
       ...(body.audio !== undefined ? { audio: body.audio } : {}),
       ...(body.quality !== undefined ? { quality: body.quality } : {}),
+      ...(body.webSearch !== undefined ? { webSearch: body.webSearch } : {}),
+      ...(body.highThinking !== undefined ? { highThinking: body.highThinking } : {}),
       ...(body.inputCharacters !== undefined ? { inputCharacters: body.inputCharacters } : {}),
       ...(body.audioDurationMillis !== undefined ? { audioDurationMillis: body.audioDurationMillis } : {}),
     });

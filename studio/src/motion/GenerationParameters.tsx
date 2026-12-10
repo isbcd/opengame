@@ -12,6 +12,7 @@ import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useBlackFridayActive } from './campaignAttribution';
+import { applyGenerationOptionChange } from './parameterLinkage';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -310,13 +311,10 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
       onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
       return;
     }
-    const values = { ...draft.values };
-    if (value === undefined) delete values[field.key]; else values[field.key] = value;
-    Object.assign(values, field.choices?.find(c => c.value === value)?.requires);
-    if (field.key === 'aspect_ratio') {
-      const nextAllowed = compatibleImageResolutions(model, value ?? extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default, hasInputImage);
-      if (nextAllowed && typeof values.resolution === 'string' && !nextAllowed.includes(values.resolution)) delete values.resolution;
-    }
+    const values = applyGenerationOptionChange(model, draft.values, field, value, {
+      hasInputImage,
+      fallbackAspectRatio: extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default,
+    });
     if (closePopover) setOpenPopover(null);
     onChange({ ...draft, values });
   };

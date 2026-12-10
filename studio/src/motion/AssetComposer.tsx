@@ -39,6 +39,7 @@ import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -896,9 +897,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
+  const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
+    active: active && !accountNotIncluded && Boolean(selected),
+    model: selected,
+    parameters: { ...activeDefaultValues, ...parameters.values },
+    prompt: draft.prompt,
+    referenceCount: draft.references.length,
+  });
+  const estimatedCreditsBadge = formatEstimatedCreditsBadge(sdkEstimate, showStudioBatch ? batchCount : 1);
   const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
+    data-estimated-credits={estimatedCreditsBadge}
     disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
     {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}

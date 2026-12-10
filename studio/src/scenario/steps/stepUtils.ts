@@ -1,3 +1,4 @@
+import { classifyMediaUiAction } from '@opendesignai/media-sdk/browser';
 import { isModelRunnableOnProvider, type Modality, type Model } from '../../../../shared/gateway';
 import {
   scenarioAgentPrompt,
@@ -195,10 +196,17 @@ export function pickDefaultScenarioModelId(
   return preferredPool.find(m => m.mode?.startsWith('text-to-'))?.id ?? preferredPool[0].id;
 }
 
-export function isProviderLimitOrAuthError(message?: string): boolean {
+export function isProviderLimitOrAuthError(errorOrMessage?: string | { message?: string; code?: string; status?: number }): boolean {
+  if (!errorOrMessage) return false;
+  const input = typeof errorOrMessage === 'string' ? { message: errorOrMessage } : errorOrMessage;
+  const action = classifyMediaUiAction(input);
+  if (action === 'sign_in' || action === 'topup' || action === 'upgrade' || action === 'concurrency_limit') {
+    return true;
+  }
+  const message = input.message;
   return Boolean(
     message &&
-      /usage limit|purchase more credits|rate limit|quota|insufficient.*credit|401\s*unauthorized|authentication_error|auth_required|forbidden|403/i.test(
+      /usage limit|purchase more credits|rate limit|quota|insufficient.*credit|concurrency_limit|concurrent.*limit|too many concurrent|401\s*unauthorized|authentication_error|auth_required|forbidden|403/i.test(
         message,
       ),
   );

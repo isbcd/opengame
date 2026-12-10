@@ -9,6 +9,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { requestParameters, type ParameterDraft } from './GenerationParameters';
+import { applyGenerationOptionChange } from './parameterLinkage';
 import { DURATION_PRESETS, SFX_DURATION_PRESETS, SPEED_PRESETS, parseVoiceChoice, voiceCharacterDetail } from './soundPresets';
 import type { SoundLiveTabId } from './soundTabs';
 import { voicePreviewTrackId, type VoicePreviewController } from './voicePreviews';
@@ -31,11 +32,10 @@ function resolveParameterState(model: Model, draft: ParameterDraft) {
 }
 
 function updateFieldValue(draft: ParameterDraft, field: GenerationOption, next: unknown): ParameterDraft {
-  const values = { ...draft.values };
-  if (next === undefined) delete values[field.key];
-  else values[field.key] = next;
-  Object.assign(values, field.choices?.find(choice => choice.value === next)?.requires);
-  return { ...draft, values };
+  return {
+    ...draft,
+    values: applyGenerationOptionChange(undefined, draft.values, field, next),
+  };
 }
 
 function selectFeaturedVoices<T extends { value: string; detail: string }>(voices: readonly T[], activeValue: string): T[] {

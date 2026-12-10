@@ -1,7 +1,7 @@
 import { modelReferenceLimit, type Model } from './gateway.ts';
-import { generationOptions } from './generation-options.ts';
+import { generationOptions, toNormalizedOpenDesignModel } from './generation-options.ts';
 
-/** Normalized media capabilities derived from adapter limits, live `nativeOptions`, and `generationOptions`. */
+/** Normalized media capabilities derived from adapter limits, `@opendesignai/media-sdk/capabilities`, and `generationOptions`. */
 export type MediaCapabilities = {
   image: {
     edit: boolean;
@@ -34,6 +34,10 @@ function stringList(raw: unknown): string[] {
 }
 
 function hasPublishedTransparentBackground(model: Model): boolean {
+  if (isOpenDesignProvider(model.provider)) {
+    const normalizedBg = toNormalizedOpenDesignModel(model)?.image?.nativeParameters?.background;
+    if (normalizedBg?.values?.some(v => String(v).toLowerCase() === 'transparent')) return true;
+  }
   const native = model.nativeOptions;
   if (native) {
     const values = [

@@ -16,8 +16,16 @@ import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { requestedProject } from './workspaceRouting';
+import { generationOptions, resolveGenerationParameters, usesInputImageRatio } from '../../../shared/generation-options';
+import { isOpenDesignProvider } from './imageMenuModels';
 
-export function generationParameters(model: Model, ratio: string, duration: number, extra: Record<string, unknown>) {
+export function generationParameters(
+  model: Model,
+  ratio: string,
+  duration: number,
+  extra: Record<string, unknown>,
+  hasInputImage = false,
+) {
   const [w, h] = ratio.split(':').map(Number);
   if (model.provider === 'codex') return { aspect_ratio: ratio, ...extra };
   if (model.provider === 'atlascloud') {
@@ -28,6 +36,58 @@ export function generationParameters(model: Model, ratio: string, duration: numb
   if (model.provider === 'fal' && model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video') {
     if (!['16:9', '9:16', '1:1'].includes(ratio) || duration < 1 || duration > 10) throw new Error('Wan 2.2 supports 16:9, 9:16 or 1:1 and 1–10 seconds in this preset.');
     return { aspect_ratio: ratio, num_frames: Math.round(duration * 16) + 1, frames_per_second: 16, ...extra };
+  }
+  if (isOpenDesignProvider(model.provider)) {
+    const schema = model.generationOptions ?? generationOptions(model, hasInputImage);
+    const fields = schema?.fields ?? [];
+    const candidate: Record<string, unknown> = { ...extra };
+    if (model.modality === 'image') {
+      const ratioField = fields.find(f => f.key === 'aspect_ratio');
+      if (
+        candidate.aspect_ratio === undefined &&
+        candidate.output === undefined &&
+        candidate.size === undefined &&
+        ratioField?.choices?.some(c => c.value === ratio)
+      ) {
+        candidate.aspect_ratio = ratio;
+      }
+    } else if (model.modality === 'video') {
+      const ratioField = fields.find(f => f.key === 'ratio');
+      if (
+        !usesInputImageRatio(model, hasInputImage, candidate) &&
+        candidate.ratio === undefined &&
+        ratioField?.choices?.some(c => c.value === ratio)
+      ) {
+        candidate.ratio = ratio;
+      }
+      const durField = fields.find(f => f.key === 'duration');
+      if (candidate.duration === undefined && durField && Number.isFinite(duration) && duration > 0) {
+        const rounded = Math.round(duration);
+        if (durField.kind === 'number') {
+          const min = durField.min ?? 1;
+          const max = durField.max ?? rounded;
+          candidate.duration = Math.max(min, Math.min(max, rounded));
+        } else if (durField.kind === 'choice' && durField.choices?.length) {
+          const nums = durField.choices
+            .map(c => c.value)
+            .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+          if (nums.length) {
+            candidate.duration = nums.reduce((best, cur) =>
+              Math.abs(cur - rounded) < Math.abs(best - rounded) ? cur : best,
+            );
+          }
+        }
+      }
+    } else if (model.modality === 'audio') {
+      const durField = fields.find(f => f.key === 'duration' || f.key === 'duration_seconds');
+      if (durField && candidate[durField.key] === undefined && candidate.music_length_ms === undefined && Number.isFinite(duration) && duration > 0) {
+        const min = durField.min ?? 1;
+        const max = durField.max ?? duration;
+        const raw = durField.key === 'duration' ? Math.round(duration) : Math.round(duration * 2) / 2;
+        candidate[durField.key] = Math.max(min, Math.min(max, raw));
+      }
+    }
+    return resolveGenerationParameters(model, candidate, hasInputImage);
   }
   return extra;
 }
@@ -132,7 +192,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(duration) || duration < 0.1 || duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
       const extra = JSON.parse(params);
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
-      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
+      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra, editing), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {

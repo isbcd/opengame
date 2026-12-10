@@ -42,9 +42,10 @@ export function buildOpenGameEstimateRequest(input: {
   const params = parameters ?? {};
   const resolution = typeof params.resolution === 'string' && params.resolution.trim()
     ? params.resolution.trim()
-    : typeof params.size === 'string' && params.size.trim()
-      ? params.size.trim()
-      : undefined;
+    : undefined;
+  const size = typeof params.size === 'string' && params.size.trim()
+    ? params.size.trim()
+    : undefined;
   const ratio = typeof params.ratio === 'string' && params.ratio.trim()
     ? params.ratio.trim()
     : typeof params.aspect_ratio === 'string' && params.aspect_ratio.trim()
@@ -64,20 +65,30 @@ export function buildOpenGameEstimateRequest(input: {
       ? Math.round(duration * 1000)
       : undefined;
   const audio = typeof params.generate_audio === 'boolean'
-    ? (params.generate_audio ? 'with_audio' : 'without_audio')
-    : undefined;
+    ? (params.generate_audio ? 'on' : 'off')
+    : typeof params.audio === 'string' && params.audio.trim()
+      ? params.audio.trim()
+      : undefined;
   const inputCharacters = model.modality === 'audio' && model.mode === 'text-to-speech' && typeof prompt === 'string' && prompt.trim().length > 0
     ? prompt.trim().length
     : undefined;
+  const operation: 'generations' | 'edits' | undefined =
+    model.modality === 'image' && referenceCount && referenceCount > 0 ? 'edits' : undefined;
+  const webSearch = typeof params.web_search === 'boolean' ? params.web_search : undefined;
+  const highThinking = typeof params.high_thinking === 'boolean' ? params.high_thinking : undefined;
 
   return {
     model: bareModel,
+    ...(operation ? { operation } : {}),
+    ...(size ? { size } : {}),
     ...(resolution ? { resolution } : {}),
     ...(ratio ? { ratio } : {}),
     ...(quality ? { quality } : {}),
     ...(model.modality === 'video' && duration !== undefined ? { duration } : {}),
     ...(referenceCount && referenceCount > 0 ? { inputImages: referenceCount } : {}),
     ...(audio ? { audio } : {}),
+    ...(webSearch !== undefined ? { webSearch } : {}),
+    ...(highThinking !== undefined ? { highThinking } : {}),
     ...(inputCharacters ? { inputCharacters } : {}),
     ...(audioDurationMillis ? { audioDurationMillis } : {}),
   };

@@ -55,6 +55,10 @@ export type MediaFrontendVoicesResponse = {
 
 export type MediaFrontendEstimateRequest = {
   readonly model: string;
+  readonly operation?: 'generations' | 'edits';
+  readonly taskOperation?: string;
+  readonly mode?: 'exact' | 'range';
+  readonly size?: string;
   readonly resolution?: string;
   readonly ratio?: string;
   readonly duration?: number;
@@ -62,6 +66,8 @@ export type MediaFrontendEstimateRequest = {
   readonly hasVideoInput?: boolean;
   readonly audio?: string;
   readonly quality?: string;
+  readonly webSearch?: boolean;
+  readonly highThinking?: boolean;
   readonly inputCharacters?: number;
   readonly audioDurationMillis?: number;
 };

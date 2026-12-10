@@ -6,6 +6,9 @@ import { classifyMediaErrorCategory } from '@opendesignai/media-sdk';
 import { classifyMediaUiAction, createMediaFrontendClient } from '@opendesignai/media-sdk/browser';
 import type { Model } from '../../../shared/gateway';
 import { buildOpenGameEstimateRequest, formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
+import { generationParameters } from './MediaGenerator';
+import { applyGenerationOptionChange, modelPromptMaxLength } from './parameterLinkage';
+import { isProviderLimitOrAuthError } from '../scenario/steps/stepUtils';
 import { detectMonetizationGateFromError } from './monetization/monetizationGateBus';
 
 const seedreamModel: Model = {
@@ -50,9 +53,35 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
       referenceCount: 1,
     })).toEqual({
       model: 'seedream-5.5',
+      operation: 'edits',
       ratio: '1:1',
       resolution: '1K',
       inputImages: 1,
+    });
+
+    expect(buildOpenGameEstimateRequest({
+      model: seedreamModel,
+      parameters: { size: '2K' },
+    })).toEqual({
+      model: 'seedream-5.5',
+      size: '2K',
+    });
+
+    expect(buildOpenGameEstimateRequest({
+      model: {
+        id: 'account:wan-2.7',
+        provider: 'account',
+        modelId: 'wan-2.7',
+        label: 'Wan 2.7',
+        modality: 'video',
+        mode: 'text-to-video',
+      },
+      parameters: { ratio: '16:9', duration: 5, generate_audio: true },
+    })).toEqual({
+      model: 'wan-2.7',
+      ratio: '16:9',
+      duration: 5,
+      audio: 'on',
     });
 
     expect(buildOpenGameEstimateRequest({
@@ -109,5 +138,77 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
     expect(detectMonetizationGateFromError({ code: 'account_not_entitled' })).toMatchObject({ kind: 'plan', reason: 'plan_not_included' });
     expect(detectMonetizationGateFromError({ status: 503, message: 'insufficient balance' })).toBeNull();
     expect(detectMonetizationGateFromError({ status: 400, code: 'content_policy_violation' })).toBeNull();
+  });
+
+  it('converges MediaGenerator, parameterLinkage, prompt max-length, and Scenario stepUtils onto SDK capabilities', () => {
+    const profiledImage: Model = {
+      id: 'account:seedream-5.5',
+      provider: 'account',
+      modelId: 'seedream-5.5',
+      label: 'Seedream 5.5',
+      modality: 'image',
+      mode: 'text-to-image',
+      nativeOptions: {
+        profiles: {
+          generations: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '2K' },
+              { aspect_ratio: '16:9', resolution: '1K' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '2K' },
+          },
+        },
+      },
+    };
+    // MediaGenerator now maps official AMR image ratio + auto-paired resolution via SDK capabilities
+    expect(generationParameters(profiledImage, '16:9', 3, {})).toEqual({
+      aspect_ratio: '16:9',
+      resolution: '1K',
+    });
+
+    // Shared parameterLinkage clears incompatible 2K when switching aspect_ratio to 16:9
+    expect(
+      applyGenerationOptionChange(
+        profiledImage,
+        { aspect_ratio: '1:1', resolution: '2K' },
+        { key: 'aspect_ratio', label: 'Aspect ratio', kind: 'choice' },
+        '16:9',
+      ),
+    ).toEqual({ aspect_ratio: '16:9' });
+
+    // MediaGenerator respects firstFrameFollowsInputRatio and clamps video duration for official AMR video
+    const wanVideo: Model = {
+      id: 'account:wan-2.7',
+      provider: 'account',
+      modelId: 'wan-2.7',
+      label: 'Wan 2.7',
+      modality: 'video',
+      mode: 'text-to-video',
+      nativeOptions: {
+        ratios: ['16:9', '9:16'],
+        durations: [5, 10],
+      },
+    };
+    expect(generationParameters(wanVideo, '16:9', 6, {}, false)).toEqual({
+      ratio: '16:9',
+      duration: 5,
+    });
+    expect(generationParameters(wanVideo, '16:9', 9, {}, true)).toEqual({
+      duration: 10,
+    });
+
+    // modelPromptMaxLength honors live model limits and falls back cleanly
+    expect(modelPromptMaxLength(
+      { ...seedreamModel, limits: { max_prompt_length: 1024 } } as Model,
+      20000,
+    )).toBe(1024);
+    expect(modelPromptMaxLength(seedreamModel, 450)).toBe(450);
+
+    // Scenario stepUtils delegates structured & string limit/auth classification to SDK classifyMediaUiAction
+    expect(isProviderLimitOrAuthError({ code: 'concurrency_limit', message: 'busy' })).toBe(true);
+    expect(isProviderLimitOrAuthError({ status: 402, code: 'balance_low' })).toBe(true);
+    expect(isProviderLimitOrAuthError('Account has insufficient credits')).toBe(true);
+    expect(isProviderLimitOrAuthError('concurrent limit reached')).toBe(true);
+    expect(isProviderLimitOrAuthError('random syntax error')).toBe(false);
   });
 });

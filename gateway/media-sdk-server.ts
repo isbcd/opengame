@@ -279,7 +279,7 @@ export async function mediaSdkHttp(
   originalPathname: string,
   store: WorkspaceStore,
 ): Promise<boolean> {
-  const prefixMatch = /^(\/(?:motion|design)-api\/media-sdk)(?:\/|$)/.exec(originalPathname);
+  const prefixMatch = /^(\/(?:motion|design|cloud)-api\/media-sdk)(?:\/|$)/.exec(originalPathname);
   if (!prefixMatch) return false;
   const basePath = prefixMatch[1]!;
 

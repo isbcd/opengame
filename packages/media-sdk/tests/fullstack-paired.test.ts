@@ -1095,6 +1095,7 @@ test('Dogfooding regressions: plain HTTP Error 403 preserves status/uiAction, lo
   const estReq = form.buildEstimateRequest();
   assert.deepEqual(estReq, {
     model: 'gpt-image-2',
+    operation: 'edits',
     resolution: '2K',
     ratio: '16:9',
     inputImages: 1,
@@ -1697,4 +1698,101 @@ test('Peer review regressions: cancelled status maps to cancelled, POST /recover
 
   multiCtrl.cancel();
   await p2;
+});
+
+test('Form controller preserves custom voice IDs, syncs setField("voice"), locks video ratio on first_frame, and forwards full estimate fields via /server', async () => {
+  // 1. G1 & G2: Custom voice ID preserved when allowCustom is true + setField('voice', v) <-> setVoice(v) synced
+  const eleven = describeKnownModel('elevenlabs-v3')!;
+  const speechCtrl = createMediaFormController({
+    modality: 'audio',
+    models: [eleven],
+    initialModel: 'elevenlabs-v3',
+    initialPrompt: 'Hello world',
+  });
+  speechCtrl.setVoice('custom_cloned_voice_99');
+  assert.equal(speechCtrl.getState().voice, 'custom_cloned_voice_99');
+  assert.equal(speechCtrl.getState().values.voice, 'custom_cloned_voice_99');
+  speechCtrl.setField('voice', 'another_custom_voice_42');
+  assert.equal(speechCtrl.getState().voice, 'another_custom_voice_42');
+  assert.equal(speechCtrl.getState().values.voice, 'another_custom_voice_42');
+  const speechReq = speechCtrl.buildSubmitRequest([]);
+  assert.equal(speechReq.voice, 'another_custom_voice_42');
+  assert.equal(speechReq.parameters?.voice, undefined, 'voice must stay top-level, not duplicated inside parameters');
+
+  // 2. G3: Video model with firstFrameFollowsInputRatio hides/omits ratio when first_frame is attached
+  const wan = describeKnownModel('wan-2.7')!;
+  assert.equal(wan.video?.firstFrameFollowsInputRatio, true);
+  const videoCtrl = createMediaFormController({
+    modality: 'video',
+    models: [wan],
+    initialModel: 'wan-2.7',
+    initialPrompt: 'A bird taking flight',
+  });
+  assert.equal(videoCtrl.getState().inputImageRatioLocked, false);
+  assert.ok(videoCtrl.getState().fields.some(f => f.key === 'ratio'));
+  videoCtrl.addReference({ kind: 'image', role: 'first_frame', assetId: 'ma_first_1' });
+  assert.equal(videoCtrl.getState().inputImageRatioLocked, true);
+  assert.equal(videoCtrl.getState().fields.some(f => f.key === 'ratio'), false, 'ratio field hidden while locked to first_frame');
+  assert.equal(videoCtrl.getState().values.ratio, undefined);
+  assert.equal(videoCtrl.getState().validation.ok, true);
+  const videoReq = videoCtrl.buildSubmitRequest();
+  assert.equal(videoReq.parameters?.ratio, undefined, 'ratio omitted when first_frame locks input ratio');
+
+  // 3. G5: buildEstimateRequest preserves size/operation/taskOperation & /server handleEstimate forwards them
+  const seedream = describeKnownModel('seedream-5.5')!;
+  const imgCtrl = createMediaFormController({
+    modality: 'image',
+    models: [seedream],
+    initialModel: 'seedream-5.5',
+    initialPrompt: 'Edit this photo',
+  });
+  imgCtrl.addReference({ kind: 'image', assetId: 'ma_img_1' });
+  const imgEst = imgCtrl.buildEstimateRequest();
+  assert.equal(imgEst?.operation, 'edits');
+  assert.equal(imgEst?.inputImages, 1);
+
+  let capturedEstimateBody: Record<string, unknown> | undefined;
+  const mockClient = createMediaClient({
+    baseUrl: 'https://amr.example.test',
+    auth: 'tok_est',
+    fetcher: async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/pricing/estimate')) {
+        capturedEstimateBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({ credits: 320, exact: true, is_estimate: false }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: 'unexpected' }), { status: 404 });
+    },
+  });
+  const handler = createMediaServerHandler({ client: mockClient, basePath: '/api/media' });
+  const estRes = await handler(
+    new Request('https://site.test/api/media/estimate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'seedream-5.5',
+        operation: 'edits',
+        taskOperation: 'image_to_model',
+        mode: 'exact',
+        size: '2048x2048',
+        resolution: '2K',
+        ratio: '1:1',
+        audio: 'on',
+        webSearch: true,
+        highThinking: false,
+      }),
+    }),
+  );
+  assert.equal(estRes.status, 200);
+  assert.equal(capturedEstimateBody?.operation, 'edits');
+  assert.equal(capturedEstimateBody?.task_operation, 'image_to_model');
+  assert.equal(capturedEstimateBody?.mode, 'exact');
+  assert.equal(capturedEstimateBody?.size, '2048x2048');
+  assert.equal(capturedEstimateBody?.resolution, '2K');
+  assert.equal(capturedEstimateBody?.audio, 'on');
+  assert.equal(capturedEstimateBody?.web_search, true);
+  assert.equal(capturedEstimateBody?.high_thinking, false);
 });
