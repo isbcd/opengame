@@ -91,7 +91,7 @@ export function buildGameContextTags(
   game: { [K in 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer']?: GameCard[K] | null } & { playableAd?: boolean },
   t: (text: string) => string,
   explicitOptionKeys: readonly string[] = [],
-  moneyMode?: boolean,
+  gameFormatLabel?: string,
 ): SuperAgentContextTag[] {
   const source = (key: string): 'explicit' | 'default' => explicitOptionKeys.includes(key) ? 'explicit' : 'default';
   const tags: SuperAgentContextTag[] = [{ kind: 'mode', optionKey: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent', source: source('mode') }];
@@ -100,8 +100,8 @@ export function buildGameContextTags(
   if (game.style) add('gameStyle', t(styleLabels[game.style]));
   if (game.setting) add('gameSetting', t(worldSettingLabels[game.setting]));
   if (game.orientation) add('gameOrientation', game.orientation === 'portrait' ? '9:16' : '16:9');
-  if (moneyMode !== undefined) {
-    add('gamePlayableAd', t(moneyMode ? 'Ad-revenue game' : 'Viral game'));
+  if (gameFormatLabel !== undefined) {
+    add('gamePlayableAd', gameFormatLabel);
   } else if (game.playableAd || explicitOptionKeys.includes('gamePlayableAd')) {
     add('gamePlayableAd', game.playableAd ? t('Playable ad') : `${t('Playable ad')}: ${t('Off')}`);
   }

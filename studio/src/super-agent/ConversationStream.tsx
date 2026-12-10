@@ -1985,8 +1985,10 @@ export function ConversationStream({
         if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
       const activeModeOptions = modeOptionsRef.current;
-      const moneyMode = canChoosePlayableAd(activeModeOptions) ? activeModeOptions.gamePlayableAd : undefined;
-      const gameContextKeys = moneyMode === undefined
+      const gameFormatLabel = canChoosePlayableAd(activeModeOptions)
+        ? t(activeModeOptions.gamePlayableAd ? 'Ad-revenue game' : 'Viral game')
+        : undefined;
+      const gameContextKeys = gameFormatLabel === undefined
         ? activeModeOptions.explicitOptionKeys?.filter(key => key !== 'gamePlayableAd')
         : activeModeOptions.explicitOptionKeys;
       const snap = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
@@ -2109,7 +2111,7 @@ export function ConversationStream({
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, moneyMode),
+          contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, gameFormatLabel),
           mode: 'game',
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
@@ -2283,7 +2285,7 @@ export function ConversationStream({
           const contextTags: SuperAgentContextTag[] = [
             ...buildGameContextTags(
               { ...effectiveGameForInstructions, playableAd: isPlayableAd(activeModeOptions) || Boolean(effectiveGameForInstructions.playableAd) },
-              t, gameContextKeys, moneyMode,
+              t, gameContextKeys, gameFormatLabel,
             ),
             ...(selectedTemplate
               ? [{ kind: 'param' as const, optionKey: 'gameTemplate', source: activeModeOptions.explicitOptionKeys?.includes('gameTemplate') ? 'explicit' as const : 'default' as const, label: `${t('Remix', undefined, 'game')} · ${localizedGameTitle(selectedTemplate, locale)}` }]
