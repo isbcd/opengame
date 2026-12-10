@@ -18,7 +18,7 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: var(--motion-space-24) var(--motion-space-16) var(--motion-space-16);
+  padding: var(--motion-space-32) var(--motion-space-16) var(--motion-space-16);
   border: 1px solid transparent;
   border-radius: var(--motion-radius-xl);
   background:
@@ -51,6 +51,12 @@
     inset 0 1px 0 color-mix(in srgb, var(--motion-strong) 8%, transparent),
     var(--motion-shadow-md);
   text-align: center;
+}
+
+.dismiss {
+  position: absolute;
+  inset-block-start: var(--motion-space-4);
+  inset-inline-end: var(--motion-space-4);
 }
 
 .body {
