@@ -631,7 +631,8 @@ describe('Cloud OpenDesignModelGateway (@opendesignai/media-sdk integration)', (
     );
   });
 
-  it('Hono /motion-api/media-sdk BFF mount forwards multi-tenant estimate fields and enforces cross-workspace task isolation', async () => {
+  it('Hono /motion-api/media-sdk BFF mount forwards multi-tenant estimate fields and enforces multi-pod fail-closed workspace isolation', async () => {
+    const sharedCache = createMemoryCache();
     const estimateBodies: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = [];
     const fetcher: typeof fetch = async (input, init = {}) => {
       const url = String(input);
@@ -655,32 +656,39 @@ describe('Cloud OpenDesignModelGateway (@opendesignai/media-sdk integration)', (
       return new Response(null, { status: 404 });
     };
 
-    const gateway = new OpenDesignModelGateway({
-      apiUrl: 'https://amr.example.test',
-      linkUrl: 'https://link.example.test',
-      internalToken: 's2s-secret',
-      fetcher,
-    });
+    const makePodApp = (getWorkspace: () => string) => {
+      const gw = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 's2s-secret',
+        fetcher,
+        cache: sharedCache,
+      });
+      const app = new Hono<AuthEnv>();
+      app.use('/motion-api/media-sdk/*', async (c, next) => {
+        const ws = getWorkspace();
+        c.set('auth', {
+          userId: `user-${ws}`,
+          workspaceId: ws,
+          externalWorkspaceId: `ext-${ws}`,
+          externalUserId: `ext-u-${ws}`,
+          role: 'owner',
+          scopes: ['media:write', 'media:read'],
+        } as unknown as AuthEnv['Variables']['auth']);
+        await next();
+      });
+      app.route(
+        '/motion-api/media-sdk',
+        createMediaSdkRoutes({ gateway: gw, basePath: '/motion-api/media-sdk', livePublicCatalog: false }),
+      );
+      return app;
+    };
 
     let activeWorkspace = 'ws-tenant-a';
-    const app = new Hono<AuthEnv>();
-    app.use('/motion-api/media-sdk/*', async (c, next) => {
-      c.set('auth', {
-        userId: `user-${activeWorkspace}`,
-        workspaceId: activeWorkspace,
-        externalWorkspaceId: `ext-${activeWorkspace}`,
-        externalUserId: `ext-u-${activeWorkspace}`,
-        role: 'owner',
-        scopes: ['media:write', 'media:read'],
-      } as unknown as AuthEnv['Variables']['auth']);
-      await next();
-    });
-    app.route(
-      '/motion-api/media-sdk',
-      createMediaSdkRoutes({ gateway, basePath: '/motion-api/media-sdk', livePublicCatalog: false }),
-    );
+    const podA = makePodApp(() => activeWorkspace);
+    const podB = makePodApp(() => activeWorkspace);
 
-    const estRes = await app.request('https://cloud.test/motion-api/media-sdk/estimate', {
+    const estRes = await podA.request('https://cloud.test/motion-api/media-sdk/estimate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -699,18 +707,32 @@ describe('Cloud OpenDesignModelGateway (@opendesignai/media-sdk integration)', (
     assert.equal(estimateBodies[0].headers['x-workspace-team-id'], 'ext-ws-tenant-a');
     assert.equal(estimateBodies[0].headers['authorization'], undefined);
 
-    // Submit as tenant A, then verify tenant B gets 403 forbidden on GET /tasks
-    const submitRes = await app.request('https://cloud.test/motion-api/media-sdk/tasks', {
+    // 1. Submit as tenant A on Pod A (persists ownership into shared Redis cache)
+    const submitRes = await podA.request('https://cloud.test/motion-api/media-sdk/tasks', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ modality: 'image', model: 'seedream-5.5', prompt: 'hello' }),
     });
     assert.equal(submitRes.status, 202);
 
+    // 2. Peer Pod B allows tenant A via shared Redis cache
+    const sameTenantPeerRes = await podB.request(
+      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_cloud_bff_1',
+    );
+    assert.equal(sameTenantPeerRes.status, 200);
+
+    // 3. Peer Pod B rejects tenant B with 403 forbidden
     activeWorkspace = 'ws-tenant-b';
-    const crossTenantRes = await app.request(
+    const crossTenantRes = await podB.request(
       'https://cloud.test/motion-api/media-sdk/tasks/image/mit_cloud_bff_1',
     );
     assert.equal(crossTenantRes.status, 403);
+
+    // 4. Fail-closed: unknown / unregistered taskId is rejected with 403 forbidden
+    activeWorkspace = 'ws-tenant-a';
+    const unknownTaskRes = await podB.request(
+      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_never_registered',
+    );
+    assert.equal(unknownTaskRes.status, 403);
   });
 });

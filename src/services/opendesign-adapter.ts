@@ -1342,4 +1342,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   getMediaSdkTenantHeaders(ctx: GatewayCallContext): Record<string, string> {
     return this.buildTenantHeaders(ctx);
   }
+
+  /** Expose the shared Redis/memory cache backing multi-pod throttle and BFF task ownership. */
+  getMediaSdkCache(): ModelCatalogCache | undefined {
+    return this.cache;
+  }
 }
