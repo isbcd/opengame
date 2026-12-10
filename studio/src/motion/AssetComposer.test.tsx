@@ -1362,7 +1362,7 @@ it('blends 2 to 5 references: blocks submit below two with a hint, numbers each 
   expect(submit().disabled).toBe(true);
   expect(hint()).not.toBeNull();
   expect(translate).toHaveBeenCalledWith('Add at least {min} images to blend ({count}/{min}).', { min: 2, count: 1 });
-  expect(container.querySelectorAll('.om-scene-source-index')).toHaveLength(1);
+  expect(container.querySelectorAll('.om-dock-prompt-row .om-scene-source-file')).toHaveLength(1);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Two references without a prompt: the blend instruction is required.
@@ -1371,17 +1371,16 @@ it('blends 2 to 5 references: blocks submit below two with a hint, numbers each 
   expect(submit().disabled).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
-  // Two references and a prompt: numbered badges sit beside (not on) the remove control and the request is sent.
+  // Blend references keep their accessible order without drawing numbers over the images.
   translate.mockClear();
   await renderFeature('image-blend', { prompt: 'Place the speaker from Image 1 on the table in Image 2.', model: 'opendesign:single-ref-editor', references: [reference('one'), reference('two')] });
   expect(hint()).toBeNull();
   const tiles = [...container.querySelectorAll('.om-scene-source-file[data-layout="grid"]')];
   expect(tiles).toHaveLength(2);
   tiles.forEach(tile => {
-    const badge = tile.querySelector('.om-scene-source-index')!;
-    expect(badge).not.toBeNull();
-    expect(badge.closest('button')).toBeNull();
-    expect(tile.querySelector('.om-scene-source-remove')?.contains(badge)).toBe(false);
+    expect(tile.querySelector('.om-scene-source-index, .om-video-ref-index')).toBeNull();
+    expect(tile.querySelector('.sr-only')?.textContent).toBe('Image {index}');
+    expect(tile.querySelector('.om-scene-source-remove')).not.toBeNull();
   });
   expect(translate).toHaveBeenCalledWith('Image {index}', { index: 1 });
   expect(translate).toHaveBeenCalledWith('Image {index}', { index: 2 });
@@ -1712,6 +1711,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     models: [existing.sunburst, existing.singleRef],
     status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
   };
+  const addButton = () => container.querySelector<HTMLButtonElement>('.om-dock-add-btn')!;
   const oneRef = [reference('hero-1')];
   const fiveRefs = ['hero-1', 'hero-2', 'hero-3', 'hero-4', 'hero-5'].map(id => reference(id));
 
@@ -1720,7 +1720,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Hides Upload/Choose once all 5 Image blend slots are filled.
@@ -1728,7 +1728,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).toBeNull();
+  expect(addButton().disabled).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Before provider setup (!selected), Image blend still allows attaching up to 5 images.
@@ -1737,7 +1737,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // While catalog is still loading (undefined), Image blend falls back to its 5-image limit.
@@ -1746,7 +1746,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // A pinned 1-ref model is never used for blending; Sunburst runs it instead.
@@ -1755,7 +1755,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     destination: mediaEditorDestination('image-blend'),
   }} />));
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')?.textContent).toContain('GPT Image 2.6 Sunburst');
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // When only a 1-ref model exists, nothing can blend: attaching stays open to the feature's limit but generation is blocked.
@@ -1764,7 +1764,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled ?? true).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
@@ -1773,9 +1773,9 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('remove-background'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).toBeNull();
+  expect(addButton().disabled).toBe(true);
   expect(container.querySelector('.om-scene-source-count')).toBeNull();
-  expect(container.querySelector('.om-scene-source-files')?.getAttribute('data-layout')).toBeNull();
+  expect(container.querySelector('.om-dock-prompt-row .om-scene-source-file[data-layout="grid"] img')).not.toBeNull();
 });
 
 it('shows reference quota counter, compact thumbnail grid, drag/paste upload, stable uploading button, and no model-switch notice on Image blend', async () => {
@@ -1806,7 +1806,7 @@ it('shows reference quota counter, compact thumbnail grid, drag/paste upload, st
   expect(container.querySelector('.om-scene-source-count')?.textContent).toBe('1 / 5');
   expect(container.querySelector('.om-scene-source-files')?.getAttribute('data-layout')).toBe('grid');
   expect(container.querySelector('.om-scene-source-file')?.getAttribute('data-layout')).toBe('grid');
-  expect(container.querySelector('.om-source-hint')?.textContent).toBe('Drop or paste images here');
+  expect(container.querySelector('.om-dock-source .om-source-actions')).toBeNull();
 
   // Dragging & dropping image files onto the reference section triggers onUploadFiles.
   const sourceSection = container.querySelector<HTMLElement>('.om-scene-source')!;
@@ -1862,9 +1862,10 @@ it('shows reference quota counter, compact thumbnail grid, drag/paste upload, st
     draft={{ modality: 'image', prompt: 'Hero in Tokyo', model: existing.singleRef.id, references: [reference('hero-1')] }}
     studio={studio}
   />));
-  const uploadingBtn = container.querySelector<HTMLButtonElement>('.om-source-actions button')!;
+  const uploadingBtn = container.querySelector<HTMLButtonElement>('.om-dock-add-btn')!;
   expect(uploadingBtn.disabled).toBe(true);
-  expect(uploadingBtn.textContent).toBe('Uploading…');
+  expect(uploadingBtn.getAttribute('aria-label')).toBe('Uploading…');
+  expect(uploadingBtn.getAttribute('aria-busy')).toBe('true');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
 
   // Image blend never selects a 1-ref model, so growing from 1 -> 2 references keeps Sunburst without a switch notice.
@@ -2898,7 +2899,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(onCreated).toHaveBeenCalledTimes(2);
 });
 
-it('keeps references above the Image prompt card, embeds mode tabs above the prompt and supports typed @ mentions', async () => {
+it('shows reference thumbnails inside the Image composer between the mode tabs and prompt and supports typed @ mentions', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const flare: Model = {
     id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
@@ -2927,10 +2928,15 @@ it('keeps references above the Image prompt card, embeds mode tabs above the pro
 
   await act(async () => renderDock());
   const dockRoot = container.querySelector('.om-image-dock-composer')!;
-  const card = dockRoot.querySelector('.om-dock-above-tray + .om-image-dock-card');
-  expect(card).not.toBeNull();
-  expect(card!.querySelector('.om-image-dock-scenes + .om-dock-prompt-row textarea')).not.toBeNull();
-  expect(card!.querySelector('.om-image-dock-scenes .om-dock-scene-tabs')).not.toBeNull();
+  const card = dockRoot.querySelector('.om-image-dock-card')!;
+  const promptRow = card.querySelector('.om-image-dock-scenes + .om-dock-prompt-row')!;
+  expect(promptRow.querySelector('.om-dock-source .om-scene-source-file img')).not.toBeNull();
+  expect(promptRow.querySelector('.om-dock-source ~ textarea')).not.toBeNull();
+  expect(promptRow.querySelector('.om-scene-source-index, .om-video-ref-index, .om-scene-source-header')).toBeNull();
+  expect(dockRoot.querySelector('.om-dock-above-tray .om-scene-source')).toBeNull();
+  expect(card.querySelectorAll('button[aria-label="Choose an asset"]')).toHaveLength(1);
+  expect(card.querySelector('.om-dock-source button.om-unified-add-btn')).toBeNull();
+  expect(card.querySelector('.om-image-dock-scenes .om-dock-scene-tabs')).not.toBeNull();
   // No explicit @ button clutters the Image dock prompt row.
   expect(container.querySelector('.om-dock-mention-btn')).toBeNull();
 

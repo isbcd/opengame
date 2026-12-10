@@ -155,7 +155,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : 0;
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
-  const gridReferences = Boolean(mediaWorkspace && attachableReferences > 1);
+  const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
     if (draft.references.some(item => item.reference.role === 'first_frame' || item.reference.role === 'last_frame')) return 'frames';
     if (draft.references.some(item => item.reference.role === 'reference')) return 'reference';
@@ -917,9 +917,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         return mediaWorkspace ? (gridReferences ? <div key={key} className="om-scene-source-file" data-layout="grid" title={item.name}>
           <img src={assetMediaUrl(assetId, versionId)} alt="" />
           {feature === 'image-blend' ? (
-            <span className="om-scene-source-index">{t('Image {index}', { index: index + 1 })}</span>
-          ) : isDock ? (
-            <span className="om-video-ref-index" aria-hidden="true">@{index + 1}</span>
+            <span className={isDock ? 'sr-only' : 'om-scene-source-index'}>{t('Image {index}', { index: index + 1 })}</span>
           ) : null}
           <span className="om-sr-only">{item.name}</span>
           <IconButton variant="plain" className="om-scene-source-remove" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
@@ -935,6 +933,32 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
 
   const renderReferenceSection = () => {
     if (!showReferenceSection || !scene) return null;
+    const blendHint = missingBlendReferences && (
+      <p className={cn('om-muted om-scene-source-status', isDock && draft.references.length > 0 && 'sr-only')} role="status">
+        <RemixIcon name="information-line" size={14} />
+        {t('Add at least {min} images to blend ({count}/{min}).', { min: minimumReferences, count: draft.references.length })}
+      </p>
+    );
+    if (isDock) {
+      return (
+        <section className="om-scene-source om-dock-source" aria-label={t('Reference media')}
+          data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
+          onDragEnter={handleReferenceDragEnter} onDragOver={handleReferenceDragOver} onDragLeave={handleReferenceDragLeave} onDrop={handleReferenceDrop}>
+          {renderReferenceThumbnails()}
+          {draft.references.length > 0 && attachableReferences > 1 && (
+            <div className="om-dock-ref-actions">
+              <span className="om-scene-source-count">{draft.references.length} / {attachableReferences}</span>
+              {draft.references.length > 1 && (
+                <Button variant="plain" className="om-video-card-reset" onClick={() => setDraft(current => ({ ...current, references: [] }))}>
+                  {t('Reset')}
+                </Button>
+              )}
+            </div>
+          )}
+          {blendHint}
+        </section>
+      );
+    }
     if (isVideoSidebar) {
       const clearReferences = () => setDraft(current => ({ ...current, references: [] }));
       const removeReference = (target: AssetDraft['references'][number]) => setDraft(current => ({
@@ -1146,20 +1170,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
 
     return (
-      <section className={isDock ? 'om-scene-source om-dock-source' : 'om-scene-source'} data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
+      <section className="om-scene-source" data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
         onDragEnter={handleReferenceDragEnter} onDragOver={handleReferenceDragOver} onDragLeave={handleReferenceDragLeave} onDrop={handleReferenceDrop}>
         <div className="om-scene-source-header">
           <h3 className="om-eyebrow">{t(imageWorkspace ? 'Reference media' : scene.modality === 'video' ? 'First frame' : needsImage(scene) ? 'Reference asset' : 'Reference image')}</h3>
           <div className="om-video-card-actions">
             {attachableReferences > 1 && <span className="om-eyebrow om-scene-source-count">{draft.references.length} / {attachableReferences}</span>}
-            {isDock && draft.references.length > 0 && (
-              <Button variant="plain" className="om-video-card-reset" onClick={() => setDraft(current => ({ ...current, references: [] }))}>
-                {t('Reset')}
-              </Button>
-            )}
           </div>
         </div>
-        <div className={isDock ? 'om-dock-source-row' : undefined}>
+        <div>
           {renderReferenceThumbnails()}
           {draft.references.length < attachableReferences && (
             <div className="om-source-actions" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
@@ -1175,10 +1194,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             </div>
           )}
         </div>
-        {missingBlendReferences && <p className="om-muted om-scene-source-status" role="status">
-          <RemixIcon name="information-line" size={14} />
-          {t('Add at least {min} images to blend ({count}/{min}).', { min: minimumReferences, count: draft.references.length })}
-        </p>}
+        {blendHint}
       </section>
     );
   };
@@ -1268,15 +1284,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )),
     );
     const hasDockNotices = Boolean(providerNotice || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
-    const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
-      {hasDockAboveTray && (
+      {(hasDockNotices || hasDockCapabilityControls) && (
         <div className="om-dock-above-tray">
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
-          {showDockReferenceStrip && renderReferenceSection()}
           {providerNotice}
           {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
@@ -1304,6 +1318,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             </div>
           )}
           <div className="om-dock-prompt-row">
+            {showDockReferenceStrip && renderReferenceSection()}
             <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
             <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt om-dock-prompt-input" rows={2} />
             {mentionOpen && draft.references.length > 0 && (
@@ -1334,7 +1349,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   <IconButton
                     variant="ghost"
                     className="om-dock-add-btn"
-                    aria-label={t('Choose an asset')}
+                    aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
+                    aria-busy={uploadingReferences || undefined}
                     disabled={uploadingReferences || draft.references.length >= attachableReferences}
                     onClick={() => onReference()}
                     icon={<RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={17} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />}
