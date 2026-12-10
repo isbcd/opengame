@@ -1795,4 +1795,26 @@ test('Form controller preserves custom voice IDs, syncs setField("voice"), locks
   assert.equal(capturedEstimateBody?.audio, 'on');
   assert.equal(capturedEstimateBody?.web_search, true);
   assert.equal(capturedEstimateBody?.high_thinking, false);
+
+  // 4. Audio estimate guard: avoid firing unpriceable AMR 500 requests before speech text or music duration is set
+  const speechEstCtrl = createMediaFormController({
+    modality: 'audio',
+    models: [describeKnownModel('byteplus-tts-2')!],
+    initialModel: 'byteplus-tts-2',
+    initialPrompt: '',
+  });
+  assert.equal(speechEstCtrl.buildEstimateRequest(), null, 'empty speech prompt skips estimate');
+  speechEstCtrl.setPrompt('你好世界');
+  assert.deepEqual(speechEstCtrl.buildEstimateRequest(), { model: 'byteplus-tts-2', inputCharacters: 4 });
+
+  const musicEstCtrl = createMediaFormController({
+    modality: 'audio',
+    models: [describeKnownModel('elevenlabs-music-v2')!],
+    initialModel: 'elevenlabs-music-v2',
+    initialPrompt: 'upbeat synthwave',
+  });
+  musicEstCtrl.setField('duration', undefined);
+  assert.equal(musicEstCtrl.buildEstimateRequest(), null, 'music without duration skips estimate');
+  musicEstCtrl.setField('music_length_ms', 15000);
+  assert.deepEqual(musicEstCtrl.buildEstimateRequest(), { model: 'elevenlabs-music-v2', audioDurationMillis: 15000 });
 });

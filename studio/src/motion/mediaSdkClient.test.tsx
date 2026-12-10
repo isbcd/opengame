@@ -88,6 +88,55 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
       model: byokFalModel,
       parameters: { image_size: 'square' },
     })).toBeNull();
+
+    const speechModel: Model = {
+      id: 'account:byteplus-tts-2',
+      provider: 'account',
+      modelId: 'byteplus-tts-2',
+      label: 'BytePlus TTS 2.0',
+      modality: 'audio',
+      mode: 'text-to-speech',
+    };
+    expect(buildOpenGameEstimateRequest({ model: speechModel, prompt: '' })).toBeNull();
+    expect(buildOpenGameEstimateRequest({ model: speechModel, prompt: '你好世界' })).toEqual({
+      model: 'byteplus-tts-2',
+      inputCharacters: 4,
+    });
+
+    const musicModel: Model = {
+      id: 'account:elevenlabs-music-v2',
+      provider: 'account',
+      modelId: 'elevenlabs-music-v2',
+      label: 'Eleven Music v2',
+      modality: 'audio',
+      mode: 'text-to-audio',
+    };
+    expect(buildOpenGameEstimateRequest({ model: musicModel, parameters: {} })).toBeNull();
+    expect(buildOpenGameEstimateRequest({ model: musicModel, parameters: { music_length_ms: 15000 } })).toEqual({
+      model: 'elevenlabs-music-v2',
+      audioDurationMillis: 15000,
+    });
+
+    const happywanModel: Model = {
+      id: 'account:happywan',
+      provider: 'account',
+      modelId: 'happywan',
+      label: 'HappyWan',
+      modality: 'video',
+      mode: 'text-to-video',
+      nativeOptions: {
+        ratios: ['16:9', '9:16'],
+        resolutions: ['720p', '480p'],
+        durations: [5, 10],
+      },
+      defaults: { ratio: '16:9', resolution: '720p', duration: 5 },
+    };
+    expect(buildOpenGameEstimateRequest({ model: happywanModel, parameters: {} })).toEqual({
+      model: 'happywan',
+      ratio: '16:9',
+      resolution: '720p',
+      duration: 5,
+    });
   });
 
   it('fetches live pre-flight credit estimates via @opendesignai/media-sdk/react', async () => {

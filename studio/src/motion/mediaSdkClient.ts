@@ -15,6 +15,7 @@ import {
 } from '@opendesignai/media-sdk/browser';
 import { useMediaEstimate } from '@opendesignai/media-sdk/react';
 import type { Model } from '../../../shared/gateway';
+import { generationOptions } from '../../../shared/generation-options';
 import { isOpenDesignProvider } from './imageMenuModels';
 
 export const OPENGAME_MEDIA_SDK_BASE_URL = '/motion-api/media-sdk';
@@ -39,7 +40,19 @@ export function buildOpenGameEstimateRequest(input: {
   const bareModel = model.modelId?.trim();
   if (!bareModel) return null;
 
-  const params = parameters ?? {};
+  const rawParams = parameters ?? {};
+  // Fill SDK-normalized model defaults (e.g. video resolution/ratio/duration) so initial page-load
+  // estimates match displayed UI defaults without ever throwing on partial/in-progress user drafts.
+  const params: Record<string, unknown> = { ...rawParams };
+  const schema = generationOptions(model, Boolean(referenceCount && referenceCount > 0));
+  for (const field of schema?.fields ?? []) {
+    if (field.key === 'size' && (params.aspect_ratio !== undefined || params.ratio !== undefined || params.resolution !== undefined)) {
+      continue;
+    }
+    if (params[field.key] === undefined && field.default !== undefined) {
+      params[field.key] = field.default;
+    }
+  }
   const resolution = typeof params.resolution === 'string' && params.resolution.trim()
     ? params.resolution.trim()
     : undefined;
@@ -72,6 +85,11 @@ export function buildOpenGameEstimateRequest(input: {
   const inputCharacters = model.modality === 'audio' && model.mode === 'text-to-speech' && typeof prompt === 'string' && prompt.trim().length > 0
     ? prompt.trim().length
     : undefined;
+  // AMR's pricing estimator rejects speech without inputCharacters and music/sfx without audioDurationMillis.
+  if (model.modality === 'audio') {
+    if (model.mode === 'text-to-speech' && !inputCharacters) return null;
+    if (model.mode !== 'text-to-speech' && !audioDurationMillis) return null;
+  }
   const operation: 'generations' | 'edits' | undefined =
     model.modality === 'image' && referenceCount && referenceCount > 0 ? 'edits' : undefined;
   const webSearch = typeof params.web_search === 'boolean' ? params.web_search : undefined;

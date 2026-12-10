@@ -897,10 +897,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
+  const mergedEstimateParameters = useMemo(
+    () => ({ ...activeDefaultValues, ...parameters.values }),
+    [activeDefaultValues, parameters.values],
+  );
   const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
     active: active && !accountNotIncluded && Boolean(selected),
     model: selected,
-    parameters: { ...activeDefaultValues, ...parameters.values },
+    parameters: mergedEstimateParameters,
     prompt: draft.prompt,
     referenceCount: draft.references.length,
   });

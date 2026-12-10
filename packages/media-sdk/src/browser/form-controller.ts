@@ -818,6 +818,17 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
       const hasVideoInput = state.references.some(r => r.kind === 'video');
       const isSpeechModel = state.modality === 'audio' && state.selectedModel.audio?.audioKind === 'speech';
       const isMusicOrSfx = state.modality === 'audio' && !isSpeechModel;
+      const inputCharacters = isSpeechModel && state.prompt.trim() ? state.prompt.trim().length : undefined;
+      const rawMusicMs =
+        typeof vals.music_length_ms === 'number' && Number.isFinite(vals.music_length_ms) && vals.music_length_ms > 0
+          ? Math.round(vals.music_length_ms)
+          : undefined;
+      const audioDurationMillis = isMusicOrSfx
+        ? (rawMusicMs ?? (duration !== undefined ? Math.round(duration * 1000) : undefined))
+        : undefined;
+      // Avoid firing unpriceable audio requests before required speech text or music duration is set.
+      if (isSpeechModel && !inputCharacters) return null;
+      if (isMusicOrSfx && !audioDurationMillis) return null;
       const operation: 'generations' | 'edits' | undefined =
         state.modality === 'image' && imageRefs > 0 ? 'edits' : undefined;
       const taskOperation =
@@ -839,8 +850,8 @@ export function createMediaFormController(options: MediaFormControllerOptions): 
         ...(quality ? { quality } : {}),
         ...(webSearch !== undefined ? { webSearch } : {}),
         ...(highThinking !== undefined ? { highThinking } : {}),
-        ...(isSpeechModel && state.prompt.trim() ? { inputCharacters: state.prompt.trim().length } : {}),
-        ...(isMusicOrSfx && duration !== undefined ? { audioDurationMillis: Math.round(duration * 1000) } : {}),
+        ...(inputCharacters ? { inputCharacters } : {}),
+        ...(audioDurationMillis ? { audioDurationMillis } : {}),
       };
     },
   };
