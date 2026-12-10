@@ -9,14 +9,13 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
-import type { ModelSelection, SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
+import type { ModelSelection, SessionSettings, SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import type { PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import {
   PILOT_MODEL_SWITCH_MESSAGES,
   pilotModelSwitchRequestId,
-  type PilotSessionSettings,
 } from '../gateway/cloud/pilot/settings.ts';
 import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
@@ -82,7 +81,7 @@ class FakePilot {
   readonly sentModels: (ModelSelection | undefined)[] = [];
   readonly mediaPolicies: Array<PilotSendInputOptions['mediaPolicy']> = [];
   readonly texts: string[] = [];
-  readonly settingsCalls: { sessionId: string; settings: PilotSessionSettings; requestId: string }[] = [];
+  readonly settingsCalls: { sessionId: string; settings: SessionSettings; requestId: string }[] = [];
   settingsErrors: (Error | string)[] = [];
   onSettingsCall?: () => Promise<void> | void;
   models = [{ provider: 'vela', id: 'model-a', label: 'Model A', default: true }];
@@ -167,7 +166,7 @@ class FakePilot {
     };
   }
 
-  updateSettings(sessionId: string, settings: PilotSessionSettings, requestId = 'settings') {
+  updateSettings(sessionId: string, settings: SessionSettings, requestId = 'settings') {
     return {
       requestId,
       execute: async () => {
@@ -654,6 +653,7 @@ test('every message a cloud turn can end with is translated in every language', 
     PILOT_MESSAGES.rateLimited, PILOT_MESSAGES.temporarilyUnavailable, PILOT_MESSAGES.queueTimeout, PILOT_MESSAGES.stepLimit, PILOT_MESSAGES.modelUnavailable,
     PILOT_MESSAGES.unavailable, PILOT_MESSAGES.previousTurnRunning, PILOT_MESSAGES.mediaPolicyChanged,
     PILOT_MESSAGES.quotaExceeded, PILOT_MESSAGES.authFailed, PILOT_MESSAGES.noWorkspaceAccess, PILOT_MESSAGES.modelNotEntitled,
+    PILOT_MODEL_SWITCH_MESSAGES.unavailable,
     PILOT_MODEL_SWITCH_MESSAGES.switchUnavailable, PILOT_MODEL_SWITCH_MESSAGES.sessionNotFound,
     PILOT_MODEL_SWITCH_MESSAGES.switchConflict, PILOT_MODEL_SWITCH_MESSAGES.sessionRequired,
     'Could not reach the running conversation right now. Try again in a moment.',
@@ -3665,8 +3665,8 @@ test('OPEND-6402 HTTP route: POST /cloud-api/super-agent/chats/:id/model returns
       },
       body: JSON.stringify(body),
     });
+  const conversations = superAgentConversations(store);
   try {
-    const conversations = superAgentConversations(store);
     const chat = await conversations.create({ title: 'HTTP model switch' });
 
     // Idle switch via HTTP.
@@ -3706,8 +3706,8 @@ test('OPEND-6402 HTTP route: POST /cloud-api/super-agent/chats/:id/model returns
     pilot.emit(reply('1', 'Done'));
     pilot.finish(req1, 'completed');
     await conversations.waitForChat(chat.id);
-    await conversations.close();
   } finally {
+    await conversations.close();
     await new Promise<void>(resolve => srv.close(() => resolve()));
     process.env = saved;
   }

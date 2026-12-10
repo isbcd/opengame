@@ -7,34 +7,11 @@
  * The request ID (`og-model:<chatId>:<seq>`) is persisted before calling Pilot so retries
  * after uncertain or network failures reuse the same deduplication key.
  */
-import type { ModelSelection } from '@powerformer-internal/pilot-sdk';
+import type { ModelSelection, PilotClient, SessionSettings } from '@powerformer-internal/pilot-sdk';
 import type { SuperAgentChat } from '../../../shared/super-agent.ts';
 import { observePilotRequest } from '../../../src/observability/metrics.ts';
 import { CloudTurnError } from './models.ts';
 import { PILOT_MESSAGES } from './run.ts';
-
-/**
- * TEMPORARY (remove after upgrading to `@powerformer-internal/pilot-sdk` 0.7.0):
- * Minimal structural contract matching Pilot SDK 0.7.0 `SessionSettings`.
- */
-export type PilotSessionSettings = {
-  model: ModelSelection;
-};
-
-/**
- * TEMPORARY (remove after upgrading to `@powerformer-internal/pilot-sdk` 0.7.0):
- * Minimal structural contract matching Pilot SDK 0.7.0 `PilotClient.updateSettings`.
- */
-export type PilotSettingsClient = {
-  updateSettings(
-    id: string,
-    settings: PilotSessionSettings,
-    requestId?: string,
-  ): {
-    requestId: string;
-    execute: (signal?: AbortSignal) => Promise<{ commandId: string }>;
-  };
-};
 
 /** Deadline for one `updateSettings` call to Pilot. */
 export const PILOT_SETTINGS_DEADLINE_MS = 15_000;
@@ -44,7 +21,7 @@ export const PILOT_MODEL_SWITCH_MESSAGES = {
   modelNotEntitled: PILOT_MESSAGES.modelNotEntitled,
   noWorkspaceAccess: PILOT_MESSAGES.noWorkspaceAccess,
   rateLimited: PILOT_MESSAGES.rateLimited,
-  unavailable: PILOT_MESSAGES.sendUncertain,
+  unavailable: 'Could not reach the cloud Agent. Try again.',
   switchUnavailable: 'Switching models is not available right now.',
   sessionNotFound: 'The cloud Agent session is no longer active. Send a message to continue.',
   switchConflict: 'Could not switch the cloud model. Try again.',
@@ -59,15 +36,6 @@ export function pilotModelSwitchRequestId(chatId: string, seq: number): string {
 function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : undefined;
-}
-
-/**
- * TEMPORARY (remove after upgrading to `@powerformer-internal/pilot-sdk` 0.7.0):
- * Narrowing guard until `PilotClient` declares `updateSettings`.
- */
-function settingsClientOf(client: unknown): PilotSettingsClient | null {
-  const candidate = client as Partial<PilotSettingsClient> | null | undefined;
-  return typeof candidate?.updateSettings === 'function' ? (candidate as PilotSettingsClient) : null;
 }
 
 function mapPilotSettingsError(error: unknown): { cloudError: CloudTurnError; clearPending: boolean } {
@@ -136,19 +104,16 @@ export async function applyPilotModelSettings(params: {
   chat: SuperAgentChat;
   sessionId: string;
   model: ModelSelection;
-  client: unknown;
+  client: Pick<PilotClient, 'updateSettings'>;
   persist: (phase: PilotModelSwitchPersistPhase) => Promise<unknown>;
   clientRequestId?: string;
   signal?: AbortSignal;
   deadlineMs?: number;
   log?: (message: string, detail?: Record<string, unknown>) => void;
 }): Promise<void> {
-  const { chat, sessionId, model, persist, clientRequestId, signal, log } = params;
-  const settingsClient = settingsClientOf(params.client);
-  if (!settingsClient) {
-    throw new CloudTurnError(503, 'PILOT_UNAVAILABLE', PILOT_MODEL_SWITCH_MESSAGES.unavailable);
-  }
+  const { chat, sessionId, model, client, persist, clientRequestId, signal, log } = params;
   const deadlineMs = params.deadlineMs ?? PILOT_SETTINGS_DEADLINE_MS;
+  const settings: SessionSettings = { model };
   const previous = chat.remote?.modelSwitch;
   const pending = previous?.pending;
   const reusePending = Boolean(
@@ -180,7 +145,7 @@ export async function applyPilotModelSettings(params: {
     const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
       await observePilotRequest('update_settings', () =>
-        settingsClient.updateSettings(sessionId, { model }, requestId).execute(callSignal),
+        client.updateSettings(sessionId, settings, requestId).execute(callSignal),
       );
     } catch (error) {
       const code = errorCode(error);

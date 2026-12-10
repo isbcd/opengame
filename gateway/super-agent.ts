@@ -3871,7 +3871,10 @@ export class SuperAgentConversations {
 
       const current = await this.get(id);
       if (pilotTurnResumable(current)) {
-        if (runtime) await this.resumePilot(id, runtime);
+        if (runtime) {
+          this.pilotResumeRetryAt.delete(id);
+          await this.resumePilot(id, runtime);
+        }
         const resumed = this.active.get(id);
         if (resumed && !resumed.stopped && resumed.runtimeId === PILOT_RUNTIME_ID) {
           return this.switchModelOnActive(resumed, targetModel, clientRequestId);
@@ -3956,8 +3959,12 @@ export class SuperAgentConversations {
       persist: async phase => {
         const liveHere = !active.stopped && !active.deleted && this.active.get(id) === active;
         if (liveHere) {
-          const fenced = await this.persist(active, true);
-          if (!fenced) return;
+          const saved = await this.persist(active, true);
+          if (saved === 'saved') return;
+          if (saved === 'failed') {
+            if (phase === 'before') throw conversationSaveFailed();
+            if (!active.stopped && !active.deleted) return;
+          }
         }
         if (phase === 'before') {
           throw new CloudTurnError(
