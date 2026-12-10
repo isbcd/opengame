@@ -313,10 +313,11 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign });
   // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
   const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
-  // hw_06: a HappyWan row the account cannot run names what Plus gives; it shares the locked rows' entry.
+  // hw_06: a HappyWan row the account cannot run names what Plus gives; it shares the locked rows' entry. Lite is left
+  // without a note: whether it opens to Free is not decided.
   const happyWanFields = yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign, targetTier: 'plus' });
   const happyWanNote = (model: Model, state: TierBadgeState) => model.modality === 'video' && (state.locked || Boolean(accountPrompt))
-    && isHappyWanModel(model.id, model.modelId, label(model));
+    && isHappyWanModel(model.id, model.modelId, label(model)) && !/lite/i.test(`${model.modelId} ${label(model)}`);
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
