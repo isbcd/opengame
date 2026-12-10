@@ -13,10 +13,12 @@ import {
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   sanitizeSuperAgentChoiceCard,
   stripStreamingChoiceCardFence,
@@ -64,10 +66,12 @@ export {
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   sanitizeSuperAgentChoiceCard,
   stripStreamingChoiceCardFence,
@@ -701,6 +705,8 @@ export type SuperAgentMessage = {
   artifactIds?: string[];
   /** Assistant turns only: structured Turn 1 creative alignment Choice Card. */
   choiceCard?: SuperAgentChoiceCard;
+  /** Ephemeral live-snapshot flag while a Choice Card fence is actively streaming (never persisted). */
+  choiceCardStreaming?: boolean;
 };
 
 export type SuperAgentIntent =
