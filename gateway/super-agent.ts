@@ -412,6 +412,8 @@ interface ActiveSuperAgentChat {
   approvalMeta?: Map<string, { kind: SuperAgentApproval['kind']; requestedAt: number; forcePrompt?: boolean }>;
   approvalTimeoutMs?: number;
   paidGenerationPolicy?: PaidGenerationPolicy;
+  /** Optional per-turn tightening (e.g. a queued on-request item) that does not overwrite chat.permissionMode. */
+  permissionMode?: SuperAgentPermissionMode;
   failFastOnApproval?: boolean;
   turnApprovalCount?: number;
   threadLockRecovered?: boolean;
@@ -3339,7 +3341,7 @@ export class SuperAgentConversations {
     } else if (next.autoMultimodalGeneration && effectivePolicy === 'auto') {
       // Turning automatic multimodal generation back on immediately unblocks waiting generation approvals in auto-mode chats.
       for (const active of this.active.values()) {
-        if (active.stopped || active.deleted || active.chat.permissionMode !== 'auto') continue;
+        if (active.stopped || active.deleted || this.resolveEffectivePermissionMode(active) !== 'auto') continue;
         if (active.paidGenerationPolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') continue;
         const resolvers: ((decision: ApprovalDecision) => void)[] = [];
         const resolvedIds = new Set<string>();
@@ -3388,6 +3390,13 @@ export class SuperAgentConversations {
       }
     }
     return DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS;
+  }
+
+  private resolveEffectivePermissionMode(active: ActiveSuperAgentChat): SuperAgentPermissionMode {
+    if (active.permissionMode === 'on-request' || active.chat.permissionMode === 'on-request') {
+      return 'on-request';
+    }
+    return active.chat.permissionMode;
   }
 
   private resolveEffectivePaidPolicy(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): PaidGenerationPolicy {
@@ -5296,7 +5305,7 @@ export class SuperAgentConversations {
   private newActiveTurn(chat: SuperAgentChat, init: {
     holdToken?: string;
     releaseControl?: () => Promise<void>;
-    turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval'>;
+    turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval' | 'permissionMode'>;
     pilotGrant?: PilotGrantLease;
     pilotAttachments?: PilotTurnDeps['attachments'];
     startedAt: number;
@@ -5323,6 +5332,7 @@ export class SuperAgentConversations {
       approvalTimers: new Map(),
       approvalTimeoutMs: init.turnOptions?.approvalTimeoutMs === undefined ? undefined : Math.floor(init.turnOptions.approvalTimeoutMs),
       paidGenerationPolicy: init.turnOptions?.paidGenerationPolicy,
+      permissionMode: init.turnOptions?.permissionMode,
       failFastOnApproval: init.turnOptions?.failFastOnApproval,
       ...(init.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
       ...(init.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
@@ -5713,9 +5723,14 @@ export class SuperAgentConversations {
           chat.reasoning = trimmed && trimmed !== 'default' ? trimmed : undefined;
         }
       }
+      let queuedPermissionMode: SuperAgentPermissionMode | undefined;
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
-        // A pending message must not undo a more restrictive permission chosen while it was queued.
-        if (!internalOptions?.consumeQueuedId || chat.permissionMode !== 'on-request' || input.permissionMode !== 'auto') {
+        if (internalOptions?.consumeQueuedId) {
+          // A queued item may only tighten this turn's effective permission; it must not overwrite chat.permissionMode.
+          if (input.permissionMode === 'on-request') {
+            queuedPermissionMode = 'on-request';
+          }
+        } else {
           chat.permissionMode = input.permissionMode;
         }
       }
@@ -5788,11 +5803,16 @@ export class SuperAgentConversations {
 
       // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
       // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
-      let turnOptions = effectiveInput;
+      let turnOptions: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval' | 'permissionMode'> = {
+        approvalTimeoutMs: effectiveInput.approvalTimeoutMs,
+        paidGenerationPolicy: effectiveInput.paidGenerationPolicy,
+        failFastOnApproval: effectiveInput.failFastOnApproval,
+        ...(queuedPermissionMode ? { permissionMode: queuedPermissionMode } : {}),
+      };
       if (internalOptions?.consumeQueuedId && effectiveInput.paidGenerationPolicy !== undefined) {
         const currentPolicy = this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
         if (currentPolicy === 'forbid' || (currentPolicy === 'ask' && effectiveInput.paidGenerationPolicy === 'auto')) {
-          turnOptions = { ...effectiveInput, paidGenerationPolicy: currentPolicy };
+          turnOptions = { ...turnOptions, paidGenerationPolicy: currentPolicy };
         }
       }
       startingPilot?.abort.signal.throwIfAborted();
@@ -6325,10 +6345,11 @@ export class SuperAgentConversations {
     // disabling it in Settings (or switching the chat to on-request) restores per-call confirmation until Always allow is clicked for this chat.
     // Forced budget-cap approvals (`meta.forcePrompt`) never bypass via autoMultimodalGeneration or generationAutoApproved ("Always allow").
     if (!meta?.forcePrompt) {
+      const effectivePermissionMode = this.resolveEffectivePermissionMode(active);
       if (kind === 'generation') {
         if (active.chat.generationAutoApproved) return { accepted: true };
-        if (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') return { accepted: true };
-      } else if (active.chat.permissionMode === 'auto') {
+        if (effectivePermissionMode === 'auto' && paidPolicy === 'auto') return { accepted: true };
+      } else if (effectivePermissionMode === 'auto') {
         return { accepted: true };
       }
     }
@@ -6503,6 +6524,7 @@ export class SuperAgentConversations {
         }
       } else {
         active.chat.permissionMode = 'auto';
+        active.permissionMode = undefined;
         for (const [otherId, resolveOther] of active.approvals.entries()) {
           if (active.approvalMeta?.get(otherId)?.kind === 'generation') continue;
           active.approvals.delete(otherId);
@@ -7699,7 +7721,7 @@ export class SuperAgentConversations {
     const prefs = await this.getPreferences();
     const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
     const mode = paidPolicy === 'forbid' ? 'forbid'
-      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : active.chat.generationAutoApproved || (this.resolveEffectivePermissionMode(active) === 'auto' && paidPolicy === 'auto') ? 'auto'
       : 'ask';
     return { version: 1, mode };
   }
@@ -8366,7 +8388,7 @@ export class SuperAgentConversations {
       instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
       claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : CLAUDE_SUPER_AGENT_INSTRUCTIONS,
       dynamicTools: disableMcp ? [] : this.buildDynamicTools(),
-      permissionMode: active.chat.permissionMode,
+      permissionMode: this.resolveEffectivePermissionMode(active),
     };
 
     const events = this.runEventHandler(active, runtime);
@@ -8958,7 +8980,7 @@ export class SuperAgentConversations {
             model,
             reasoning,
             threadId: active.chat.threadId,
-            permissionMode: active.chat.permissionMode,
+            permissionMode: this.resolveEffectivePermissionMode(active),
             mcpServers,
             resolveBin: resolver,
             signal,
@@ -8974,7 +8996,7 @@ export class SuperAgentConversations {
               model,
               reasoning,
               threadId: active.chat.threadId,
-              permissionMode: active.chat.permissionMode,
+              permissionMode: this.resolveEffectivePermissionMode(active),
               signal,
               callbacks,
             });
@@ -9559,7 +9581,7 @@ export class SuperAgentConversations {
     } else if (id !== undefined && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
       active.codexHasEmittedOutput = true;
       const kind = method.includes('commandExecution') ? 'command' : 'file';
-      if (active.chat.permissionMode === 'auto') {
+      if (this.resolveEffectivePermissionMode(active) === 'auto') {
         const itemId = typeof p.itemId === 'string' && p.itemId.trim() ? p.itemId.trim() : undefined;
         const itemFiles = itemId ? active.codexToolMeta?.get(itemId)?.rawFiles : undefined;
         const guard = evaluateCodexAutoApproval(kind, p, {
@@ -10631,6 +10653,15 @@ export class SuperAgentConversations {
             }
           }
         }
+        if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
+          // A free catalog import from chat always lands in the current conversation (the kernel route needs a
+          // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
+          validateInput(toolDef.inputSchema, catalogArgs);
+          const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
+          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+        }
         if (result === undefined) {
           if (isKernelTool) {
             result = await runtime.phase1().callKernel(
@@ -11044,6 +11075,7 @@ export class SuperAgentConversations {
         name === 'openmotion_present_artifact'
         || name === 'opendesign_present'
         || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))
+        || (name === 'opendesign_asset_write' && String(args.action).trim() === 'acquire_catalog')
       )
       && value.artifact?.id
     ) {
@@ -12423,7 +12455,7 @@ export class SuperAgentConversations {
         runtime_kind: runtimeKind,
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
-        permission_mode: active.chat.permissionMode === 'auto' ? 'auto' : 'on-request',
+        permission_mode: this.resolveEffectivePermissionMode(active) === 'auto' ? 'auto' : 'on-request',
         intent: safeIntent,
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),

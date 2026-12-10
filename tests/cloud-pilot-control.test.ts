@@ -1336,6 +1336,103 @@ test('queued media policy: current restrictions win over saved auto without over
   });
 }));
 
+test('queued media policy: dequeuing an on-request item tightens only that turn without reverting chat.permissionMode, and stricter session/workspace changes still win (OPEND-6792)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    // Direction 1: queued while on-request -> chat switched to auto -> dequeued runs ask, chat stays auto, next turn runs auto.
+    const chat = await service().create({ permissionMode: 'on-request' });
+    const turn1 = pilotInputRequestId(chat.id, 'turn-1');
+    await service().start(chat.id, { requestId: 'turn-1', text: 'Turn 1' }, runtime);
+    await until(() => pilot.inputs.has(turn1), 'Pilot holds turn-1');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+
+    await service().enqueueMessage(
+      chat.id,
+      { requestId: 'queued-on-req', text: 'Queued while on-request', permissionMode: 'on-request' },
+      runtime.pilotAccess,
+    );
+    await service().update(chat.id, { permissionMode: 'auto' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+
+    pilot.emit(reply('1', 'Turn 1 done.'));
+    pilot.finish(turn1, 'completed');
+    const queuedOnReqId = pilotInputRequestId(chat.id, 'queued-on-req');
+    await until(() => pilot.inputs.has(queuedOnReqId), 'queued on-request item dequeued');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+    pilot.emit(reply('2', 'Queued done.'));
+    pilot.finish(queuedOnReqId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+
+    // Subsequent new message without explicit permissionMode inherits chat.permissionMode === 'auto'.
+    const turnNext = pilotInputRequestId(chat.id, 'turn-next');
+    await service().start(chat.id, { requestId: 'turn-next', text: 'Next turn after dequeue' }, runtime);
+    await until(() => pilot.inputs.has(turnNext), 'next turn runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'auto' });
+
+    // Also verify sendQueuedMessageNow (steer) does not revert chat.permissionMode back to on-request.
+    const steered = await service().enqueueMessage(
+      chat.id,
+      { requestId: 'queued-steer-on-req', text: 'Promote on-request while chat is auto', permissionMode: 'on-request' },
+      runtime.pilotAccess,
+    );
+    const steeredId = steered.queuedMessages![0].id;
+    const promotedReqId = pilotInputRequestId(chat.id, 'queued-steer-on-req');
+    await service().sendQueuedMessageNow(chat.id, steeredId, runtime);
+    await until(() => pilot.inputs.has(promotedReqId), 'promoted on-request item runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+    pilot.emit(reply('3', 'Promoted done.'));
+    pilot.finish(promotedReqId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    assert.equal((await service().get(chat.id)).permissionMode, 'auto');
+
+    // Direction 2: queued while auto -> tightened to forbid -> dequeued runs forbid.
+    const turnAuto = pilotInputRequestId(chat.id, 'turn-auto');
+    await service().start(chat.id, { requestId: 'turn-auto', text: 'Turn auto' }, runtime);
+    await until(() => pilot.inputs.has(turnAuto), 'turn-auto runs');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'auto' });
+
+    await service().enqueueMessage(
+      chat.id,
+      { requestId: 'queued-auto', text: 'Queued while auto', permissionMode: 'auto', paidGenerationPolicy: 'auto' },
+      runtime.pilotAccess,
+    );
+    await service().updatePreferences({ paidGenerationPolicy: 'forbid' });
+
+    pilot.emit(reply('4', 'Turn auto done.'));
+    pilot.finish(turnAuto, 'completed');
+    const queuedAutoId = pilotInputRequestId(chat.id, 'queued-auto');
+    await until(() => pilot.inputs.has(queuedAutoId), 'queued auto item dequeued under forbid');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'forbid' });
+    pilot.emit(reply('5', 'Queued forbid done.'));
+    pilot.finish(queuedAutoId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+
+    // Direction 3: queued while auto -> chat tightened to on-request -> dequeued runs ask and chat stays on-request.
+    await service().updatePreferences({ paidGenerationPolicy: 'auto' });
+    const turnAuto2 = pilotInputRequestId(chat.id, 'turn-auto-2');
+    await service().start(chat.id, { requestId: 'turn-auto-2', text: 'Turn auto 2' }, runtime);
+    await until(() => pilot.inputs.has(turnAuto2), 'turn-auto-2 runs');
+    await service().enqueueMessage(
+      chat.id,
+      { requestId: 'queued-auto-tightened', text: 'Queued while auto then chat tightened', permissionMode: 'auto' },
+      runtime.pilotAccess,
+    );
+    await service().update(chat.id, { permissionMode: 'on-request' });
+    pilot.emit(reply('6', 'Turn auto 2 done.'));
+    pilot.finish(turnAuto2, 'completed');
+    const queuedTightenedId = pilotInputRequestId(chat.id, 'queued-auto-tightened');
+    await until(() => pilot.inputs.has(queuedTightenedId), 'queued auto item dequeued under on-request');
+    assert.deepEqual(pilot.mediaPolicies.at(-1), { version: 1, mode: 'ask' });
+    assert.equal((await service().get(chat.id)).permissionMode, 'on-request');
+    pilot.emit(reply('7', 'Queued on-request done.'));
+    pilot.finish(queuedTightenedId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
 test('cloud turn: a turn whose end could not be saved is picked up by the next request, which stores its result (OPEND-6664)', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {

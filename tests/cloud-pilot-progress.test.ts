@@ -100,26 +100,44 @@ test('pilot progress: media the Agent generated into the game is listed as a cre
   assert.equal(finished[3].fileOp, undefined);
 });
 
-test('pilot media policy: only denied generate_media results with recognized codes are blocked', async () => {
+test('pilot media policy: only denied media tool results with recognized codes are blocked (OPEND-6792)', async () => {
   const events: AgentRunEvent[] = [];
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
+  const forbidSummary = 'Paid media generation is disabled for this message. No paid media request was sent.';
+  const approvalUnavailableSummary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
   const cases = [
-    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
-    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
-    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: '[media_error:permission_denied] paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: 'paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: '[media_error:permission_denied] paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '{"code":"paid_media_approval_unavailable"}', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
     { text: 'PAID_MEDIA_FORBIDDEN: unrelated tool', name: 'bash', outcome: 'failed', blocked: false },
     { text: 'PAID_MEDIA_FORBIDDEN: successful result', name: 'generate_media', outcome: 'ok', blocked: false },
+    { text: 'paid_media_forbidden: successful result', name: 'opendesign_capability_run', outcome: 'ok', blocked: false },
     { text: '[media_error:insufficient_quota] Insufficient credits', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: '[media_error:insufficient_quota] Insufficient credits', name: 'opendesign_capability_run', outcome: 'failed', blocked: false },
     { text: 'Unexpected error in text mentioning PAID_MEDIA_FORBIDDEN', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: 'Unexpected error in text mentioning paid_media_forbidden', name: 'opendesign_capability_run', outcome: 'failed', blocked: false },
   ];
   for (const [index, item] of cases.entries()) {
     await translator.apply({ kind: 'settled', event: settled(String(index), {
       type: 'tool', callId: String(index), name: item.name, text: item.text, outcome: item.outcome,
     }) });
   }
-  const finished = events.filter(event => event.type === 'tool.finished');
+  const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished.map(event => event.policyBlocked === true), cases.map(item => item.blocked));
-  assert.match(finished[1].summary ?? '', /Always allow/);
+  for (const [index, item] of cases.entries()) {
+    if (item.summary) {
+      assert.equal(finished[index].summary, item.summary, `case ${index} (${item.name})`);
+    }
+  }
 });
 
 test('tool card output preview: a missing output previews as empty, not as the text "undefined"', () => {
