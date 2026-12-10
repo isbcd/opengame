@@ -143,28 +143,3 @@
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
 }
-
-/* hw_01: a display-only chip on the Explore card (the card itself is the click). */
-.chip {
-  position: absolute;
-  left: var(--motion-space-12);
-  bottom: var(--motion-space-12);
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--motion-space-4);
-  max-width: calc(100% - 2 * var(--motion-space-12));
-  height: 22px;
-  padding: 0 var(--motion-space-8);
-  border-radius: var(--motion-radius-pill);
-  background: var(--motion-yearend-arcade-ink-deep);
-  color: var(--motion-yearend-arcade-headline);
-  font-family: var(--motion-font-sans);
-  font-size: var(--motion-text-step-10);
-  font-weight: var(--motion-weight-bold);
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}

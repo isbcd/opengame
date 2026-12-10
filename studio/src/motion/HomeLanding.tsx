@@ -13,7 +13,6 @@ import { useRotatingIndex } from './HomePromptBox';
 import { HomeModelGrid } from './HomeModelGrid';
 import { HorizontalRail } from './HorizontalRail';
 import type { StudioDestination } from './creativeStudios';
-import { HappyWanCardChip, useHappyWanCardOffer } from './HappyWanOffer';
 import happyWanPreviewVideo from './model-hubs/hellowan/explore-featured-happywan.mp4?no-inline';
 import happyWanWordmark from './model-hubs/hellowan/wordmark.webp';
 import nanoBananaHeroVideo from './model-hubs/nano-banana-3/explore-featured-nano-banana-3.mp4?no-inline';
@@ -123,7 +122,7 @@ function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta
   );
 }
 
-function HappyWanFeaturedCard({ hub, active, showChip, onOpen }: { hub: ModelHubCardMeta; active: boolean; showChip: boolean; onOpen: () => void }) {
+function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   return (
     <Button
       variant="plain"
@@ -131,9 +130,8 @@ function HappyWanFeaturedCard({ hub, active, showChip, onOpen }: { hub: ModelHub
       className="om-home-card om-home-studio om-home-model om-home-model-hellowan"
       data-hub={hub.id}
       aria-label={hub.title}
-      onClick={() => onOpen()}
+      onClick={onOpen}
     >
-      {showChip && <HappyWanCardChip />}
       <FeaturedModelPreview active={active} poster={hub.poster} src={happyWanPreviewVideo}
         posterClassName="om-home-hellowan-art" videoClassName="om-home-hellowan-video" />
       <span className="om-home-hellowan-lockup" aria-hidden="true">
@@ -170,19 +168,19 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
   );
 }
 
-function ModelHubCard({ hub, active, showChip = false, onOpen }: { hub: ModelHubCardMeta; active: boolean; showChip?: boolean; onOpen: () => void }) {
+function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   const { t } = useI18n();
   if (hub.id === 'nano-banana-3') {
-    return <NanoBananaFeaturedCard hub={hub} active={active} onOpen={() => onOpen()} />;
+    return <NanoBananaFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
   if (hub.id === 'happywan') {
-    return <HappyWanFeaturedCard hub={hub} active={active} showChip={showChip} onOpen={onOpen} />;
+    return <HappyWanFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
   if (hub.id === 'seedance-2-5') {
-    return <SeedanceFeaturedCard hub={hub} active={active} onOpen={() => onOpen()} />;
+    return <SeedanceFeaturedCard hub={hub} active={active} onOpen={onOpen} />;
   }
   return (
-    <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={() => onOpen()}>
+    <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={onOpen}>
       <img src={hub.poster} alt="" loading="lazy" />
       <span className="om-home-studio-label om-home-model-label">
         <small>{t(hub.vendor)}</small>
@@ -230,38 +228,9 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   // entry_id so the two join in one funnel.
   const modelsRef = useRef<HTMLElement>(null);
   const cardEntryIds = useRef(new Map<string, string>());
-  // hw_01: HappyWan's annual chip adds its touchpoint fields to that card's exposure and click, under the card's entry.
-  const happyWanOffer = useHappyWanCardOffer();
-  const happyWanOfferRef = useRef(happyWanOffer);
-  happyWanOfferRef.current = happyWanOffer;
-  const hubOfferFields = (hubId: string) => (hubId === 'happywan' ? happyWanOfferRef.current.fields : undefined) ?? {};
-  // Whether the HappyWan card's exposure already carried hw_01; when the account loads after the card was counted, the chip
-  // shows later and gets its exposure then, under the card's entry, so the click still joins one.
-  const happyWanChipReported = useRef(false);
-  useEffect(() => {
-    const entryId = cardEntryIds.current.get('happywan');
-    const card = modelsRef.current?.querySelector<HTMLElement>('[data-hub="happywan"]');
-    if (!active || !happyWanOffer.fields || !entryId || happyWanChipReported.current || !card || typeof IntersectionObserver !== 'function') return;
-    // Same rule as the card exposure: the chip counts once the card has stayed at least half visible for a second.
-    let timer: number | undefined;
-    const observer = new IntersectionObserver(([entry]) => {
-      const seen = entry.isIntersecting && entry.intersectionRatio >= 0.5;
-      if (!seen) { window.clearTimeout(timer); timer = undefined; return; }
-      if (timer !== undefined) return;
-      timer = window.setTimeout(() => {
-        const fields = happyWanOfferRef.current.fields;
-        if (happyWanChipReported.current || !fields) return;
-        happyWanChipReported.current = true;
-        send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: entryId, ...fields });
-        observer.disconnect();
-      }, 1000);
-    }, { threshold: 0.5 });
-    observer.observe(card);
-    return () => { window.clearTimeout(timer); observer.disconnect(); };
-  }, [active, happyWanOffer.fields?.touchpoint_id, happyWanOffer.fields?.plan_tier]);
   useEffect(() => {
     const section = modelsRef.current;
-    if (!active) { cardEntryIds.current.clear(); happyWanChipReported.current = false; return; }
+    if (!active) { cardEntryIds.current.clear(); return; }
     if (!section || typeof IntersectionObserver !== 'function') return;
     const pending = new Map<Element, number>();
     const observer = new IntersectionObserver(entries => {
@@ -281,9 +250,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           if (cardEntryIds.current.has(hubId)) return;
           const entryId = newTrackingId();
           cardEntryIds.current.set(hubId, entryId);
-          const offerFields = hubOfferFields(hubId);
-          if (hubId === 'happywan' && 'touchpoint_id' in offerFields) happyWanChipReported.current = true;
-          send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId, ...offerFields });
+          send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId });
           observer.unobserve(entry.target);
         }, 1000));
       }
@@ -310,9 +277,9 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
       <section ref={modelsRef} className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
           {modelHubCards.map(hub => (
-            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} showChip={hub.id === 'happywan' && happyWanOffer.show} onOpen={() => {
+            <ModelHubCard key={hub.id} hub={hub} active={active && allowPreviewPlayback} onOpen={() => {
               const entryId = cardEntryIds.current.get(hub.id);
-              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(entryId ? { entry_id: entryId } : {}), ...hubOfferFields(hub.id) } as Record<string, string>);
+              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(entryId ? { entry_id: entryId } : {}) } as Record<string, string>);
               onOpenModelHub(hub.id);
             }} />
           ))}

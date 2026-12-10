@@ -12,7 +12,7 @@ import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndField
 import styles from './HappyWanOffer.module.css';
 
 /**
- * HappyWan video touchpoints (hw_01, hw_02, hw_04, hw_05; hw_03 lives in the composer's sign-in and plan cards,
+ * HappyWan video touchpoints (hw_02, hw_04, hw_05, hw_06, hw_07; hw_03 lives in the composer's sign-in and plan cards,
  * ProviderSetupNotice). Each one tells the viewer what HappyWan can do on a paid plan and, where the
  * viewer can act on it, opens the console plans dialog the same way the Year-End touchpoints do (`routeUpgradeClick`:
  * a guest signs in first; public Pricing is the fallback). Tracking follows the Year-End three steps: `surface_view`
@@ -113,7 +113,7 @@ const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'mo
 
 type OfferPage = 'explore' | 'model_hub' | 'creative_studio';
 
-export function happyWanOfferFields(touchpoint: 'hw_01' | 'hw_06' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
+export function happyWanOfferFields(touchpoint: 'hw_06' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
   const target = TARGET[variant];
   return {
     ...yearEndFields(touchpoint, { account, campaign, ...(target.tier ? { targetTier: target.tier } : {}), ...(target.interval ? { targetInterval: target.interval } : {}) }),
@@ -242,24 +242,4 @@ export function HappyWanResultOffer({ studioId, checkoutReturn }: { studioId: st
   return <HappyWanOffer touchpoint="hw_05" variant="go_annual" page="creative_studio" studioId={studioId} account={account} campaign={campaign}
     layout="footer" testId="happywan-result-offer" checkoutReturn={checkoutReturn}
     copy={t('Year-End annual: HappyWan up to 365 days unlimited · up to 60% off')} cta={t('Switch to annual')} />;
-}
-
-/** hw_01 · Explore card chip: shown during Year-End to anyone not already annual. Display only. */
-/**
- * hw_01: whether the Explore card shows the annual chip, and the fields its card exposure and click add. The chip has no
- * exposure of its own: it rides on the card's `explore_featured` exposure and click, so all three share the card's entry.
- */
-export function useHappyWanCardOffer() {
-  const { account } = useAccountSummary();
-  const campaign = useBlackFridayActive();
-  const viewer = happyWanAudience(account);
-  // Guests and Free / Go see what annual brings; paid plans see it while they are not yet annual.
-  const show = campaign && (viewer.audience === 'guest' || viewer.audience === 'needs_plus' || canSwitchToAnnual(viewer));
-  const fields = { ...happyWanOfferFields('hw_01', 'go_annual', account, campaign), hook_id: 'happywan_card' as const };
-  return { show, fields: show ? fields : undefined };
-}
-
-export function HappyWanCardChip() {
-  const { t } = useI18n();
-  return <span className={styles.chip} aria-hidden="true"><RemixIcon name="sparkling-line" size={11} />{t('Annual: HappyWan up to 365 days unlimited')}</span>;
 }

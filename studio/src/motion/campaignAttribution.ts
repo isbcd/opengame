@@ -201,7 +201,6 @@ export type CampaignEntrySource =
   | 'opengame_model_hub_bf_pill'
   | 'opengame_explore_bf_hero'
   | 'opengame_explore_bf_grid'
-  | 'opengame_happywan_card'
   | 'opengame_happywan_hub'
   | 'opengame_happywan_generating'
   | 'opengame_happywan_result'
@@ -221,7 +220,6 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_model_hub_bf_pill: 'model_hub_bf_pill',
   opengame_explore_bf_hero: 'explore_bf_hero',
   opengame_explore_bf_grid: 'explore_bf_grid',
-  opengame_happywan_card: 'happywan_card',
   opengame_happywan_hub: 'happywan_hub',
   opengame_happywan_generating: 'happywan_generating',
   opengame_happywan_result: 'happywan_result',
@@ -242,7 +240,6 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_model_hub_bf_pill: 'model_hub',
   opengame_explore_bf_hero: 'explore',
   opengame_explore_bf_grid: 'explore',
-  opengame_happywan_card: 'explore',
   opengame_happywan_hub: 'model_hub',
   opengame_happywan_generating: 'cinema',
   opengame_happywan_result: 'cinema',
