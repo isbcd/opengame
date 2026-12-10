@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { WorkspaceStore } from '../workspace.ts';
 import { dispatchCatalogQuery } from '../catalog-service.ts';
-import { gameProjectsFor } from '../game-projects.ts';
+import { GameError, gameProjectsFor } from '../game-projects.ts';
 import { listCommunityShowcaseCards } from '../shared/community-games.ts';
 import { searchGameCatalog } from '../shared/game-search.ts';
+import { prismCatalogUrl } from '../shared/prism-publication.ts';
+import { mediaDigest } from '../shared/repository-media.ts';
+import { zip } from '../scripts/zip.mjs';
 
 const catalogOpts = {
   origin: 'http://127.0.0.1:0',
@@ -248,4 +251,101 @@ test('G-03: game template list/search payloads strip multi-locale i18n bloat whi
       assert.equal(page1Ids.has(item.id), false, `duplicate item ${item.id} across pages`);
     }
   });
+});
+
+test('G-04: cloud Prism deployment resolves community showcase get/search and sets GAME_NOT_FOUND on missing IDs', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'game-template-cloud-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = path.join(root, 'cache');
+  const origin = 'https://files.example.test';
+  t.mock.property(process, 'env', {
+    ...process.env,
+    APP_DEPLOYMENT_MODE: 'cloud',
+    APP_PRISM_ENV: 'dev',
+    APP_PRISM_CACHE_DIR: cache,
+    APP_PRISM_INTERNAL_ORIGIN: origin,
+  });
+
+  const resourceId = 'b298833a-6acd-4353-8244-1b9353648f67';
+  const publicationId = '00000000-0000-4000-8000-000000000001';
+  const archive = zip([
+    { name: 'game.json', data: Buffer.from(JSON.stringify({ id: 'demo-prism', genre: 'puzzle', status: 'published' })) },
+    { name: 'index.html', data: Buffer.from('<title>Prism Demo</title>') },
+  ]);
+  const source = `${origin}/files/${mediaDigest(archive)}`;
+  const channel = new URL('.', prismCatalogUrl('dev', resourceId));
+  const mainUrl = new URL('versions/v1/main.json', channel);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === new URL('manifest.json', channel).href) {
+      return Response.json({ resourceId, environment: 'dev', channel: 'default', publicationId, mainUrl: mainUrl.href });
+    }
+    if (url === mainUrl.href) {
+      return Response.json({
+        resourceId,
+        environment: 'dev',
+        channel: 'default',
+        publicationId,
+        defaultLocale: 'en',
+        content: {
+          en: {
+            pageId: 'templates.game',
+            games: [
+              { id: 'demo-prism', name: 'Prism Demo', controls: 'Click', summary: 'Cloud prism test', source, isVisible: true },
+            ],
+          },
+        },
+      });
+    }
+    assert.equal(url, source);
+    return new Response(new Uint8Array(archive));
+  });
+
+  const store = new WorkspaceStore(path.join(root, 'workspace'));
+  await assert.rejects(
+    gameProjectsFor(store.directory).get('community-little-prince'),
+    (err: unknown) => err instanceof GameError && err.status === 404 && err.code === 'GAME_NOT_FOUND',
+  );
+
+  const cloudSearch = await dispatchCatalogQuery(
+    store,
+    { kind: 'templates', action: 'search', studio: 'game', query: '小王子', limit: 10 },
+    catalogOpts,
+  ) as any;
+  assert.equal(cloudSearch.templates[0]?.id, 'community-little-prince');
+
+  const cloudDetail = await dispatchCatalogQuery(
+    store,
+    { kind: 'templates', action: 'get', studio: 'game', id: 'community-little-prince' },
+    catalogOpts,
+  ) as any;
+  assert.equal(cloudDetail.studio, 'game');
+  assert.equal(cloudDetail.template.id, 'community-little-prince');
+  assert.equal(cloudDetail.template.source, 'community');
+  assert.ok(cloudDetail.template.remixBrief && typeof cloudDetail.template.remixBrief === 'object');
+
+  const autoDetail = await dispatchCatalogQuery(
+    store,
+    { kind: 'templates', action: 'get', id: 'community-little-prince' },
+    catalogOpts,
+  ) as any;
+  assert.equal(autoDetail.studio, 'game');
+  assert.equal(autoDetail.template.id, 'community-little-prince');
+
+  const prismDetail = await dispatchCatalogQuery(
+    store,
+    { kind: 'templates', action: 'get', studio: 'game', id: 'demo-prism' },
+    catalogOpts,
+  ) as any;
+  assert.equal(prismDetail.studio, 'game');
+  assert.equal(prismDetail.template.id, 'demo-prism');
+  assert.equal(prismDetail.template.source, 'template');
+
+  await assert.rejects(
+    dispatchCatalogQuery(
+      store,
+      { kind: 'templates', action: 'get', studio: 'game', id: 'community-does-not-exist-999' },
+      catalogOpts,
+    ),
+    (err: unknown) => err instanceof GameError && err.status === 404 && err.code === 'GAME_NOT_FOUND',
+  );
 });

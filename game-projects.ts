@@ -2734,7 +2734,7 @@ export class GameProjects {
       const release = await this.templateRelease();
       if (release?.cards) {
         const card = release.cards.get(id.toLowerCase());
-        if (!card || !(await activePrismGameIds(release, this.prismRoot)).has(card.id)) throw new GameError('Game not found', 404);
+        if (!card || !(await activePrismGameIds(release, this.prismRoot)).has(card.id)) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
         return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
       }
     }

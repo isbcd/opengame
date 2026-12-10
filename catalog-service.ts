@@ -114,8 +114,9 @@ async function getGameTemplateDetail(
       return game;
     }
   } catch (error) {
-    if (!(error instanceof GameError && error.code === 'GAME_NOT_FOUND')) {
-      if (!options.templatesOnly) throw error;
+    const isNotFound = error instanceof GameError && (error.code === 'GAME_NOT_FOUND' || error.status === 404);
+    if (!isNotFound && !options.templatesOnly) {
+      throw error;
     }
   }
   const communityDetail = lookupCommunityShowcaseDetail(id);
