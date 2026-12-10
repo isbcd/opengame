@@ -217,6 +217,14 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     assert.equal(release.publicSkillRef, expectedSkillRef);
     const application = path.join(directory, 'app'), installer = path.join(directory, 'installer');
     await extractArchive(built.application, application); await extractArchive(built.installer, installer);
+    const packagedBuild = await json(path.join(application, 'shared/build-info.json'));
+    assert.equal(packagedBuild.commit, release.commit);
+    await access(path.join(application, 'shared/pricing-rollout-contract.ts'));
+    const packagedRollout = await import(pathToFileURL(path.join(application, 'shared/pricing-rollout.ts')).href);
+    const local = packagedRollout.localPricingRollout(path.join(directory, 'pricing-local'), () => true);
+    assert.equal(local.snapshot().state, 'config_unavailable', 'A packaged install never starts with an active lease');
+    assert.equal(packagedRollout.pricingConfigPublicKey.asymmetricKeyType, 'ed25519');
+    local.stop();
     assert.equal((await json(path.join(application, 'shared/mcp-release.json'))).profile, 'opendesign',
       'Packaged npm application must ship shared/mcp-release.json aligned with release.mcp.profile');
     assert.equal(await readFile('shared/mcp-release.json', 'utf8'), beforeMcpRelease,
