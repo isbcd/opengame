@@ -332,77 +332,81 @@ export function NanoBananaModelHubView({
   return (
     <main className="om-explore om-model-hub-page">
       <div className="om-discovery-page om-model-hub om-model-hub-showcase" data-hub={hub.id}>
-        <header className="om-nb3-hero-banner">
-          <div className="om-nb3-hero-media" aria-hidden="true">
-            <div className="om-nb3-hero-stage">
-              <img
-                className="om-nb3-hero-stage-bg"
-                src={nanoBananaBannerWide}
-                alt=""
-                loading="eager"
-              />
-              {!prefersReducedMotion && (
-                <video
-                  className="om-nb3-hero-stage-video"
-                  src={nanoBananaHeroVideo}
-                  poster={nanoBananaHeroPoster}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  preload="auto"
-                  aria-hidden="true"
+        {NANO_BANANA_SIGNUP_PROMO_ENABLED ? (
+          <header className="om-nb3-hero-banner">
+            <div className="om-nb3-hero-media" aria-hidden="true">
+              <div className="om-nb3-hero-stage">
+                <img
+                  className="om-nb3-hero-stage-bg"
+                  src={nanoBananaBannerWide}
+                  alt=""
+                  loading="eager"
                 />
-              )}
+                {!prefersReducedMotion && (
+                  <video
+                    className="om-nb3-hero-stage-video"
+                    src={nanoBananaHeroVideo}
+                    poster={nanoBananaHeroPoster}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    preload="auto"
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="om-nb3-hero-copy">
-            <h1 className="om-nb3-hero-title">
-              <span className="om-nb3-hero-brand">{hub.latestModel}</span>
-              <span className="om-nb3-hero-benefit">
-                {pickText('注册即赠送 100 张免费生成额度！', 'Sign up for 100 Free Generations!')}
-              </span>
-            </h1>
+            <div className="om-nb3-hero-copy">
+              <h1 className="om-nb3-hero-title">
+                <span className="om-nb3-hero-brand">{hub.latestModel}</span>
+                <span className="om-nb3-hero-benefit">
+                  {pickText('注册即赠送 100 张免费生成额度！', 'Sign up for 100 Free Generations!')}
+                </span>
+              </h1>
 
-            <p className="om-nb3-hero-sub">{subtitleText}</p>
+              <p className="om-nb3-hero-sub">{subtitleText}</p>
 
-            <div className="om-nb3-hero-actions">
-              {showSignUpPromo ? (
-                <>
+              <div className="om-nb3-hero-actions">
+                {showSignUpPromo ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="plain"
+                      className="om-nb3-hero-cta-primary"
+                      disabled={accountSignIn.busy}
+                      onClick={() => void accountSignIn.action('login')}
+                    >
+                      <span>{pickText('立即注册领 100 张免费额度', 'Claim 100 Free Generations')}</span>
+                      <RemixIcon name="arrow-right-line" size={14} />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="plain"
+                      className="om-nb3-hero-cta-secondary"
+                      onClick={onOpenStudio}
+                    >
+                      <span>{primaryCtaText}</span>
+                    </Button>
+                  </>
+                ) : (
                   <Button
                     type="button"
                     variant="plain"
                     className="om-nb3-hero-cta-primary"
-                    disabled={accountSignIn.busy}
-                    onClick={() => void accountSignIn.action('login')}
-                  >
-                    <span>{pickText('立即注册领 100 张免费额度', 'Claim 100 Free Generations')}</span>
-                    <RemixIcon name="arrow-right-line" size={14} />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className="om-nb3-hero-cta-secondary"
                     onClick={onOpenStudio}
                   >
                     <span>{primaryCtaText}</span>
+                    <RemixIcon name="arrow-right-line" size={14} />
                   </Button>
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-nb3-hero-cta-primary"
-                  onClick={onOpenStudio}
-                >
-                  <span>{primaryCtaText}</span>
-                  <RemixIcon name="arrow-right-line" size={14} />
-                </Button>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </header>
+          </header>
+        ) : (
+          <h1 className="sr-only">{hub.latestModel}</h1>
+        )}
 
         <section className="om-nb3-core" aria-label={pickText('核心功能', 'Core Features')}>
           <div className="om-nb3-core-head">

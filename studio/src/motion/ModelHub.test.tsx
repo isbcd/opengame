@@ -288,6 +288,8 @@ it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-s
     </I18nProvider>,
   ));
   expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
+  expect(container.querySelector('.om-nb3-hero-banner')).toBeNull();
+  expect(container.querySelector('.om-nb3-core')).not.toBeNull();
   act(() => root!.unmount());
   root = undefined;
   container.remove();
