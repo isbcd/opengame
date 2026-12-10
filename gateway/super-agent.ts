@@ -2932,6 +2932,8 @@ export class SuperAgentConversations {
   private readonly bootedAt = Date.now();
   /** Conversations being created for a request ID, so concurrent resends share one creation. */
   private readonly creatingChats = new Map<string, Promise<SuperAgentChat>>();
+  /** In-flight single-chat reads (e.g. concurrent GET + SSE subscribe on cold open / SPA switch, OPEND-6708). */
+  private readonly inflightGets = new Map<string, Promise<SuperAgentChat>>();
   /** Serializes concurrent model switches per conversation so sequence numbers and records stay ordered. */
   private readonly modelSwitches = new Map<string, Promise<unknown>>();
   readonly options: {
@@ -3569,7 +3571,7 @@ export class SuperAgentConversations {
     }
     chat.intent = inferSuperAgentIntent(chat);
     this.syncProjectDir(chat);
-    if (hydrateFiles) {
+    if (hydrateFiles && deploymentMode() !== 'cloud') {
       const hydrated = await hydrateLegacyTurnChangedFiles(this.store.directory, chat).catch(() => undefined);
       if (hydrated) chat.turnChangedFiles = hydrated;
     }
@@ -3601,15 +3603,34 @@ export class SuperAgentConversations {
   }
 
   async get(id: string): Promise<SuperAgentChat> {
+    const existing = this.inflightGets.get(id);
+    if (existing) {
+      return structuredClone(await existing);
+    }
+    const run = this.loadSingleChat(id);
+    this.inflightGets.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.inflightGets.get(id) === run) this.inflightGets.delete(id);
+    }
+  }
+
+  private async loadSingleChat(id: string): Promise<SuperAgentChat> {
     const chat = await this.readChat(id, true);
     const gameArtifacts = chat.artifacts.filter(artifact =>
       artifact.kind === 'game-project' && artifact.projectId,
     );
     if (gameArtifacts.length) {
       const games = gameProjectsFor(this.store.directory);
-      await Promise.all(gameArtifacts.map(async artifact => {
-        const game = await games.get(artifact.projectId!).catch(() => undefined);
-        if (!game) return;
+      const uniqueProjectIds = [...new Set(gameArtifacts.map(artifact => artifact.projectId!))];
+      const loadedGames = new Map<string, Awaited<ReturnType<typeof games.get>> | undefined>();
+      await Promise.all(uniqueProjectIds.map(async projectId => {
+        loadedGames.set(projectId, await games.get(projectId).catch(() => undefined));
+      }));
+      for (const artifact of gameArtifacts) {
+        const game = loadedGames.get(artifact.projectId!);
+        if (!game) continue;
         const nextPlayableAd = game.playableAd === true;
         artifact.playableAd = nextPlayableAd;
         artifact.scenario = game.orientation === 'portrait' ? 'portrait' : 'landscape';
@@ -3619,14 +3640,16 @@ export class SuperAgentConversations {
         if (game.titleCustomized) artifact.title = game.title;
         const previewUrl = resolveGameArtifactPreviewUrl(game.id, game.cover);
         if (previewUrl) artifact.previewUrl = previewUrl;
-      }));
+      }
     }
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
     return this.prepareLiveDisplaySnapshot(chat, isLive);
   }
 
   private async loadAllChats(): Promise<SuperAgentChat[]> {
-    const stored = await this.stores.chats.list();
+    const stored = this.stores.chats.listForSummary
+      ? await this.stores.chats.listForSummary()
+      : await this.stores.chats.list();
     return Promise.all(stored.map(({ chat: storedChat, version }) => {
       if (this.active.has(storedChat.id)) return this.readChat(storedChat.id, false);
       const chat = storedChat as unknown as SuperAgentChat;

@@ -1624,11 +1624,43 @@ export function SuperAgentWorkspace({
     let cancelled = false;
     const targetId = subscribedChatId;
     let lastSnapshotAt = 0;
+    let lastSnapshotKey: string | null = null;
     let receivedSnapshot = false;
+    const snapshotIdentityKey = (chat: SuperAgentChat) => {
+      const lastMsg = chat.messages[chat.messages.length - 1];
+      const lastArtifact = chat.artifacts[chat.artifacts.length - 1];
+      return [
+        chat.id,
+        chat.updatedAt,
+        chat.state,
+        chat.title,
+        chat.activeArtifactId ?? '',
+        chat.error ?? '',
+        chat.messages.length,
+        lastMsg?.id ?? '',
+        lastMsg?.status ?? '',
+        lastMsg?.text?.length ?? 0,
+        chat.artifacts.length,
+        lastArtifact?.id ?? '',
+        lastArtifact?.revision ?? '',
+        chat.queuedMessages?.length ?? 0,
+        chat.approvals?.length ?? 0,
+        chat.turnActivity?.phase ?? '',
+      ].join('|');
+    };
     const isCurrent = () => !cancelled && chatOwner === superAgentCacheOwner();
     const acceptSnapshot = (snapshot: SuperAgentChat, initial = false) => {
       if (!isCurrent() || snapshot.id !== targetId || snapshot.updatedAt < lastSnapshotAt) return;
+      const nextKey = snapshotIdentityKey(snapshot);
+      // Avoid redundant full-tree React reconciliation when SSE initial snapshot matches
+      // the just-applied HTTP snapshot on cold open or hot SPA switch (OPEND-6708).
+      if (receivedSnapshot && nextKey === lastSnapshotKey && !pendingViewerRestore.current) {
+        setLoadFailed(false);
+        setLoadingChat(false);
+        return;
+      }
       lastSnapshotAt = snapshot.updatedAt;
+      lastSnapshotKey = nextKey;
       applyChatSnapshot(snapshot, initial || (active && !receivedSnapshot));
       const restore = pendingViewerRestore.current;
       if (restore?.owner === chatOwner && restore.chatId === targetId) {

@@ -473,21 +473,36 @@ export class ProjectArchiveService {
       const projectBuffers = new Map<string, Buffer>();
       let projectBytes = 0;
 
-      for (const row of fileRows) {
-        totalFiles++;
-        if (totalFiles > PROJECT_ARCHIVE_LIMITS.files) {
-          throw new CloudError(
-            'INVALID_ARGUMENT',
-            `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.files} files.`,
-            { status: 413, applied: false },
+      if (totalFiles + fileRows.length > PROJECT_ARCHIVE_LIMITS.files) {
+        throw new CloudError(
+          'INVALID_ARGUMENT',
+          `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.files} files.`,
+          { status: 413, applied: false },
+        );
+      }
+      totalFiles += fileRows.length;
+
+      // Read project blobs with bounded concurrency (OPEND-6710) while preserving deterministic entry order.
+      const blobBuffers = new Array<Buffer>(fileRows.length);
+      let nextFileIdx = 0;
+      const readWorkers = Math.min(8, fileRows.length);
+      await Promise.all(Array.from({ length: readWorkers }, async () => {
+        while (true) {
+          const idx = nextFileIdx++;
+          if (idx >= fileRows.length) return;
+          const row = fileRows[idx];
+          blobBuffers[idx] = await this.files.readBinaryBlob(
+            ctx.workspaceId,
+            row.blobScope,
+            row.sha256,
+            PROJECT_ARCHIVE_LIMITS.bytes,
           );
         }
-        const buf = await this.files.readBinaryBlob(
-          ctx.workspaceId,
-          row.blobScope,
-          row.sha256,
-          PROJECT_ARCHIVE_LIMITS.bytes,
-        );
+      }));
+
+      for (let idx = 0; idx < fileRows.length; idx++) {
+        const row = fileRows[idx];
+        const buf = blobBuffers[idx];
         totalBytes += buf.byteLength;
         projectBytes += buf.byteLength;
         if (totalBytes > PROJECT_ARCHIVE_LIMITS.bytes) {
