@@ -6024,7 +6024,10 @@ server.listen(port, '127.0.0.1', () => {
   }
   private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
-    await page.waitForSelector('canvas, #game',{timeout:selectorTimeoutMs});
+    // Record the games the page check accepts: a canvas or #game, else a visible DOM root such as main (OPEND-6533).
+    await page.waitForFunction(detectVisibleGameSurface,{timeout:selectorTimeoutMs},GAME_START_SELECTOR,GAME_DOM_ROOT_SELECTOR,false,true).then(handle=>handle.dispose(),()=>{
+      throw new GameError(`Game page rendered no visible canvas, #game, #app, #root, main, or svg element to record within ${selectorTimeoutMs}ms.`,422,'GAME_ROOT_NOT_FOUND',false);
+    });
     await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:2000));
     const keys=['w','d','s','a'];
     const cx = Math.round(viewport.width / 2);
@@ -7661,6 +7664,8 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         'Content-Type': file.mime,
         'Content-Length': payload.length,
         'Cache-Control': cacheControl,
+        // Cloud serves private drafts here behind a CDN; tell it explicitly not to keep a copy for other visitors.
+        ...(cacheControl === 'no-store' ? { 'CDN-Cache-Control': 'no-store' } : {}),
         ...(etag ? { ETag: etag } : {}),
         'X-Content-Type-Options': 'nosniff',
         ...(executable ? { 'Content-Security-Policy': csp } : {}),
