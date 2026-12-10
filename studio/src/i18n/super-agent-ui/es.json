@@ -1433,5 +1433,11 @@
   "Social editorial cover card": "Tarjeta editorial de portada social",
   "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Crea una tarjeta de portada social compartible con un titular nítido, puntos destacados estructurados y márgenes de seguridad limpios.",
   "Exhibition & event key visual": "Visual clave de exposición y evento",
-  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Diseña un póster de exposición listo para imprimir con composición en cuadrícula geométrica, fecha y lugar, y fuerte contraste cromático."
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Diseña un póster de exposición listo para imprimir con composición en cuadrícula geométrica, fecha y lugar, y fuerte contraste cromático.",
+  "The cloud Agent session could not be restored. Try again.": "No se pudo restaurar la sesión del Agente en la nube. Inténtalo de nuevo.",
+  "Could not find this conversation's game.": "No se encontró el juego de esta conversación.",
+  "A non-empty message is required.": "Se requiere un mensaje no vacío.",
+  "This message is too long for the cloud Agent. Shorten it and try again.": "Este mensaje es demasiado largo para el Agente en la nube. Acórtalo e inténtalo de nuevo.",
+  "The cloud Agent could not accept this message. Try again.": "El Agente en la nube no pudo aceptar este mensaje. Inténtalo de nuevo.",
+  "The cloud Agent is not configured.": "El Agente en la nube no está configurado."
 }
