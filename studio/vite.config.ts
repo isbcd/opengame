@@ -106,6 +106,12 @@ export default defineConfig({
   },
   resolve: { alias: [
     { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
+    { find: '@opendesignai/media-sdk/capabilities', replacement: local('../packages/media-sdk/src/capabilities/index.ts') },
+    { find: '@opendesignai/media-sdk/registry', replacement: local('../packages/media-sdk/src/registry/index.ts') },
+    { find: '@opendesignai/media-sdk/browser', replacement: local('../packages/media-sdk/src/browser/index.ts') },
+    { find: '@opendesignai/media-sdk/react', replacement: local('../packages/media-sdk/src/react/index.ts') },
+    { find: '@opendesignai/media-sdk/agent-tools', replacement: local('../packages/media-sdk/src/agent-tools/index.ts') },
+    { find: '@opendesignai/media-sdk', replacement: local('../packages/media-sdk/src/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },
     { find: /^\/design-system\//, replacement: local('../packages/design-system/') },
   ] },

@@ -27,6 +27,7 @@ import { emptyParameters, requestParameters, type ParameterDraft } from './Gener
 import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
+import { formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -186,6 +187,14 @@ export function SoundComposer({
   const referencesReady = draft.references.length >= minReferences && (maxReferences === 0 || draft.references.length <= maxReferences);
   const canSubmit = Boolean(selected && !accountNotIncluded && promptReady && !promptTooLong && referencesReady && !busy);
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
+  const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
+    active: active && !accountNotIncluded,
+    model: selected,
+    parameters: parameters.values,
+    prompt: draft.prompt,
+    referenceCount: draft.references.length,
+  });
+  const creditBadge = formatEstimatedCreditsBadge(sdkEstimate);
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
@@ -616,6 +625,7 @@ export function SoundComposer({
             className={busy ? 'om-busy-icon' : undefined}
           />
           <span>{t(SUBMIT_LABEL[effectiveTab])}</span>
+          {creditBadge && !busy && <span className="om-badge" data-testid="sdk-credit-estimate" title={t('Estimated credits')}>{creditBadge}</span>}
           {!busy && <kbd className="om-sound-kbd" aria-hidden="true">⌘↵</kbd>}
         </Button>
       </div>

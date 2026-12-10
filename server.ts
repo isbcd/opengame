@@ -40,6 +40,7 @@ import {
   workspaceFileRange,
 } from './gateway/super-agent-workspace.ts';
 import { assetHttp } from './gateway/asset-http.ts';
+import { mediaSdkHttp } from './gateway/media-sdk-server.ts';
 import { capabilityDiscover, capabilityRun, loadCapabilityCatalog, syncCapabilityRemoteConfig } from './gateway/capability-center.ts';
 import { extractRequestReferenceMeta, isMediaTelemetryModality, recordPreGatewayRejection, spatialKindForCapability } from './gateway/media-telemetry.ts';
 import { findCapability } from './shared/capability-registry.ts';
@@ -1480,6 +1481,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/project-archives/') && await projectArchiveHttp(req, res, url, store.workspaceStore ?? store, context.runtimeRoot)) return;
     if (motionRequest && url.pathname.startsWith('/api/scenarios/') && await scenarioHttp(req, res, url, store.workspaceStore ?? store)) return;
     if (motionRequest && url.pathname.startsWith('/api/assets/') && await assetHttp(req, res, url, store)) return;
+    if (motionRequest && (url.pathname === '/api/media-sdk' || url.pathname.startsWith('/api/media-sdk/')) && await mediaSdkHttp(req, res, originalUrl.pathname, store)) return;
     if (motionRequest && await brandKitHttp(req, res, url, store.directory, input)) return;
     if (url.pathname === '/api/games' || url.pathname.startsWith('/api/games/')) {
       // Vite preserves the original loopback Host, including its own port.

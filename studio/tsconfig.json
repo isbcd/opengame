@@ -3,7 +3,15 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "paths": { "open-design-ui/*": ["../packages/open-design-ui/*"] },
+    "paths": {
+      "open-design-ui/*": ["../packages/open-design-ui/*"],
+      "@opendesignai/media-sdk": ["../packages/media-sdk/src/index.ts"],
+      "@opendesignai/media-sdk/capabilities": ["../packages/media-sdk/src/capabilities/index.ts"],
+      "@opendesignai/media-sdk/registry": ["../packages/media-sdk/src/registry/index.ts"],
+      "@opendesignai/media-sdk/browser": ["../packages/media-sdk/src/browser/index.ts"],
+      "@opendesignai/media-sdk/react": ["../packages/media-sdk/src/react/index.ts"],
+      "@opendesignai/media-sdk/agent-tools": ["../packages/media-sdk/src/agent-tools/index.ts"]
+    },
     "jsx": "react-jsx",
     "strict": true,
     "esModuleInterop": true,

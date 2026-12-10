@@ -738,6 +738,18 @@ export class ModelGateway {
     return this.status();
   }
   private cloudOrigin() { return this.connections.baseUrl('opendesign'); }
+  /** Resolve active OpenDesign credentials (signed-in account first, then configured Cloud API key) for SDK BFF handlers. */
+  async resolveOpenDesignAccess(): Promise<{ baseUrl: string; key: string; source: 'account' | 'opendesign' } | undefined> {
+    const accountAccess = await this.account.controlAccess();
+    if (accountAccess) return { ...accountAccess, source: 'account' };
+    try {
+      const cloud = await this.requireCloudCredentials();
+      if (cloud.key && cloud.baseUrl) return { baseUrl: cloud.baseUrl, key: cloud.key, source: 'opendesign' };
+    } catch {
+      /* Cloud API key not configured */
+    }
+    return undefined;
+  }
   private async requireCloudCredentials() {
     const ctx = await this.cloudContext();
     const saved = (await this.connections.gatewayConfig()).providers.opendesign ?? {};

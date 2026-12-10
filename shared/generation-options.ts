@@ -2,6 +2,11 @@ import type { Model, Modality } from './gateway.ts';
 import { isSfxModel, isSpeechModel } from './audio-kind.ts';
 import { isGatewayProvider } from './provider-registry.ts';
 import {
+  formatResolutionLabel,
+  sortQualityValues,
+  sortResolutions,
+} from '../packages/media-sdk/src/capabilities/index.ts';
+import {
   AMR_VERIFIED_SPEECH_VOICES,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
@@ -15,7 +20,7 @@ import {
 } from '../packages/multimodal-models/src/normalize.ts';
 
 export type { ParameterTier, StandardParameterKey };
-export { classifyParameterTier, mapWireKeyToStandard, PRIMARY_STANDARD_KEYS_BY_MODALITY };
+export { classifyParameterTier, formatResolutionLabel, mapWireKeyToStandard, PRIMARY_STANDARD_KEYS_BY_MODALITY };
 
 export type GenerationOption = {
   key: string; label: string; kind: 'choice' | 'number' | 'boolean' | 'text';
@@ -226,11 +231,6 @@ function openDesignImageSizeError(
     }
   }
   return undefined;
-}
-
-/** Normalize shorthand resolution labels such as "2k" / "4k" to uppercase for consistent UI display. */
-export function formatResolutionLabel(text: string): string {
-  return /^\d+k$/i.test(text) ? text.toUpperCase() : text;
 }
 
 /** Published resolutions valid for a chosen image aspect ratio, when the catalogue publishes profile pairs. */
@@ -582,16 +582,6 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
   return resolved;
 }
 
-function sortResolutions(values: string[]): string[] {
-  return values
-    .map((value, idx) => {
-      const match = /^(\d+)p$/i.exec(value);
-      return { value, idx, rank: match ? Number(match[1]) : Number.POSITIVE_INFINITY };
-    })
-    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
-    .map(item => item.value);
-}
-
 function parseAudioBoolean(value: unknown): boolean | undefined {
   if (typeof value === 'boolean') return value;
   if (typeof value !== 'string') return undefined;
@@ -644,17 +634,6 @@ export function defaultVideoAudioEnabled(model: Model): boolean {
 }
 
 const qualityChoiceOrder = ['low', 'medium', 'high'] as const;
-
-function sortQualityValues(values: string[]): string[] {
-  return [...values].sort((a, b) => {
-    const ia = qualityChoiceOrder.indexOf(a as (typeof qualityChoiceOrder)[number]);
-    const ib = qualityChoiceOrder.indexOf(b as (typeof qualityChoiceOrder)[number]);
-    if (ia !== -1 && ib !== -1) return ia - ib;
-    if (ia !== -1) return -1;
-    if (ib !== -1) return 1;
-    return 0;
-  });
-}
 
 /** Transitional fallback for fixed-shape OpenDesign image models whose native ADR 0005 catalog omits
  * transparent background or multi-ratio profiles. GPT Image 2.6 ignores sizes and ratios; Seedream rejects

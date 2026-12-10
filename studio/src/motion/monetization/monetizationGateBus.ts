@@ -3,6 +3,8 @@
  * Deliberately decoupled from multi-tenant WorkspaceCollabContext so it works cleanly in OpenGame Studio.
  */
 import { useSyncExternalStore } from 'react';
+import { classifyMediaErrorCategory } from '@opendesignai/media-sdk';
+import { classifyMediaUiAction } from '@opendesignai/media-sdk/browser';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import type { Fields } from '../reporting';
 
@@ -70,7 +72,7 @@ export function closeMonetizationGate() {
 }
 
 /**
- * Classifies an API/runtime error into a monetization gate request.
+ * Classifies an API/runtime error into a monetization gate request using `@opendesignai/media-sdk/browser`.
  * Never triggers a paywall on transient 5xx, network outages, or generic rate limits (503/502/504).
  */
 export function detectMonetizationGateFromError(error: { status?: number; code?: string; message?: string } | null | undefined): MonetizationGateRequest | null {
@@ -82,19 +84,14 @@ export function detectMonetizationGateFromError(error: { status?: number; code?:
   // Hard guard: never open a billing gate on upstream outages / transient server errors.
   if (status && status >= 500) return null;
 
+  const category = classifyMediaErrorCategory({ code, status, message });
+  const uiAction = classifyMediaUiAction({ category, code, status, message });
+
   if (
-    status === 402
+    uiAction === 'topup'
     || code === 'balance_low'
-    || code === 'insufficient_balance'
-    || code === 'insufficient_credits'
-    || code === 'credits_exhausted'
-    || code === 'quota_exceeded'
     || code === 'billing_past_due'
     || message.includes('balance is too low')
-    || message.includes('insufficient balance')
-    || message.includes('insufficient credits')
-    || message.includes('out of credits')
-    || message.includes('quota depleted')
     || (message.includes('balance') && message.includes('top up'))
   ) {
     const reason = code === 'billing_past_due'
@@ -106,12 +103,13 @@ export function detectMonetizationGateFromError(error: { status?: number; code?:
   }
 
   if (
-    code === 'concurrency_limit'
-    || code === 'concurrency_limit_exceeded'
-    || code === 'video_concurrency_limit_exceeded'
-    || code === 'too_many_concurrent_tasks'
-    || message.includes('concurrency limit')
-    || message.includes('concurrent tasks limit')
+    (category === 'tenant_concurrency' || code === 'concurrency_limit')
+    && (
+      code.includes('concurrency')
+      || code === 'too_many_concurrent_tasks'
+      || message.includes('concurrency limit')
+      || message.includes('concurrent tasks limit')
+    )
   ) {
     return { kind: 'concurrency', reason: 'concurrency_limit', pageName: 'creative_studio' };
   }
