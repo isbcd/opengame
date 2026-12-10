@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
+import type { Database } from '../../src/db/client.ts';
+import { buildExportArchiveJobId } from '../../src/infra/queues.ts';
+import { createExportRoutes } from '../../src/routes/exports.ts';
+import type { ExportService } from '../../src/services/export-service.ts';
+import {
+  exportArchiveJobId,
+  loadExportArchives,
+  requestExportArchive,
+} from '../../src/services/export-archive.ts';
+
+const WID = '11111111-1111-4111-8111-111111111111';
+const PID = '22222222-2222-4222-8222-222222222222';
+const UID = '33333333-3333-4333-8333-333333333333';
+const EXPORT_V1 = '44444444-4444-4444-8444-444444444444';
+const EXPORT_V2 = '55555555-5555-4555-8555-555555555555';
+
+/** A queue-driven stand-in for the Drizzle calls the archive service makes. */
+function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = []) {
+  const queue = [...selectQueue];
+  const inserts: unknown[] = [];
+  const updates: unknown[] = [];
+  const thenable = (rows: unknown[]) => {
+    const chain: Record<string, unknown> = {
+      from: () => chain,
+      where: () => chain,
+      limit: () => chain,
+      returning: () => Promise.resolve(rows),
+      onConflictDoNothing: () => chain,
+      then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve(rows).then(ok, err),
+    };
+    return chain;
+  };
+  const db = {
+    select: () => {
+      const chain: Record<string, unknown> = {
+        from: () => chain,
+        where: () => chain,
+        limit: () => chain,
+        then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
+          Promise.resolve(queue.shift() ?? []).then(ok, err),
+      };
+      return chain;
+    },
+    insert: () => ({
+      values(values: unknown) {
+        inserts.push(values);
+        return thenable([]);
+      },
+    }),
+    update: () => ({
+      set(values: unknown) {
+        updates.push(values);
+        return thenable(updateReturning);
+      },
+    }),
+  };
+  return { db: db as unknown as Database, inserts, updates };
+}
+
+function archiveRow(state: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: exportArchiveJobId(EXPORT_V1),
+    state,
+    resultJson: null,
+    errorCode: null,
+    errorMessage: null,
+    updatedAt: new Date('2026-12-10T00:00:00Z'),
+    ...extra,
+  };
+}
+
+function recordingQueue() {
+  const enqueued: Array<{ name: string; payload: Record<string, unknown> }> = [];
+  return {
+    enqueued,
+    queues: {
+      enqueueMediaIngest: async (name: string, payload: Record<string, unknown>) => {
+        enqueued.push({ name, payload });
+        return {};
+      },
+    },
+  };
+}
+
+describe('export archive: requestExportArchive', () => {
+  it('derives one archive job per export, distinct from the export job and from other exports', () => {
+    assert.equal(exportArchiveJobId(EXPORT_V1), exportArchiveJobId(EXPORT_V1));
+    assert.notEqual(exportArchiveJobId(EXPORT_V1), EXPORT_V1);
+    assert.notEqual(exportArchiveJobId(EXPORT_V1), exportArchiveJobId(EXPORT_V2));
+    assert.equal(buildExportArchiveJobId('abc'), 'exportarchive__abc');
+  });
+
+  it('records a queued archive job and queues the media worker under the derived job ID', async () => {
+    const { db, inserts } = fakeDb([[archiveRow('queued')]]);
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+
+    assert.equal(status.state, 'queued');
+    assert.equal(inserts.length, 1);
+    const inserted = inserts[0] as Record<string, unknown>;
+    assert.equal(inserted.id, exportArchiveJobId(EXPORT_V1));
+    assert.equal(inserted.kind, 'media_ingest');
+    assert.deepEqual(inserted.inputPayload, { exportJobId: EXPORT_V1 });
+    assert.deepEqual(enqueued, [{
+      name: 'export_archive',
+      payload: { jobId: exportArchiveJobId(EXPORT_V1), workspaceId: WID, exportJobId: EXPORT_V1 },
+    }]);
+  });
+
+  it('reports a completed save without queueing it again', async () => {
+    const { db, updates } = fakeDb([[archiveRow('completed', { resultJson: { assetId: 'asset-1', versionId: 'version-1' } })]]);
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+
+    assert.deepEqual({ state: status.state, assetId: status.assetId, versionId: status.versionId }, {
+      state: 'completed',
+      assetId: 'asset-1',
+      versionId: 'version-1',
+    });
+    assert.equal(enqueued.length, 0);
+    assert.equal(updates.length, 0);
+  });
+
+  it('resets a failed save to queued, clears the error and queues it again', async () => {
+    const failed = archiveRow('failed', { errorCode: 'STORAGE_ERROR', errorMessage: 'boom' });
+    const { db, updates } = fakeDb([[failed]], [archiveRow('queued')]);
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1, projectId: PID });
+
+    assert.equal(status.state, 'queued');
+    assert.equal(status.errorCode, undefined);
+    const reset = updates[0] as Record<string, unknown>;
+    assert.equal(reset.state, 'queued');
+    assert.equal(reset.errorCode, null);
+    assert.equal(reset.errorMessage, null);
+    assert.equal(enqueued.length, 1);
+  });
+
+  it('maps archive rows back to their exports and omits exports never saved', async () => {
+    const v2Archive = { ...archiveRow('failed', { errorCode: 'ASSET_TOO_LARGE' }), id: exportArchiveJobId(EXPORT_V2) };
+    const { db } = fakeDb([[v2Archive]]);
+    const statuses = await loadExportArchives(db, WID, [EXPORT_V1, EXPORT_V2]);
+
+    assert.equal(statuses.has(EXPORT_V1), false);
+    assert.deepEqual(statuses.get(EXPORT_V2), {
+      state: 'failed',
+      errorCode: 'ASSET_TOO_LARGE',
+      updatedAt: new Date('2026-12-10T00:00:00Z').getTime(),
+    });
+  });
+});
+
+describe('export archive: POST /exports/:jobId/archive', () => {
+  function appFor(auth: AuthContext) {
+    const calls: string[] = [];
+    const exportService = {
+      archiveExport: async (_ctx: AuthContext, jobId: string) => {
+        calls.push(jobId);
+        return { id: jobId, archive: { state: 'queued', updatedAt: 1 } };
+      },
+    } as unknown as ExportService;
+    return { app: createExportRoutes({ exportService, getAuth: () => auth }), calls };
+  }
+  const auth = (overrides: Partial<AuthContext> = {}): AuthContext => ({
+    workspaceId: WID,
+    userId: UID,
+    role: 'editor',
+    scopes: [...DEFAULT_PAT_SCOPES],
+    authMode: 'dev',
+    authMethod: 'dev_bypass',
+    ...overrides,
+  });
+
+  it('queues the save for a workspace editor', async () => {
+    const { app, calls } = appFor(auth());
+    const res = await app.request(`http://localhost/exports/${EXPORT_V1}/archive`, { method: 'POST' });
+    assert.equal(res.status, 202);
+    assert.deepEqual(await res.json(), {
+      jobId: EXPORT_V1,
+      archive: { state: 'queued', updatedAt: 1 },
+      job: { id: EXPORT_V1, archive: { state: 'queued', updatedAt: 1 } },
+    });
+    assert.deepEqual(calls, [EXPORT_V1]);
+  });
+
+  it('rejects a viewer and a token without assets:write before saving anything', async () => {
+    for (const ctx of [
+      auth({ role: 'viewer' }),
+      auth({ scopes: DEFAULT_PAT_SCOPES.filter((scope) => scope !== 'assets:write') }),
+    ]) {
+      const { app, calls } = appFor(ctx);
+      const res = await app.request(`http://localhost/exports/${EXPORT_V1}/archive`, { method: 'POST' });
+      assert.equal(res.status, 403);
+      assert.equal(calls.length, 0);
+    }
+  });
+});

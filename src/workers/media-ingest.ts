@@ -2006,27 +2006,30 @@ export async function handleExportArchiveJob(
     const message = error instanceof Error ? error.message : 'Saving the export to the library failed';
     const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
     const now = new Date();
-    await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'failed',
-          stage: 'failed',
-          failureStage: 'export_archive',
-          errorCode,
-          errorMessage: message,
-          terminalAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(
-        and(
-          eq(jobs.id, payload.jobId),
-          eq(jobs.workspaceId, payload.workspaceId),
-          sql`${jobs.state} <> 'completed'`,
-        ),
-      )
-      .catch(() => {});
+    try {
+      await deps.db
+        .update(jobs)
+        .set(
+          asUpdate(jobs, {
+            state: 'failed',
+            stage: 'failed',
+            failureStage: 'export_archive',
+            errorCode,
+            errorMessage: message,
+            terminalAt: now,
+            updatedAt: now,
+          }),
+        )
+        .where(
+          and(
+            eq(jobs.id, payload.jobId),
+            eq(jobs.workspaceId, payload.workspaceId),
+            sql`${jobs.state} <> 'completed'`,
+          ),
+        );
+    } catch {
+      // Keep the original error; the queue retry or a later save request records the failure again.
+    }
     throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
