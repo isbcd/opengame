@@ -210,8 +210,11 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
       // Read the fallback now: React clears `currentTarget` once this handler returns.
       const fallback = event.currentTarget.href;
       event.preventDefault();
-      report('sign_in', 'sign_in');
-      void startHappyWanSignIn(campaignPlansAttribution(source, clickedId, context)).catch(() => openHappyWanFallback(fallback));
+      // Report where the click landed once the sign-in settles: the sign-in, or Pricing when it could not start.
+      void startHappyWanSignIn(campaignPlansAttribution(source, clickedId, context)).then(
+        () => report('sign_in', 'sign_in'),
+        () => { report('sign_in', 'landing_pricing'); openHappyWanFallback(fallback); },
+      );
       onUpgrade?.();
       window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
       return;
