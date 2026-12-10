@@ -3524,11 +3524,14 @@ test('OPEND-6402: active cloud turn switch uses turn grant, persists requestId b
     assert.equal(switched.remote?.session?.modelId, 'model-b');
     assert.equal(switched.remote?.modelSwitch?.pending, undefined);
 
-    // 2. Terminal Pilot errors (400 unknown_model, 400 invalid_request, 403 model_not_entitled, 404 not_found) leave records intact.
+    // 2. Terminal Pilot errors leave records intact and clear pending.
     const errorCases = [
       ['unknown_model', 400, 'MODEL_UNAVAILABLE', PILOT_MODEL_SWITCH_MESSAGES.modelUnavailable],
       ['invalid_request', 400, 'MODEL_SWITCH_UNAVAILABLE', PILOT_MODEL_SWITCH_MESSAGES.switchUnavailable],
+      ['unauthorized', 401, 'AMR_SESSION_REQUIRED', PILOT_MODEL_SWITCH_MESSAGES.sessionRequired],
+      ['ticket_expired', 401, 'AMR_SESSION_REQUIRED', PILOT_MODEL_SWITCH_MESSAGES.sessionRequired],
       ['model_not_entitled', 403, 'MODEL_NOT_ENTITLED', PILOT_MODEL_SWITCH_MESSAGES.modelNotEntitled],
+      ['workspace_forbidden', 403, 'NO_WORKSPACE_ACCESS', PILOT_MODEL_SWITCH_MESSAGES.noWorkspaceAccess],
       ['not_found', 404, 'SESSION_NOT_FOUND', PILOT_MODEL_SWITCH_MESSAGES.sessionNotFound],
     ] as const;
     for (const [pilotCode, expectedStatus, expectedCode, expectedMessage] of errorCases) {
@@ -3547,11 +3550,39 @@ test('OPEND-6402: active cloud turn switch uses turn grant, persists requestId b
       assert.equal(current.remote?.modelSwitch?.pending, undefined, `${pilotCode}: terminal refusal clears pending`);
     }
 
-    // Subsequent successful switch to model-c allocates a fresh sequence number.
+    // 2a. Repeated request_conflict (after one automatic sequence bump) fails with 409 MODEL_SWITCH_CONFLICT and clears pending.
+    pilot.settingsErrors.push('request_conflict', 'request_conflict');
+    await assert.rejects(
+      service().switchModel(chat.id, { model: 'vela/model-c' }, runtime),
+      (err: unknown) => err instanceof CloudTurnError
+        && err.status === 409
+        && err.code === 'MODEL_SWITCH_CONFLICT'
+        && err.message === PILOT_MODEL_SWITCH_MESSAGES.switchConflict,
+    );
+    const afterConflict = await onDisk(service(), chat.id);
+    assert.equal(afterConflict.model, 'vela/model-b');
+    assert.equal(afterConflict.remote?.modelSwitch?.pending, undefined);
+
+    // 2b. Rate limit (429) leaves records intact and retains pending requestId for retry.
+    pilot.settingsErrors.push('rate_limited');
+    await assert.rejects(
+      service().switchModel(chat.id, { model: 'vela/model-c' }, runtime),
+      (err: unknown) => err instanceof CloudTurnError
+        && err.status === 429
+        && err.code === 'RATE_LIMITED'
+        && err.message === PILOT_MODEL_SWITCH_MESSAGES.rateLimited,
+    );
+    const afterRateLimit = await onDisk(service(), chat.id);
+    assert.equal(afterRateLimit.model, 'vela/model-b');
+    assert.ok(afterRateLimit.remote?.modelSwitch?.pending?.requestId, 'rate_limited retains pending requestId');
+    const retainedRequestId = afterRateLimit.remote!.modelSwitch!.pending!.requestId;
+
+    // Subsequent successful switch to model-c reuses the retained requestId from the 429 retry.
     const switchedToC = await service().switchModel(chat.id, { model: 'vela/model-c' }, runtime);
     assert.equal(switchedToC.model, 'vela/model-c');
     assert.equal(switchedToC.remote?.session?.modelId, 'model-c');
     const lastCall = pilot.settingsCalls.at(-1)!;
+    assert.equal(lastCall.requestId, retainedRequestId);
     assert.notEqual(lastCall.requestId, pilotModelSwitchRequestId(chat.id, 1));
     assert.deepEqual(lastCall.settings, { model: { provider: 'vela', id: 'model-c' } });
 
@@ -3711,4 +3742,58 @@ test('OPEND-6402 HTTP route: POST /cloud-api/super-agent/chats/:id/model returns
     await new Promise<void>(resolve => srv.close(() => resolve()));
     process.env = saved;
   }
+}));
+
+test('OPEND-6402: model switch while a cloud turn is still preparing past the wait window returns 503 TURN_CONTROL_UNAVAILABLE instead of mutating idle state', () => fixture(async store => {
+  const pilot = new FakePilot();
+  pilot.models = [
+    { provider: 'vela', id: 'model-a', label: 'Model A', default: true },
+    { provider: 'vela', id: 'model-b', label: 'Model B', default: false },
+  ];
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Slow prepare switch', model: 'vela/model-a' });
+    let enteredOpen!: () => void;
+    const openEntered = new Promise<void>(resolve => { enteredOpen = resolve; });
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>(resolve => { releaseOpen = resolve; });
+
+    const originalAccess = runtime.pilotAccess!;
+    const slowRuntime = {
+      ...runtime,
+      pilotAccess: {
+        ...originalAccess,
+        open: async (...args: Parameters<PilotAccess['open']>) => {
+          enteredOpen();
+          await openGate;
+          return originalAccess.open(...args);
+        },
+      },
+    };
+
+    const startPromise = service().start(chat.id, { requestId: 'prep-turn-1', text: 'Slow startup' }, slowRuntime);
+    await openEntered;
+
+    // While start() holds preparingHoldTokens / starting past the 1s wait loop, switchModel must fail with 503 and NOT take the idle branch.
+    await assert.rejects(
+      service().switchModel(chat.id, { model: 'vela/model-b' }, runtime),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'TURN_CONTROL_UNAVAILABLE',
+    );
+    assert.equal((await onDisk(service(), chat.id)).model, 'vela/model-a', 'preparing turn model on disk must not be mutated');
+    assert.equal(pilot.settingsCalls.length, 0);
+
+    // Once preparation completes, the turn starts cleanly on model-a and can then switch mid-turn.
+    releaseOpen();
+    await startPromise;
+    const req1 = pilotInputRequestId(chat.id, 'prep-turn-1');
+    await until(() => pilot.inputs.has(req1), 'Slow-prepare turn became active');
+    assert.equal((await service().get(chat.id)).model, 'vela/model-a');
+
+    const switched = await service().switchModel(chat.id, { model: 'vela/model-b' }, runtime);
+    assert.equal(switched.model, 'vela/model-b');
+    assert.equal(pilot.settingsCalls.length, 1);
+
+    pilot.emit(reply('1', 'Done'));
+    pilot.finish(req1, 'completed');
+    await service().waitForChat(chat.id);
+  });
 }));

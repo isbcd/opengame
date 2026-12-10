@@ -3833,14 +3833,21 @@ export class SuperAgentConversations {
     const RetrySwitch = Symbol('retry-switch');
 
     for (let round = 0; round < 2; round += 1) {
-      if (!this.active.has(id) && this.preparingHoldTokens.has(id)) {
-        for (let i = 0; i < 40 && !this.active.has(id) && this.preparingHoldTokens.has(id); i += 1) {
+      if (!this.active.has(id) && (this.preparingHoldTokens.has(id) || this.starting.has(id))) {
+        for (let i = 0; i < 40 && !this.active.has(id) && (this.preparingHoldTokens.has(id) || this.starting.has(id)); i += 1) {
           await delay(25);
         }
       }
       const active = this.active.get(id);
       if (active && !active.stopped && active.runtimeId === PILOT_RUNTIME_ID) {
         return this.switchModelOnActive(active, targetModel, clientRequestId);
+      }
+      if (this.preparingHoldTokens.has(id) || this.starting.has(id)) {
+        throw new CloudTurnError(
+          503,
+          'TURN_CONTROL_UNAVAILABLE',
+          'Could not reach the running conversation right now. Try again in a moment.',
+        );
       }
 
       if (await this.turns.heldElsewhere(id)) {
@@ -3896,7 +3903,12 @@ export class SuperAgentConversations {
 
       try {
         return await this.changeChat(id, (chat, live) => {
-          if ((live && !live.stopped && live.runtimeId === PILOT_RUNTIME_ID) || pilotTurnResumable(chat)) {
+          if (
+            (live && !live.stopped && live.runtimeId === PILOT_RUNTIME_ID) ||
+            this.preparingHoldTokens.has(id) ||
+            this.starting.has(id) ||
+            pilotTurnResumable(chat)
+          ) {
             throw RetrySwitch;
           }
           const hadPending = Boolean(chat.remote?.modelSwitch?.pending);
@@ -3907,7 +3919,10 @@ export class SuperAgentConversations {
           }
         });
       } catch (error) {
-        if (error === RetrySwitch && round === 0) continue;
+        if (error === RetrySwitch) {
+          if (round === 0) continue;
+          break;
+        }
         throw error;
       }
     }
