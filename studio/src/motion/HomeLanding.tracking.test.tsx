@@ -25,7 +25,7 @@ class FakeObserver {
   static show(target: Element, intersectionRatio = 0.6) {
     for (const observer of FakeObserver.all) {
       if (!observer.observed.has(target)) continue;
-      observer.callback([{ target, isIntersecting: true, intersectionRatio } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+      observer.callback([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
     }
   }
 }
@@ -62,12 +62,22 @@ const card = (hubId: string) => container.querySelector<HTMLElement>(`[data-hub=
 it('reports each model card once when it comes into view, and joins its click by the same entry_id', async () => {
   const onOpenModelHub = render(true);
   expect(card('happywan')).toBeTruthy();
-  // A sliver at the rail's edge is not a view yet.
+  vi.useFakeTimers();
+  // A sliver at the rail's edge is not a view.
   act(() => FakeObserver.show(card('happywan'), 0.1));
-  await flush();
+  act(() => { vi.advanceTimersByTime(2000); });
   expect(sent.filter(row => row.event === 'surface_view')).toEqual([]);
+  // Half visible but scrolled past within a second is not a view either.
+  act(() => FakeObserver.show(card('happywan')));
+  act(() => { vi.advanceTimersByTime(500); });
+  act(() => FakeObserver.show(card('happywan'), 0));
+  act(() => { vi.advanceTimersByTime(2000); });
+  expect(sent.filter(row => row.event === 'surface_view')).toEqual([]);
+  // Half visible for a second: one view, even if the observer reports it again.
   act(() => FakeObserver.show(card('happywan')));
   act(() => FakeObserver.show(card('happywan')));
+  act(() => { vi.advanceTimersByTime(1000); });
+  vi.useRealTimers();
   await flush();
   const views = sent.filter(row => row.event === 'surface_view');
   expect(views).toEqual([{ event: 'surface_view', properties: { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: expect.any(String) } }]);
@@ -82,8 +92,11 @@ it('reports each model card once when it comes into view, and joins its click by
 });
 
 it('reports nothing while Explore is hidden', async () => {
+  vi.useFakeTimers();
   render(false);
   act(() => FakeObserver.show(card('happywan')));
+  act(() => { vi.advanceTimersByTime(2000); });
+  vi.useRealTimers();
   await flush();
   expect(sent.filter(row => row.event === 'surface_view')).toEqual([]);
 });

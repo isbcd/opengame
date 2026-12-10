@@ -223,27 +223,43 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   }, []);
   const track = (extra: Record<string, string>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
-  // Model hub card exposure (HappyWan's featured card among them): once per hub while Explore stays active, when the card is
-  // at least half visible in the rail. The click carries the exposure's entry_id so the two join in one funnel.
+  // Model hub card exposure (HappyWan's featured card among them): once per hub while Explore stays active, when the card has
+  // stayed at least half visible in the rail for a second (the registry's surface_view rule). The click carries the exposure's
+  // entry_id so the two join in one funnel.
   const modelsRef = useRef<HTMLElement>(null);
   const cardEntryIds = useRef(new Map<string, string>());
   useEffect(() => {
     const section = modelsRef.current;
     if (!active) { cardEntryIds.current.clear(); return; }
     if (!section || typeof IntersectionObserver !== 'function') return;
+    const pending = new Map<Element, number>();
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const hubId = (entry.target as HTMLElement).dataset.hub;
-        // The first callback reports any overlap as intersecting; only a card at least half visible counts as seen.
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !hubId || cardEntryIds.current.has(hubId)) continue;
-        const entryId = newTrackingId();
-        cardEntryIds.current.set(hubId, entryId);
-        send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId });
-        observer.unobserve(entry.target);
+        if (!hubId || cardEntryIds.current.has(hubId)) continue;
+        // The first callback reports any overlap as intersecting; only a card at least half visible counts.
+        const seen = entry.isIntersecting && entry.intersectionRatio >= 0.5;
+        const timer = pending.get(entry.target);
+        if (!seen) {
+          if (timer !== undefined) { window.clearTimeout(timer); pending.delete(entry.target); }
+          continue;
+        }
+        if (timer !== undefined) continue;
+        pending.set(entry.target, window.setTimeout(() => {
+          pending.delete(entry.target);
+          if (cardEntryIds.current.has(hubId)) return;
+          const entryId = newTrackingId();
+          cardEntryIds.current.set(hubId, entryId);
+          send('surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', ...slugField('hub_id', hubId), entry_id: entryId });
+          observer.unobserve(entry.target);
+        }, 1000));
       }
     }, { threshold: 0.5 });
     section.querySelectorAll<HTMLElement>('[data-hub]').forEach(card => { if (!cardEntryIds.current.has(card.dataset.hub ?? '')) observer.observe(card); });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      for (const timer of pending.values()) window.clearTimeout(timer);
+    };
   }, [active]);
 
   return (
