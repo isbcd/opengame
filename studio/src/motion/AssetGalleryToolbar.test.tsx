@@ -54,3 +54,13 @@ it.each([
   expect(lists.at(-1)).toMatchObject({ source, trash: false });
   expect(sourceButton().textContent).toBe(label);
 });
+
+it('lists cloud exports saved to the library from the source filter', async () => {
+  cloud = true;
+  const options = await openSourceMenu();
+  await act(async () => options.find(node => node.textContent === 'Rendered video')!.click());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const lists = vi.mocked(assetRequest).mock.calls.map(([args]) => args).filter(args => args.action === 'list');
+  expect(lists.at(-1)).toMatchObject({ source: 'render', trash: false });
+  expect(sourceButton().textContent).toBe('Rendered video');
+});

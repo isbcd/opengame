@@ -433,6 +433,7 @@ export async function handlePilotAssetRead(
       {
         action: 'list',
         ...(typeof rawArgs.modality === 'string' ? { modality: rawArgs.modality } : {}),
+        ...(typeof rawArgs.source === 'string' ? { source: rawArgs.source } : {}),
         ...(typeof rawArgs.query === 'string' ? { query: rawArgs.query } : {}),
         ...(typeof rawArgs.offset === 'number' ? { offset: rawArgs.offset } : {}),
         ...(typeof rawArgs.limit === 'number' ? { limit: rawArgs.limit } : {}),

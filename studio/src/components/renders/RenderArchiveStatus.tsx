@@ -106,7 +106,7 @@ export function RenderArchiveStatus({ jobId, archive, onError }: {
       />
       <span>{t(message)}</span>
       {current?.state === "completed" && chrome && (
-        <Button size="sm" variant="ghost" onClick={() => chrome.openAssets()}>{t("View in Assets")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => current.assetId && chrome.openAsset ? chrome.openAsset(current.assetId, current.versionId ?? null) : chrome.openAssets()}>{t("View in Assets")}</Button>
       )}
       {canSave && (
         <Button size="sm" variant="secondary" disabled={saving} onClick={() => void save()}>

@@ -18,6 +18,7 @@ import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
   type MediaIngestJobName,
   type MediaIngestPayloadMap,
+  shelfIndexPayloadSchema,
 } from '../../src/contracts/jobs.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import {
@@ -3087,7 +3088,7 @@ describe('worker-media: Video Sprite Sheets, Silent Waveform, CopyObject Promoti
 describe('worker-media: shelf_index (OPEND-6234)', () => {
   const pngProbe = async () => ({ modality: 'image' as const, mimeType: 'image/png', extension: 'png', sizeBytes: 4, width: 8, height: 8 });
 
-  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia'] } = {}) {
+  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia']; generated?: boolean } = {}) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-shelfidx-'));
     const library = new FakeLibraryFileStore();
     const location = library.seed('game-project', 'assets/hero.png', Buffer.from('png!'), 'image/png');
@@ -3110,7 +3111,8 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
         },
         {
           workspaceId: WID_A, projectId: location.projectId, revision: location.revision, path: location.path,
-          etag: location.etag!, size: location.size, source: 'game', gameId: 'game-1', gameTitle: 'Space Run',
+          etag: location.etag!, size: location.size,
+          ...(options.generated ? { source: 'generated' as const } : { source: 'game' as const, gameId: 'game-1', gameTitle: 'Space Run' }),
         },
       );
       return { result, inserted, storage, etag: location.etag! };
@@ -3118,6 +3120,17 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       await rm(tmpRoot, { recursive: true, force: true });
     }
   }
+
+  it('lists media the Agent made in a conversation outputs project as generated (OPEND-6755)', async () => {
+    assert.equal(shelfIndexPayloadSchema.safeParse({
+      workspaceId: WID_A, projectId: 'p-outputs', revision: 'r1', path: 'assets/tree.png', etag: 'e', size: 4, source: 'generated',
+    }).success, true);
+    const { result, inserted } = await run([[], [], [], []], { generated: true });
+    assert.equal(result.status, 'indexed');
+    const version = inserted.map(item => item.values).find(values => values.source !== undefined);
+    assert.equal(version?.source, 'generated');
+    assert.equal(version?.sourceGameId, null);
+  });
 
   it('skips a file whose etag is already indexed', async () => {
     const library = new FakeLibraryFileStore();

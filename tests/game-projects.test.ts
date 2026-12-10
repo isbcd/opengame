@@ -4,8 +4,8 @@ import { AssetLibrary } from '../gateway/asset-library.ts';
 import { mcpRegistry } from '../mcp.ts';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, rename, symlink, cp } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, rename, symlink, cp, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1075,6 +1075,35 @@ test('a cloud revision copy loads its /motion-api playUrl in the headless browse
   }
 });
 
+test('a DOM game without canvas or #game records its trailer clips in the headless browser (OPEND-6533)',async t=>{
+  if(!await browserExecutable().catch(()=>undefined)){t.skip('Local Chrome is unavailable; no browser download attempted');return;}
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-dom-trailer-'));
+  // The page check and the trailer cover accept a visible #app, #root, main or svg root; recording must accept it too.
+  const sources:Record<string,string>={
+    'index.html':'<!doctype html><style>body{margin:0;background:#123}main{position:relative;width:100vw;height:100vh}#star{position:absolute;width:80px;height:80px;background:#fbbf24}</style><main><div id="star"></div><p>Score <span id="score">0</span></p></main><script src="./client.js"></script>',
+    'client.js':"const star=document.getElementById('star');let x=0;window.__omGame={getState:()=>({running:true})};setInterval(()=>{x=(x+12)%600;star.style.left=x+'px';star.style.top=(100+x/3)+'px';},50);",
+  };
+  const gameId='dom-trailer';
+  const now=new Date().toISOString();
+  const metadata={id:gameId,title:'DOM trailer',description:'',genre:'casual',orientation:'landscape',multiplayer:false,maxPlayers:1,status:'ready',cover:null,playUrl:`/api/games/${gameId}/play/index.html`,source:'mine',remixOf:null,controls:'',createdAt:now,updatedAt:now};
+  let copy:Awaited<ReturnType<typeof copyGameRevision>>|undefined;
+  try{
+    copy=await copyGameRevision({gameId,metadata,files:Object.keys(sources).map(file=>({path:file})),tmpDir:tmp,read:async relative=>Buffer.from(sources[relative])});
+    const runId=randomUUID();
+    const recorded=await copy.service.recordTrailerClips(gameId,runId);
+    assert.deepEqual(recorded.clips,[1,2,3].map(index=>`trailer/clips/${runId}-${index}.mp4`));
+    for(const clip of recorded.clips)assert((await stat(path.join(recorded.root,clip))).size>0,clip);
+  }catch(error){
+    if(/ffmpeg is unavailable/i.test(String(error))){t.skip('Local ffmpeg is unavailable');return;}
+    if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}
+    throw error;
+  }
+  finally{
+    await copy?.dispose();
+    await rm(tmp,{recursive:true,force:true});
+  }
+});
+
 test('procedural enemy geometry and instanced eyes build from the actual client source without WebGL',async()=>{
   const THREE=await import(new URL('vendor/three.module.min.js',kitRoot).href);
   const {mergeGeometries}=await import(new URL('vendor/BufferGeometryUtils.js',kitRoot).href);
@@ -1216,6 +1245,20 @@ test('trailer composition is deterministic, localized, editable native HTML and 
   assert.throws(()=>gameTrailerComposition(game,['../bad.mp4','assets/b.mp4'],'assets/cover.png'),/Unsafe/);
   assert.throws(()=>gameTrailerComposition(game,[],'assets/cover.png'),/2–3/);
 });
+
+test('a kept trailer file is served with no-store for browsers and CDNs (OPEND-6533)',async t=>fixture(async(_,workspace)=>{
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates')),{game}=await service.create(brief);
+  await service.status(game.id,'ready');await service.startTrailer(game.id);assert.equal((await waitTrailer(service,game.id)).status,'ready');
+  const server=createServer((req,res)=>{void gameHttp(req,res,new URL(req.url!,'http://localhost'),workspace,input);});
+  if(!await listen(t,server))return;
+  t.after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+  const port=(server.address() as any).port;
+  // A private draft's trailer must not be kept by a shared cache and replayed to people who cannot open the game.
+  const served=await httpCall(port,'GET',`/api/games/${game.id}/play/trailer/trailer.mp4`);
+  assert.equal(served.status,200);assert.equal(served.body,'test-only rendered bytes');
+  assert.equal(served.headers['cache-control'],'no-store');
+  assert.equal(served.headers['cdn-cache-control'],'no-store');assert.equal(served.headers['cloudflare-cdn-cache-control'],'no-store');
+}));
 
 test('persistent trailer state machine, active coalescing, restart and catalog projection use the GameTrailer contract',()=>fixture(async(_,workspace)=>{
   const service=new StubTrailerProjects(workspace,path.join(workspace,'templates')),{game}=await service.create(brief);

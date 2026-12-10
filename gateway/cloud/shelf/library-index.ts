@@ -12,8 +12,11 @@ export type LibraryIndexInput = {
   projectId: string;
   revision: string;
   files: readonly ShelfFileEntry[];
-  /** `game` for files of a game's project; `upload` for files a user attached in a conversation. */
-  source: 'game' | 'upload';
+  /**
+   * `game` for files of a game's project; `upload` for files a user attached in a conversation; `generated` for what
+   * the Agent made in a conversation's outputs project (OPEND-6755).
+   */
+  source: 'game' | 'upload' | 'generated';
   game?: { id: string; title: string };
 };
 

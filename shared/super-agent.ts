@@ -1000,6 +1000,11 @@ export type SuperAgentRemoteState = {
   cursor?: { sessionId: string; value: string };
   /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
   evalSkillsVersion?: string;
+  /**
+   * The Shelf project that holds what the Agent writes for a conversation without a project it may write
+   * (OPEND-6755). Created on first need and kept, so its files stay reachable after the conversation takes on a game.
+   */
+  outputsShelfProjectId?: string;
 };
 
 /**

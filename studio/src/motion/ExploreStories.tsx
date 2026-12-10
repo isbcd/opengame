@@ -10,6 +10,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { ModelStoryGallery, StoryCard } from './ModelStoryGallery';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { useMediaCatalog } from './useMediaCatalog';
 import { storyModels, type ModelStory } from './exploreModelStories';
 import { reportCreativeClick, reportExploreCollectionBannerView } from './exploreTracking';
@@ -45,6 +46,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   story: ModelStory; gateway: ReturnType<typeof useMediaCatalog>;
 } & Pick<StoryActions, 'onNavigate' | 'onModel'>) {
   const { t } = useI18n(), { openModelSettings } = useWorkspaceChrome();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const models = storyModels(story, gateway.catalog);
   const loading = !gateway.catalog && !gateway.failed;
   const previewStory = story.wideCase ? { ...story, cases: [...story.cases, story.wideCase] } : story;
@@ -63,7 +65,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
           });
           onModel(featured.id);
         }}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
-        : <Button type="button" variant="secondary" className="om-button" onClick={() => {
+        : modelProvidersEnabled ? <Button type="button" variant="secondary" className="om-button" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
             area: 'explore_collection',
@@ -72,7 +74,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
             nav_target: 'settings',
           });
           openModelSettings();
-        }}>{t('Manage providers')}<RemixIcon name="arrow-right-line" size={16} /></Button>;
+        }}>{t('Manage providers')}<RemixIcon name="arrow-right-line" size={16} /></Button> : null;
   return <ModelFeature heading={'explore-' + story.id} title={story.title} tone={story.modality} description={t(story.description)} action={action}>
     <ModelStoryGallery story={previewStory} models={models} loading={loading} onNavigate={onNavigate} brandedFallback showLabels={false} preview />
   </ModelFeature>;
