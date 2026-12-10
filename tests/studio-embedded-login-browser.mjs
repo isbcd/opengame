@@ -30,7 +30,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       let signedIn = false;
       const writes = [];
       let passwordAttempts = 0, otpAttempts = 0;
-      let returnTo = routePath + '?od_bf_seen=1';
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
@@ -106,14 +106,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
         const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
-        const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
-        if (await promo.isVisible()) await promo.click();
         await input.fill(prompt);
-        // The lazily mounted campaign modal consumes this one-shot fixture flag.
-        // Capture the authentication return URL only after that history update.
-        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
-        const current = new URL(page.url());
-        returnTo = current.pathname + current.search + current.hash;
         const originalDocument = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
         await cdp.send('Page.enable');

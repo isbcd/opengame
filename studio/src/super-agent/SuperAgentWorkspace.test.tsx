@@ -11977,6 +11977,9 @@ it('reloads a cloud deep link when the signed-in account identity is established
   const firstGet = new Promise<Response>(resolve => { finishFirstGet = resolve; });
   let chatGets = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === '/motion-api/account/summary') {
+      return Response.json({ authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' } });
+    }
     if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
     return fallback(input, init);
   });

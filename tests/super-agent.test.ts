@@ -724,6 +724,10 @@ test('HTTP /motion-api/super-agent/* routes serve resources, CRUD chats, SSE ini
   const delRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
   assert.equal(delRes.status, 200);
   assert.equal((await req(`/motion-api/super-agent/chats/${created.id}`)).status, 404);
+  const delAgainRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
+  assert.equal(delAgainRes.status, 404);
+  const delUnknownUuidRes = await req('/motion-api/super-agent/chats/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
+  assert.equal(delUnknownUuidRes.status, 404);
 
   // Standalone preview browser & preview annotation endpoints work without an active chat
   const browserReq = transport(store, { runtimeRoot: pluginRoot });
@@ -8262,6 +8266,131 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
       games.get = originalGet;
     }
   } finally {
+    await service.close();
+  }
+}));
+
+test('a Pilot game whose delivery fails ends its turn unfinished: no starter or preview revision to play (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Missing Script', multiplayer: false, genre: 'casual' }, 'Missing Script');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  // The delivered revision fails validation, so the game stays building.
+  games.promoteIfValid = async (id: string) => games.get(id);
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 unfinished', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Missing Script' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`);
+    assert.equal(stage?.buildPhase, 'building');
+    assert.equal(stage?.playableRevision, undefined, 'the starter kit revision is not a playable delivery');
+
+    // A check that passed mid-turn turns the card into a playable preview of a revision that is never delivered.
+    Object.assign(stage!, { buildPhase: 'playable_preview', playableRevision: '1' });
+    (active.turnArtifactIds ??= new Set()).add(stage!.id);
+    // A version delivered in an earlier turn stays as it was.
+    const earlier = {
+      id: `game:${gameId}@0`, kind: 'game-project', title: 'Missing Script', projectId: gameId, buildPhase: 'ready',
+      playableRevision: '0', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=0`, createdAt: 1, updatedAt: 1,
+    } as (typeof loaded.artifacts)[number];
+    loaded.artifacts.unshift(earlier);
+
+    active.deliveredGameRevisions = new Map([[gameId, '2']]);
+    active.writtenGameCodeIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}@0`, 'ready', '0'],
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=0`);
+    assert.doesNotMatch(cards[1]!.url ?? '', /[?&](?:revision|rev)=/, 'the unfinished card does not pin the starter kit');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('a Pilot turn the user stops leaves its undelivered game unfinished without checking the delivery (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Stopped Build', multiplayer: false, genre: 'casual' }, 'Stopped Build');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-stop', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  let promoted = 0;
+  games.promoteIfValid = async (id: string) => {
+    promoted += 1;
+    return games.get(id);
+  };
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 stopped', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Stopped Build' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`)!;
+    // A check that passed mid-turn turned the card into a playable preview before the user stopped the turn.
+    Object.assign(stage, {
+      buildPhase: 'playable_preview', playableRevision: '2', url: `/motion-api/games/${gameId}/play/index.html?revision=2`,
+    });
+    (active.turnArtifactIds ??= new Set()).add(stage.id);
+    active.mutatedGameIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.doesNotMatch(cards[0]!.url ?? '', /[?&](?:revision|rev)=/, 'the stopped card does not pin an undelivered revision');
+    assert.equal(promoted, 0, 'a stopped turn does not promote its delivery');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
     await service.close();
   }
 }));

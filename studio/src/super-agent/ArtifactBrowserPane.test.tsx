@@ -658,9 +658,12 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
   it('keeps the branded loader until the local game scene is ready and allows retry after failure', async () => {
     await renderViewer([LOCAL_GAME]);
     const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
-    const signal = (state: string) => window.dispatchEvent(new MessageEvent('message', {
-      source: iframe.contentWindow, data: { type: 'opengame:startup', state },
+    const frameOrigin = new URL(iframe.src, window.location.href).origin;
+    const signal = (state: string, origin = frameOrigin) => window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow, origin, data: { type: 'opengame:startup', state },
     }));
+    act(() => { signal('loading', 'https://evil.example.test'); iframe.dispatchEvent(new Event('load')); });
+    expect(container.querySelector('[data-game-loading]')).toBeNull();
     act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); });
     expect(container.querySelector('[data-game-loading]')).not.toBeNull();
     act(() => { signal('failed'); });
@@ -1504,6 +1507,8 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
     expect(container.querySelector('iframe[title="Half Built"]')).toBeNull();
     expect(container.textContent).toContain('The Agent stopped before finishing this game.');
+    // OPEND-6782: an unfinished game offers neither Publish nor Share.
+    expect(container.querySelector('.om-sa-share-trigger')).toBeNull();
   });
 
   it('OPEND-5975: unlocks early playable preview during building, auto-updates while untouched, and defers reload to topbar pill + toast after user interaction', async () => {
