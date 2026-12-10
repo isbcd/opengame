@@ -345,8 +345,19 @@ function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentInten
   return undefined;
 }
 
-function hasAutoPreviewContent(artifacts: SuperAgentArtifact[]) {
-  return artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
+function isCloudGameChat(chat: SuperAgentChat) {
+  return chat.runtimeId === PILOT_RUNTIME_ID || getCachedCloudDisklessMode();
+}
+
+function isPendingCloudGame(chat: SuperAgentChat, artifact: SuperAgentArtifact | undefined) {
+  // Older building cards could carry a Shelf revision for the starter files.
+  return artifact?.kind === 'game-project' && artifact.buildPhase === 'building' && isCloudGameChat(chat);
+}
+
+function hasAutoPreviewContent(chat: SuperAgentChat) {
+  const selected = chat.artifacts.find(item => item.id === chat.activeArtifactId) ?? chat.artifacts.at(-1);
+  return !isPendingCloudGame(chat, selected)
+    && chat.artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
 }
 
 function viewerChoiceKey(owner: string, chatId: string) {
@@ -1032,7 +1043,7 @@ export function SuperAgentWorkspace({
     if (!active || !activeChat || activeChat.id !== chatId) return;
     const explicitIds = presentedAssetIds(activeChat);
     const latest = activeChat.artifacts.find(artifact => artifact.id === activeChat.activeArtifactId);
-    if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat.artifacts)) return;
+    if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat)) return;
     const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
     const receipt = `${latest.id}:${latest.assetPresentationAt}`;
     let seen = viewedPresentations.current.get(key);
@@ -1476,11 +1487,14 @@ export function SuperAgentWorkspace({
         } catch { /* Use the default when storage is unavailable. */ }
       }
       const newMotion = next.messages.length === 0 && initialArtifact?.kind === 'motion-project' && initialArtifact.projectId;
-      const buildingGame = (next.state === 'running' || next.state === 'waiting')
-        && initialArtifact?.kind === 'game-project' && initialArtifact.buildPhase === 'building';
+      const openRunningGame = (next.state === 'running' || next.state === 'waiting')
+        && initialArtifact?.kind === 'game-project'
+        && (isCloudGameChat(next)
+          ? initialArtifact.buildPhase === 'playable_preview' || initialArtifact.buildPhase === 'ready'
+          : initialArtifact.buildPhase === 'building');
       if (newMotion && open !== false) setAutomaticallyOpenedMotionId(initialArtifact.id);
-      if (open !== undefined || switchedBetweenChats || newMotion || buildingGame) {
-        setViewerOpen(open ?? Boolean(newMotion || buildingGame));
+      if (open !== undefined || switchedBetweenChats || newMotion || openRunningGame) {
+        setViewerOpen(open ?? Boolean(newMotion || openRunningGame));
       }
       if (switchedBetweenChats) setViewerExpanded(false);
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
@@ -1502,7 +1516,8 @@ export function SuperAgentWorkspace({
         && followedBuild.playedWhileWaiting
         && (followedBuild.artifactId ? activeId === followedBuild.artifactId : activeArtifact?.kind === 'game-project')
         && previewArtifactIdsRef.current.has(activeTabIdRef.current);
-      const shouldPresent = !playingWhileWaiting && activeArtifact && !pendingPublicTrials.current.has(activeArtifact.id) && !isMediaArtifact(activeArtifact.kind) && activeArtifact.kind !== 'workspace-file' && (
+      const shouldPresent = !playingWhileWaiting && activeArtifact && !isPendingCloudGame(next, activeArtifact)
+        && !pendingPublicTrials.current.has(activeArtifact.id) && !isMediaArtifact(activeArtifact.kind) && activeArtifact.kind !== 'workspace-file' && (
         activeRePresented
         || activeChanged
         || activeBecamePlayable
@@ -1797,7 +1812,7 @@ export function SuperAgentWorkspace({
       return conversation;
     }
     applyChatSnapshot(conversation, true);
-    if (hasAutoPreviewContent(conversation.artifacts)) setViewerOpen(true);
+    if (hasAutoPreviewContent(conversation)) setViewerOpen(true);
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
