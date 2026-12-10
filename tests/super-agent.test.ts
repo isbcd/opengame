@@ -8054,7 +8054,7 @@ test('a Pilot turn ends with one delivery card: build placeholders go, unvalidat
   };
   const service = new SuperAgentConversations(store);
   // Runs a Pilot turn that delivered the given revisions over a chat holding the given cards of earlier tool calls.
-  const runTurn = async (delivered: Record<string, string>, cards: Array<{ gameId: string; presented?: boolean }>) => {
+  const runTurn = async (delivered: Record<string, string>, cards: Array<{ gameId: string; presented?: boolean }>, revalidate: string[] = []) => {
     const chat = await service.create({ title: 'OPEND-6782', intent: 'game' });
     const loaded = (await service.get(chat.id))!;
     loaded.runtimeId = 'pilot';
@@ -8074,7 +8074,9 @@ test('a Pilot turn ends with one delivery card: build placeholders go, unvalidat
       chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
       turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
-      deliveredGameRevisions: new Map(Object.entries(delivered)), writtenGameCodeIds: new Set(Object.keys(delivered)),
+      deliveredGameRevisions: new Map(Object.entries(delivered)),
+      writtenGameCodeIds: new Set(Object.keys(delivered).filter(id => !revalidate.includes(id))),
+      revalidateGameIds: new Set(revalidate),
       presentedArtifactIds,
     };
     (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
@@ -8095,7 +8097,15 @@ test('a Pilot turn ends with one delivery card: build placeholders go, unvalidat
     const unreadable = await runTurn({ [first]: '4' }, [{ gameId: first }]);
     unavailable = false;
     assert.equal(statuses.get(first), 'building');
-    assert.ok(unreadable.messages.some(message => /could not be read just now/.test(message.text)));
+    assert.equal(unreadable.messages.filter(message => /could not be read just now/.test(message.text)).length, 1);
+
+    // A later turn that changed nothing checks the delivered revision again and delivers it once it passes.
+    passing.add(first);
+    promoted.length = 0;
+    const rechecked = await runTurn({ [first]: '4' }, [{ gameId: first }], [first]);
+    assert.deepEqual(promoted, [[first, '4']]);
+    assert.deepEqual(gameCards(rechecked), [`game:${first}@4`]);
+    statuses.set(first, 'building');
 
     // Files that pass are delivered as a single pinned card that replaces the versioned build placeholder.
     passing.add(first);

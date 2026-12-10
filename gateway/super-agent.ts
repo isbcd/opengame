@@ -420,6 +420,8 @@ interface ActiveSuperAgentChat {
   touchedDesignIds?: Set<string>;
   touchedMotionIds?: Set<string>;
   writtenGameCodeIds?: Set<string>;
+  /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
+  revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
   carriedDraftGameId?: string;
@@ -7698,7 +7700,7 @@ export class SuperAgentConversations {
       const game = await gameProjectsFor(this.store.directory).get(gameId).catch(() => null);
       if (game?.source === 'mine' && (game.status === 'draft' || game.status === 'building') && game.deliveredShelfRevision) {
         (active.deliveredGameRevisions ??= new Map()).set(gameId, game.deliveredShelfRevision);
-        (active.writtenGameCodeIds ??= new Set()).add(gameId);
+        (active.revalidateGameIds ??= new Set()).add(gameId);
       }
       return;
     }
@@ -11295,6 +11297,7 @@ export class SuperAgentConversations {
       // Only consider games actually mutated during this turn; read-only lookups must not populate turnArtifactIds or set game_ready_after_turn.
       const candidateGameIds = new Set<string>([
         ...(active.writtenGameCodeIds ?? []),
+        ...(active.revalidateGameIds ?? []),
         ...(active.mutatedGameIds ?? []),
       ]);
       // A game duplicated this turn from a game that was not ready replaces it (OPEND-6782). The deepest duplicates
@@ -11346,7 +11349,8 @@ export class SuperAgentConversations {
         // timeouts): require passing server-side validation of the delivered files and reject unmodified starter kits,
         // while preserving games that are already `ready`/`published` (including Fast Path built-in template remixes
         // or explicit set_status("ready")).
-        if (notReady && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
+        const revalidate = Boolean(active.revalidateGameIds?.has(gameId));
+        if (notReady && (wroteRunnable || revalidate || presentedForGameThisTurn || wroteToDeliveredGame)) {
           const current = game;
           game = await games.promoteIfValid(gameId, deliveredRevision).catch(error => {
             // The files could not be read: the game stays unready, and the next completed turn checks it again.
@@ -11414,7 +11418,10 @@ export class SuperAgentConversations {
           gameReadyAfterTurn = true;
         }
       }
-      if (deliveryUnreadable) {
+      // Only Pilot turns check delivered files again next turn, and the notice is shown once per turn.
+      const unreadableShown = active.chat.messages.some(message => message.text === PILOT_DELIVERY_NOTICES.unreadable
+        && (message.createdAt ?? 0) >= active.turnStartedAt);
+      if (deliveryUnreadable && active.runtimeId === 'pilot' && !unreadableShown) {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });

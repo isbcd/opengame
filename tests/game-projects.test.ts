@@ -1349,6 +1349,7 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
     ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
     ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
     ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
+    ['case-clash',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- clash --></html>'))],['INDEX.html',Buffer.from(entry)]])],
   ]);
   let latest='broken',readFails=false;
   const reads:(string|undefined)[]=[];
@@ -1371,6 +1372,11 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
   await assert.rejects(service.promoteIfValid(game.id,'passing'),{status:503});
   assert.equal((await service.get(game.id)).status,'draft');
   readFails=false;
+  // Files Shelf holds in a form a game cannot use fail the check instead of looking unreadable, so nothing retries them.
+  assert.equal((await service.promoteIfValid(game.id,'case-clash')).status,'draft');
+  // Files without an entry replace the delivered revision: it is not validated in their place.
+  await service.recordShelfDelivery(game.id,'digest-no-entry',false,'no-entry');
+  assert.equal((await service.get(game.id)).deliveredShelfRevision,undefined);
   // Only the revision that was delivered last becomes ready.
   await service.recordShelfDelivery(game.id,'digest-passing',true,'passing');
   assert.equal((await service.promoteIfValid(game.id,'earlier')).status,'draft','a passing revision older than the delivery is not promoted');

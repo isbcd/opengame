@@ -3398,6 +3398,9 @@ export class GameProjects {
           updatedAt: now,
         };
       }
+    } else if (stored.status === 'draft' || stored.status === 'building') {
+      // Files without an entry replace the delivered ones, so an earlier revision is never validated in their place.
+      delete stored.deliveredShelfRevision;
     }
     stored.updatedAt = now;
     await this.save(id, stored);
@@ -4295,17 +4298,17 @@ export class GameProjects {
     const files: ShelfFileList['files'] = [], names = new Set<string>();
     for (const item of snapshot.files) {
       const name = item?.path;
-      if (typeof name !== 'string' || !Number.isSafeInteger(item.bytes) || item.bytes < 0 || name.split('/').some(part => !part || part === '.' || part === '..') || /[\\:\x00-\x1f\x7f]/.test(name)) throw new GameError('Invalid Shelf file entry', 502);
+      if (typeof name !== 'string' || !Number.isSafeInteger(item.bytes) || item.bytes < 0 || name.split('/').some(part => !part || part === '.' || part === '..') || /[\\:\x00-\x1f\x7f]/.test(name)) throw new GameError('Invalid Shelf file entry', 502, 'SHELF_FILES_INVALID');
       if (internalShelfPath(name)) continue;
-      if (name.length > 240 || portableNameProblem(name) || /[<>"|?*]/.test(name)) throw new GameError('Unsafe Shelf file path', 502);
+      if (name.length > 240 || portableNameProblem(name) || /[<>"|?*]/.test(name)) throw new GameError('Unsafe Shelf file path', 502, 'SHELF_FILES_INVALID');
       const folded = foldProjectName(name);
-      if (names.has(folded)) throw new GameError('Duplicate Shelf file path', 502);
+      if (names.has(folded)) throw new GameError('Duplicate Shelf file path', 502, 'SHELF_FILES_INVALID');
       names.add(folded);
       files.push({ path: name, bytes: item.bytes });
     }
     for (const name of names) {
       for (let parent = path.posix.dirname(name); parent !== '.'; parent = path.posix.dirname(parent)) {
-        if (names.has(parent)) throw new GameError('Conflicting Shelf file paths', 502);
+        if (names.has(parent)) throw new GameError('Conflicting Shelf file paths', 502, 'SHELF_FILES_INVALID');
       }
     }
     return { revision: snapshot.revision, files: files.sort((a, b) => a.path.localeCompare(b.path)) };
@@ -5250,9 +5253,10 @@ server.listen(port, '127.0.0.1', () => {
   async promoteIfValid(id: string, revision?: string): Promise<GameCard> {
     const game = await this.get(id);
     if (game.source !== 'mine' || (game.status !== 'draft' && game.status !== 'building')) return game;
-    // Files that fail, a revision that is too large or gone, keep the game unready; any other error is rethrown.
+    // Files that fail, are invalid in Shelf, or a revision that is too large or gone keep the game unready; any other
+    // error (Shelf being unavailable) is rethrown.
     const validation = await this.validate(id, revision ? { revision } : {}).catch(error => {
-      if (error instanceof GameError && error.status >= 400 && error.status < 500) return null;
+      if (error instanceof GameError && ((error.status >= 400 && error.status < 500) || error.code === 'SHELF_FILES_INVALID')) return null;
       throw error;
     });
     const untouched = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
