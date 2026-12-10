@@ -776,7 +776,7 @@ export function ConversationStream({
   );
   const modeOptionsRef = useRef<ModeComposerOptions>(modeOptions);
   modeOptionsRef.current = modeOptions;
-  const layoutBeforeMoneyModeRef = useRef<ModeComposerOptions['gameOrientation']>(null);
+  const appliedMoneyDefaultPortraitRef = useRef(false);
   const gameExampleDraftRef = useRef<string | null>(null);
   const selectedRemix = useRef<ReturnType<typeof gameRemixIntent> | null>(null);
   const [templateRevision, setTemplateRevision] = useState(0);
@@ -811,12 +811,21 @@ export function ConversationStream({
   const [autoSendPromptTick, setAutoSendPromptTick] = useState(0);
   const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>) => {
     const current = modeOptionsRef.current;
+    if ('gameOrientation' in patch) {
+      appliedMoneyDefaultPortraitRef.current = false;
+    }
     if (patch.gamePlayableAd === true && !current.gamePlayableAd) {
-      layoutBeforeMoneyModeRef.current = current.gameOrientation;
-      patch = { gameOrientation: 'portrait', ...patch };
+      // Preserve an explicit screen layout (e.g., Landscape picked in Viral mode) when
+      // switching to Money-making mode; only apply the portrait default when unset (OPEND-6656).
+      if (!('gameOrientation' in patch) && current.gameOrientation === null) {
+        appliedMoneyDefaultPortraitRef.current = true;
+        patch = { gameOrientation: 'portrait', ...patch };
+      }
     } else if (patch.gamePlayableAd === false && current.gamePlayableAd) {
-      patch = { gameOrientation: layoutBeforeMoneyModeRef.current, ...patch };
-      layoutBeforeMoneyModeRef.current = null;
+      if (!('gameOrientation' in patch) && appliedMoneyDefaultPortraitRef.current) {
+        patch = { gameOrientation: null, ...patch };
+      }
+      appliedMoneyDefaultPortraitRef.current = false;
     }
     setModeOptions(prev => {
       const next = { ...prev, ...patch };
