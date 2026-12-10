@@ -90,6 +90,7 @@
   }
 }
 .card {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -102,9 +103,28 @@
     background:
       linear-gradient(145deg, color-mix(in srgb, var(--guide-reflection) 12%, transparent), transparent 55%),
       var(--motion-creation-home-secondary-surface);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--guide-reflection) 25%, transparent);
     -webkit-backdrop-filter: var(--motion-glass-backdrop);
     backdrop-filter: var(--motion-glass-backdrop);
+  }
+}
+@media (forced-colors: none) {
+  .card {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--guide-reflection) 44%, transparent);
+  }
+  .card::before, .card::after {
+    content: '';
+    position: absolute;
+    height: 1px;
+    pointer-events: none;
+    filter: drop-shadow(0 0 2px var(--motion-creation-home-video-glow));
+  }
+  .card::before {
+    inset: 0 5% auto 32%;
+    background: linear-gradient(to right, transparent, var(--motion-neutral-n4) 72%, transparent);
+  }
+  .card::after {
+    inset: auto 30% 0 7%;
+    background: linear-gradient(to right, transparent, var(--motion-creation-home-video-glow) 28%, transparent);
   }
 }
 .visual {
@@ -133,9 +153,10 @@
   font-size: clamp(var(--motion-text-xs), 1.15cqw, var(--motion-text-md));
   line-height: 1.4;
   overflow-wrap: anywhere;
+  transform-origin: top left;
 }
-.sceneLabel { left: 5%; top: 12%; }
-.characterLabel { left: 48%; top: 24%; }
+.sceneLabel { left: 5%; top: 12%; transform: rotate(-5.4deg); }
+.characterLabel { left: 48%; top: 24%; transform: rotate(4.1deg); }
 .demo {
   width: 94%;
   display: grid;
