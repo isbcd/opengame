@@ -161,8 +161,8 @@ Legacy and non-local terminal-only events are not missing local starts. Neither
 browser approval nor a checkout return closes an attempt.
 
 Attempts replaced within that sign-in retain the entry pair while their
-`attempt_id` changes. A new explicit sign-in creates a new entry pair. Success
-is reported only after the connector completes credential acceptance and the
+`attempt_id` changes. A new explicit sign-in creates a new attempt, preserving
+a valid supplied entry ID or generating one when absent. Success is reported only after the connector completes credential acceptance and the
 local account setup finishes; browser opening or approval alone is not success.
 Successful completion also reports the confirmed account ID as `amr_user_id`,
 so account counts can deduplicate across installations and join AMR account facts.
