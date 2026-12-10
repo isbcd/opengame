@@ -70,6 +70,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const mediaWorkspace = imageWorkspace || videoLanding || videoWorkspace;
   const isDock = composerLayout === 'dock' || (composerLayout === undefined && imageWorkspace);
   const isVideoSidebar = !isDock && videoWorkspace;
+  const isCreateVideo = isVideoSidebar && sceneId === 'text-to-video';
   const formAppearance = mediaWorkspace ? 'boxed' : 'standard';
   const formPopupClass = mediaWorkspace ? 'om-media-form-popup' : undefined;
   const showSceneIntro = !mediaWorkspace;
@@ -534,7 +535,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       onOpenChange={setMentionOpen}
       aria-label={t('Reference asset')}
       className={cn('om-vertical-popover', formPopupClass)}
-      trigger={<Button variant="plain" className="om-mention-trigger" aria-label={t('Mention asset')}>
+      trigger={<Button variant="plain" className={isCreateVideo ? 'om-nav-item' : 'om-mention-trigger'} aria-label={t('Mention asset')}>
         <span aria-hidden="true">@</span><span>{t('Mention asset')}</span>
       </Button>}
     >
@@ -556,8 +557,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       </div>
     </Popover>
   );
-  const promptField = mediaWorkspace ? <div className={isVideoSidebar ? 'om-label om-video-prompt-card' : 'om-label'}>
-    <div className={isVideoSidebar ? 'om-video-prompt-header' : 'om-creation-row'}>
+  const promptField = mediaWorkspace ? <div className={isVideoSidebar && !isCreateVideo ? 'om-label om-video-prompt-card' : 'om-label'}>
+    <div className={isVideoSidebar && !isCreateVideo ? 'om-video-prompt-header' : 'om-creation-row'}>
       <label className="om-eyebrow" htmlFor={promptId}>{t(isVideoSidebar ? 'Prompt' : 'Detailed description')}</label>
       {isVideoSidebar ? mentionTrigger : (
         <Button type="button" variant="plain" className="om-nav-item" onClick={handlePickRandomMediaStarter}><RemixIcon name="sparkling-line" size={14} /><span>{t('Random inspiration')}</span></Button>
@@ -666,7 +667,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
-  const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
+  const pickerLayout = isCreateVideo ? 'video-fields' : isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
   const modelPicker = gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
@@ -682,7 +683,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               : accountNotIncluded ? null : manageProvidersNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
-  const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
+  const parametersLayout = isCreateVideo ? 'video-fields' : isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const showStudioBatch = !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
@@ -707,7 +708,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
-  const emeraldPrimary = isVideoSidebar || isDock;
+  const emeraldPrimary = (isVideoSidebar && !isCreateVideo) || isDock;
   const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
@@ -798,16 +799,16 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           onDragLeave={handleReferenceDragLeave}
           onDrop={handleReferenceDrop}
         >
-          <div className="om-video-mode-tabs" role="group" aria-label={t('Reference media')}>
-            <Button variant="plain" className="om-video-mode-tab" aria-pressed={videoMediaMode === 'reference'} onClick={() => switchVideoMediaMode('reference')}>
+          <div className={isCreateVideo ? 'om-choice-tabs' : 'om-video-mode-tabs'} role="group" aria-label={t('Reference media')}>
+            <Button variant="plain" className={isCreateVideo ? 'om-nav-item' : 'om-video-mode-tab'} aria-pressed={videoMediaMode === 'reference'} onClick={() => switchVideoMediaMode('reference')}>
               {t('Reference media')}
             </Button>
-            <Button variant="plain" className="om-video-mode-tab" aria-pressed={videoMediaMode === 'frames'} onClick={() => switchVideoMediaMode('frames')}>
+            <Button variant="plain" className={isCreateVideo ? 'om-nav-item' : 'om-video-mode-tab'} aria-pressed={videoMediaMode === 'frames'} onClick={() => switchVideoMediaMode('frames')}>
               {t('First & end frames')}
             </Button>
           </div>
 
-          <div className="om-video-media-card">
+          <div className={isCreateVideo ? 'om-scene-source' : 'om-video-media-card'}>
             <div className="om-scene-source-header">
               <h3 className="om-eyebrow om-video-card-title">{t(videoMediaMode === 'frames' ? 'First & end frames' : 'Reference media')}</h3>
               <div className="om-video-card-actions">
@@ -918,20 +919,30 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             ) : (
               <div className="om-video-ref-row">
                 {draft.references.length < attachableReferences && (
-                  <div className="om-source-actions om-video-ref-add-wrap" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
-                    <Tooltip label={t('Choose an asset')} wrap>
-                      <Button
-                        variant="plain"
-                        className="om-compact-add-tile"
-                        aria-label={t('Choose an asset')}
-                        disabled={uploadingReferences}
-                        aria-busy={uploadingReferences || undefined}
-                        onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}
-                      >
-                        <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
-                        <span className="sr-only">{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
+                  <div className={isCreateVideo ? 'om-source-actions' : 'om-source-actions om-video-ref-add-wrap'} role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
+                    {isCreateVideo ? <>
+                      {onUploadReference && <Button type="button" variant="secondary" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
+                        <RemixIcon name="upload-line" size={16} />{t(uploadingReferences ? 'Uploading…' : 'Upload image')}
+                      </Button>}
+                      <Button type="button" variant="secondary" disabled={uploadingReferences} onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}>
+                        <RemixIcon name="image-line" size={16} />{t('Choose an asset')}
                       </Button>
-                    </Tooltip>
+                      {onUploadFiles && <p className="om-muted om-source-hint">{t('Drop or paste images here')}</p>}
+                    </> : (
+                      <Tooltip label={t('Choose an asset')} wrap>
+                        <Button
+                          variant="plain"
+                          className="om-compact-add-tile"
+                          aria-label={t('Choose an asset')}
+                          disabled={uploadingReferences}
+                          aria-busy={uploadingReferences || undefined}
+                          onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}
+                        >
+                          <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                          <span className="sr-only">{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
+                        </Button>
+                      </Tooltip>
+                    )}
                   </div>
                 )}
                 {draft.references.map((item, index) => {
@@ -1158,7 +1169,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }
 
   return <aside className={isVideoSidebar ? 'om-asset-composer om-creation-surface om-video-sidebar-composer' : 'om-asset-composer om-creation-surface'} data-active={active} data-mode={mode}
-    data-layout={isVideoSidebar ? 'video-sidebar' : undefined}
+    data-layout={isVideoSidebar ? 'video-sidebar' : undefined} data-create-video={isCreateVideo || undefined}
     data-form-surface={mediaWorkspace ? 'subtle' : undefined} aria-label={t('Create asset')}
     onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
     {scene ? showSceneIntro && <header className="om-studio-form-heading" data-landing={studio?.destination.landing}>

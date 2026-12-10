@@ -593,11 +593,11 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   }
   await act(async () => root.render(<Harness />));
 
-  // Seedance 2.5 renders the compact video parameter strip (Duration, Resolution, Aspect ratio, and Generate audio On by default),
+  // Seedance 2.5 renders the video parameter controls (Duration, Resolution, Aspect ratio, and Generate audio On by default),
   // and hides the legacy settings summary button when all fields are already covered.
-  const durationCard = () => container.querySelector<HTMLButtonElement>('.om-strip-pill[aria-label="Duration"]')!;
-  const resolutionCard = () => container.querySelector<HTMLButtonElement>('.om-strip-pill[aria-label="Resolution"]')!;
-  const audioCard = () => container.querySelector<HTMLButtonElement>('.om-strip-audio[aria-label="Generate audio"]')!;
+  const durationCard = () => container.querySelector<HTMLButtonElement>('button[aria-label="Duration"]')!;
+  const resolutionCard = () => container.querySelector<HTMLButtonElement>('button[aria-label="Resolution"]')!;
+  const audioCard = () => container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Generate audio"]')!;
   expect(durationCard().textContent).toContain('5s');
   expect(resolutionCard().textContent).toContain('720p');
   expect(audioCard().getAttribute('aria-checked')).toBe('true');
@@ -623,8 +623,8 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   // Switch model to wan-2.7: audio renders as a static always-on card (no switch), resolution has [720p, 1080p], duration ticks update to [2, 5, 10, 15].
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.includes('Wan 2.7'))!.click());
-  expect(container.querySelector('.om-strip-audio[role="switch"]')).toBeNull();
-  const staticAudio = container.querySelector('.om-strip-pill-static[aria-label="Generate audio"]')!;
+  expect(container.querySelector('[aria-label="Generate audio"][role="switch"]')).toBeNull();
+  const staticAudio = container.querySelector('span[aria-label="Generate audio"]')!;
   expect(staticAudio).not.toBeNull();
   expect(staticAudio.getAttribute('data-active')).toBe('true');
   await act(async () => durationCard().click());
@@ -1681,13 +1681,26 @@ it('uses action-verb CTAs for remove-background and relight, exposes full picker
   }
 
   const seedance: Model = { id: 'opendesign:doubao-seedance-2-5-260628', provider: 'opendesign', modelId: 'doubao-seedance-2-5-260628', label: 'Seedance 2.5', modality: 'video', mode: 'text-to-video', source: 'live', maxInputImages: 1 };
-  await act(async () => root.render(<AssetComposer {...props} onUploadReference={vi.fn()} draft={{ modality: 'video', prompt: 'An astronaut', references: [] }} studio={{
-    catalog: { catalog: { models: [seedance], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } }, failed: false, retry: vi.fn() },
-    chooseModel: vi.fn(), remember: vi.fn(),
-    destination: mediaEditorDestination('video-multi-shot'),
-  }} />));
-  const sourceButtons = [...container.querySelectorAll<HTMLButtonElement>('.om-source-actions button')].map(node => node.textContent);
-  expect(sourceButtons).toEqual(['Choose an asset']);
+  const onUploadReference = vi.fn();
+  const onReference = vi.fn();
+  const showVideo = (id: 'text-to-video' | 'video-multi-shot') => act(async () => root.render(
+    <AssetComposer {...props} onReference={onReference} onUploadReference={onUploadReference} draft={{ modality: 'video', prompt: 'An astronaut', references: [] }} studio={{
+      catalog: { catalog: { models: [seedance], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(),
+      destination: mediaEditorDestination(id),
+    }} />
+  ));
+  const sourceButtons = () => [...container.querySelectorAll<HTMLButtonElement>('.om-source-actions button')];
+  await showVideo('text-to-video');
+  const [upload, choose] = sourceButtons();
+  expect([upload.textContent, choose.textContent]).toEqual(['Upload image', 'Choose an asset']);
+  await act(async () => upload.click());
+  expect(onUploadReference).toHaveBeenCalledOnce();
+  await act(async () => choose.click());
+  expect(onReference).toHaveBeenCalledOnce();
+
+  await showVideo('video-multi-shot');
+  expect(sourceButtons().map(node => node.textContent)).toEqual(['Choose an asset']);
   expect(container.querySelector('.om-studio-form-heading')).toBeNull();
 });
 
@@ -2620,13 +2633,13 @@ it('inserts @ reference mentions into the Video Studio prompt and renders Refere
     }}
   />));
 
-  const mediaTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-mode-tab')].map(el => el.textContent);
-  expect(mediaTabs).toEqual(['Reference media', 'First & end frames']);
+  const mediaTabs = container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Reference media"] > button');
+  expect([...mediaTabs].map(el => el.textContent)).toEqual(['Reference media', 'First & end frames']);
   expect(container.querySelector('.om-hero-model-card')).not.toBeNull();
   expect(container.querySelector('.om-video-ref-thumb')).not.toBeNull();
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-video-mode-tab')[1].click());
+  await act(async () => mediaTabs[1].click());
   expect(container.querySelector('.om-video-frames-grid')?.textContent).toContain('First frame');
-  const mentionBtn = container.querySelector<HTMLButtonElement>('.om-mention-trigger')!;
+  const mentionBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Mention asset"]')!;
   await act(async () => mentionBtn.click());
   const mentionOption = document.querySelector<HTMLButtonElement>('.om-vertical-popover .om-vertical-option')!;
   expect(mentionOption.textContent).toContain('@hero-shot');

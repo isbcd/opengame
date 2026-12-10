@@ -1541,6 +1541,30 @@
   gap: var(--motion-space-10);
 }
 
+/* Create Video keeps its cover and frame workflow alongside the shared media form fields. */
+.om-video-sidebar-composer[data-create-video] {
+  background: var(--motion-bg);
+  border-color: var(--motion-border-subtle);
+  box-shadow: none;
+}
+[data-create-video] .om-video-ref-row > .om-source-actions { flex-basis: 100%; }
+[data-create-video] .om-video-frame-slot {
+  background: var(--motion-panel);
+  border: 1px dashed var(--motion-border);
+}
+[data-create-video] .om-video-frame-slot[data-filled] { border-style: solid; }
+[data-create-video] .om-video-batch-row,
+[data-create-video] .om-video-sidebar-submit { border-color: var(--motion-border-subtle); }
+[data-create-video] .om-video-fixed-param {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  padding-inline: var(--motion-space-12);
+  min-height: var(--motion-control);
+  font-size: var(--motion-text-sm);
+  color: var(--motion-muted);
+}
+
 /* Sculpted Video Hero Model Card */
 .om-hero-model-wrap {
   display: grid;

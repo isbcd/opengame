@@ -154,14 +154,15 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
  */
 export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'video-fields' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { t } = useI18n();
   const boxed = appearance === 'boxed';
   const isVideoHero = layout === 'video-hero';
+  const isVideoForm = layout === 'video-fields';
   const isDock = layout === 'dock';
   const monochrome = isVideoHero || isDock;
-  const popoverSide = isVideoHero ? 'right' : isDock ? 'top' : 'bottom';
+  const popoverSide = isVideoHero || isVideoForm ? 'right' : isDock ? 'top' : 'bottom';
   const SearchInput = boxed ? FieldInput : 'input';
   const popupClass = cn('om-picker-popover', !boxed && 'om-selection-panel', monochrome && 'om-mono-popup', popupClassName);
   const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" /> : undefined;
@@ -235,7 +236,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         <ProviderAvatar name={providerName(currentProvider)} provider={{ id: currentProvider, custom: selected?.source === 'custom' }} />
       </span>
       <span className="om-picker-trigger-label" data-placeholder={!currentReady || undefined}>{providerName(currentProvider)}</span>
-      {layout === 'dock' && currentReady && <span className="om-hero-ready-dot" aria-hidden="true" />}
+      {(isDock || isVideoForm) && currentReady && <span className="om-hero-ready-dot" aria-hidden="true" />}
       {signInStatus && <span className="om-badge">{signInStatus}</span>}
     </>, signInStatus, 'provider')}>
     {providerIds.length > 5 && search(t('Filter providers…'), t('Filter providers'))}
@@ -356,6 +357,32 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     </div>
   </Popover>;
 
+  const cover = (isVideoHero || isVideoForm) && (
+    <div className="om-hero-model-stage" aria-hidden="true">
+      <HeroStageMedia visual={videoHeroVisual(selected)} active={active} />
+      <div className="om-hero-model-scrim" />
+      <span className="om-hero-model-corner" data-corner="tl" />
+      <span className="om-hero-model-corner" data-corner="tr" />
+      <span className="om-hero-model-corner" data-corner="br" />
+      <div className="om-hero-model-caption">
+        <div className="om-hero-model-headline">
+          <span className="om-hero-model-dot" />
+          <span className="om-hero-model-title">{selected ? label(selected) : t('Choose model')}</span>
+        </div>
+      </div>
+      <div className="om-hero-model-glow" />
+    </div>
+  );
+
+  if (isVideoForm) {
+    return <div className="om-generation-pickers" data-account-guide={accountLabel ? true : undefined}>
+      <div className="om-hero-model-card">{cover}</div>
+      <div className="om-generation-picker">{modelHeading}{modelPicker}</div>
+      {!hideProvider && providerPicker && <div className="om-generation-picker">{providerHeading}{providerPicker}</div>}
+      {providerNotice}
+    </div>;
+  }
+
   if (isVideoHero) {
     const heroModelTrigger = <Button variant="plain" className="om-picker-trigger om-hero-model-trigger" disabled={disabled}
       aria-label={t('Generation model')} aria-description={accountLabel} data-form-control={boxed ? 'boxed' : undefined}>
@@ -388,23 +415,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       <RemixIcon name="arrow-right-s-line" size={14} />
     </Button>;
 
-    const heroVisual = videoHeroVisual(selected);
     return <div className="om-hero-model-wrap" data-account-guide={accountLabel ? true : undefined}>
       <div className="om-hero-model-card">
-        <div className="om-hero-model-stage" aria-hidden="true">
-          <HeroStageMedia visual={heroVisual} active={active} />
-          <div className="om-hero-model-scrim" />
-          <span className="om-hero-model-corner" data-corner="tl" />
-          <span className="om-hero-model-corner" data-corner="tr" />
-          <span className="om-hero-model-corner" data-corner="br" />
-          <div className="om-hero-model-caption">
-            <div className="om-hero-model-headline">
-              <span className="om-hero-model-dot" />
-              <span className="om-hero-model-title">{selected ? label(selected) : t('Choose model')}</span>
-            </div>
-          </div>
-          <div className="om-hero-model-glow" />
-        </div>
+        {cover}
         <div className="om-hero-model-controls">
           <Popover side="right" align="start" open={open === 'model'} onOpenChange={openChange('model')}
             aria-label={t('Generation model')} tooltip={selected ? label(selected) : undefined} className={popupClass} renderPanel={menuPanel}

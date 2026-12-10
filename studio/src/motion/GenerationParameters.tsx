@@ -251,7 +251,7 @@ function RatioGlyph({ label, size = 14 }: { label: string; size?: number }) {
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
 export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, onSwitchRatioModel, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
-  appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
+  appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'video-fields' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
   isLockedResolution?: (value: string) => boolean;
@@ -267,7 +267,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     setOpenPopover(current => (next ? key : current === key ? null : current));
   };
   const boxed = appearance === 'boxed';
-  const isVideoStrip = layout === 'video-strip';
+  const isVideoForm = layout === 'video-fields';
+  const isVideoStrip = layout === 'video-strip' || isVideoForm;
   const isImageDock = layout === 'image-dock';
   let extra: Record<string, unknown> = {};
   try { extra = requestParameters({ ...draft, values: {} }); } catch { /* Submission reports invalid saved parameters. */ }
@@ -553,19 +554,25 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
       if (count) set(count, clamped);
       else onBatchCountChange?.(clamped);
     };
+    const quickTrigger = (name: string, field: GenerationOption, icon?: ReactNode) => isVideoForm
+      ? <FieldTrigger className="om-picker-trigger" aria-label={name}>
+          {icon}<span className="om-picker-trigger-label">{label(field)}</span><SelectArrow />
+        </FieldTrigger>
+      : <Button variant="plain" className="om-strip-pill" aria-label={name} data-form-control={boxed ? 'boxed' : undefined}>
+          {icon}<span>{label(field)}</span>
+        </Button>;
     const showExtraRow = remainingFields.length > 0 && showSettingsPopover;
     if (!showVideoStrip && !hasVideoBatch && !showExtraRow) return null;
     return <div className="om-video-param-section">
+      {isVideoForm && (showVideoStrip || showExtraRow) && <span id={settingsLabelId} className="om-eyebrow">{settingsLabel}</span>}
       {(showVideoStrip || hasVideoBatch) && (
-        <div className="om-video-param-card">
+        <div className={isVideoForm ? 'om-label' : 'om-video-param-card'}>
           {showVideoStrip && (
-            <div className="om-video-param-strip" role="group" aria-label={settingsLabel}>
+            <div className={isVideoForm ? 'om-param-cards' : 'om-video-param-strip'} role="group" aria-label={settingsLabel}>
               {durationField && (
                 <Popover side="right" align="start" aria-label={t('Duration')} className={cn('om-duration-popover', popupClassName)}
                   open={openPopover === 'quick:duration'} onOpenChange={popoverOpenChange('quick:duration')}
-                  trigger={<Button variant="plain" className="om-strip-pill" aria-label={t('Duration')} data-form-control={boxed ? 'boxed' : undefined}>
-                    <RemixIcon name="time-line" size={13} /><span>{label(durationField)}</span>
-                  </Button>}>
+                  trigger={quickTrigger(t('Duration'), durationField, <RemixIcon name="time-line" size={13} />)}>
                   <div className="om-creation-row">
                     <strong>{t('Duration')}</strong>
                     {Object.hasOwn(draft.values, durationField.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(durationField, undefined)}>{t('Reset')}</Button>}
@@ -577,9 +584,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
               {ratioField ? (
                 <Popover side="right" align="start" aria-label={t('Aspect ratio')} className={cn('om-ratio-popover', popupClassName)}
                   open={openPopover === 'quick:ratio'} onOpenChange={popoverOpenChange('quick:ratio')}
-                  trigger={<Button variant="plain" className="om-strip-pill" aria-label={t('Aspect ratio')} data-form-control={boxed ? 'boxed' : undefined}>
-                    <RatioGlyph label={label(ratioField)} size={13} /><span>{label(ratioField)}</span>
-                  </Button>}>
+                  trigger={quickTrigger(t('Aspect ratio'), ratioField, <RatioGlyph label={label(ratioField)} size={13} />)}>
                   <div className="om-creation-row">
                     <strong>{t('Aspect ratio')}</strong>
                     {Object.hasOwn(draft.values, ratioField.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(ratioField, undefined)}>{t('Reset')}</Button>}
@@ -587,16 +592,14 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                   {renderRatioTiles(ratioField, true)}
                 </Popover>
               ) : inputImageRatio ? (
-                <span className="om-strip-pill om-strip-pill-static" title={t('Aspect ratio follows the first frame.')}>
+                <span className={isVideoForm ? 'om-video-fixed-param' : 'om-strip-pill om-strip-pill-static'} title={t('Aspect ratio follows the first frame.')}>
                   <RemixIcon name="ruler-line" size={13} /><span>{t('Follows first frame')}</span>
                 </span>
               ) : null}
               {resolutionField && (
                 <Popover side="right" align="start" aria-label={t('Resolution')} className={cn('om-vertical-popover', popupClassName)}
                   open={openPopover === 'quick:resolution'} onOpenChange={popoverOpenChange('quick:resolution')}
-                  trigger={<Button variant="plain" className="om-strip-pill" aria-label={t('Resolution')} data-form-control={boxed ? 'boxed' : undefined}>
-                    <span>{label(resolutionField)}</span>
-                  </Button>}>
+                  trigger={quickTrigger(t('Resolution'), resolutionField)}>
                   <div className="om-creation-row">
                     <strong>{t('Resolution')}</strong>
                     {Object.hasOwn(draft.values, resolutionField.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(resolutionField, undefined)}>{t('Reset')}</Button>}
@@ -610,16 +613,19 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                   role="switch"
                   aria-label={t('Generate audio')}
                   aria-checked={Boolean(value(audioField))}
-                  className="om-strip-pill om-strip-audio"
+                  className={isVideoForm ? 'om-picker-trigger' : 'om-strip-pill om-strip-audio'}
+                  data-form-control={isVideoForm ? 'boxed' : undefined}
                   data-active={Boolean(value(audioField)) || undefined}
                   onClick={() => set(audioField, !value(audioField))}
                 >
                   <RemixIcon name={value(audioField) ? 'volume-up-line' : 'volume-mute-line'} size={14} />
+                  {isVideoForm && <span>{t(value(audioField) ? 'On' : 'Off')}</span>}
                 </Button>
               )}
               {alwaysOnAudio && (
-                <span className="om-strip-pill om-strip-audio om-strip-pill-static" aria-label={t('Generate audio')} data-active="true" title={t('Generate audio')}>
+                <span className={isVideoForm ? 'om-video-fixed-param' : 'om-strip-pill om-strip-audio om-strip-pill-static'} aria-label={t('Generate audio')} data-active="true" title={t('Generate audio')}>
                   <RemixIcon name="volume-up-line" size={14} />
+                  {isVideoForm && <span>{t('On')}</span>}
                 </span>
               )}
             </div>
