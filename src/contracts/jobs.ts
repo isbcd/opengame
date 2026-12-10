@@ -203,6 +203,16 @@ export const libraryMovePayloadSchema = z.object({
   versionId: uuidSchema,
 });
 
+/**
+ * Save a finished cloud export to the workspace asset library (OPEND-6767). `jobId` is the `media_ingest` job that
+ * records the save; its ID and the saved asset version derive from the export job, so a retry saves once.
+ */
+export const exportArchivePayloadSchema = z.object({
+  jobId: uuidSchema,
+  workspaceId: uuidSchema,
+  exportJobId: uuidSchema,
+});
+
 export const mediaIngestJobSchemas = {
   upload_commit: uploadCommitPayloadSchema,
   url_fetch: urlFetchPayloadSchema,
@@ -217,6 +227,7 @@ export const mediaIngestJobSchemas = {
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
   library_move: libraryMovePayloadSchema,
+  export_archive: exportArchivePayloadSchema,
 } as const;
 
 export type MediaIngestJobName = keyof typeof mediaIngestJobSchemas;

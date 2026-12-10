@@ -1538,6 +1538,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
           enqueuedRenders.push({ name, payload, options });
           return {} as never;
         },
+        enqueueMediaIngest: async () => ({}) as never,
         renderExport: {
           getJob: async () => null,
         } as never,
@@ -1565,7 +1566,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: staleDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(
       () => staleExportSvc.startExport(authFor(), PID_A, { expectedRevision: REV_2 }),
@@ -1628,7 +1629,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: routeDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     const exportApp = createExportRoutes({
       exportService: routeExportSvc,
@@ -1730,7 +1731,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
 
     // Contradictory `{ disposition: 'attachment', frame: true }` MUST preserve attachment semantics.
@@ -1786,7 +1787,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(() => exportService.getExport(authFor({ workspaceId: WID_B }), JID_A), {
       code: 'EXPORT_NOT_FOUND',

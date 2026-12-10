@@ -24,6 +24,7 @@ import { jobs } from '../db/schema/jobs.ts';
 import { projectFiles, projectVersionFiles, projectVersions } from '../db/schema/project-files.ts';
 import { projects } from '../db/schema/projects.ts';
 import type { QueueService } from '../infra/queues.ts';
+import { loadExportArchives, requestExportArchive, type ExportArchiveStatus } from './export-archive.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import { assertTenantScopedKey } from '../infra/storage.ts';
 import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts';
@@ -37,7 +38,7 @@ const EXPORT_DEADLINE_MS = 30 * 60_000;
 export interface ExportServiceDeps {
   readonly db: Database;
   readonly storage: StoragePort;
-  readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport'>;
+  readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport' | 'enqueueMediaIngest'>;
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
   readonly presignGetTtlSec?: number;
   readonly cloudTracking?: CloudTrackingHandle;
@@ -81,6 +82,8 @@ export interface ExportJobRecord {
   durationMs?: number;
   audioLoweredDb?: number;
   verification?: Record<string, unknown>;
+  /** Whether the finished video was saved to the asset library (OPEND-6767); absent until a save is requested. */
+  archive?: ExportArchiveStatus;
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: string;
@@ -191,7 +194,7 @@ function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {
 export class ExportService {
   private readonly db: Database;
   private readonly storage: StoragePort;
-  private readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport'>;
+  private readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport' | 'enqueueMediaIngest'>;
   private readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
   private readonly presignGetTtlSec: number;
   private readonly cloudTracking?: CloudTrackingHandle;
@@ -712,7 +715,35 @@ export class ExportService {
         auth: ctx,
       });
     }
-    return toExportJobRecord(rows[0]);
+    return (await this.withArchives(ctx.workspaceId, [toExportJobRecord(rows[0])]))[0];
+  }
+
+  /** Adds each completed export's library save status to the records. */
+  private async withArchives(workspaceId: string, records: ExportJobRecord[]): Promise<ExportJobRecord[]> {
+    const completed = records.filter((record) => record.state === 'completed').map((record) => record.id);
+    if (completed.length === 0) return records;
+    const archives = await loadExportArchives(this.db, workspaceId, completed);
+    return records.map((record) => {
+      const archive = archives.get(record.id);
+      return archive ? { ...record, archive } : record;
+    });
+  }
+
+  /**
+   * Saves a completed export's video to the asset library (OPEND-6767), or reports the save already done. Retries a
+   * failed save and saves exports that finished before saving existed; the video is never rendered again.
+   */
+  async archiveExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
+    const job = await this.getExport(ctx, jobId);
+    if (job.state !== 'completed' || !job.s3Key) {
+      throw new CloudError('INVALID_ARGUMENT', 'Only a completed export can be saved to the library', { status: 409 });
+    }
+    if (job.archive?.state === 'completed') return job;
+    const archive = await requestExportArchive(
+      { db: this.db, queues: this.queues },
+      { workspaceId: ctx.workspaceId, exportJobId: job.id, projectId: job.projectId },
+    );
+    return { ...job, archive };
   }
 
   /** List non-deleted export jobs for a project scoped strictly to `ctx.workspaceId`. */
@@ -743,7 +774,7 @@ export class ExportService {
       .orderBy(desc(jobs.createdAt))
       .limit(limit);
 
-    return rows.map(toExportJobRecord);
+    return this.withArchives(ctx.workspaceId, rows.map(toExportJobRecord));
   }
 
   /**
