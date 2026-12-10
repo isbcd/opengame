@@ -3233,7 +3233,8 @@ it('hw_06: for a guest the HappyWan row names the sign-in perk instead of Plus',
   const view = calls.find(([name, fields]) => name === 'surface_view' && fields.touchpoint_id === 'hw_06')?.[1];
   const click = calls.find(([name, fields]) => name === 'ui_click' && fields.touchpoint_id === 'hw_06')?.[1];
   expect(view).toBeDefined();
-  expect(click).toMatchObject({ element: 'select_model', entry_id: view?.entry_id, offer_variant: 'sign_in_first' });
+  expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', entry_id: view?.entry_id, offer_variant: 'sign_in_first' });
+  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'studio_generate', entryId: view?.entry_id }));
   expect(validProperties(studioEvents, 'surface_view', view!)).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', click!)).toBe(true);
 });

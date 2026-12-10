@@ -10,6 +10,7 @@ import { send } from './reporting';
 import { signInFreeQuotaParams } from './signInFreeQuota';
 import { routeUpgradeClick } from './upgradeRouting';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import { openExternalUrl } from '../utils/platformHost';
 import { normalizePlanTier, resolveBillingInterval } from './yearEndFlagships';
 import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './HappyWanOffer.module.css';
@@ -129,8 +130,8 @@ export function happyWanOfferFields(touchpoint: 'hw_06' | HappyWanTouchpoint, va
  * A guest's click on a HappyWan touchpoint: start the OpenDesign sign-in (the browser sign-in the header uses) with the
  * touchpoint's attribution. Guests are offered the sign-in perk only, so nothing opens after the sign-in.
  */
-export async function startHappyWanSignIn(source: CampaignEntrySource, entryId: string, studioId: string) {
-  await gatewayRequest('settings/account/login', 'POST', campaignPlansAttribution(source, entryId, { studioId, modality: 'video' }));
+export async function startHappyWanSignIn(attribution: { hookId: string; entryId: string; studioId?: string; modality?: string }) {
+  await gatewayRequest('settings/account/login', 'POST', attribution);
   notifyProvidersChanged();
   window.dispatchEvent(new Event('motion:account-changed'));
 }
@@ -192,9 +193,11 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
     });
     if (variant === 'sign_in_first') {
       // Guests are offered the sign-in perk: the click signs in, and Pricing stays the fallback when that cannot start.
+      // Read the fallback now: React clears `currentTarget` once this handler returns.
+      const fallback = event.currentTarget.href;
       event.preventDefault();
       report('sign_in', 'sign_in');
-      void startHappyWanSignIn(source, clickedId, studioId).catch(() => window.open(event.currentTarget.href, '_blank', 'noopener'));
+      void startHappyWanSignIn(campaignPlansAttribution(source, clickedId, context)).catch(() => openExternalUrl(fallback)).catch(() => {});
       onUpgrade?.();
       window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
       return;

@@ -166,7 +166,8 @@ it('hw_03: a guest on HappyWan gets the sign-in perk card, reported as hw_03 sig
     const destination = { ...base, model: 'account:happywan' };
     const visit = createOfferVisit({ studio: destination.studio.id, scene: 'video-camera-control' });
     vi.mocked(trackMotion).mockClear();
-    await act(async () => root.render(<GenerationSignInNotice destination={destination} visit={visit} onSignIn={() => {}} />));
+    // A restored draft: the route names no model, the composer resolved HappyWan.
+    await act(async () => root.render(<GenerationSignInNotice destination={{ ...destination, model: undefined }} modelId="account:happywan" visit={visit} onSignIn={() => {}} />));
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector('h3')?.textContent).toBe('Sign in to generate {videos} HappyWan videos free');
     expect(container.textContent).not.toContain('60%');

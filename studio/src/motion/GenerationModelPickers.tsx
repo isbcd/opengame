@@ -23,7 +23,7 @@ import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndVi
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { isHappyWanModel } from './happyWanModel';
-import { useHappyWanSignInPerk } from './HappyWanOffer';
+import { startHappyWanSignIn, useHappyWanSignInPerk } from './HappyWanOffer';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
@@ -402,12 +402,14 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 });
                 return;
               }
-              // hw_06 on a row the plan cannot run yet (guest, or video without media): choosing it is the touchpoint's
-              // click; the composer card then offers sign-in or the upgrade.
+              // hw_06 on a row the plan cannot run yet: choosing it is the touchpoint's click. A guest, offered the sign-in
+              // perk, also starts the sign-in under the same entry; a plan without video gets the composer's upgrade card.
               if (happyWanNote(model, tierState)) {
-                reportYearEndClick('creative_studio', 'model_picker', 'select_model', {
+                reportYearEndClick('creative_studio', 'model_picker', happyWanGuest ? 'sign_in' : 'select_model', {
                   ...happyWanFields, hook_id: 'studio_generate', entry_id: tierEntryId, modality: 'video', interaction_method: interactionMethod(event),
+                  ...(happyWanGuest ? { destination: 'sign_in' as const } : {}),
                 });
+                if (happyWanGuest) void startHappyWanSignIn({ hookId: 'studio_generate', entryId: tierEntryId, modality: 'video' }).catch(() => {});
               }
               if (!chosen) onChoose(model.id);
             }}>

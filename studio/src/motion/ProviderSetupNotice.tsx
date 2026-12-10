@@ -84,14 +84,14 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
   />;
 }
 
-export function GenerationSignInNotice({ destination, onSignIn, visit }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void }) {
+export function GenerationSignInNotice({ destination, onSignIn, visit, modelId }: { visit?: OfferVisit; destination: StudioDestination; onSignIn: () => void; /** The model the composer resolved (a restored draft can differ from the route's). */ modelId?: string }) {
   const { t } = useI18n(), toast = useToast();
   const { state, busy, action, trackBrowserSignIn } = useAccountSignIn(destination, toast.showToast);
   const retry = !state.account && state.error;
   const { title, details } = generationOfferCopy(destination, 'sign_in');
   const perk = useHappyWanSignInPerk();
   // hw_03 for a guest on HappyWan: the card offers the sign-in perk, whatever options are chosen; no plan or discount yet.
-  const happyWanGuest = destination.scene.modality === 'video' && isHappyWanModel(destination.model);
+  const happyWanGuest = destination.scene.modality === 'video' && isHappyWanModel(modelId ?? destination.model);
   const options = happyWanGuest
     ? { title: perk.videos, details: t('Up to 1080p and 30s per clip'), touchpoint: { touchpoint_id: 'hw_03' as const, offer_variant: 'sign_in_first' as const } }
     : undefined;

@@ -869,7 +869,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }, t)
     : undefined;
   if (studio && accountGuide === 'sign-in') {
-    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} />;
+    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} modelId={preferred?.id} />;
   } else if (studio && accountGuide === 'upgrade') {
     setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} happyWanOptions={happyWanOptions} />;
   } else setup = <>
