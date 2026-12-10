@@ -6,6 +6,8 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
@@ -67,6 +69,7 @@ export interface EntitlementPromoModalProps {
   attribution?: EntitlementAttributionContext;
   returnTo?: string;
   preferPopup?: boolean;
+  draftPreserved?: boolean;
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
@@ -76,7 +79,12 @@ export interface EntitlementPromoModalProps {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export function EntitlementPromoModal({
+export function EntitlementPromoModal(props: EntitlementPromoModalProps) {
+  if (props.mode === 'guest' && isEmbeddedAuthEnabled() && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
+  return <EntitlementMarketingModal {...props} />;
+}
+
+function EntitlementMarketingModal({
   open,
   mode,
   hookId,
@@ -84,6 +92,7 @@ export function EntitlementPromoModal({
   attribution,
   returnTo,
   preferPopup = false,
+  draftPreserved = false,
   pendingRedirectDraft,
   onBeforeAuthRedirect,
   onAuthSuccess,
@@ -433,7 +442,7 @@ export function EntitlementPromoModal({
                       <div className="om-epm-giftbar">
                         <div className="om-epm-gm">
                           <b>{t('Sign in for starter trial credits')}</b>
-                          <span>{t('Create your first game, website, or motion video in one prompt')}</span>
+                          <span>{t(draftPreserved ? 'Your prompt is saved automatically. Sign in to continue.' : 'Create your first game, website, or motion video in one prompt')}</span>
                         </div>
                         <div className="om-epm-fan">
                           <img src={mediaUrl('graphic-1-thumb.webp')} width={58} height={72} fetchPriority="high" decoding="async" alt="" />
