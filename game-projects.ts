@@ -5594,8 +5594,11 @@ server.listen(port, '127.0.0.1', () => {
     const snapshot=await this.listShelfFiles(projectId,revision);
     if(snapshot.files.reduce((sum,file)=>sum+file.bytes,0)>maxGameExportBytes)throw gameExportTooLarge(maxGameExportBytes);
     const byPath=new Map(snapshot.files.map(file=>[file.path,file]));
+    // A Shelf game keeps its remix state in the project's remix-state.json, so the copy takes it from this revision.
+    const metadata=await this.gameMetadata(located);
+    const remixState=await this.readShelfRemixStateAtRevision(projectId,snapshot.revision,metadata)??metadata.remixState;
     return copyGameRevision({
-      gameId:located.resolvedId,metadata:await this.gameMetadata(located),files:snapshot.files,runtimeRoot:this.runtimeRoot,
+      gameId:located.resolvedId,metadata:{...metadata,...(remixState?{remixState}:{})},files:snapshot.files,runtimeRoot:this.runtimeRoot,
       read:relative=>this.readShelfEntry(projectId,snapshot.revision,byPath.get(relative)!),
     });
   }
