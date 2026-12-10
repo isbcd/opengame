@@ -42,7 +42,7 @@ export function PricingEntry({
   // Touchpoint 02. Max sees "Upgrade to Ultra"; other campaign states point at the annual plans in general.
   const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
   // Waits for the account read, so one mount reports one exposure with the viewer's plan.
-  useYearEndExposure(account !== null, yearEndExposureKey(yearEnd), () => reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
+  const afterExposure = useYearEndExposure(account !== null, yearEndExposureKey(yearEnd), () => reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
@@ -63,7 +63,8 @@ export function PricingEntry({
         interaction_method: interactionMethod,
       }),
     });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   return (

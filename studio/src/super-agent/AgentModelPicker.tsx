@@ -220,6 +220,8 @@ export function AgentModelPicker({
       setActiveTab(selection.engine || browsingEngine);
       setSearch('');
     }
+    // The Year-End bar unmounts with the popover, so each opening is a new exposure: give the next one its own entry.
+    if (!open && wasOpenRef.current) setCampaignEntryId(newCampaignEntryId());
     wasOpenRef.current = open;
   }, [open, selection.engine, browsingEngine]);
 
@@ -865,8 +867,9 @@ export function AgentModelPicker({
             onClick={openYearEndPricing}
             onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => { if (event.button === 1) openYearEndPricing(event); }}
           >
-            <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, 'agent_picker')} report={() =>
-              reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' })} />
+            {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
+            {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() =>
+              reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' })} />}
             <RemixIcon name="flashlight-fill" size={11} />
             <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>

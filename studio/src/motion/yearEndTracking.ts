@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { yearEndTouchpointIds } from '../../../tracking/events.ts';
 import { YEAR_END_CAMPAIGN } from './campaignAttribution';
@@ -60,17 +60,27 @@ export function yearEndFields(touchpoint: YearEndTouchpoint, options: {
 /**
  * Reports a touchpoint's exposure once while `key` stays the same: a new key (another offer, the campaign starting or
  * ending) counts as a new exposure. `enabled=false` resets, so hiding and showing again counts.
+ *
+ * Returns `afterExposure(fn)`: runs `fn` now if the exposure has been reported, otherwise right after it is. Entries
+ * that replace their id after a click rotate through it, so an exposure that waits for the account read still carries
+ * the id the click reported.
  */
 export function useYearEndExposure(enabled: boolean, key: string, report: () => void) {
   const reported = useRef<string | null>(null);
   const latest = useRef(report);
   latest.current = report;
+  const pending = useRef<Array<() => void>>([]);
   useEffect(() => {
     if (!enabled) { reported.current = null; return; }
     if (reported.current === key) return;
     reported.current = key;
     latest.current();
+    for (const fn of pending.current.splice(0)) fn();
   }, [enabled, key]);
+  return useCallback((fn: () => void) => {
+    if (reported.current !== null) fn();
+    else pending.current.push(fn);
+  }, []);
 }
 
 /** Exposure of a touchpoint rendered by a render function rather than a component of its own. */

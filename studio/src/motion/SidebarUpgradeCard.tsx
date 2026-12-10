@@ -105,7 +105,7 @@ export function SidebarUpgradeCard({
   const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
   const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
   // A collapsed card is still an exposure of the same offer; expanding or collapsing is reported as its own click.
-  useYearEndExposure(!hidden && account !== null, yearEndExposureKey(yearEnd, strategy), () =>
+  const afterExposure = useYearEndExposure(!hidden && account !== null, yearEndExposureKey(yearEnd, strategy), () =>
     reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId }));
   if (hidden) return null;
 
@@ -236,7 +236,8 @@ export function SidebarUpgradeCard({
           interaction_method: method,
         }),
     });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.

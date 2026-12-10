@@ -108,7 +108,8 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   // Touchpoint 02: one click and one exposure; the exposure waits for the account read, which here lands after the click.
   expect(tracked()).toEqual(expect.arrayContaining([
     { event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'year_end_2026', entry_id: stripProductPrefix(entry!), touchpoint_id: 'ye_02' }) },
-    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'year_end_2026', touchpoint_id: 'ye_02', plan_tier: 'guest' }) },
+    // Same entry as the click, though the exposure reports after the click rotated the link's id.
+    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'year_end_2026', touchpoint_id: 'ye_02', plan_tier: 'guest', entry_id: stripProductPrefix(entry!) }) },
   ]));
   expect(tracked()).toHaveLength(2);
 });
