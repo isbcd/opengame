@@ -576,6 +576,142 @@ export const BLOCKED_SENSITIVE_PATH_PATTERNS: ReadonlyArray<{ re: RegExp; label:
 
 export const SYSTEM_READONLY_PATH_RE = /^\/(?:dev\/(?:null|stdout|stderr|stdin|zero|urandom)|(?:usr\/(?:local\/)?)?s?bin\/|opt\/homebrew\/bin\/)/;
 export const WRITE_TARGET_CONTEXT_RE = /(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|ln|touch|mkdir|rmdir|truncate)\b|\bsed\s+-i\b)/i;
+export const READONLY_SKILL_UTILITY_RE = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/)?(cat|head|tail|nl|wc|stat|file|ls|grep|egrep|fgrep|rg|sed|find)$/;
+
+/**
+ * Pure-JS implementation shared with `gateway/agent-bridge-script.ts` via `.toString()`.
+ * Keep free of TypeScript-only syntax inside the function body so serialized standalone bridge scripts run directly in Node.
+ */
+export function isStrictlyReadonlyShellCommandImpl(rawCommand: string): boolean {
+  let command = String(rawCommand || '').trim();
+  if (!command) return false;
+
+  const singleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+'([^'\r\n]*)'\s*$/.exec(command);
+  if (singleQuotedWrapper) {
+    command = singleQuotedWrapper[1].trim();
+  } else {
+    const doubleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+"((?:[^"\\`$\r\n]|\\["\\])+)"\s*$/.exec(command);
+    if (doubleQuotedWrapper) {
+      command = doubleQuotedWrapper[1].replace(/\\(["\\])/g, '$1').trim();
+    }
+  }
+  if (!command) return false;
+
+  const stages = [];
+  let currentStage = [];
+  let currentToken = '';
+  let hasToken = false;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (inSingle) {
+      if (ch === '\n' || ch === '\r') return false;
+      if (ch === "'") inSingle = false;
+      else currentToken += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        if (i + 1 >= command.length) return false;
+        const next = command[++i];
+        if (next === '\n' || next === '\r') return false;
+        currentToken += next;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+        continue;
+      }
+      if (ch === '`' || ch === '$' || ch === '\n' || ch === '\r') return false;
+      currentToken += ch;
+      continue;
+    }
+
+    if (ch === '\\') {
+      if (i + 1 >= command.length) return false;
+      const next = command[++i];
+      if (next === '\n' || next === '\r') return false;
+      currentToken += next;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '|') {
+      if (hasToken) {
+        currentStage.push(currentToken);
+        currentToken = '';
+        hasToken = false;
+      }
+      if (currentStage.length === 0) return false;
+      stages.push(currentStage);
+      currentStage = [];
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (ch === '\n' || ch === '\r') return false;
+      if (hasToken) {
+        currentStage.push(currentToken);
+        currentToken = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    if (/[><`$;()&]/.test(ch)) {
+      return false;
+    }
+    currentToken += ch;
+    hasToken = true;
+  }
+
+  if (inSingle || inDouble) return false;
+  if (hasToken) currentStage.push(currentToken);
+  if (currentStage.length === 0) return false;
+  stages.push(currentStage);
+
+  for (const tokens of stages) {
+    const utilMatch = READONLY_SKILL_UTILITY_RE.exec(tokens[0]);
+    if (!utilMatch) return false;
+    const util = utilMatch[1];
+    const args = tokens.slice(1);
+    if (util === 'sed') {
+      // Permit only quiet line-range printing (`sed -n '1,120p' <files...>`); reject `w`/`e`/`r`/`s`, `-i`, `-e`, `-f`, `--expression`, `--file`.
+      if (args.length < 2) return false;
+      if (args[0] !== '-n' && args[0] !== '--quiet' && args[0] !== '--silent') return false;
+      if (!/^\d+(?:,(?:\d+|\$))?p(?:;\d+(?:,(?:\d+|\$))?p)*$/.test(args[1])) return false;
+      let fileArgs = args.slice(2);
+      if (fileArgs[0] === '--') fileArgs = fileArgs.slice(1);
+      if (fileArgs.some(arg => arg.startsWith('-'))) return false;
+    } else if (util === 'rg') {
+      for (const arg of args) {
+        if (arg === '--') break;
+        if (arg === '--pre' || arg === '--pre-glob' || arg.startsWith('--pre=') || arg.startsWith('--pre-glob=')) {
+          return false;
+        }
+      }
+    } else if (util === 'find') {
+      if (args.some(arg => /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/i.test(arg))) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+export function isStrictlyReadonlyShellCommand(rawCommand: string): boolean {
+  return isStrictlyReadonlyShellCommandImpl(rawCommand);
+}
 
 function resolveCanonicalPath(target: string): string {
   const normalized = path.resolve(target);
@@ -617,9 +753,10 @@ function checkTargetPathAllowed(
     allowedRoots: string[][];
     protectedRoots: string[][];
     blockedRepoRoots: string[] | null;
+    readonlySkillRoots: string[][];
     homeDir: string;
   },
-  options: { allowSystemBinary?: boolean } = {},
+  options: { allowSystemBinary?: boolean; allowReadonlySkills?: boolean } = {},
 ): CodexAutoApprovalDecision {
   const trimmed = rawTarget.trim().replace(/^['"]|['"]$/g, '');
   if (!trimmed) return { allowed: true };
@@ -660,6 +797,15 @@ function checkTargetPathAllowed(
     if (candidateVariants.some(c => protectedVariants.some(r => isSameOrSubpath(c, r)))) {
       return { allowed: false, reason: `Blocked access to protected workspace path "${path.basename(resolvedTarget)}".` };
     }
+  }
+
+  if (
+    options.allowReadonlySkills
+    && state.readonlySkillRoots.some(rootVariants =>
+      candidateVariants.some(c => rootVariants.some(r => isSameOrSubpath(c, r))),
+    )
+  ) {
+    return { allowed: true };
   }
 
   if (state.blockedRepoRoots) {
@@ -704,6 +850,7 @@ function inspectShellCommandText(
     allowedRoots: string[][];
     protectedRoots: string[][];
     blockedRepoRoots: string[] | null;
+    readonlySkillRoots: string[][];
     homeDir: string;
   },
 ): CodexAutoApprovalDecision {
@@ -720,6 +867,7 @@ function inspectShellCommandText(
 
   // Strip http/https/ws/wss URLs so their path segments are not mistaken for local POSIX paths.
   const withoutWebUrls = command.replace(/\b(?:https?|wss?):\/\/[^\s'"`<>|;&)]+/gi, ' ');
+  const readonlySkillsAllowed = isStrictlyReadonlyShellCommand(withoutWebUrls);
 
   // Check explicit `cd <dir>` directory changes.
   const cdRe = /(?:^|[;&|(\n])\s*cd\s+(?:--\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|)\n]+))/g;
@@ -733,7 +881,9 @@ function inspectShellCommandText(
   // Check file:// URIs.
   const fileUriRe = /\bfile:\/\/[^\s'"`<>|;&)]+/gi;
   for (const match of withoutWebUrls.matchAll(fileUriRe)) {
-    const verdict = checkTargetPathAllowed(match[0], baseDir, state);
+    const verdict = checkTargetPathAllowed(match[0], baseDir, state, {
+      allowReadonlySkills: readonlySkillsAllowed,
+    });
     if (!verdict.allowed) return verdict;
   }
 
@@ -761,6 +911,7 @@ function inspectShellCommandText(
     const looksLikeWriteTarget = WRITE_TARGET_CONTEXT_RE.test(prefixContext);
     const verdict = checkTargetPathAllowed(token, baseDir, state, {
       allowSystemBinary: !looksLikeWriteTarget,
+      allowReadonlySkills: readonlySkillsAllowed,
     });
     if (!verdict.allowed) return verdict;
   }
@@ -817,7 +968,10 @@ export function evaluateCodexAutoApproval(
     repoRootVariants && explicitWorkingDirVariants?.some(w => repoRootVariants.some(r => isSameOrSubpath(w, r))),
   );
   const blockedRepoRoots = workingInsideRepo ? null : repoRootVariants;
-  const state = { allowedRoots, protectedRoots, blockedRepoRoots, homeDir };
+  const readonlySkillRoots: string[][] = context.repoRoot?.trim()
+    ? [normalizePathVariants(path.join(context.repoRoot.trim(), 'skills-v2'))]
+    : [];
+  const state = { allowedRoots, protectedRoots, blockedRepoRoots, readonlySkillRoots, homeDir };
 
   const defaultBaseDir = context.explicitWorkingDir || context.chatWorkDir;
   let effectiveCwd = defaultBaseDir;
@@ -831,14 +985,24 @@ export function evaluateCodexAutoApproval(
       : path.resolve(defaultBaseDir, params.cwd.trim());
   }
 
+  const commands = extractCommandStrings(params);
+  const allCommandsStrictlyReadonly = kind === 'command'
+    && commands.length > 0
+    && commands.every(cmd => isStrictlyReadonlyShellCommand(cmd));
+
   // Validate any additional filesystem permissions requested by Codex.
   const extraFs = (params.additionalPermissions as { fileSystem?: Record<string, unknown> } | null | undefined)?.fileSystem;
   if (extraFs && typeof extraFs === 'object') {
-    const requestedPaths: string[] = [];
+    const requestedPaths: Array<{ path: string; readonlyAllowed: boolean }> = [];
     for (const field of ['read', 'write'] as const) {
       if (Array.isArray(extraFs[field])) {
         for (const p of extraFs[field] as unknown[]) {
-          if (typeof p === 'string' && p.trim()) requestedPaths.push(p.trim());
+          if (typeof p === 'string' && p.trim()) {
+            requestedPaths.push({
+              path: p.trim(),
+              readonlyAllowed: allCommandsStrictlyReadonly && field === 'read',
+            });
+          }
         }
       }
     }
@@ -846,12 +1010,20 @@ export function evaluateCodexAutoApproval(
       for (const entry of extraFs.entries as unknown[]) {
         if (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string') {
           const p = (entry as { path: string }).path.trim();
-          if (p) requestedPaths.push(p);
+          const mode = (entry as { access?: unknown; mode?: unknown }).access ?? (entry as { mode?: unknown }).mode;
+          if (p) {
+            requestedPaths.push({
+              path: p,
+              readonlyAllowed: allCommandsStrictlyReadonly && mode === 'read',
+            });
+          }
         }
       }
     }
-    for (const reqPath of requestedPaths) {
-      const verdict = checkTargetPathAllowed(reqPath, effectiveCwd, state);
+    for (const req of requestedPaths) {
+      const verdict = checkTargetPathAllowed(req.path, effectiveCwd, state, {
+        allowReadonlySkills: req.readonlyAllowed,
+      });
       if (!verdict.allowed) {
         return { allowed: false, reason: `Additional filesystem permission rejected: ${verdict.reason}` };
       }
@@ -906,15 +1078,18 @@ export function evaluateCodexAutoApproval(
     for (const action of params.commandActions) {
       if (action && typeof action === 'object' && typeof (action as { path?: unknown }).path === 'string') {
         const actionPath = (action as { path: string }).path.trim();
+        const actionType = (action as { type?: unknown }).type;
         if (actionPath) {
-          const verdict = checkTargetPathAllowed(actionPath, effectiveCwd, state);
+          const verdict = checkTargetPathAllowed(actionPath, effectiveCwd, state, {
+            allowReadonlySkills: allCommandsStrictlyReadonly
+              && (actionType === 'read' || actionType === 'listFiles' || actionType === 'search'),
+          });
           if (!verdict.allowed) return verdict;
         }
       }
     }
   }
 
-  const commands = extractCommandStrings(params);
   if (commands.length === 0) {
     return {
       allowed: false,

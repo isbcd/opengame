@@ -71,6 +71,8 @@ export type KernelDispatchOptions = {
   budget3dCapUnits?: number;
   /** Internal flag indicating the caller (e.g., Super Agent) already reserved the 3D spend slot for this requestId. */
   preReserved3dSlot?: boolean;
+  /** Server-owned launch authorization; unattended automation must not escalate it. */
+  automationPaidRunApproved?: boolean;
 };
 
 type StudioId = 'game' | 'design' | 'motion';
@@ -1696,8 +1698,9 @@ export async function dispatchKernelTool(
           origin: phase1.context.origin,
           phase1: () => phase1,
           runtimeRoot: phase1.runtimeRoot,
+          paidRunApproved: options.automationPaidRunApproved ?? true,
         });
-        return phase1.runSerialized(() => contentBatchOperation(contentBatchesFor(store), payload, automationHost));
+        return contentBatchOperation(contentBatchesFor(store), payload, automationHost);
       }
       if (args.kind === 'trigger') {
         const automationHost = createAutomationHost({
@@ -1705,8 +1708,9 @@ export async function dispatchKernelTool(
           origin: phase1.context.origin,
           phase1: () => phase1,
           runtimeRoot: phase1.runtimeRoot,
+          paidRunApproved: options.automationPaidRunApproved ?? true,
         });
-        return phase1.runSerialized(() => triggerOperation(triggersFor(store), payload, automationHost));
+        return triggerOperation(triggersFor(store), payload, automationHost);
       }
       return phase1.runSerialized(() => scenarioOperation(scenarioRunsFor(store, tracking), payload, {
         origin: () => phase1.context.origin(),

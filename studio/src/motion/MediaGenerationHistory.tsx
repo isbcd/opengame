@@ -421,6 +421,7 @@ export function MediaGenerationHistory({
   onViewJob,
   onRetrySave,
   onResumeJob,
+  onRetryJob,
   onDismissJob,
   onDownload,
 }: {
@@ -443,6 +444,7 @@ export function MediaGenerationHistory({
   onViewJob: (job: GenerationJob) => void;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResumeJob?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => Promise<void>;
   onDismissJob: (jobId: string) => void;
   onDownload?: () => void;
 }) {
@@ -488,10 +490,11 @@ export function MediaGenerationHistory({
   }, [assets, visibleJobs, models, modality]);
 
   useEffect(() => {
+    if (!data) return;
     if (modelFilter !== 'all' && !availableFilterModels.includes(modelFilter)) {
       setModelFilter('all');
     }
-  }, [modelFilter, availableFilterModels]);
+  }, [data, modelFilter, availableFilterModels]);
 
   const activeFilterCount = (modelFilter !== 'all' ? 1 : 0) + (dateFilter !== 'all' ? 1 : 0) + (ratioFilter !== 'all' ? 1 : 0);
   const resetLocalFilters = () => {
@@ -933,10 +936,13 @@ export function MediaGenerationHistory({
             active={active}
             showTaskInfo={modality !== 'video'}
             models={models}
+            pageName="creative_studio"
+            studioId={modality === 'video' ? 'cinema' : 'design'}
             onCancel={onCancelJob}
             onView={onViewJob}
             onRetrySave={onRetrySave}
             onResume={onResumeJob}
+            onRetryJob={onRetryJob}
             onReusePrompt={onReusePrompt}
             onDismiss={onDismissJob}
           />

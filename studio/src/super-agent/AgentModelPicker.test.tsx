@@ -53,3 +53,24 @@ it('hides the media hint when the conversation runs without media tools', async 
   await mount({ mediaToolsExpected: false });
   expect(document.querySelector('[data-agent-capability="no-media-tools"]')).toBeNull();
 });
+
+it('shows the Year-End upgrade bar during the campaign and hides it for Ultra subscribers', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  try {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).not.toBeNull();
+
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

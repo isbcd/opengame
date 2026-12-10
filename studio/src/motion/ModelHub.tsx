@@ -20,6 +20,7 @@ import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
+import { NanoBananaModelHubView } from './NanoBananaModelHubView';
 import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
@@ -27,6 +28,7 @@ import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAt
 import { reportHubClick, reportHubPageView } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
 import { send, slugField } from './reporting';
 import { BackToExploreButton } from './BackToExploreButton';
@@ -172,6 +174,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
+  const isUltra = signedIn && !account.account?.billingUnavailable && isUltraPlanTier(account.account?.plan);
   // One view per visit, once the sign-in state is known (or could not be read).
   const viewed = useRef(false);
   const accountKnown = account.account !== null || account.error;
@@ -248,7 +251,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -349,6 +352,19 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     openDestination(item.destination, draft);
   };
 
+  if (hub.kind === 'nano-banana-3') {
+    return (
+      <NanoBananaModelHubView
+        hub={hub}
+        preferredModelId={preferredModelId}
+        onLaunchDraft={(destination, draft) => {
+          track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
+          if (onScene) onScene(destination, draft);
+          else onUse();
+        }}
+      />
+    );
+  }
   const eyebrowText = t(hub.eyebrow);
   const summaryText = t(hub.summary);
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
@@ -412,7 +428,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
               <div className="om-hub-editorial-title-block">
                 <div className="om-hub-editorial-heading-row">
                   <h1>{hub.latestModel}</h1>
-                  {bfActive && promoBadgeText && (
+                  {bfActive && !isUltra && promoBadgeText && (
                     <a
                       className="om-hub-promo-pill"
                       href={pricingHref}
