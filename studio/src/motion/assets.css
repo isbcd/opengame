@@ -2980,6 +2980,7 @@ video.om-step-output-art {
     margin-inline: auto;
     z-index: -1;
     pointer-events: none;
+    opacity: 0.5;
     background:
       radial-gradient(ellipse 38% 45% at 53% 45%,
         color-mix(in srgb, var(--guide-reflection) var(--guide-reflection-strength), transparent),
