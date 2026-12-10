@@ -435,7 +435,7 @@ export function ConversationStream({
   onHostPromptCopied,
   selection,
   permissionMode,
-  followUpBehavior = 'steer',
+  followUpBehavior = 'queue',
   onBack,
   onChangeRequestedMode,
   onPlayGame,
