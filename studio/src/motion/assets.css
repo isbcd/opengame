@@ -74,11 +74,23 @@
   display: flex;
   flex-direction: column;
   width: min(680px, var(--anchor-width), var(--available-width));
-  height: min(680px, var(--available-height));
+  max-height: min(460px, var(--available-height));
   padding: var(--motion-space-20);
   overflow: auto;
   overscroll-behavior: contain;
 }
+.om-settings-dialog.om-compact-image-upload {
+  display: flex;
+  flex-direction: column;
+  max-height: min(460px, calc(100dvh - var(--motion-space-24)));
+}
+.om-compact-image-upload .om-asset-picker,
+.om-compact-image-upload .om-asset-picker > section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.om-compact-image-upload .om-asset-results { min-height: 0; }
 .om-image-picker-flyout > div {
   display: flex;
   flex-direction: column;

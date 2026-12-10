@@ -2016,7 +2016,7 @@ it('uploads a local file directly from the image composer flyout and filters the
   const dialog = picker.closest('[role="dialog"]')!;
   expect(document.querySelector('.om-settings-backdrop')).toBeNull();
   expect(dialog.classList.contains('om-image-picker-flyout')).toBe(true);
-  expect(picker.querySelector<HTMLElement>('.om-asset-grid')?.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr))');
+  expect(picker.querySelector<HTMLElement>('.om-asset-grid')?.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))');
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   expect(tabs.map(tab => tab.textContent)).toEqual(['Local upload', 'AI generated']);
   expect(tabs[0].getAttribute('aria-selected')).toBe('true');

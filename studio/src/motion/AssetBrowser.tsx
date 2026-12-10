@@ -298,7 +298,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
   const shouldVirtualize = Boolean((data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
   // The virtual rows reuse the static grid's column recipe, so the list keeps one density
   // whether it renders above or below the virtualization threshold.
-  const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
+  const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize || fixedColumns !== undefined, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
   const assetsMain = virtualMetrics.containerContext['.om-assets-main'];
   const workspace = virtualMetrics.containerContext['.om-assets-host'];
   const workspaceWidth = workspace?.matched ? workspace.width : 0;
@@ -308,8 +308,10 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
     inAssetsMain: Boolean(assetsMain?.matched),
     compact,
   });
-  const columns = fixedColumns ?? gridLayout.columns;
-  const fixedGridTemplate = fixedColumns ? `repeat(${fixedColumns}, minmax(0, 1fr))` : undefined;
+  const measuredWidth = virtualMetrics.containerWidth;
+  const pickerColumns = fixedColumns && measuredWidth > 0 && measuredWidth < 400 ? 2 : fixedColumns;
+  const columns = pickerColumns ?? gridLayout.columns;
+  const fixedGridTemplate = pickerColumns ? `repeat(${pickerColumns}, minmax(0, 1fr))` : undefined;
   const gridGap = gridLayout.gap;
   const rowCount = Math.ceil(totalItems / columns);
 
@@ -340,14 +342,15 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
   }, [columns, leadingList.length, assetList]);
 
   const virtualRows = useVirtualRows({
-    metrics: virtualMetrics,
+    // Small picker grids also measure their width, but render all tiles in normal flow.
+    metrics: shouldVirtualize ? virtualMetrics : { ...virtualMetrics, phase: 'fallback' },
     rowCount,
     estimateRowHeight,
     getRowKey,
     gap: gridGap,
     overscan: 3,
     pinnedRowIndexes,
-    measureKey: `${gridLayout.template}|${gridGap}|${workspaceWidth}`,
+    measureKey: `${fixedGridTemplate ?? gridLayout.template}|${gridGap}|${workspaceWidth}`,
   });
 
   const renderAssetTile = (asset: LibraryAsset) => {
@@ -420,7 +423,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
       {error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <>
           {!compact && <Skeleton className="om-asset-count-skeleton" />}
-          <div className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
+          <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {Array.from({ length: 6 }, (_, i) => (
               <div key={i} className="om-asset-tile om-card om-asset-skeleton-tile" aria-hidden="true">
                 <div className="om-asset-open">
@@ -670,12 +673,13 @@ export function AssetPicker({
     </div>
   ) : undefined;
 
+  const compactUploadPicker = Boolean(dockAnchor || (imageOnly && onUploadFiles));
   const collection = <AssetBrowserContent
     browser={dockAnchor && browser.stale ? { ...browser, data: undefined } : browser}
     onOpen={pick}
     toolbar={dockAnchor ? <UploadPickerFilters browser={browser} imageOnly={imageOnly} setKind={setKind} /> : undefined}
     minimalTiles
-    fixedColumns={dockAnchor ? 3 : undefined}
+    fixedColumns={compactUploadPicker ? 4 : undefined}
     leadingTiles={uploadTile}
     selectedId={!multiple ? selected?.id : undefined}
     selectedIds={multiple ? selectedIds : undefined}
@@ -770,7 +774,7 @@ export function AssetPicker({
       </div>
     ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><Select disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RemixIcon name="loader-4-line" size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
   </div>;
-  if (!dockAnchor) return <SettingsDialog title={t(title)} onClose={onClose}>{contents}</SettingsDialog>;
+  if (!dockAnchor) return <SettingsDialog className={compactUploadPicker ? 'om-compact-image-upload' : undefined} title={t(title)} onClose={onClose}>{contents}</SettingsDialog>;
   return <Popover.Root open modal={false} onOpenChange={open => { if (!open) onClose(); }}>
     <Popover.Portal>
       <Popover.Positioner anchor={dockAnchor} positionMethod="fixed" side="top" align="center"
