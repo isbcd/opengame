@@ -193,7 +193,9 @@ function isTokenVarExpression(value) {
 
 function hasRawColorValue(raw) {
   if (typeof raw !== 'string') return false;
-  const cleaned = raw.replace(/var\(\s*--[\w-]+/g, '');
+  const cleaned = raw
+    .replace(/\burl\s*\([^)]*\)/gi, ' ')
+    .replace(/var\(\s*--[\w-]+/g, '');
   if (RAW_COLOR_RE.test(cleaned)) return true;
   return hasNamedColorToken(raw);
 }
@@ -276,6 +278,10 @@ const noRawColorRule = {
           const isColorProp = COLOR_STYLE_PROPS.has(key)
             || /Color$/.test(key)
             || /^(?:border(?:Top|Right|Bottom|Left|Inline|Block)?|outline)$/.test(key)
+            || key === 'backgroundImage'
+            || /^borderImage(?:Source)?$/.test(key)
+            || key === 'textDecoration'
+            || key === 'columnRule'
             || key === 'boxShadow'
             || key === 'textShadow';
           if (!isColorProp) continue;

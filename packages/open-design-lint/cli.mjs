@@ -246,7 +246,37 @@ export async function runUiLint({
       if (!result.source) continue;
       const rel = normalizeRelPath(path.relative(resolvedRoot, result.source));
       const changedLines = changedLinesByFile ? changedLinesByFile.get(rel) : 'all';
-      for (const warning of result.warnings) {
+      const initialFindingsCount = findings.length;
+
+      for (const parseError of result.parseErrors ?? []) {
+        const line = parseError.line ?? 1;
+        const endLine = parseError.endLine ?? line;
+        findings.push({
+          file: rel,
+          line,
+          column: parseError.column ?? 1,
+          endLine,
+          severity: 'error',
+          rule: 'CssSyntaxError',
+          engine: 'stylelint',
+          message: parseError.text ?? parseError.reason ?? parseError.message ?? 'CSS parse error',
+        });
+      }
+
+      for (const optionWarning of result.invalidOptionWarnings ?? []) {
+        findings.push({
+          file: rel,
+          line: 1,
+          column: 1,
+          endLine: 1,
+          severity: 'error',
+          rule: 'stylelint-config-error',
+          engine: 'stylelint',
+          message: optionWarning.text ?? 'Invalid Stylelint configuration option',
+        });
+      }
+
+      for (const warning of result.warnings ?? []) {
         const line = warning.line ?? 1;
         const endLine = warning.endLine ?? line;
         const isSyntaxError = warning.rule === 'CssSyntaxError';
@@ -264,6 +294,22 @@ export async function runUiLint({
           rule: warning.rule,
           engine: 'stylelint',
           message: cleanStylelintText(warning.text, warning.rule),
+        });
+      }
+
+      // Guard against Stylelint marking a file errored with no surfaced error diagnostic (when all errors were filtered or omitted).
+      const hasFileError = findings.slice(initialFindingsCount).some((f) => f.severity === 'error');
+      const hadErrorWarnings = (result.warnings ?? []).some((w) => w.severity !== 'warning');
+      if (result.errored && !hasFileError && !hadErrorWarnings) {
+        findings.push({
+          file: rel,
+          line: 1,
+          column: 1,
+          endLine: 1,
+          severity: 'error',
+          rule: 'CssSyntaxError',
+          engine: 'stylelint',
+          message: 'Stylelint failed to parse or lint this stylesheet cleanly.',
         });
       }
     }

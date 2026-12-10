@@ -7,6 +7,7 @@ const SAFE_GIT_CONFIG = [
   '-c', 'core.quotepath=false',
   '-c', 'diff.noprefix=false',
   '-c', 'diff.mnemonicPrefix=false',
+  '-c', 'diff.renames=true',
 ];
 
 /**
@@ -86,7 +87,7 @@ export function collectGitDiffScope(rootDir, { base, head, includeUntracked = tr
   const diffText = runGit(rootDir, [
     'diff',
     '-U0',
-    '--no-renames',
+    '-M',
     '--no-ext-diff',
     '--no-color',
     '--diff-filter=ACMR',
@@ -98,7 +99,7 @@ export function collectGitDiffScope(rootDir, { base, head, includeUntracked = tr
     'diff',
     '--name-only',
     '-z',
-    '--no-renames',
+    '-M',
     '--no-ext-diff',
     '--no-color',
     '--diff-filter=A',

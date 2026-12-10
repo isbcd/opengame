@@ -668,3 +668,69 @@ export function ReviewFixes() {
   assert.equal(res.messages.some((m) => m.message.includes('min(420px')), false);
   assert.equal(res.messages.some((m) => m.message.includes('40vh')), false);
 });
+
+test('regression: CSS syntax errors fail unconditionally, pure file renames skip legacy debt, and inline gradient/image colors are caught', async (t) => {
+  // 1. Inline gradient/borderImage/textDecoration colors are caught while url(...) stays allowed.
+  const eslint = new ESLint({ cwd: REPO_ROOT });
+  const [grad] = await eslint.lintText(
+    `
+export function Gradients() {
+  return (
+    <>
+      <div
+        style={{
+          backgroundImage: 'linear-gradient(rgba(255,255,255,.12), transparent)',
+          borderImageSource: 'linear-gradient(#111, #222)',
+          borderImage: 'linear-gradient(red, blue) 1',
+          textDecoration: 'underline red',
+        }}
+      />
+      <div style={{ backgroundImage: 'url(https://cdn.example.com/white-hero#abc)' }} />
+    </>
+  );
+}
+`,
+    { filePath: path.join(REPO_ROOT, 'studio/src/motion/Gradients.tsx') },
+  );
+  assert.ok(grad.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('backgroundImage')));
+  assert.ok(grad.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('borderImageSource')));
+  assert.ok(grad.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('borderImage:')));
+  assert.ok(grad.messages.some((m) => m.ruleId === 'odui/no-raw-color' && m.message.includes('textDecoration')));
+  assert.equal(grad.messages.some((m) => m.message.includes('cdn.example.com')), false);
+
+  // 2. Pure git mv of a legacy dirty CSS file reports 0 new errors, while an edited line in a renamed file is caught.
+  const dir = createTempRepo(t);
+  mkdirSync(path.join(dir, 'studio/src/motion'), { recursive: true });
+  const oldCss = path.join(dir, 'studio/src/motion/OldLegacy.css');
+  const movedCss = path.join(dir, 'studio/src/motion/MovedLegacy.css');
+  const legacyContent = ['.legacy {', '  color: #111111;', '  padding: 13px;', '}', ''].join('\n');
+  writeFileSync(oldCss, legacyContent);
+
+  const git = (args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  git(['init', '-q', '-b', 'main']);
+  git(['config', 'user.email', 'test@example.com']);
+  git(['config', 'user.name', 'Test']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'Baseline legacy stylesheet']);
+
+  git(['mv', 'studio/src/motion/OldLegacy.css', 'studio/src/motion/MovedLegacy.css']);
+  const pureRenameReport = await runUiLint({
+    rootDir: dir,
+    changed: true,
+    eslintConfigFile: path.join(REPO_ROOT, 'eslint.config.mjs'),
+    stylelintConfigFile: path.join(REPO_ROOT, 'stylelint.config.mjs'),
+  });
+  assert.equal(pureRenameReport.ok, true, `Pure rename should not fail: ${JSON.stringify(pureRenameReport.findings)}`);
+  assert.equal(pureRenameReport.checkedFiles.stylelint.length, 0);
+
+  // 3. Broken CSS syntax in a modified stylesheet fails unconditionally (never passes silently).
+  writeFileSync(movedCss, `${legacyContent}\n.broken { color:\n`);
+  const syntaxReport = await runUiLint({
+    rootDir: dir,
+    changed: true,
+    eslintConfigFile: path.join(REPO_ROOT, 'eslint.config.mjs'),
+    stylelintConfigFile: path.join(REPO_ROOT, 'stylelint.config.mjs'),
+  });
+  assert.equal(syntaxReport.ok, false);
+  assert.ok(syntaxReport.findings.some((f) => f.rule === 'CssSyntaxError'));
+});
