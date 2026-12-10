@@ -38,7 +38,8 @@ import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
-import { openBalanceGate, openConcurrencyGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
+import { routeGateUpgradeClick } from '../motion/upgradeRouting';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
@@ -3269,7 +3270,7 @@ export function GateActionCard({
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const descriptionId = useId();
   const meta = actionCardMeta(card);
   const hookId = actionCardHookId(card.kind);
@@ -3309,7 +3310,9 @@ export function GateActionCard({
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp && !recovered });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
+  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
+  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
@@ -3349,9 +3352,10 @@ export function GateActionCard({
 
   function handleTrigger() {
     if (hookId) {
+      const isSignIn = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
       reportEntitlementGateClick(
         'creative_studio',
-        card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
+        isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
@@ -3370,17 +3374,8 @@ export function GateActionCard({
       return;
     }
     if (isConcurrency) {
-      const clickedId = entryId;
-      openConcurrencyGate({
-        reason: 'concurrency_limit',
-        pageName: 'creative_studio',
-        studioId: 'game',
-        entryId: clickedId,
-        hookId: hookId ?? 'failure_card_concurrency',
-        ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
-        ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
-        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
-      });
+      // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
+      routeGateUpgradeClick('opengame_concurrency_gate', entryId, { locale, context: { studioId: 'game', modality: 'all' } });
       setEntryId(newCampaignEntryId());
       return;
     }
@@ -3548,8 +3543,8 @@ export function GateActionCard({
               </div>
             )}
             <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+              <span>{t('Queue status')}</span>
+              <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
           {showCampaignPromo && (
@@ -3573,16 +3568,18 @@ export function GateActionCard({
             >
               {t('View running tasks')}
             </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{ctaLabel}</span>
-            </Button>
+            {!isTopConcurrencyPlan && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{ctaLabel}</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>

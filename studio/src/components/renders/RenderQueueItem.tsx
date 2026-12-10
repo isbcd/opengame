@@ -15,6 +15,7 @@ import { redactDiagnostic } from "../../../../scripts/diagnostic-redaction.mjs";
 import { useToast } from "../../hooks/useToast";
 import { StudioToastViewport } from "../StudioToastViewport";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
+import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsellBar";
 
 interface RenderQueueItemProps {
   job: RenderJob;
@@ -335,6 +336,9 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         <p className="text-step-11 text-text-4">{t(checkingFile ? 'Checking file…' : fileAccess === 'unavailable' ? 'Export completed. The original file is currently unavailable; the record is kept.' : 'Export completed. File access could not be confirmed.')}</p>
         <Button size="sm" variant="secondary" disabled={checkingFile} onClick={() => void handleRecheckFile()}>{t(checkingFile ? 'Checking file…' : 'Recheck file')}</Button>
       </div>}
+      {isComplete && canAccessFile && (
+        <FirstExportUpsellBar studioId="motion" pageName="studio" />
+      )}
       {job.status === "failed" && job.error && <div className="mt-2"><ErrorNotice key={job.error} message={job.error} diagnostic={diagnostic} context="export" compact /></div>}
       <StudioToastViewport {...toast} />
     </div>

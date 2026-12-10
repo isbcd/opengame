@@ -866,4 +866,36 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();
   });
+  it('sends the GateActionCard concurrency upgrade straight to the console plans dialog without a gate dialog', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const { resetPendingUpgradeSignIn } = await import('../upgradeRouting');
+    const { GateActionCard } = await import('../../super-agent/ExecutionTimeline');
+    setMotionSignedIn(true);
+    vi.mocked(gatewayRequest).mockReset();
+    vi.mocked(gatewayRequest).mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }));
+    const card = { id: 'card-concurrency-1', kind: 'concurrency_limit' as const, activeCount: 2, limitCount: 2 };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={card} handoffKey="chat-1:turn-1:card-concurrency-1" />
+        </I18nProvider>,
+      );
+    });
+
+    const cta = container.querySelector<HTMLButtonElement>('[data-primary]')!;
+    expect(cta).not.toBeNull();
+    await act(async () => { cta.click(); });
+
+    expect(getMonetizationGateSnapshot()).toBeNull();
+    expect(document.querySelector('[data-testid="concurrency-gate-dialog"]')).toBeNull();
+    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith(
+      'settings/account/subscription',
+      'POST',
+      expect.objectContaining({ hookId: 'concurrency_gate_upgrade', studioId: 'game', modality: 'all' }),
+    );
+    setMotionSignedIn(undefined);
+    resetPendingUpgradeSignIn();
+  });
 });

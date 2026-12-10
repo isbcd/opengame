@@ -39,6 +39,8 @@ import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { routeGateUpgradeClick } from './upgradeRouting';
+import { newCampaignEntryId } from './campaignAttribution';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -859,7 +861,23 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
-      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
+      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+      onLockedModelClick={() => {
+        const entryId = newCampaignEntryId();
+        // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
+        routeGateUpgradeClick('opengame_studio_free_gate', entryId, {
+          locale,
+          context: { studioId: effectiveStudioId, modality: draft.modality },
+          recommendedPlan: 'plus',
+          report: destination => tracking.reportEntitlementGateClick(trackingPage, 'open_pricing', 'model_picker_upgrade', {
+            studio_id: effectiveStudioId,
+            modality: draft.modality,
+            entry_id: entryId,
+            destination,
+          }),
+        });
+      }}
+      popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>

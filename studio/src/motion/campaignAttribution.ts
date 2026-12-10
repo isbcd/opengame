@@ -243,6 +243,7 @@ export type CampaignPricingContext = {
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
+  recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
   /** A campaign that owns this entry; it is always sent and replaces the Black Friday window check. */
@@ -282,6 +283,7 @@ export function campaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   }).toString();

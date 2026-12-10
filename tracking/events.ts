@@ -201,6 +201,8 @@ export const entitlementHookIds = [
   'agent_media_gate',
   // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
   'bf_modal_image', 'bf_modal_discount',
+  // Free/Go accounts after their first export or game publish (studio/src/motion/monetization/FirstExportUpsellBar.tsx).
+  'export_done_upsell',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.
