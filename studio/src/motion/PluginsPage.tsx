@@ -40,7 +40,7 @@ const CLIENT_DESCRIPTIONS: Record<McpClient, { badge: string; cloudBadge?: strin
   cursor: {
     badge: 'MCP Config',
     summary: 'Merge the local MCP server snippet into Cursor settings to drive OpenMotion from Agent chat.',
-    cloudSummary: 'Add the Streamable HTTP MCP server to Cursor settings to drive OpenDesign from Agent chat.',
+    cloudSummary: 'Add the Streamable HTTP MCP server to Cursor settings to drive OpenMotion from Agent chat.',
   },
   deepseek: {
     badge: 'Harness',
