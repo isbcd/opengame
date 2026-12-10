@@ -31,9 +31,14 @@ export function CreateVideoGuide({ active, onPrompt }: {
 
   return <section className={styles.guide} aria-labelledby={headingId}>
     <h2 id={headingId}>{t('Shoot an AI blockbuster in 3 steps')}</h2>
+    <p className={styles.subtitle}>{t('Turn reference materials into moving images and bring your ideas to life.')}</p>
     <ol className={styles.steps}>
       <GuideStep number="01" title={t('Add references')} description={t('Add character and scene references to set the style of your video.')}>
-        <img className={styles.references} src={references} alt="" width="465" height="382" />
+        <div className={styles.references}>
+          <img src={references} alt="" width="465" height="382" />
+          <span className={styles.sceneLabel}>{t('Scene reference')}</span>
+          <span className={styles.characterLabel}>{t('Character reference')}</span>
+        </div>
       </GuideStep>
       <GuideStep number="02" title={t('Enter a prompt')} description={t('Describe the camera movement and action, then set the duration, aspect ratio and resolution.')}>
         <div className={styles.demo}>

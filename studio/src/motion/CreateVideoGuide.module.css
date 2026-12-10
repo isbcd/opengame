@@ -1,18 +1,29 @@
 :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
   --guide-canvas: var(--motion-neutral-n11);
-  --guide-blue: var(--motion-creation-home-ambient-blue);
+  --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
+  --guide-reflection-strength: 47%;
+  --guide-corner-strength: 58%;
+  --guide-blue: color-mix(in srgb, var(--motion-attribution-link) 60%, var(--motion-game-hero-blue));
   background: var(--guide-canvas);
 }
 :global([data-theme="paper"] .om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
   --guide-canvas: var(--motion-neutral-n2);
-  --guide-blue: var(--motion-creation-home-video-glow), transparent 90%;
+  --guide-reflection-strength: 22%;
+  --guide-corner-strength: 28%;
+  --guide-blue: var(--motion-creation-home-video-glow);
 }
 @media (forced-colors: none) {
   :global(.om-assets-page[data-video-studio="true"] .om-assets-main):has(> .guide) {
     background-image:
-      radial-gradient(ellipse 47% 42% at 44% 95%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) 17%, transparent), transparent),
-      radial-gradient(ellipse 78% 60% at 16% 103%, var(--guide-blue)),
+      radial-gradient(ellipse 11% 26% at 101% 0%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
+        color-mix(in srgb, var(--guide-reflection) 30%, transparent) 44%, transparent 91%),
+      radial-gradient(ellipse 13% 56% at 102% 8%,
+        color-mix(in srgb, var(--guide-reflection) 25%, transparent) 6%,
+        color-mix(in srgb, var(--guide-reflection) 13%, transparent) 52%, transparent 96%),
+      radial-gradient(ellipse 47% 46% at 35% 84%,
+        color-mix(in srgb, var(--guide-blue) 38%, transparent),
+        color-mix(in srgb, var(--guide-blue) 20%, transparent) 54%, transparent),
       linear-gradient(to bottom, transparent, var(--guide-canvas) 67%),
       linear-gradient(108deg, transparent 12%,
         color-mix(in srgb, var(--motion-creative-video) 18%, transparent) 25%,
@@ -21,6 +32,7 @@
 }
 
 .guide {
+  isolation: isolate;
   width: min(100%, 1120px);
   margin-inline: auto;
   padding-block: clamp(18px, 3cqw, 40px);
@@ -29,11 +41,19 @@
 .guide h2 {
   width: fit-content;
   max-width: 100%;
-  margin: 0 auto clamp(20px, 3cqw, 36px);
+  margin: 0 auto;
   font-size: clamp(23px, 3.35cqw, 40px);
   line-height: 1.2;
   font-weight: 700;
   text-align: center;
+}
+.subtitle {
+  margin: var(--motion-space-8) auto clamp(20px, 3cqw, 36px);
+  color: var(--motion-editor-menu-muted);
+  font-size: clamp(var(--motion-text-md), 1.6cqw, var(--motion-text-heading));
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
 }
 @media (forced-colors: none) {
   .guide h2 {
@@ -47,12 +67,27 @@
   }
 }
 .steps {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(8px, 1.1cqw, 16px);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+@media (forced-colors: none) {
+  .steps::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: auto 0 0;
+    height: clamp(196px, 27cqw, 340px);
+    transform: translateY(48%);
+    background: radial-gradient(ellipse 45% 52% at 49% 48%,
+      color-mix(in srgb, var(--guide-reflection) var(--guide-reflection-strength), transparent),
+      color-mix(in srgb, var(--guide-reflection) 12%, transparent) 65%, transparent);
+  }
 }
 .card {
   display: flex;
@@ -62,6 +97,16 @@
   border-radius: clamp(12px, 1.6cqw, 20px);
   background: var(--motion-editor-card);
 }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card {
+    background:
+      linear-gradient(145deg, color-mix(in srgb, var(--guide-reflection) 12%, transparent), transparent 55%),
+      var(--motion-creation-home-secondary-surface);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--guide-reflection) 25%, transparent);
+    -webkit-backdrop-filter: var(--motion-glass-backdrop);
+    backdrop-filter: var(--motion-glass-backdrop);
+  }
+}
 .visual {
   display: grid;
   place-items: center;
@@ -69,9 +114,28 @@
   min-width: 0;
 }
 .references {
+  position: relative;
+  width: 100%;
+}
+.references img {
+  display: block;
   width: 100%;
   height: auto;
 }
+.references span {
+  position: absolute;
+  box-sizing: border-box;
+  max-width: 41%;
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-sm);
+  background: var(--motion-video-overlay);
+  color: var(--motion-neutral-n1);
+  font-size: clamp(var(--motion-text-xs), 1.15cqw, var(--motion-text-md));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.sceneLabel { left: 5%; top: 12%; }
+.characterLabel { left: 48%; top: 24%; }
 .demo {
   width: 94%;
   display: grid;
@@ -196,7 +260,7 @@
   .steps { grid-template-columns: minmax(0, 1fr); max-width: 390px; margin: auto; gap: 14px; }
   .card { padding: 12px; }
   .visual { aspect-ratio: 1.65; }
-  .references { width: auto; height: 100%; max-width: 100%; max-height: 215px; object-fit: contain; }
+  .references { width: min(100%, 262px); }
   .player { aspect-ratio: 16 / 9; }
   .caption { padding: 12px 6px 6px; }
 }
