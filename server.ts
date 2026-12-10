@@ -637,6 +637,14 @@ function requestOriginMatches(
   }
 }
 
+function bindAccountTracking(gateway: ReturnType<typeof gatewayFor>, context: Service) {
+  gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+  gateway.account.options.trackStart = (record, host) => {
+    if (deploymentMode() !== 'local' || ['cloud', 'hybrid'].includes(process.env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() ?? '')) return;
+    context.tracking?.track('account_sign_in_started', record, record.attempt_id, 'mcp', host);
+  };
+}
+
 export async function handler(req: IncomingMessage, res: ServerResponse, store = sharedStore, context = service) {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
   const rawPath = (req.url || '/').split('?', 1)[0];
@@ -1758,7 +1766,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/settings/')) {
       const gateway = gatewayFor(store, context.tracking);
       if (!gateway.account.options.track && context.tracking) {
-        gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+        bindAccountTracking(gateway, context);
       }
       const agents = localAgentsFor(store.directory);
       if (url.pathname === '/api/settings/agents' && req.method === 'GET') return json(res, 200, await agents.list());
@@ -1822,7 +1830,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           ?? url.searchParams.get('tracking_context')
           ?? url.searchParams.get('context')
           ?? attribution.trackingContext;
-        const hostContext = context.tracking?.enabled() ? resolveTrackingHost(context, trackingToken) : undefined;
+        const doNotTrack = req.headers.dnt === '1' || context.tracking?.enabled() === false;
+        const hostContext = !doNotTrack && context.tracking ? resolveTrackingHost(context, trackingToken) : undefined;
         return json(res, 200, await gateway.account.login({
           hookId: attribution.hookId,
           entryId: attribution.entryId,
@@ -1832,7 +1841,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           gameId: attribution.gameId,
           templateId: attribution.templateId,
           ...(hostContext ? { hostContext } : {}),
-        }));
+        }, doNotTrack));
       }
       if (url.pathname === '/api/settings/account/cancel' && req.method === 'POST') return json(res, 200, await gateway.account.cancel());
       if (url.pathname === '/api/settings/account/logout' && req.method === 'POST') return json(res, 200, await gateway.account.logout());
@@ -2313,7 +2322,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
     server.once('close', localGamePreview.close);
   }
   const gateway = gatewayFor(store, context.tracking);
-  gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+  bindAccountTracking(gateway, context);
   // `node --test` runs use synthetic connectors; skip the real installation there. Closing the service stops an unfinished one.
   if (!process.env.NODE_TEST_CONTEXT) gateway.account.prefetch();
   let warmupTimer: ReturnType<typeof setTimeout> | undefined;
