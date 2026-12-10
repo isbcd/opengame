@@ -43,4 +43,14 @@ describe('Studio UI layout regressions', () => {
     expect(superAgentCss).toContain('.om-sa-showcase-bar > :is(.om-sa-showcase-tabs, .om-sa-showcase-tabs-rail, .om-chip-rail)');
     expect(superAgentCss).toContain(':root .om-chip-rail-arrow');
   });
+
+  it('keeps the video sidebar hero model preview sharp without default blur (OPEND-6743)', () => {
+    const css = readStudioCss('./assets.css');
+    const heroArtBlock = css.match(/^\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtBlock?.[1]).toBeTruthy();
+    expect(heroArtBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+    const heroArtHoverBlock = css.match(/^\.om-hero-model-card:hover\s+\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtHoverBlock?.[1]).toBeTruthy();
+    expect(heroArtHoverBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+  });
 });
