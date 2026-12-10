@@ -16,29 +16,55 @@ import type { ExploreFilters } from './workspacePageRouting';
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
 /**
- * Campaign id for the Explore Year-End arcade hero: its exposure, clicks and Pricing link (`od_campaign_id`) are counted
- * apart from Black Friday. AMR and the Pricing page only check the id's format, so a new campaign needs no allow-list.
+ * Campaign id of the Year-End window below (`blackFridayActive`): the tracking `campaign_id` of touchpoints 02–12, the
+ * Explore Year-End arcade hero and the other entries gated by that window, and the `od_campaign_id` their Pricing links
+ * carry by default. AMR and the Pricing page only check the id's format, so a new campaign needs no allow-list. Event
+ * fields of entries gated by the Black Friday hero window keep `BLACK_FRIDAY_CAMPAIGN`.
  */
 export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
- * When the campaign shows: the banner, the Pricing badge and the campaign fields on links and events. It runs from
- * 2026-11-21 18:00 to 2026-12-12 00:00 Beijing time, extended from 2026-12-05; the end is also the countdown's end.
+ * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
+ * and events. Scheduled to launch 2026-12-10 17:00 Beijing time and end right after 2027-01-01
+ * 23:59:59 Beijing time (2027-01-02 00:00:00+08:00); the end is also the countdown's end.
+ * Before launch, teammates/QA can preview all touchpoints via `?preview=yearend` or
+ * `localStorage.setItem('opengame.preview.yearend', '1')`.
  */
-export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-11-21T18:00:00+08:00');
-export const BLACK_FRIDAY_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
-export function blackFridayActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_STARTS_AT && now < BLACK_FRIDAY_ENDS_AT;
+export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
+export const BLACK_FRIDAY_ENDS_AT = Date.parse('2027-01-02T00:00:00+08:00');
+export const YEAR_END_CAMPAIGN_PREVIEW_PARAM = 'yearend';
+export const YEAR_END_CAMPAIGN_PREVIEW_KEY = 'opengame.preview.yearend';
+
+export function isYearEndCampaignPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_CAMPAIGN_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_CAMPAIGN_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function blackFridayActive(now?: number) {
+  if (now === undefined && isYearEndCampaignPreview()) return true;
+  const timestamp = now ?? Date.now();
+  return timestamp >= BLACK_FRIDAY_STARTS_AT && timestamp < BLACK_FRIDAY_ENDS_AT;
 }
 
 /**
- * Explore Black Friday hero takeover window: launches 2026-11-25 20:00 Beijing time and ends right after
- * 2026-12-11 23:59:59 Beijing time (2026-12-12 00:00:00+08:00), restoring the previous Explore layout afterwards.
+ * Legacy Explore Black Friday hero takeover window — retired now that the Black Friday promo has ended.
+ * Kept exported for compatibility; always returns false so only the Year-End hero can activate.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
-export const BLACK_FRIDAY_HERO_ENDS_AT = BLACK_FRIDAY_ENDS_AT;
-export function blackFridayHeroActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
+export const BLACK_FRIDAY_HERO_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
+export function blackFridayHeroActive(_now = Date.now()) {
+  return false;
 }
 
 /**
@@ -72,7 +98,7 @@ export function yearEndHeroActive(now = Date.now()): boolean {
   return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
 }
 
-export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-11-21 18:00 +08:00
+export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
 
 function readRollingCountdown(endsAt: number, now = Date.now()) {
   const remainingMs = Math.max(0, endsAt - now);
@@ -100,6 +126,10 @@ function readRollingCountdown(endsAt: number, now = Date.now()) {
 
 export function readBlackFridayCountdown(now = Date.now()) {
   return readRollingCountdown(BLACK_FRIDAY_ENDS_AT, now);
+}
+
+export function readBlackFridayHeroCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_HERO_ENDS_AT, now);
 }
 
 export function readYearEndCountdown(now = Date.now()) {
@@ -140,18 +170,15 @@ export function useMinuteCondition(read: () => boolean) {
 }
 const readBlackFridayActive = () => blackFridayActive();
 export const useBlackFridayActive = () => useMinuteCondition(readBlackFridayActive)[0];
-const readBlackFridayHeroActive = () => blackFridayHeroActive();
 const readYearEndHeroActive = () => yearEndHeroActive();
 export function useExploreCampaign(filters: ExploreFilters) {
-  const [legacyActive, setLegacyActive] = useMinuteCondition(readBlackFridayHeroActive);
   const [yearEndActive, setYearEndActive] = useMinuteCondition(readYearEndHeroActive);
   const expire = useCallback(() => {
-    setLegacyActive(false);
     setYearEndActive(false);
-  }, [setLegacyActive, setYearEndActive]);
+  }, [setYearEndActive]);
   const unfiltered = !filters.community && !filters.medium;
   return {
-    showHero: (yearEndActive || legacyActive) && unfiltered,
+    showHero: yearEndActive && unfiltered,
     showYearEndHero: yearEndActive && unfiltered,
     expire,
   };
@@ -237,7 +264,7 @@ export function campaignPricingUrl(
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
-  const campaignId = context?.campaignId ?? BLACK_FRIDAY_CAMPAIGN;
+  const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const active = readActiveTemplateAttribution();
   const gameId = validGameId(context?.gameId) ?? (!context?.templateId ? active?.gameId : undefined);

@@ -10,6 +10,7 @@ import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { send, slugField } from './reporting';
 import { GitHubLink } from './GitHubLink';
+import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -200,6 +201,7 @@ export function HomeTopNav({
           onNotify={onNotify}
         />
         <CommunityLink />
+        <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />

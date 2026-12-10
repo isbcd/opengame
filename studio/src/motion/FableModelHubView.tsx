@@ -8,11 +8,12 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
+import { yearEndFields } from './yearEndTracking';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
 import { CategoryStrip } from './CategoryStrip';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -40,6 +41,7 @@ import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
 import { useProviderDirectory } from './useProviderDirectory';
+import { isUltraPlanTier } from './yearEndFlagships';
 
 export interface FableModelHubViewProps {
   hub: ModelHub;
@@ -105,6 +107,7 @@ export function FableModelHubView({
   const { data: agentDir } = useLocalAgents();
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const [localBfEntryId, setLocalBfEntryId] = useState(newCampaignEntryId);
   const activeBfEntryId = bfEntryId ?? localBfEntryId;
@@ -234,7 +237,7 @@ export function FableModelHubView({
       trackHub('hub_hero', 'view_plans', {
         hookId: 'model_hub_upgrade',
         entryId: clickedId,
-        ...(bfActive ? { campaignId: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(bfActive ? { campaignId: YEAR_END_CAMPAIGN } : {}),
       });
       openPlanGate({
         pageName: 'model_hub',
@@ -316,7 +319,7 @@ export function FableModelHubView({
       report: destination => trackHub('hub_header', 'claim_offer', {
         hookId: 'model_hub_bf_pill',
         entryId: clickedId,
-        campaignId: BLACK_FRIDAY_CAMPAIGN,
+        yearEnd: yearEndFields('ye_07', { account, campaign: true }),
         destination,
       }),
     });
@@ -393,7 +396,7 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && (
+              {bfActive && !isUltra && (
                 <a
                   className="om-hub-promo-pill"
                   href={pricingHref}
@@ -401,7 +404,7 @@ export function FableModelHubView({
                   onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
                   onClick={claimBfOffer}
                 >
-                  {t('Black Friday 50% Off')}
+                  {t('Up to 60% Off')}
                 </a>
               )}
             </div>

@@ -20,7 +20,7 @@ import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -1346,7 +1346,7 @@ function GameGuestGateCard({
       studio_id: 'game',
       modality: 'all',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
     });
   }, [entryId, campaign]);
 
@@ -1361,7 +1361,7 @@ function GameGuestGateCard({
         studio_id: 'game',
         modality: 'all',
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -1384,7 +1384,7 @@ function GameGuestGateCard({
               entry_id: entryId,
               studio_id: 'game',
               modality: 'all',
-              ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
             });
             onSignIn();
           }}
@@ -1403,7 +1403,7 @@ function GameGuestGateCard({
           onClick={upgrade}
         >
           <RemixIcon name="sparkling-line" size={15} />
-          {campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus')}
+          {campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus')}
           <RemixIcon name="external-link-line" size={14} />
         </a>
       </div>
@@ -1441,7 +1441,7 @@ function GameAuthModal({
     studio_id: 'game' as const,
     entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
+    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as typeof YEAR_END_CAMPAIGN } : {}),
   };
 
   useEffect(() => {
@@ -1498,34 +1498,27 @@ function GameAuthModal({
         <Dialog.Backdrop className="om-mg-backdrop" />
         <Dialog.Popup className="om-mg-popup" data-testid="game-auth-modal">
           <header className="om-mg-head">
-            <Dialog.Title className="om-mg-title">
-              {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
-            </Dialog.Title>
-            <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-              <RemixIcon name="close-line" size={16} />
-            </Button>
+            <div className="om-mg-head-title">
+              <span className="om-mg-head-icon" aria-hidden="true">
+                <RemixIcon name="user-3-line" size={15} />
+              </span>
+              <Dialog.Title className="om-mg-title">
+                {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
+              </Dialog.Title>
+            </div>
+            <div className="om-mg-head-end">
+              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
+                <RemixIcon name="close-line" size={16} />
+              </Button>
+            </div>
           </header>
 
           <div className="om-mg-body">
-            <div className="om-mg-card" data-tone={reauth ? 'warning' : 'accent'}>
-              <div className="om-mg-meta">
-                <span className="om-mg-pill" data-tone={reauth ? 'warning' : 'accent'}>
-                  <RemixIcon name="user-3-line" size={13} />
-                  <span>{t('OpenDesign Account')}</span>
-                </span>
-                {campaign && (
-                  <span className="om-mg-pill" data-tone="accent">
-                    <RemixIcon name="sparkling-fill" size={12} />
-                    <span>{t('Black Friday 50% OFF')}</span>
-                  </span>
-                )}
-              </div>
-              <p className="om-mg-copy">
-                {reauth
-                  ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
-                  : t('Sign in to create, remix, and generate AI assets for your games.')}
-              </p>
-            </div>
+            <p className="om-mg-copy">
+              {reauth
+                ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
+                : t('Sign in to create, remix, and generate AI assets for your games.')}
+            </p>
 
             {authorizing && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
