@@ -13,7 +13,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "你的可用额度或本周额度已用完。充值后即可继续生成图片。",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "升级 Plus，用 Nano Banana 3、GPT Image 2.6 Sunburst 等旗舰模型生成图片。",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "你的额度或本周额度快用完或已用完。充值或升级即可继续生成图片。",
-    "Keep generating images": "继续生成图片"
+    "Keep generating images": "继续生成图片",
+    "Sign in to create for free": "登录免费创作",
+    "Free images": "免费生图"
   },
   "ja": {
     "Sign in to generate images for free": "ログインで画像を無料生成",
@@ -29,7 +31,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "利用可能なクレジットまたは週間クォータを使い切りました。クレジットを追加すると画像生成を続けられます。",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Plus にアップグレードして、Nano Banana 3 や GPT Image 2.6 Sunburst などのフラッグシップモデルで画像を生成しましょう。",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "クレジットまたは週間クォータが残りわずか、または使い切りました。追加またはアップグレードで画像生成を続けられます。",
-    "Keep generating images": "画像生成を続ける"
+    "Keep generating images": "画像生成を続ける",
+    "Sign in to create for free": "サインインで無料作成",
+    "Free images": "無料で画像生成"
   },
   "ko": {
     "Sign in to generate images for free": "로그인하고 이미지를 무료로 생성",
@@ -45,7 +49,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "사용 가능한 크레딧 또는 주간 할당량을 모두 사용했습니다. 크레딧을 추가하면 이미지를 계속 생성할 수 있습니다.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Plus로 업그레이드하고 Nano Banana 3, GPT Image 2.6 Sunburst 등 플래그십 모델로 이미지를 생성하세요.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "크레딧 또는 주간 할당량이 얼마 남지 않았거나 모두 사용했습니다. 충전하거나 업그레이드하면 계속 생성할 수 있습니다.",
-    "Keep generating images": "이미지 계속 생성"
+    "Keep generating images": "이미지 계속 생성",
+    "Sign in to create for free": "로그인하고 무료로 만들기",
+    "Free images": "무료 이미지"
   },
   "de": {
     "Sign in to generate images for free": "Anmelden und Bilder kostenlos erstellen",
@@ -61,7 +67,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Dein Guthaben oder Wochenkontingent ist aufgebraucht. Lade Guthaben auf, um weiter Bilder zu erstellen.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Upgrade auf Plus, um Bilder mit Flaggschiff-Modellen wie Nano Banana 3 und GPT Image 2.6 Sunburst zu erstellen.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Dein Guthaben oder Wochenkontingent ist fast oder ganz aufgebraucht. Lade auf oder führe ein Upgrade durch, um weiter Bilder zu erstellen.",
-    "Keep generating images": "Weiter Bilder erstellen"
+    "Keep generating images": "Weiter Bilder erstellen",
+    "Sign in to create for free": "Anmelden und kostenlos erstellen",
+    "Free images": "Gratis-Bilder"
   },
   "fr": {
     "Sign in to generate images for free": "Connectez-vous pour générer des images gratuitement",
@@ -77,7 +85,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Vos crédits ou votre quota hebdomadaire sont épuisés. Ajoutez des crédits pour continuer à générer des images.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Passez à Plus pour générer des images avec des modèles phares comme Nano Banana 3 et GPT Image 2.6 Sunburst.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Vos crédits ou votre quota hebdomadaire sont presque ou totalement épuisés. Rechargez ou passez à l’offre supérieure pour continuer à générer des images.",
-    "Keep generating images": "Continuer à générer des images"
+    "Keep generating images": "Continuer à générer des images",
+    "Sign in to create for free": "Connectez-vous pour créer gratuitement",
+    "Free images": "Images gratuites"
   },
   "ru": {
     "Sign in to generate images for free": "Войдите и создавайте изображения бесплатно",
@@ -93,7 +103,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Доступные кредиты или недельная квота исчерпаны. Пополните баланс, чтобы продолжить создавать изображения.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Перейдите на Plus, чтобы создавать изображения с флагманскими моделями, такими как Nano Banana 3 и GPT Image 2.6 Sunburst.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Кредиты или недельная квота почти или полностью израсходованы. Пополните баланс или повысьте тариф, чтобы продолжить.",
-    "Keep generating images": "Продолжить создавать изображения"
+    "Keep generating images": "Продолжить создавать изображения",
+    "Sign in to create for free": "Войдите и создавайте бесплатно",
+    "Free images": "Бесплатные изображения"
   },
   "es": {
     "Sign in to generate images for free": "Inicia sesión para generar imágenes gratis",
@@ -109,7 +121,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Tus créditos o tu cuota semanal se han agotado. Añade créditos para seguir generando imágenes.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Mejora a Plus para generar imágenes con modelos insignia como Nano Banana 3 y GPT Image 2.6 Sunburst.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Tus créditos o tu cuota semanal están por agotarse o ya se agotaron. Recarga o mejora tu plan para seguir generando imágenes.",
-    "Keep generating images": "Seguir generando imágenes"
+    "Keep generating images": "Seguir generando imágenes",
+    "Sign in to create for free": "Inicia sesión y crea gratis",
+    "Free images": "Imágenes gratis"
   },
   "pt-BR": {
     "Sign in to generate images for free": "Entre para gerar imagens de graça",
@@ -125,7 +139,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Seus créditos ou sua cota semanal acabaram. Adicione créditos para continuar gerando imagens.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Faça upgrade para Plus e gere imagens com modelos de ponta como Nano Banana 3 e GPT Image 2.6 Sunburst.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Seus créditos ou sua cota semanal estão acabando ou acabaram. Recarregue ou faça upgrade para continuar gerando imagens.",
-    "Keep generating images": "Continuar gerando imagens"
+    "Keep generating images": "Continuar gerando imagens",
+    "Sign in to create for free": "Entre e crie grátis",
+    "Free images": "Imagens grátis"
   },
   "it": {
     "Sign in to generate images for free": "Accedi per generare immagini gratis",
@@ -141,7 +157,9 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "I tuoi crediti o la quota settimanale sono esauriti. Aggiungi crediti per continuare a generare immagini.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Passa a Plus per generare immagini con modelli di punta come Nano Banana 3 e GPT Image 2.6 Sunburst.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "I tuoi crediti o la quota settimanale stanno per finire o sono finiti. Ricarica o passa a un piano superiore per continuare.",
-    "Keep generating images": "Continua a generare immagini"
+    "Keep generating images": "Continua a generare immagini",
+    "Sign in to create for free": "Accedi e crea gratis",
+    "Free images": "Immagini gratis"
   },
   "tr": {
     "Sign in to generate images for free": "Giriş yap, görselleri ücretsiz oluştur",
@@ -157,6 +175,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating images.": "Kullanılabilir kredin veya haftalık kotan tükendi. Görsel oluşturmaya devam etmek için kredi ekle.",
     "Upgrade to Plus to generate images with flagship models such as Nano Banana 3 and GPT Image 2.6 Sunburst.": "Nano Banana 3 ve GPT Image 2.6 Sunburst gibi amiral gemisi modellerle görsel oluşturmak için Plus’a yükselt.",
     "Your credits or weekly quota are low or used up. Add credits or upgrade to keep generating images.": "Kredin veya haftalık kotan azaldı ya da tükendi. Görsel oluşturmaya devam etmek için yükle veya yükselt.",
-    "Keep generating images": "Görsel oluşturmaya devam et"
+    "Keep generating images": "Görsel oluşturmaya devam et",
+    "Sign in to create for free": "Giriş yap, ücretsiz oluştur",
+    "Free images": "Ücretsiz görsel"
   }
 }

@@ -2,7 +2,8 @@ import { Button } from 'open-design-ui/button';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { AccountStatus, useAccountSignIn } from './AccountSettings';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { newTrackingId } from './reporting';
 import { MultimodalOfferCard, MultimodalUpgradeCard } from './MultimodalOfferCard';
 import { useI18n } from '../i18n/I18n';
 import type { StudioDestination } from './creativeStudios';
@@ -84,8 +85,10 @@ export function GenerationSignInNotice({ destination, onSignIn, visit, freeModel
   const details = signInPerks ? t('Free after sign-in: {models}', { models: freeModels.join(' · ') }) : t(offerCopy.details);
   const signedOut = state.account?.state === 'signed-out';
   useGuestSignInHandler(signedOut ? attribution => { onSignIn(); void action('login', attribution); } : null);
+  // One entry per offer visit: the card is counted once per visit, so every sign-in from it joins that exposure.
+  const [perkEntryId] = useState(newTrackingId);
   const perksVisit = visit && signInPerks
-    ? { ...visit, fields: { ...visit.fields, ...yearEndFields('ig_01', { account: state.account, campaign }), modality: 'image' as const } }
+    ? { ...visit, fields: { ...visit.fields, ...yearEndFields('ig_01', { account: state.account, campaign }), modality: 'image' as const, hook_id: 'studio_generate' as const, entry_id: perkEntryId } }
     : visit;
   const signInCard = (onClick: () => void) => <MultimodalOfferCard kind="sign_in" visit={state.account ? perksVisit : undefined} title={title} details={details}>
     <Button variant="plain" className={styles.signInButton} disabled={state.account ? busy : !state.error} onClick={onClick}>

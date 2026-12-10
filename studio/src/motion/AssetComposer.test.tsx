@@ -1024,6 +1024,8 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'sign_in', studio_id: 'design', scene_id: 'remove-background',
     offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
   expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
+  // Touchpoint ig_01: the click carries the card's touchpoint; its entry is the one the card's exposure carries (offerTracking test).
+  expect(packet).toMatchObject({ touchpoint_id: 'ig_01', plan_tier: 'guest' });
   expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: (packet as Record<string, unknown>).entry_id });
   expect(chrome.openAccountSettings).not.toHaveBeenCalled();
   expect(container.textContent).toContain('Complete sign-in in your browser');
@@ -1078,12 +1080,13 @@ it.each([
     const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
     // Touchpoint ig_01: signed-out image pages name the models a free account can use instead of the paid pitch.
     const imageGuest = modality === 'image' && state === 'guest';
+    const guestGenerate = (modality === 'image' || modality === 'video') && state === 'guest';
     expect(offer.querySelector('h3')?.textContent)
       .toBe(imageGuest ? 'Sign in to generate images for free' : modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
     if (imageGuest) expect(offer.querySelector('p')?.textContent).toMatch(/^Free after sign-in: /);
     else expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? 'Year-End · Up to 60% off · Go from $7/mo' : '10 flagships up to 365 days unlimited · Go from $7/mo');
-    // Touchpoint ig_03: the signed-out image generate button starts sign-in; other gates keep submission disabled.
-    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(!imageGuest);
+    // Touchpoint ig_03: the signed-out image and video generate button starts sign-in; other gates keep submission disabled.
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(!guestGenerate);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
     await click(picker('Provider'));
@@ -2186,7 +2189,10 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
   expect(container.querySelector('button[aria-label="Duration"]')).toBeTruthy();
   expect(container.querySelector('button[aria-label="Aspect ratio"]')).toBeTruthy();
   expect(container.querySelector('button[role="switch"][aria-label="Generate audio"]')).toBeTruthy();
-  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+  // Guests get the sign-in generate button (ig_03); a signed-in account without the plan stays gated.
+  const videoSubmit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(videoSubmit.disabled).toBe(state === 'free');
+  if (state === 'guest') expect(videoSubmit.textContent).toContain('Sign in to generate');
 
   await act(async () => resTrigger.click());
   const resPills = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')];
@@ -3163,4 +3169,26 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
   expect(getMonetizationGateSnapshot()?.kind).toBe('concurrency');
   expect(onError).not.toHaveBeenCalled();
   closeMonetizationGate();
+});
+
+it('reports every Generate click before validation and the submit failure reason without prompt text', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const banana: Model = { id: 'account:nano-banana-3', provider: 'account', modelId: 'nano-banana-3', label: 'Nano Banana 3', modality: 'image', source: 'live', mode: 'text-to-image' };
+  const catalog = { models: [banana], status: { routes: {}, providers: [{ id: 'account', label: 'OpenDesign', available: true }] } };
+  await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', model: banana.id, prompt: 'PRIVATE prompt about a lighthouse', parameters: { aspect_ratio: '16:9', resolution: '2K' }, references: [] }} studio={{
+    catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
+    destination: { ...mediaEditorDestination('text-to-image'), model: banana.id },
+  }} />));
+  vi.mocked(trackMotion).mockClear();
+  generate.mockRejectedValue(Object.assign(new Error('Too many requests'), { status: 429, code: 'rate_limit_exceeded' }));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  const rows = vi.mocked(trackMotion).mock.calls.map(([event, properties]) => ({ event, properties: properties as Record<string, unknown> }));
+  const click = rows.find(row => row.event === 'ui_click' && row.properties.element === 'generate_click')!;
+  expect(click.properties).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', studio_id: 'design', scene_id: 'text-to-image',
+    model_provider: 'account', model_id: 'nano-banana-3', capability_id: 'text-to-image', reference_count: 0, prompt_length_bucket: '21-100', modality: 'image' });
+  const submit = rows.find(row => row.event === 'asset_generation_submit_result')!;
+  expect(submit.properties).toMatchObject({ outcome: 'failure', failure_reason: 'rate_limited', model_id: 'nano-banana-3' });
+  expect(rows.indexOf(click)).toBeLessThan(rows.indexOf(submit));
+  for (const row of rows) expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);
+  expect(JSON.stringify(rows)).not.toMatch(/PRIVATE|lighthouse|Nano Banana 3/);
 });

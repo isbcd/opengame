@@ -1,24 +1,31 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useLastAccountSummary } from './AccountSettings';
-import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
-import { openResolutionGate } from './monetization/monetizationGateBus';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive, type CampaignEntrySource } from './campaignAttribution';
+import { gatewayRequest } from './gatewayClient';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
+import { notifyProvidersChanged } from './useProviderDirectory';
+import type { CreativePage } from './exploreTracking';
+import { WorkspaceChromeContext } from './WorkspaceChromeContext';
 import { normalizePlanTier } from './yearEndFlagships';
 import type { EntryAttribution } from './entitlementAttribution';
 import { isFreeAfterSignInImageModel, modelFamilyLabel } from './imageMenuModels';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
 
 /**
- * Image generation page touchpoints (ig_01–ig_06). Same funnel as the Year-End touchpoints (#815):
- *   exposure `surface_view` → click `ui_click` (same `entry_id`) → outcome, which is the existing sign-in result for the
- *   sign-in perks (hook `studio_generate`) or the unified upgrade modal (touchpoint 11) for upgrade nudges.
+ * Sign-in perks and upgrade nudges (ig_01–ig_08). Same funnel as the Year-End touchpoints (#815):
+ *   exposure `surface_view` → click `ui_click` (same `entry_id`) → outcome, which is the sign-in request carrying that
+ *   entry (hook `studio_generate` / `header_signin`) for the perks, or the console plans landing for upgrade nudges.
  *
- * Sign-in perks only name what the client knows for sure: the OpenDesign image models a signed-in Free account can use
- * (`isFreeAfterSignInImageModel`). Sign-up credit amounts come from the account service and are not shown.
+ * Perks only name what the client knows for sure: the OpenDesign image models a signed-in Free account can use
+ * (`isFreeAfterSignInImageModel`). Upgrades open the console plans page through `routeUpgradeClick`, like the header,
+ * banner and account-menu entries, with public Pricing as the fallback.
  */
+
+export { SIGN_IN_FREE_MODELS } from './signInPerks';
 
 /** Labels of the free-after-sign-in image models present in this catalog, in catalog order. */
 export function freeAfterSignInModelNames(models: ReadonlyArray<Model>): string[] {
@@ -57,68 +64,116 @@ export function requestGuestSignIn(attribution: EntryAttribution): boolean {
 }
 
 type TouchpointPlace = {
-  area: 'asset_create' | 'model_picker' | 'generation_params' | 'asset_detail';
+  area: 'asset_create' | 'model_picker' | 'generation_params' | 'asset_detail' | 'header' | 'explore_spotlight';
   modality?: 'image' | 'video' | 'audio' | 'all';
   studioId?: string;
+  page?: CreativePage;
 };
 
-/** Reports a sign-in perk click and starts sign-in under one `entry_id`; returns the attribution used. */
-export function signInFromTouchpoint(event: { detail: number }, place: TouchpointPlace, fields: YearEndFields, entryId: string, fallback?: () => void) {
-  reportYearEndClick('creative_studio', place.area, 'sign_in', {
-    ...fields, hook_id: 'studio_generate', entry_id: entryId, destination: 'sign_in', interaction_method: interactionMethod(event),
+/**
+ * Starts the OpenDesign browser sign-in with the touchpoint's attribution, as the header's Get started does, when no
+ * composer card is mounted to run it. Rejects when sign-in could not start, so the caller can open Settings › Account.
+ */
+export async function startTouchpointSignIn(attribution: EntryAttribution) {
+  try {
+    const started = await gatewayRequest<{ state?: string; errorCode?: string }>('settings/account/login', 'POST', attribution);
+    if (started?.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') throw new Error(started.errorCode);
+  } finally {
+    notifyProvidersChanged();
+    window.dispatchEvent(new Event('motion:account-changed'));
+  }
+}
+
+/**
+ * Reports a sign-in perk click and starts sign-in under one `entry_id`: through the composer card when one is mounted,
+ * otherwise directly. `onFailure` runs only when sign-in could not start.
+ */
+export function signInFromTouchpoint(event: { detail: number }, place: TouchpointPlace, fields: YearEndFields, entryId: string, onFailure?: () => void) {
+  const hookId = place.area === 'header' ? 'header_signin' as const : 'studio_generate' as const;
+  reportYearEndClick(place.page ?? 'creative_studio', place.area, 'sign_in', {
+    ...fields, hook_id: hookId, entry_id: entryId, destination: 'sign_in', interaction_method: interactionMethod(event),
     ...(place.modality ? { modality: place.modality } : {}),
     ...(place.studioId ? { studio_id: place.studioId } : {}),
   });
-  const attribution: EntryAttribution = { hookId: 'studio_generate', entryId,
+  const attribution: EntryAttribution = { hookId, entryId,
     ...(place.studioId ? { studioId: place.studioId } : {}),
     ...(place.modality ? { modality: place.modality } : {}) };
-  if (!requestGuestSignIn(attribution)) fallback?.();
+  if (!requestGuestSignIn(attribution)) void startTouchpointSignIn(attribution).catch(() => onFailure?.());
   return attribution;
+}
+
+/** Opens the console plans page for an upgrade nudge and reports the click with where it landed. */
+export function upgradeFromTouchpoint(
+  event: MouseEvent<HTMLAnchorElement>, locale: string, source: CampaignEntrySource, entryId: string,
+  context: { studioId?: string; modality?: 'image' | 'video' | 'audio' | 'all' }, report: (destination: UpgradeDestination, method: 'keyboard' | 'pointer') => void,
+) {
+  const method = interactionMethod(event);
+  event.currentTarget.href = campaignPricingUrl(locale, source, entryId, context);
+  routeUpgradeClick(event, source, entryId, { context, report: destination => report(destination, method) });
 }
 
 export function TouchpointExposure({ fields, place, element, hookId, entryId, variant = '' }: {
   fields: YearEndFields; place: TouchpointPlace; element: 'upgrade' | 'tier_badge' | 'sign_in' | 'gate_card';
-  hookId: 'studio_generate' | 'studio_res_gate' | 'balance_gate_topup'; entryId: string; variant?: string;
+  hookId: 'studio_generate' | 'header_signin' | 'studio_res_gate' | 'balance_gate_topup'; entryId: string; variant?: string;
 }) {
   return <YearEndExposure exposureKey={yearEndExposureKey(fields, `${element}|${variant}|${entryId}`)} report={() =>
-    reportYearEndView('creative_studio', place.area, element, {
+    reportYearEndView(place.page ?? 'creative_studio', place.area, element, {
       ...fields, hook_id: hookId, entry_id: entryId,
       ...(place.modality ? { modality: place.modality } : {}),
       ...(place.studioId ? { studio_id: place.studioId } : {}),
     })} />;
 }
 
-/** The #815 inline upgrade strip (same look as the resolution hint), for nudges inside the composer and preview. */
-export function TouchpointHint({ icon = 'flashlight-fill', text, cta, onClick, testId, compact = false, children }: {
+/**
+ * The #815 inline upgrade strip (same look as the resolution hint), for nudges inside the composer and preview. With
+ * `href` it is a link to Pricing whose click the caller routes to the console plans page (`upgradeFromTouchpoint`).
+ */
+export function TouchpointHint({ icon = 'flashlight-fill', text, cta, onClick, href, testId, compact = false, children }: {
   icon?: 'flashlight-fill' | 'lock-line' | 'login-box-line' | 'image-line';
-  text: string; cta: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; testId?: string; compact?: boolean; children?: ReactNode;
-}) {
-  return <Button variant="plain" type="button" className="om-resolution-yearend-hint om-image-touchpoint-hint" data-compact={compact || undefined} data-testid={testId} onClick={onClick}>
+  text: string; cta: string; testId?: string; compact?: boolean; children?: ReactNode;
+} & (
+  | { href?: undefined; onClick: (event: MouseEvent<HTMLButtonElement>) => void }
+  | { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }
+)) {
+  const body = <>
     {children}
     <RemixIcon name={icon} size={11} />
     <span className="om-resolution-yearend-hint-text">{text}</span>
     <span className="om-resolution-yearend-hint-cta">{cta}</span>
-  </Button>;
+  </>;
+  const className = 'om-resolution-yearend-hint om-image-touchpoint-hint';
+  if (href !== undefined) {
+    const open = onClick as (event: MouseEvent<HTMLAnchorElement>) => void;
+    return <a className={className} href={href} {...pricingLinkTargetProps()} data-compact={compact || undefined} data-testid={testId}
+      onClick={open} onAuxClick={event => { if (event.button === 1) open(event); }}>{body}</a>;
+  }
+  return <Button variant="plain" type="button" className={className} data-compact={compact || undefined} data-testid={testId}
+    onClick={onClick as (event: MouseEvent<HTMLButtonElement>) => void}>{body}</Button>;
 }
 
-
-/** Touchpoint ig_04: the sign-in perk under the image gallery hero, shown to signed-out visitors only. */
-export function GuestPerksLine({ models, studioId }: { models: ReadonlyArray<Model>; studioId?: string }) {
+/**
+ * Sign-in perk strip for signed-out visitors: ig_04 under the image gallery hero (catalog models) and ig_08 on Explore
+ * (the known free models). Sign-in runs through the composer card when one is mounted, otherwise directly.
+ */
+export function GuestPerksLine({ models, names: knownNames, studioId, touchpoint = 'ig_04', page = 'creative_studio' }: {
+  models?: ReadonlyArray<Model>; names?: readonly string[]; studioId?: string; touchpoint?: 'ig_04' | 'ig_08'; page?: CreativePage;
+}) {
   const { t } = useI18n();
+  const chrome = useContext(WorkspaceChromeContext);
   const account = useLastAccountSummary();
   const campaign = useBlackFridayActive();
-  const names = freeAfterSignInModelNames(models);
+  const names = knownNames ? [...knownNames] : freeAfterSignInModelNames(models ?? []);
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   if (account?.state !== 'signed-out' || names.length === 0) return null;
-  const fields = yearEndFields('ig_04', { account, campaign });
-  const place = { area: 'asset_create' as const, modality: 'image' as const, ...(studioId ? { studioId } : {}) };
-  return <div className="om-image-guest-perks">
-    <TouchpointHint compact icon="login-box-line" testId="image-guest-perks"
+  const fields = yearEndFields(touchpoint, { account, campaign });
+  const place: TouchpointPlace = touchpoint === 'ig_08'
+    ? { area: 'explore_spotlight', modality: 'image', page }
+    : { area: 'asset_create', modality: 'image', page, ...(studioId ? { studioId } : {}) };
+  return <div className="om-image-guest-perks" data-touchpoint={touchpoint}>
+    <TouchpointHint compact icon="login-box-line" testId={touchpoint === 'ig_08' ? 'explore-guest-perks' : 'image-guest-perks'}
       text={t('Sign in to create for free · {models}', { models: names.join(' · ') })} cta={t('Sign in')}
       onClick={event => {
-        signInFromTouchpoint(event, place, fields, entryId, () => {
-          document.querySelector<HTMLTextAreaElement>('.om-dock-prompt-input, .om-media-prompt')?.focus();
-        });
+        signInFromTouchpoint(event, place, fields, entryId, () => chrome?.openAccountSettings?.());
         window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
       }}>
       <TouchpointExposure fields={fields} place={place} element="sign_in" hookId="studio_generate" entryId={entryId} />
@@ -127,26 +182,29 @@ export function GuestPerksLine({ models, studioId }: { models: ReadonlyArray<Mod
 }
 
 /**
- * Touchpoint ig_06: next to Download in the large preview, a light nudge to the 2K / 4K output Pro unlocks. Shown to
- * signed-in Free, Go and Plus accounts; it opens the unified upgrade modal (touchpoint 11) under the same entry.
+ * Touchpoint ig_06: in the large preview, a light nudge to the 2K / 4K output Pro unlocks. Shown to signed-in Free, Go
+ * and Plus accounts; it opens the console plans page under the same entry.
  */
 export function HighResUpgradeHint({ studioId }: { studioId?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const account = useLastAccountSummary();
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const tier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;
   if (tier !== 'free' && tier !== 'go' && tier !== 'plus') return null;
   const fields = yearEndFields('ig_06', { account, campaign, targetTier: 'pro' });
-  const place = { area: 'asset_detail' as const, modality: 'image' as const, ...(studioId ? { studioId } : {}) };
+  const place: TouchpointPlace = { area: 'asset_detail', modality: 'image', ...(studioId ? { studioId } : {}) };
+  const context = { studioId: studioId ?? 'design', modality: 'image' as const };
   const resolutions = '2K / 4K';
   return <TouchpointHint compact icon="image-line" testId="image-high-res-hint"
+    href={campaignPricingUrl(locale, 'opengame_resolution_gate', entryId, context)}
     text={campaign ? t('Year-End 60% off · Unlock {resolutions}', { resolutions }) : t('Upgrade to Pro for {resolutions} output', { resolutions })}
     cta={t('Upgrade')}
-    onClick={event => {
-      reportYearEndClick('creative_studio', 'asset_detail', 'open_upgrade', { ...fields, hook_id: 'studio_res_gate', entry_id: entryId,
-        interaction_method: interactionMethod(event), modality: 'image', ...(studioId ? { studio_id: studioId } : {}) });
-      openResolutionGate({ resolutionLabel: resolutions, pageName: 'creative_studio', modality: 'image', entryId, ...(studioId ? { studioId } : {}) });
+    onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+      const clickedId = entryId;
+      upgradeFromTouchpoint(event, locale, 'opengame_resolution_gate', clickedId, context, (destination, method) =>
+        reportYearEndClick('creative_studio', 'asset_detail', 'open_upgrade', { ...fields, hook_id: 'studio_res_gate', entry_id: clickedId,
+          destination, interaction_method: method, modality: 'image', ...(studioId ? { studio_id: studioId } : {}) }));
       window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
     }}>
     <TouchpointExposure fields={fields} place={place} element="upgrade" hookId="studio_res_gate" entryId={entryId} />

@@ -37,7 +37,8 @@ export function reportOfferClick(
   const signingIn = kind === 'sign_in';
   const attribution = settings
     ? consumePendingAttribution(signingIn ? 'sign_in' : 'subscription', signingIn ? 'settings_signin' : 'settings_subscription')
-    : { hookId: signingIn ? 'studio_generate' as const : 'studio_free_gate' as const, entryId: newTrackingId() };
+    // A touchpoint card (ig_01) fixes its entry at exposure, so its view, click and sign-in share one id.
+    : { hookId: signingIn ? 'studio_generate' as const : 'studio_free_gate' as const, entryId: (visit.fields as { entry_id?: string }).entry_id ?? newTrackingId() };
   const entryFrom = visit.fields.page_name === 'settings' ? settingsEntryFrom() : undefined;
   send('ui_click', { ...visit.fields, element, offer_kind: kind,
     entry_id: attribution.entryId, hook_id: attribution.hookId, ...modelFields(model), ...(entryFrom ? { entry_from: entryFrom } : {}) });

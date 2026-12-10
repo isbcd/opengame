@@ -1,7 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
@@ -38,21 +38,22 @@ import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
+import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { useLastAccountSummary } from './AccountSettings';
 import { quotaShare } from './BalanceEntry';
-import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
-import { TouchpointExposure, TouchpointHint, freeAfterSignInModelNames, signInFromTouchpoint } from './imageTouchpoints';
+import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { TouchpointExposure, TouchpointHint, freeAfterSignInModelNames, signInFromTouchpoint, upgradeFromTouchpoint } from './imageTouchpoints';
 import { isFreeAfterSignInImageModel } from './imageMenuModels';
 import { normalizePlanTier } from './yearEndFlagships';
-import { interactionMethod, reportYearEndClick, yearEndFields } from './yearEndTracking';
+import { reportYearEndClick, yearEndFields } from './yearEndTracking';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
+import * as generationTracking from './generationTracking';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraft { modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
-export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
+export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose, onResolvedModel, trackingEntryId }: {
   active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
   mode: AssetTaskMode; onMode: (mode: AssetTaskMode) => void; taskIds: { direct?: string; agent?: string };
@@ -61,6 +62,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onRetryJob?: (job: GenerationJob) => Promise<void>; onReference: (targetRole?: AssetReferenceRole) => void; onUploadReference?: () => void;
   onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean;
   onCreated: (job: GenerationJob) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
+  /** The model the picker currently shows, so the page can report it with its composer exposure. */
+  onResolvedModel?: (model: string | null) => void;
+  /** The generation page's entry_id for this (scene, model) view; composer clicks and submit results carry it. */
+  trackingEntryId?: string;
 }) {
   const { t, locale } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
@@ -139,6 +144,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     gateway, draft.modality, modelId, studio?.destination, draft.references.length, draft.preferredModel,
   );
   const { available, selected, choices, compatible, preferred, accountPrompt } = resolvedModels;
+  // Studio forms report composer clicks with the Studio, scene and the model currently shown in the picker.
+  const generationContext: generationTracking.GenerationContext | undefined = studio
+    ? { studio: studioId, scene: sceneId, model: selected?.id ?? preferred?.id ?? modelId ?? null, entryId: trackingEntryId, modality: draft.modality }
+    : undefined;
+  const resolvedModelId = selected?.id ?? preferred?.id ?? modelId ?? null;
+  // Tracked aspect/resolution defaults follow the option set in use: the edit options once a reference is attached.
+  const trackedOptions = selected && draft.references.length > 0 ? generationOptions(selected, true) ?? selected.generationOptions : selected?.generationOptions;
+  useEffect(() => { onResolvedModel?.(resolvedModelId); }, [onResolvedModel, resolvedModelId]);
   const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
   const cloudFeatureUnavailable = featureMode && unifiedCloudOnly && !available.length;
   const cloudUpgradeNeeded = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
@@ -380,8 +393,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const studioContext = studio
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
       : undefined;
+    // Whether the request reached the gateway: a throw before it is the Studio's own parameter check.
+    let requestSent = false;
+    let submitDetails: { parameters?: Record<string, unknown>; entryId?: string } = { parameters: generationTracking.withShapeDefaults(selected, parameters.values, trackedOptions), entryId: trackingEntryId };
     try {
       const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
+      submitDetails = { parameters: generationTracking.withShapeDefaults(selected, { ...parameters.values, ...parsed }, trackedOptions), entryId: trackingEntryId };
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
@@ -394,6 +411,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution');
         const resLabel = formatResolutionLabel(resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution);
         openResolutionGate({ resolutionLabel: resLabel, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+        tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext, { ...submitDetails, failureReason: 'plan_gate' });
         return;
       }
       const prompt = activeCapability
@@ -450,6 +468,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}),
         references: submittedReferences,
       };
+      requestSent = true;
       if (runCount <= 1) {
         const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() });
         if (mounted.current) {
@@ -457,7 +476,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed } } : current);
           onCreated(result.job);
         }
-        tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
+        tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, submitDetails);
       } else {
         const settled = await Promise.allSettled(
           Array.from({ length: runCount }, () => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() })),
@@ -482,14 +501,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               if (!gate) onError((primaryFailure as Error).message);
             }
           }
-          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
+          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, submitDetails);
         } else if (primaryFailure) {
           throw primaryFailure;
         }
       }
     } catch (error) {
-      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext);
-      if (autoRetry) throw error;
+      if (autoRetry) {
+        tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext,
+          { ...submitDetails, failureReason: requestSent ? generationTracking.submitFailureReason(error) : 'local_validation' });
+        throw error;
+      }
       const gate = handleMonetizationGateError(
         error,
         {
@@ -504,6 +526,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         },
         { openModal: mounted.current },
       );
+      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext,
+        { ...submitDetails, failureReason: requestSent || gate ? generationTracking.submitFailureReason(error, gate?.kind) : 'local_validation' });
       if (!gate && mounted.current) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
@@ -815,6 +839,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
+    const current = selected?.id ?? preferred?.id ?? modelId;
+    if (generationContext && model !== current) generationTracking.reportModelSelect(generationContext, current, model);
     setDraft(current => ({ ...current, model, parameters: undefined }));
     if (studio) studio.chooseModel(model);
   };
@@ -839,12 +865,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   let providerNotice;
   let setup;
   const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
-  // Image page touchpoints (ig_*): sign-in perks for visitors (01, 03) and a low-quota nudge for paying accounts (05).
+  // Generation page touchpoints (ig_*): sign-in perks for visitors (01, 03; the button also on video) and a low-quota
+  // nudge for paying image accounts (05).
   const imageTouchpoints = Boolean(studio && scene?.modality === 'image');
-  const touchpointPlace = { area: 'asset_create' as const, modality: 'image' as const, studioId: effectiveStudioId };
+  const touchpointModality = scene?.modality === 'video' ? 'video' as const : 'image' as const;
+  const touchpointPlace = { area: 'asset_create' as const, modality: touchpointModality, studioId: effectiveStudioId };
   const freeModelNames = useMemo(() => freeAfterSignInModelNames(compatible), [compatible]);
-  const guestGenerate = imageTouchpoints && accountGuide === 'sign-in';
-  const guestGenerateFree = Boolean(preferred && isFreeAfterSignInImageModel(preferred));
+  const guestGenerate = Boolean(studio && (scene?.modality === 'image' || scene?.modality === 'video')) && accountGuide === 'sign-in';
+  const guestGenerateFree = Boolean(imageTouchpoints && preferred && isFreeAfterSignInImageModel(preferred));
   const [guestGenerateEntryId, setGuestGenerateEntryId] = useState(newCampaignEntryId);
   const lowQuotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const viewerTier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;
@@ -853,17 +881,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const [lowQuotaEntryId, setLowQuotaEntryId] = useState(newCampaignEntryId);
   const guestFields = yearEndFields('ig_03', { account, campaign });
   const lowQuotaFields = { ...yearEndFields('ig_05', { account, campaign }), offer_variant: 'low_quota' as const };
+  const lowQuotaContext = { studioId: effectiveStudioId, modality: 'image' as const };
   const lowQuotaHint = lowQuota ? <TouchpointHint testId="image-low-quota-hint"
+    href={campaignPricingUrl(locale, 'opengame_balance_gate', lowQuotaEntryId, lowQuotaContext)}
     text={campaign
       ? t('Only {percent}% of your quota left · Year-End annual plans up to 60% off', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })
       : t('Only {percent}% of your quota left · Upgrade to keep generating', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })}
     cta={t('Upgrade')}
-    onClick={event => {
+    onClick={(event: MouseEvent<HTMLAnchorElement>) => {
       const entryId = lowQuotaEntryId;
-      reportYearEndClick(trackingPage, 'asset_create', 'open_upgrade', { ...lowQuotaFields, hook_id: 'balance_gate_topup', entry_id: entryId,
-        interaction_method: interactionMethod(event), modality: 'image', studio_id: effectiveStudioId });
-      // The unified upgrade modal (touchpoint 11) reports the gate view, Pricing click and checkout return under this entry.
-      openBalanceGate({ reason: 'quota_exceeded', pageName: trackingPage, studioId: effectiveStudioId, modality: 'image', entryId, hookId: 'balance_gate_topup' });
+      // Same landing as the header and account-menu upgrades: the console plans page, Pricing as the fallback.
+      upgradeFromTouchpoint(event, locale, 'opengame_balance_gate', entryId, lowQuotaContext, (destination, method) =>
+        reportYearEndClick(trackingPage, 'asset_create', 'open_upgrade', { ...lowQuotaFields, hook_id: 'balance_gate_topup', entry_id: entryId,
+          destination, interaction_method: method, modality: 'image', studio_id: effectiveStudioId }));
       window.setTimeout(() => setLowQuotaEntryId(newCampaignEntryId()), 0);
     }}>
     <TouchpointExposure fields={lowQuotaFields} place={touchpointPlace} element="upgrade" hookId="balance_gate_topup" entryId={lowQuotaEntryId} />
@@ -897,7 +927,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly}
-      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
+      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
+      onOpenModels={generationContext ? () => generationTracking.reportModelPickerOpen(generationContext) : undefined} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
@@ -917,10 +948,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
     onSwitchRatioModel={switchToMultiRatioModel}
-    onLockedResolutionClick={(_val, labelText, entryId) => {
+    onLockedResolutionClick={(value, labelText, entryId) => {
+      if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {
+      if (generationContext) {
+        // Report the ratio and resolution controls only when their value actually changes.
+        const ratioKey = ['aspect_ratio', 'ratio'].find(key => key in value.values || key in parameters.values);
+        const resolutionKey = ['resolution', 'size'].find(key => key in value.values || key in parameters.values);
+        if (ratioKey && value.values[ratioKey] !== parameters.values[ratioKey]) generationTracking.reportAspectSelect(generationContext, value.values[ratioKey]);
+        if (resolutionKey && value.values[resolutionKey] !== parameters.values[resolutionKey]) generationTracking.reportResolutionSelect(generationContext, value.values[resolutionKey], false);
+      }
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
         const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) };
@@ -934,10 +973,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
+  // Every Generate click, before any sign-in, plan, resolution or validation gate (#880).
+  const reportGenerate = (event: { detail: number }) => {
+    if (generationContext) generationTracking.reportGenerateClick(generationContext, { capability: activeCapability?.id ?? activeCapabilityId, parameters: generationTracking.withShapeDefaults(selected, parameters.values, trackedOptions),
+      referenceCount: draft.references.length, prompt: draft.prompt, batchCount: showStudioBatch ? batchCount : undefined, modality: draft.modality, method: generationTracking.interactionMethod(event) });
+  };
   const generate = guestGenerate ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    data-testid="image-guest-generate" disabled={busy}
+    data-testid="guest-generate" disabled={busy}
     onClick={event => {
       const entryId = guestGenerateEntryId;
+      // Counted with every other Generate click (#880), so guest sign-in clicks compare with submitted generations.
+      reportGenerate(event);
       rememberAccountModel();
       signInFromTouchpoint(event, touchpointPlace, guestFields, entryId, () => (openAccountSettings ?? openModelSettings)());
       window.setTimeout(() => setGuestGenerateEntryId(newCampaignEntryId()), 0);
@@ -947,7 +993,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
+    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={event => {
+      reportGenerate(event);
+      void submit();
+    }}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
     {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}
   </Button>;
