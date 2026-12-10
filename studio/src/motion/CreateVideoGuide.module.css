@@ -30,7 +30,7 @@
   text-align: center;
 }
 .subtitle {
-  margin: var(--motion-space-8) auto clamp(20px, 3cqw, 36px);
+  margin: var(--motion-space-8) auto clamp(var(--motion-space-28), 3cqw + var(--motion-space-8), var(--motion-space-44));
   color: var(--motion-editor-menu-muted);
   font-size: clamp(var(--motion-text-md), 1.6cqw, var(--motion-text-heading));
   line-height: 1.5;
@@ -261,7 +261,7 @@
   }
   .guide h2, .subtitle, .guide .remix { flex: none; }
   .guide h2 { font-size: clamp(23px, min(3.35cqw, 5.4cqh), 40px); }
-  .subtitle { margin-bottom: clamp(8px, 7cqh - 26px, 36px); }
+  .subtitle { margin-bottom: clamp(var(--motion-space-16), 7cqh - 18px, var(--motion-space-44)); }
   .steps { min-height: 0; grid-template-rows: auto minmax(0, 1fr); row-gap: 0; }
   .card {
     grid-row: span 2;
