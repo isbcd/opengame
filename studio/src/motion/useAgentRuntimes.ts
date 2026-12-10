@@ -61,18 +61,21 @@ function loadAgentRuntimes(cloudGuest: boolean): Promise<AgentRuntimeDirectory |
     return inflightRuntimes.promise;
   }
   const epoch = runtimesEpoch;
-  const run = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes').then(value => {
-    if (!value || !Array.isArray(value.runtimes)) return null;
-    if (epoch === runtimesEpoch) {
-      cachedRuntimes = { data: value, at: Date.now(), cloudGuest };
-    }
-    return value;
-  });
-  const entry = { promise: run, cloudGuest };
+  let entry: { promise: Promise<AgentRuntimeDirectory | null>; cloudGuest: boolean } | null = null;
+  const promise = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes')
+    .then(value => {
+      if (!value || !Array.isArray(value.runtimes)) return null;
+      if (epoch === runtimesEpoch) {
+        cachedRuntimes = { data: value, at: Date.now(), cloudGuest };
+      }
+      return value;
+    })
+    .finally(() => {
+      if (inflightRuntimes === entry) inflightRuntimes = null;
+    });
+  entry = { promise, cloudGuest };
   inflightRuntimes = entry;
-  return run.finally(() => {
-    if (inflightRuntimes === entry) inflightRuntimes = null;
-  });
+  return promise;
 }
 
 export const notifyRuntimesChanged = () => {
@@ -129,9 +132,9 @@ export function useAgentRuntimes() {
         hasDataRef.current = true;
         dataRef.current = cachedRuntimes.data;
         setData(cachedRuntimes.data);
+        setError(false);
+        setLoading(false);
       }
-      setError(false);
-      setLoading(false);
       return;
     }
     setRevision(value => value + 1);

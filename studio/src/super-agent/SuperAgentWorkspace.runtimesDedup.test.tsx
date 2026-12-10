@@ -104,13 +104,15 @@ function installCloudFetchMock(options?: {
 }) {
   let runtimeCalls = 0;
   let resolveFirstRuntimes: ((response: Response) => void) | null = null;
+  let rejectFirstRuntimes: ((error: Error) => void) | null = null;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/cloud-api/agent-runtimes')) {
       runtimeCalls += 1;
       if (runtimeCalls === 1 && options?.deferFirstRuntimes) {
-        return await new Promise<Response>(resolve => {
+        return await new Promise<Response>((resolve, reject) => {
           resolveFirstRuntimes = resolve;
+          rejectFirstRuntimes = reject;
         });
       }
       return Response.json(makeRuntimesPayload(options?.runtimesOnline ?? true));
@@ -147,6 +149,12 @@ function installCloudFetchMock(options?: {
     resolveFirstRuntimes: () => {
       resolveFirstRuntimes?.(Response.json(makeRuntimesPayload(options?.runtimesOnline ?? true)));
       resolveFirstRuntimes = null;
+      rejectFirstRuntimes = null;
+    },
+    rejectFirstRuntimes: (error = new Error('transient network failure')) => {
+      rejectFirstRuntimes?.(error);
+      resolveFirstRuntimes = null;
+      rejectFirstRuntimes = null;
     },
   };
 }
@@ -357,8 +365,13 @@ it('supports passive refresh({ force: false }) without invalidating in-flight or
   const mock = installCloudFetchMock({ deferFirstRuntimes: true });
 
   let latestRefresh!: ReturnType<typeof useAgentRuntimes>['refresh'];
+  let renderCount = 0;
+  let latestLoading = false;
   const Harness = () => {
-    latestRefresh = useAgentRuntimes().refresh;
+    renderCount += 1;
+    const state = useAgentRuntimes();
+    latestRefresh = state.refresh;
+    latestLoading = state.loading;
     return null;
   };
 
@@ -366,25 +379,33 @@ it('supports passive refresh({ force: false }) without invalidating in-flight or
     root.render(<Harness />);
   });
   expect(mock.runtimeCalls()).toBe(1);
+  expect(latestLoading).toBe(true);
 
-  // Passive refresh while in-flight must reuse the in-flight request.
+  // Passive refresh while in-flight must reuse the exact in-flight request without
+  // bumping revision or re-rendering the initiating hook.
+  const rendersBeforePassiveRefresh = renderCount;
   await act(async () => {
     latestRefresh({ force: false });
   });
+  expect(renderCount).toBe(rendersBeforePassiveRefresh);
+  expect(latestLoading).toBe(true);
   expect(mock.runtimeCalls()).toBe(1);
 
   await act(async () => {
     mock.resolveFirstRuntimes();
   });
   expect(mock.runtimeCalls()).toBe(1);
+  expect(latestLoading).toBe(false);
 
-  // Passive refresh while cache is fresh (<5s) must reuse cache.
+  // Passive refresh while cache is fresh (<5s) must reuse cache without re-rendering.
   await act(async () => {
     vi.advanceTimersByTime(2_000);
   });
+  const rendersBeforeFreshCacheRefresh = renderCount;
   await act(async () => {
     latestRefresh({ force: false });
   });
+  expect(renderCount).toBe(rendersBeforeFreshCacheRefresh);
   expect(mock.runtimeCalls()).toBe(1);
 
   // Default explicit refresh() bypasses the fresh cache immediately.
@@ -401,4 +422,46 @@ it('supports passive refresh({ force: false }) without invalidating in-flight or
     latestRefresh({ force: false });
   });
   expect(mock.runtimeCalls()).toBe(3);
+});
+
+it('does not trigger a duplicate GET or hook state reset when passive refresh({ force: false }) overlaps an in-flight rejection (OPEND-6709)', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-10T00:00:00Z'));
+  const mock = installCloudFetchMock({ deferFirstRuntimes: true });
+
+  let latestRefresh!: ReturnType<typeof useAgentRuntimes>['refresh'];
+  let renderCount = 0;
+  let latestState: { loading: boolean; error: boolean; hasData: boolean } = { loading: false, error: false, hasData: false };
+  const Harness = () => {
+    renderCount += 1;
+    const state = useAgentRuntimes();
+    latestRefresh = state.refresh;
+    latestState = { loading: state.loading, error: state.error, hasData: Boolean(state.data) };
+    return null;
+  };
+
+  await act(async () => {
+    root.render(<Harness />);
+  });
+  expect(mock.runtimeCalls()).toBe(1);
+  const rendersBeforePassiveRefresh = renderCount;
+
+  // Call passive refresh while the initiating request is in-flight, then reject that in-flight
+  // request before the 1.5s transient retry timer elapses. Because passive refresh is a no-op
+  // for the initiating hook, no revision bump or immediate 2nd GET occurs.
+  await act(async () => {
+    latestRefresh({ force: false });
+    mock.rejectFirstRuntimes();
+  });
+
+  expect(renderCount).toBe(rendersBeforePassiveRefresh);
+  expect(latestState).toEqual({ loading: true, error: false, hasData: false });
+  expect(mock.runtimeCalls()).toBe(1);
+
+  // Once the transient retry delay elapses, the normal single retry fires and recovers cleanly.
+  await act(async () => {
+    vi.advanceTimersByTime(1_500);
+  });
+  expect(mock.runtimeCalls()).toBe(2);
+  expect(latestState).toEqual({ loading: false, error: false, hasData: true });
 });
