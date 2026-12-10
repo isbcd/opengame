@@ -465,6 +465,76 @@ describe('SuperAgentTurnWatch', () => {
       second.dispose();
     });
 
+    const nextTurn = (updatedAt: number) => chat({
+      updatedAt,
+      messages: [...chat().messages, { id: 'u2', role: 'user', text: 'next', createdAt: 3, trackingTurnId: 'turn-2' }],
+    });
+
+    it('keeps a running turn deduplicated after hundreds of other conversations fail or report (capacity)', () => {
+      const report = vi.fn();
+      const watch = new SuperAgentTurnWatch({ report, now: () => now });
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(1);
+
+      // Conversations that had already failed when they appeared record nothing.
+      for (let index = 0; index < 600; index += 1) {
+        watch.observe(chat({ id: `failed-${index}`, state: 'failed', updatedAt: 1, errorCode: 'MODEL_ERROR' }));
+      }
+      // Conversations that fail while watched each report once and fill the records past their limit.
+      for (let index = 0; index < 600; index += 1) {
+        const id = `finished-${index}`;
+        watch.observe(chat({ id }));
+        watch.observe(chat({ id, state: 'failed', updatedAt: 20, errorCode: 'MODEL_ERROR' }));
+      }
+      expect(report).toHaveBeenCalledTimes(601);
+      reportSuperAgentFailure('preview_load_failed', { conversationId: 'chat-9', stage: 'project_preview_url', errorCode: 'http_503' });
+
+      // Back to the conversation whose turn kept running: its record outlived the finished ones.
+      watch.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 3);
+      expect(report).toHaveBeenCalledTimes(601);
+
+      // Its next turn still reports.
+      watch.observe(nextTurn(100));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(602);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ conversationId: 'chat-1', turnId: 'turn-2' }));
+      watch.dispose();
+    });
+
+    it('never prunes the record of a conversation on screen, even when every record has a running turn', () => {
+      const report = vi.fn();
+      const shown = new SuperAgentTurnWatch({ report, now: () => now });
+      shown.observe(chat());
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(1);
+
+      // Another watch sees 600 conversations each stall while running and leaves them running.
+      const other = new SuperAgentTurnWatch({ report, now: () => now });
+      for (let index = 0; index < 600; index += 1) {
+        other.observe(chat({ id: `running-${index}` }));
+        advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      }
+      other.dispose();
+      expect(report).toHaveBeenCalledTimes(601);
+
+      // The conversation still on screen keeps its record across a remount of its watch.
+      shown.observe(chat({ updatedAt: 11 }));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 2);
+      const remounted = new SuperAgentTurnWatch({ report, now: () => now });
+      remounted.observe(chat({ updatedAt: 12 }));
+      shown.dispose();
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS * 2);
+      expect(report).toHaveBeenCalledTimes(601);
+
+      remounted.observe(nextTurn(100));
+      advance(SUPER_AGENT_STALL_THRESHOLD_MS);
+      expect(report).toHaveBeenCalledTimes(602);
+      expect(report).toHaveBeenLastCalledWith('stream_stalled', expect.objectContaining({ conversationId: 'chat-1', turnId: 'turn-2' }));
+      remounted.dispose();
+    });
+
     it('waits a full minute again when a reconnect brings new progress, and reports once at 60 seconds otherwise', () => {
       const report = vi.fn();
       const watch = new SuperAgentTurnWatch({ report, now: () => now });

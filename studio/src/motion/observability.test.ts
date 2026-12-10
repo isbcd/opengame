@@ -120,16 +120,32 @@ describe('@openmotion/observability/browser', () => {
       captureBrowserException(strict, { area: 'super_agent', strictPrivacy: true });
       expect(sdk.captureException).toHaveBeenLastCalledWith(strict, { tags: { route: '/agent/:chatId', area: 'super_agent' } });
       const beforeSend = getOptions()!.beforeSend as (event: Record<string, any>, hint?: unknown) => Record<string, any> | null;
+      const page = `${window.location.origin}/agent/plantedmarker`;
       const event = () => ({
         message: 'typed prompt',
         transaction: '/agent/plantedmarker',
         culprit: 'typed prompt',
         tags: { route: '/agent/:chatId' },
         exception: { values: [
-          { type: 'Error', value: 'typed prompt amr-tmp-0123456789abcdef', stacktrace: { frames: [{ filename: 'https://app.test/assets/a.js?v=typed', abs_path: 'https://app.test/assets/a.js#typed' }] } },
-          { type: 'TypeError', value: "Cannot read properties of undefined (reading 'turns')" },
+          {
+            type: 'Error',
+            value: 'typed prompt amr-tmp-0123456789abcdef',
+            stacktrace: { frames: [
+              { filename: 'https://app.test/assets/a.js?v=typed', abs_path: 'https://app.test/assets/a.js#typed' },
+              // An inline script names the page itself.
+              { filename: `${page}?q=typed`, abs_path: page },
+              { filename: '<anonymous>' },
+            ] },
+          },
+          { type: 'TypeError', value: "Cannot read properties of undefined (reading 'typedLilacLantern')" },
           { type: 'TypeError', value: 'Failed to fetch dynamically imported module: https://app.test/assets/Page-abc.js?q=typed' },
           { type: 'Error', value: 'Minified React error #185; visit https://react.dev/errors/185?args[]=typed for the full message' },
+          { type: 'TypedProjectTitle', value: 'typedLilacLantern is not a function' },
+          { type: 'React ErrorBoundary TypedProjectTitle', value: "undefined is not an object (evaluating 'a.typedLilacLantern')" },
+          { type: 'TypeError', value: "can't access property \"typedLilacLantern\", a is undefined" },
+          { type: 'ReferenceError', value: "Can't find variable: typedLilacLantern" },
+          { type: 'Error', value: 'Non-Error value thrown (string)' },
+          { type: 'RangeError', value: 'Maximum call stack size exceeded' },
         ] },
         request: { url: 'https://app.test/agent/plantedmarker?q=typed', headers: { 'User-Agent': 'UA', Referer: 'https://app.test/?q=typed' }, query_string: 'q=typed' },
         breadcrumbs: [
@@ -137,6 +153,9 @@ describe('@openmotion/observability/browser', () => {
           { category: 'sentry.event', level: 'error', event_id: 'e1', message: 'Error: typed prompt' },
           { category: 'ui.click', message: 'button[title="typed prompt"]' },
           { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats?prompt=typed#x', request_body_size: 9 } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: `/api/projects/typed-project/files/${encodeURIComponent('typed name amr-tmp-0123456789abcdef.ts')}` } },
+          { category: 'xhr', type: 'http', data: { method: 'GET', url: `${window.location.origin}/cloud-api/super-agent/chats/typedchat/queue/typedqueue/send` } },
+          { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: 'https://typed.example.test/typed/path' } },
           { category: 'navigation', data: { from: '/agent/plantedmarker?q=typed', to: '/somewhere/plantedmarker' } },
         ],
       });
@@ -144,24 +163,36 @@ describe('@openmotion/observability/browser', () => {
       expect(redacted.message).toBeUndefined();
       expect(redacted.culprit).toBeUndefined();
       expect(redacted.transaction).toBe('/agent/:chatId');
-      expect(redacted.exception.values.map((value: { value: string }) => value.value)).toEqual([
-        '[redacted]',
-        "Cannot read properties of undefined (reading 'turns')",
-        'Failed to fetch dynamically imported module',
-        'Minified React error #185',
+      expect(redacted.exception.values.map((value: { type: string; value: string }) => [value.type, value.value])).toEqual([
+        ['Error', '[redacted]'],
+        ['TypeError', 'Cannot read properties of undefined (reading [property])'],
+        ['TypeError', 'Failed to fetch dynamically imported module'],
+        ['Error', 'Minified React error #185'],
+        ['Error', '[expression] is not a function'],
+        ['React ErrorBoundary Error', 'undefined is not an object (evaluating [expression])'],
+        ['TypeError', "can't access property [property], [expression] is undefined"],
+        ['ReferenceError', "Can't find variable: [name]"],
+        ['Error', 'Non-Error value thrown (string)'],
+        ['RangeError', 'Maximum call stack size exceeded'],
       ]);
-      expect(redacted.exception.values[0].stacktrace.frames[0]).toMatchObject({
-        filename: 'https://app.test/assets/a.js', abs_path: 'https://app.test/assets/a.js',
-      });
+      expect(redacted.exception.values[0].stacktrace.frames).toEqual([
+        { filename: 'https://app.test/assets/a.js', abs_path: 'https://app.test/assets/a.js' },
+        { filename: `${window.location.origin}/agent/:chatId`, abs_path: `${window.location.origin}/agent/:chatId` },
+        { filename: '<anonymous>' },
+      ]);
       expect(redacted.request).toEqual({ url: `${window.location.origin}/agent/:chatId`, headers: { 'User-Agent': 'UA' } });
       expect(redacted.breadcrumbs).toEqual([
         { category: 'console', level: 'warning' },
         { category: 'sentry.event', level: 'error', event_id: 'e1' },
         { category: 'ui.click' },
         { category: 'fetch', type: 'http', data: { method: 'POST', status_code: 502, url: '/cloud-api/super-agent/chats' } },
+        { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200, url: '/api/projects/*/files/*' } },
+        { category: 'xhr', type: 'http', data: { method: 'GET', url: '/cloud-api/super-agent/chats/*/queue/*/send' } },
+        // Another origin's URL may name anything, so it is left out.
+        { category: 'fetch', type: 'http', data: { method: 'GET', status_code: 200 } },
         { category: 'navigation', data: { from: '/agent/:chatId', to: '(unresolved)' } },
       ]);
-      expect(JSON.stringify(redacted)).not.toMatch(/typed|plantedmarker|amr-tmp/);
+      expect(JSON.stringify(redacted)).not.toMatch(/typed|Typed|plantedmarker|amr-tmp|LilacLantern/);
 
       // Events of errors reported without `strictPrivacy` keep Lens's sanitization only.
       const plain = beforeSend(event(), { originalException: new Error('typed prompt') })!;
@@ -170,6 +201,42 @@ describe('@openmotion/observability/browser', () => {
     } finally {
       setBrowserRouteResolver(null);
     }
+  });
+
+  it('reports a thrown non-Error as an Error naming only its kind, live and from the boot buffer', async () => {
+    const typed = { prompt: 'typed prompt', token: 'amr-tmp-0123456789abcdef' };
+    const { sdk } = createFakeSdk();
+    let loadSdk!: (loaded: SentryBrowserSdkLike) => void;
+    initBrowserObservability({
+      loader: () => new Promise<SentryBrowserSdkLike>(resolve => { loadSdk = resolve; }),
+      config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 },
+    });
+    // Buffered before the SDK loads.
+    captureBrowserException(typed, { strictPrivacy: true });
+    captureReactBoundaryError('typed prompt' as unknown as Error, { componentStack: '\n in Page' }, 'SettingsSurfaceBoundary', {
+      strictPrivacy: true,
+    });
+    loadSdk(sdk);
+    await waitForBrowserObservabilityReady();
+    // Live.
+    captureBrowserException(42, { strictPrivacy: true });
+    captureReactBoundaryError(typed as unknown as Error, { componentStack: '\n in Page' }, 'RouteErrorBoundary', {
+      strictPrivacy: true,
+    });
+    const reported = [
+      ...vi.mocked(sdk.captureException).mock.calls.map(call => call[0]),
+      ...vi.mocked(sdk.captureReactException).mock.calls.map(call => call[0]),
+    ];
+    expect(reported.map(error => [error instanceof Error, (error as Error).message])).toEqual([
+      [true, 'Non-Error value thrown (object)'],
+      [true, 'Non-Error value thrown (number)'],
+      [true, 'Non-Error value thrown (string)'],
+      [true, 'Non-Error value thrown (object)'],
+    ]);
+    expect(JSON.stringify(reported.map(error => ({ ...(error as object) })))).not.toMatch(/typed|amr-tmp/);
+    // Without `strictPrivacy` the thrown value is passed on unchanged.
+    captureBrowserException(typed);
+    expect(sdk.captureException).toHaveBeenLastCalledWith(typed, {});
   });
 
   it('reports an unresolved route when no resolver is registered or it answers with free text', () => {
