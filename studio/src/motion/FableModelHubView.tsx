@@ -59,6 +59,8 @@ export interface FableModelHubViewProps {
   onRemixGame?: (game: GameCard) => void;
 }
 
+const HOSTED_SIGN_IN_RETRY_DELAY_MS = 5_000;
+
 const ORDERED_CATEGORIES: readonly FableCategoryId[] = [
   'all',
   'story',
@@ -109,7 +111,8 @@ export function FableModelHubView({
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
-  const startingHostedSignIn = useRef(false);
+  const [startingHostedSignIn, setStartingHostedSignIn] = useState(false);
+  const hostedSignInAttempt = useRef<{ retryTimer?: number } | null>(null);
   const [localBfEntryId, setLocalBfEntryId] = useState(newCampaignEntryId);
   const activeBfEntryId = bfEntryId ?? localBfEntryId;
   const rotateBfEntryId = onRotateBfEntryId ?? (() => setLocalBfEntryId(newCampaignEntryId()));
@@ -198,9 +201,28 @@ export function FableModelHubView({
     }
   };
 
+  const clearHostedSignInAttempt = useCallback(() => {
+    window.clearTimeout(hostedSignInAttempt.current?.retryTimer);
+    hostedSignInAttempt.current = null;
+    setStartingHostedSignIn(false);
+  }, []);
+
+  useEffect(() => {
+    // BFCache can restore the hub after a user backs out of the external login page.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) clearHostedSignInAttempt();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      window.clearTimeout(hostedSignInAttempt.current?.retryTimer);
+      hostedSignInAttempt.current = null;
+    };
+  }, [clearHostedSignInAttempt]);
+
   const openSignIn = (area: 'hub_hero' | 'hub_availability') => {
     const hostedWeb = getCachedCloudDisklessMode() && !isDesktopApp();
-    if (hostedWeb && startingHostedSignIn.current) return;
+    if (hostedWeb && hostedSignInAttempt.current) return;
     const clickedId = newTrackingId();
     trackHub(area, 'sign_in', { hookId: 'model_hub_signin', entryId: clickedId });
     const openAccountSettings = () => {
@@ -208,10 +230,21 @@ export function FableModelHubView({
       onSettings('account');
     };
     if (hostedWeb) {
-      startingHostedSignIn.current = true;
+      const attempt: { retryTimer?: number } = {};
+      hostedSignInAttempt.current = attempt;
+      setStartingHostedSignIn(true);
       void startAccountLogin({ hookId: 'model_hub_signin', entryId: clickedId })
-        .catch(openAccountSettings)
-        .finally(() => { startingHostedSignIn.current = false; });
+        .then(() => {
+          if (hostedSignInAttempt.current !== attempt) return;
+          // The navigation was requested, not necessarily committed. Keep the
+          // guard until the browser leaves or a bounded retry window elapses.
+          attempt.retryTimer = window.setTimeout(clearHostedSignInAttempt, HOSTED_SIGN_IN_RETRY_DELAY_MS);
+        })
+        .catch(() => {
+          if (hostedSignInAttempt.current !== attempt) return;
+          clearHostedSignInAttempt();
+          openAccountSettings();
+        });
       return;
     }
     openAccountSettings();
@@ -445,6 +478,7 @@ export function FableModelHubView({
                 variant="primary"
                 className="om-button h-auto"
                 data-primary
+                disabled={startingHostedSignIn}
                 onClick={handleHeroBuildClick}
               >
                 <span>{primaryCtaText}</span>

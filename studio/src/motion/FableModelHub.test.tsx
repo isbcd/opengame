@@ -367,20 +367,30 @@ it('starts hosted web sign-in from the Fable hub without detouring through accou
     );
   });
   const signIn = container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!;
-  await act(async () => {
-    signIn.click();
-    signIn.click();
-  });
-  expect(mockState.startAccountLogin).toHaveBeenCalledOnce();
-  expect(clicks().filter(c => c.element === 'sign_in')).toHaveLength(1);
-  const signInClick = clicks().find(c => c.element === 'sign_in');
-  expect(signInClick?.entry_id).toBeTruthy();
-  expect(mockState.startAccountLogin).toHaveBeenCalledWith({
-    hookId: 'model_hub_signin',
-    entryId: signInClick?.entry_id,
-  });
-  expect(onSettings).not.toHaveBeenCalled();
-  expect(onBuildGame).not.toHaveBeenCalled();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => signIn.click());
+    expect(signIn.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => signIn.click());
+    expect(mockState.startAccountLogin).toHaveBeenCalledOnce();
+    expect(clicks().filter(c => c.element === 'sign_in')).toHaveLength(1);
+    const signInClick = clicks().find(c => c.element === 'sign_in');
+    expect(signInClick?.entry_id).toBeTruthy();
+    expect(mockState.startAccountLogin).toHaveBeenCalledWith({
+      hookId: 'model_hub_signin',
+      entryId: signInClick?.entry_id,
+    });
+    expect(onSettings).not.toHaveBeenCalled();
+    expect(onBuildGame).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(signIn.disabled).toBe(false);
+    await act(async () => signIn.click());
+    expect(mockState.startAccountLogin).toHaveBeenCalledTimes(2);
+    expect(signIn.disabled).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(['desktop', 'rejection'] as const)('preserves account settings fallback for hosted %s sign-in', async fallback => {
@@ -408,6 +418,7 @@ it.each(['desktop', 'rejection'] as const)('preserves account settings fallback 
   const signInClick = clicks().find(c => c.element === 'sign_in');
   expect(mockState.startAccountLogin).toHaveBeenCalledTimes(fallback === 'rejection' ? 1 : 0);
   expect(onSettings).toHaveBeenCalledExactlyOnceWith('account');
+  expect(container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!.disabled).toBe(false);
   expect(consumePendingAttribution('sign_in', 'settings_signin')).toMatchObject({
     hookId: 'model_hub_signin',
     entryId: signInClick?.entry_id,
