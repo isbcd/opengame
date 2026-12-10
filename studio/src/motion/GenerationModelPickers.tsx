@@ -247,7 +247,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       disabled,
       'aria-label': label,
       'aria-description': description,
-      'data-form-control': boxed ? 'boxed' : undefined,
+      'data-form-control': boxed && !isDock ? 'boxed' : undefined,
     };
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>

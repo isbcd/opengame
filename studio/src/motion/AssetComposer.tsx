@@ -31,6 +31,7 @@ import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices
 import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../../../shared/video-features';
 import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
+import { SelectArrow } from '../components/ui/SelectArrow';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
@@ -1199,19 +1200,37 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     );
   };
 
+  const renderLightingFields = () => (capabilityControls.length ? capabilityControls : relightControls).map(control => {
+    const label = t(control.label);
+    const selectedChoice = control.choices.find(choice => choice.value === mergedCapabilityOptions[control.key])
+      ?? defaultCapabilityControlChoice(control);
+    const selectChoice = (value: string) => setDraft(current => ({
+      ...current,
+      relight: { ...current.relight, [control.key]: value },
+      capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
+    }));
+    if (isDock) {
+      return <div className="om-image-setting" key={control.key}>
+        <div className="om-image-setting-head"><strong>{label}</strong></div>
+        <div className="om-option-pills" role="group" aria-label={label}>
+          {control.choices.map(choice => (
+            <Button key={choice.value} variant="plain" className="om-option-pill"
+              aria-pressed={selectedChoice.value === choice.value} onClick={() => selectChoice(choice.value)}>
+              {t(choice.label)}
+            </Button>
+          ))}
+        </div>
+      </div>;
+    }
+    return <div className="om-relight-field" key={control.key}>
+      <span className="om-eyebrow">{label}</span>
+      <Select appearance="boxed" popupClassName={formPopupClass} label={label} value={selectedChoice.value}
+        options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))} onCommit={selectChoice} />
+    </div>;
+  });
+
   const renderCapabilityControls = () => <>
-    {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>
-      {(capabilityControls.length ? capabilityControls : relightControls).map(control => <div className="om-relight-field" key={control.key}>
-        <span className="om-eyebrow">{t(control.label)}</span>
-        <Select appearance="boxed" popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
-          options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({
-            ...current,
-            relight: { ...current.relight, [control.key]: value },
-            capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-          }))} />
-      </div>)}
-    </section>}
+    {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>{renderLightingFields()}</section>}
     {videoFeatureRule && <section className="om-relight-controls" aria-label={t(scene!.label)}>
       {(capabilityControls.length ? capabilityControls : videoFeatureRule.controls).map(control => <div className="om-relight-field" key={control.key}>
         <span className="om-eyebrow">{t(control.label)}</span>
@@ -1273,7 +1292,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
     const showDockReferenceStrip = Boolean(showReferenceSection && scene && (draft.references.length > 0 || feature === 'image-blend'));
     const showDockAddButton = Boolean(showReferenceSection && attachableReferences > 0);
-    const hasDockCapabilityControls = Boolean(feature === 'relight' || (!feature && !videoFeatureRule && capabilityControls.length > 0));
+    const hasDockCapabilityControls = !feature && !videoFeatureRule && capabilityControls.length > 0;
     const hasSetupContent = Boolean(
       (studio && accountGuide === 'upgrade')
       || (!(studio && (accountGuide === 'sign-in' || accountGuide === 'upgrade')) && (
@@ -1356,6 +1375,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     icon={<RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={17} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />}
                   />
                 </Tooltip>
+              )}
+              {feature === 'relight' && (
+                <Popover side="top" align="start" initialFocus={false} aria-label={t('Lighting settings')}
+                  className={cn('om-image-settings-popover om-relight-popover', formPopupClass)}
+                  trigger={<Button variant="plain" className="om-dock-pill om-relight-trigger">
+                    <RemixIcon name="sun-line" size={15} />{t('Lighting settings')}<SelectArrow />
+                  </Button>}>
+                  {renderLightingFields()}
+                </Popover>
               )}
               {modelPickerControl && <div className="om-creation-model om-dock-model-slot">{modelPickerControl}</div>}
               {generationSettings}

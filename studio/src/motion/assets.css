@@ -3390,6 +3390,9 @@ video.om-step-output-art {
   background: transparent;
   border: 0;
 }
+.om-dock-controls-row:has(.om-relight-trigger) {
+  flex-wrap: wrap;
+}
 .om-creation-model.om-dock-model-slot {
   display: inline-flex;
   grid-template-columns: none;
@@ -3493,6 +3496,13 @@ video.om-step-output-art {
 }
 .om-image-setting .om-option-pills {
   grid-template-columns: repeat(auto-fit, minmax(min(58px, 100%), 1fr));
+}
+.om-relight-popover .om-option-pills {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.om-relight-popover .om-option-pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 [data-motion-studio] .om-image-setting :is(.om-option-pill, .om-option-tile) {
   display: flex;

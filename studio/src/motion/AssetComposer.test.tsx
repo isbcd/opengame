@@ -1317,9 +1317,16 @@ it('seeds GPT Image 2.6 studio generation to medium quality by default and forwa
 it('relights one image with Seedream 5.5 by default and writes the chosen light into the prompt', async () => {
   await renderFeature('relight', { prompt: 'Keep the logo sharp.', references: [reference('room')], relight: { direction: 'back', temperature: 'cool', mood: 'neon' } });
   expect(container.querySelector('.om-asset-composer')?.getAttribute('data-form-surface')).toBe('subtle');
-  expect([...container.querySelectorAll('.om-relight-field .om-eyebrow')].map(node => node.textContent)).toEqual(['Light direction', 'Color temperature', 'Lighting mood']);
-  expect(container.querySelectorAll('.om-relight-field [data-form-control="boxed"]')).toHaveLength(3);
-  expect(container.querySelectorAll('.om-creation-model .om-picker-trigger[data-form-control="boxed"]')).toHaveLength(2);
+  expect(container.querySelector('.om-dock-capability-bar')).toBeNull();
+  const lighting = container.querySelector<HTMLButtonElement>('.om-dock-controls-row .om-relight-trigger')!;
+  expect(lighting.nextElementSibling?.classList.contains('om-dock-model-slot')).toBe(true);
+  await act(async () => lighting.click());
+  const groups = [...document.querySelectorAll('.om-relight-popover [role="group"]')];
+  expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['Light direction', 'Color temperature', 'Lighting mood']);
+  expect(groups.map(group => group.querySelector('[aria-pressed="true"]')?.textContent)).toEqual(['Backlight', 'Cool light', 'Neon night']);
+  await act(async () => lighting.click());
+  expect(container.querySelectorAll('.om-creation-model .om-dock-pill')).toHaveLength(2);
+  expect(container.querySelector('.om-dock-controls-row button[data-form-control="boxed"]')).toBeNull();
   const promptInput = container.querySelector<HTMLTextAreaElement>('.om-media-prompt')!;
   expect(promptInput.labels?.[0]?.textContent).toBe('Prompt');
   expect(promptInput.classList.contains('om-dock-prompt-input')).toBe(true);
