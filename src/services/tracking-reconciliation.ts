@@ -11,13 +11,15 @@ import {
   normalizeStudio,
   normalizeWorkType,
   normalizeWorkspaceType,
+  sanitizeV2EntityId,
 } from '../../tracking/v2/contract.ts';
-import type {
-  V2AttachmentKind,
-  V2BillingRoute,
-  V2Caller,
-  V2ExportFormat,
-  V2Modality,
+import {
+  V2_EXPORT_FORMATS,
+  type V2AttachmentKind,
+  type V2BillingRoute,
+  type V2Caller,
+  type V2ExportFormat,
+  type V2Modality,
 } from '../../tracking/v2/enums.ts';
 
 export const DEFAULT_TURN_LOST_TIMEOUT_MS = 90 * 60_000;
@@ -92,19 +94,7 @@ function normalizeBillingRoute(raw: string | undefined): V2BillingRoute {
 }
 
 function normalizeExportFormat(raw: string | undefined): V2ExportFormat {
-  const allowed: readonly V2ExportFormat[] = [
-    'mp4',
-    'webm',
-    'gif',
-    'pptx',
-    'pdf',
-    'png',
-    'html_bundle',
-    'wechat_package',
-    'playable_ad',
-    'source_zip',
-  ];
-  return raw && (allowed as readonly string[]).includes(raw) ? (raw as V2ExportFormat) : 'mp4';
+  return raw && (V2_EXPORT_FORMATS as readonly string[]).includes(raw) ? (raw as V2ExportFormat) : 'mp4';
 }
 
 /**
@@ -286,13 +276,16 @@ export async function reconcileLostCloudTasks(
       readString(payload, 'externalUserId');
     if (!accountId) continue;
 
+    const workId = sanitizeV2EntityId(job.projectId ?? readString(payload, 'workId') ?? undefined);
     const ok = options.cloudTracking.trackGenerationFinished(
       {
         accountId,
         workspaceId: readString(payload, 'externalWorkspaceId') ?? ws?.externalWorkspaceId ?? null,
         workspaceType: normalizeWorkspaceType(readString(payload, 'workspaceType') ?? ws?.workspaceType),
-        studio: normalizeStudio(readString(payload, 'studio') ?? 'motion'),
-        workType: normalizeWorkType(readString(payload, 'workType') ?? (job.projectId ? 'motion' : 'none')),
+        studio: normalizeStudio(
+          readString(payload, 'studio') ?? (workId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
+        ),
+        workType: normalizeWorkType(readString(payload, 'workType') ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: job.requestId ?? job.id,
       },
@@ -308,7 +301,7 @@ export async function reconcileLostCloudTasks(
         ...(clientApp ? { client_app: clientApp } : {}),
         outcome: 'lost',
         duration_ms: Math.max(0, Math.round(now.getTime() - job.createdAt.getTime())),
-        ...(job.projectId ? { work_id: job.projectId } : {}),
+        ...(workId ? { work_id: workId } : {}),
         ...(readString(payload, 'chatId') ? { chat_id: readString(payload, 'chatId') } : {}),
         ...(readString(payload, 'turnId') ? { turn_id: readString(payload, 'turnId') } : {}),
       },

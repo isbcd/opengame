@@ -11,6 +11,8 @@ import { clientDirectoriesAllowed, clientDirectory } from './client-directory.ts
 import { gameShelf, listShelfFiles, type ShelfClient } from './cloud/shelf/client.ts';
 import { accountDirectory } from './account-directory.ts';
 import { isLocalDirectEnabled } from './agent-runtimes.ts';
+import { chatOutputsRootKey, chatOutputsShelfProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../shared/agent-projects.ts';
 import { detectGameAssetPreview, MAX_PREVIEW_JSON_BYTES } from '../shared/game-asset-preview.ts';
 import {
   buildUnifiedDiffPreview,
@@ -955,7 +957,7 @@ export function inferAttachmentMimeType(filePath: string): string {
 
 export async function resolveBrowsableRoots(
   storeDir: string,
-  chat: Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> | null,
+  chat: (Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> & Partial<Pick<SuperAgentChat, 'remote'>>) | null,
   workingDir?: string,
   fallbackRepoDir?: string,
   options: { allowCustomRoots?: boolean } = {},
@@ -980,6 +982,9 @@ export async function resolveBrowsableRoots(
       shelfProjectId = await shelfProjectOfGame(storeDir, candidate.key.slice('game:'.length));
     } else if (!shelfProjectId && candidate.kind === 'design' && candidate.key.startsWith('design:')) {
       shelfProjectId = await shelfProjectOfDesign(storeDir, candidate.key.slice('design:'.length));
+    } else if (!shelfProjectId && candidate.kind === 'workspace' && chat && candidate.key === chatOutputsRootKey(chat.id)) {
+      // In the cloud the conversation's own files are what the Agent saved into its outputs project (OPEND-6755).
+      shelfProjectId = chatOutputsShelfProject(chat);
     }
     if (shelfProjectId) {
       // Cloud diskless Shelf-backed game/design projects have no local directory on the API pod's disk.
@@ -1230,7 +1235,7 @@ export async function normalizeRegisteredAttachmentRootKeys(
 export async function resolveAuthorizedWorkspaceRoots(input: {
   storeDir: string;
   chatId?: string;
-  chat?: Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> | null;
+  chat?: (Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> & Partial<Pick<SuperAgentChat, 'remote'>>) | null;
   rootId?: string;
   workingDir?: string;
   registry: SuperAgentFileRootRegistry;
@@ -1497,6 +1502,28 @@ function isWithinRootLexical(rootDir: string, candidateAbs: string): boolean {
   return Boolean(relative) && isRelativeWithin(relative);
 }
 
+/**
+ * The Shelf-backed root and path of a file the cloud Agent names by its sandbox path, `/workspace/projects/<mount>/<path>`
+ * or `/workspace/refs/<mount>/<path>` (OPEND-6755): the `_outputs` mount is the conversation's own workspace, any other
+ * mount the game or design project of that ID. Undefined when no such root is open to the caller.
+ */
+function sandboxProjectFile(raw: string, roots: readonly TaskProjectRoot[]): { root: TaskProjectRoot; path: string } | undefined {
+  const normalized = raw.replace(/\\/g, '/');
+  const prefix = [`${SANDBOX_PROJECTS_DIR}/`, `${SANDBOX_REFS_DIR}/`].find(item => normalized.startsWith(item));
+  if (!prefix) return undefined;
+  const [mount, ...rest] = normalized.slice(prefix.length).split('/');
+  const relPath = normalizeRelPath(rest.join('/'));
+  if (!mount || !relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
+  const root = roots.find(item => item.shelfProjectId && (mount === OUTPUTS_MOUNT
+    ? item.kind === 'workspace'
+    : item.key === `game:${mount}` || item.key === `design:${mount}`));
+  return root ? { root, path: relPath } : undefined;
+}
+
+function isOutputsRoot(root: TaskProjectRoot): boolean {
+  return root.kind === 'workspace' && Boolean(root.shelfProjectId);
+}
+
 export async function openTaskWorkspaceFile(
   roots: TaskProjectRoot[],
   rootKey: string,
@@ -1540,6 +1567,9 @@ export async function openTaskWorkspaceFile(
     throw new Error('FILE_ROOT_NOT_FOUND');
   }
 
+  const sandboxFile = sandboxProjectFile(trimmedRaw, roots);
+  if (sandboxFile) return openShelfFile(sandboxFile.root, sandboxFile.path);
+
   if (path.isAbsolute(trimmedRaw)) {
     if (trimmedRaw.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
       throw new Error('INVALID_FILE_PATH');
@@ -1564,7 +1594,10 @@ export async function openTaskWorkspaceFile(
   if (!relPath || relPath.split('/').some(seg => seg === '..')) {
     throw new Error('INVALID_FILE_PATH');
   }
-  for (const root of roots) {
+  // The conversation's outputs project (OPEND-6755) is looked in last: a path the game or design project also has
+  // names the file the conversation works on now.
+  const outputsLast = [...roots.filter(root => !isOutputsRoot(root)), ...roots.filter(isOutputsRoot)];
+  for (const root of outputsLast) {
     if (root.shelfProjectId) {
       const found = await openShelfFile(root, relPath).catch(error => {
         if ((error as Error).message === 'FILE_NOT_FOUND') return null;

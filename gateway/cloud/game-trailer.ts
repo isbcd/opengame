@@ -199,8 +199,10 @@ export function cloudTrailerRunner(options: {
       ...current,
       status: 'ready',
       progress: 1,
-      clips: recording.clips.map(clip => `/api/games/${card.publicId}/play/${clip}`),
-      videoUrl: `/api/games/${card.publicId}/play/trailer/trailer.mp4`,
+      // Same prefix as a cloud GameCard's playUrl: cloud serves game files under /motion-api, not /api.
+      clips: recording.clips.map(clip => `/motion-api/games/${card.publicId}/play/${clip}`),
+      // The file name is fixed, so the run versions the URL and a cached copy of an earlier run is never played.
+      videoUrl: `/motion-api/games/${card.publicId}/play/trailer/trailer.mp4?run=${job.runId}`,
       exportJobId: undefined,
       claimedAt: undefined,
       retrying: undefined,

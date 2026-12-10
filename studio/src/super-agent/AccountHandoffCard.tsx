@@ -6,6 +6,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
@@ -42,6 +44,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
+  const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
   const viewed = useRef(false);
   useEffect(() => {
     if (viewed.current || !entryId) return;
@@ -59,7 +62,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
   };
   const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' }) : undefined;
-  const upgradeLabel = campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus');
+  const upgradeLabel = campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus');
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
   const reopenPlans = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -222,7 +225,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
             : signIn && !isPaidCard
               ? ''
               : campaign
-                ? t('50% OFF')
+                ? t('60% OFF')
                 : card.kind === 'upgrade_go'
                   ? 'Go → Plus'
                   : 'Free → Plus';
@@ -239,17 +242,41 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const actionsContent = hasActions ? (
     <div className="om-sa-action-card-actions">
       {secondary === 'cancel' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void cancel()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'dismiss', hook_id: v2HookId, entry_id: entryId },
+            { studio: 'super_agent' },
+          );
+          void cancel();
+        }}>
           {t('Cancel')}
         </Button>
       )}
       {secondary === 'settings' && onOpenSettings && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key')}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: 'chat',
+              area: 'chat_action_card',
+              element: state.status === 'failed' ? 'open_account' : 'connect_provider',
+              hook_id: v2HookId,
+              entry_id: entryId,
+            },
+            { studio: 'super_agent' },
+          );
+          onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key');
+        }}>
           {t(state.status === 'failed' ? 'Open account settings' : 'Use my own API key')}
         </Button>
       )}
       {secondary === 'refresh' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void refresh()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'refresh_billing', hook_id: v2HookId, entry_id: entryId },
+            { studio: 'super_agent' },
+          );
+          void refresh();
+        }}>
           {t(state.status === 'failed' ? 'Check again' : "I've upgraded")}
         </Button>
       )}
@@ -303,15 +330,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
-              </svg>
+              <RemixIcon name="flashlight-line" size={15} />
             </span>
             <strong>{title}</strong>
           </div>
-          {statusTag && <span className="om-sa-action-card-tag">{statusTag}</span>}
+          {statusTag && <span className="om-sa-action-card-tag" data-tone={campaign && statusTag === t('60% OFF') ? 'yearend' : undefined}>{statusTag}</span>}
         </div>
-        {(description || kvRows.length > 0) && (
+        {(description || kvRows.length > 0 || (campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed')) && (
           <div className="om-sa-action-card-body om-sa-action-card-copy" aria-live="polite">
             {description && <p id={descriptionId}>{description}</p>}
             {kvRows.length > 0 && (
@@ -322,6 +347,15 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
                     <strong>{row.value}</strong>
                   </div>
                 ))}
+              </div>
+            )}
+            {campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
+              <div className="om-sa-action-card-promo">
+                <span className="om-sa-action-card-promo-copy">
+                  <RemixIcon name="flashlight-fill" size={12} />
+                  <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                </span>
+                <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>
             )}
           </div>

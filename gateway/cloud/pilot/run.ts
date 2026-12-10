@@ -61,6 +61,7 @@ import {
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
+import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -155,6 +156,8 @@ export type PilotTurnDeps = {
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
   getGameId?: () => string | undefined;
+  /** Previews a file the Agent's media tools saved into the conversation's outputs project (OPEND-6755). */
+  outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
   /** Called as soon as a bound game is loaded for the turn so Studio can open its waiting stage immediately. */
   onGameBound?: (gameId: string, game: PilotGame) => Promise<void> | void;
   /**
@@ -514,6 +517,7 @@ export async function followPilotTurn(input: {
   onEvent?: PilotEventSink;
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   getGameId?: () => string | undefined;
+  outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
   /** Continues a turn whose earlier events are already shown. */
   resume?: PilotTranslatorResume;
   /** The game the turn works on. */
@@ -536,6 +540,7 @@ export async function followPilotTurn(input: {
         gameId: input.gameId,
         ...(input.getGameId ? { getGameId: input.getGameId } : {}),
         ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
+        ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
       })
     : null;
   let cursor = input.after ?? null;
@@ -721,6 +726,7 @@ async function followToEnd(input: {
       onEvent: deps.onEvent,
       ...(deps.onMediaJobs ? { onMediaJobs: deps.onMediaJobs } : {}),
       ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
+      ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),
       onProgress: (cursor, replies) => {
@@ -1124,6 +1130,9 @@ export async function runPilotTurn(
         hasAttachments: Boolean(turnUserMessage?.attachments?.length),
         hasPublishSelection: Boolean(publish),
         hasCompactedHistory,
+        supportsChoiceCard:
+          turnUserMessage?.supportsChoiceCard === true
+          && turnUserMessage?.interactionTrack === 'creative-align',
       });
       return formatTurnContext(
         conversationEntryMode(chat),
@@ -1131,6 +1140,7 @@ export async function runPilotTurn(
         listed,
         turnOptions(turn),
         clarification,
+        current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
     };
 

@@ -46,6 +46,8 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick, type CreativeTarget } from './exploreTracking';
 import { skillCategoryId } from './pageTracking';
 import { optionId, send, slugField } from './reporting';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
@@ -315,9 +317,22 @@ function FeaturedStudios({ onOpenGame, onSkill, onNavigate, onChooseStudio }: {
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const studios = featuredStudios.filter(([id]) => gamesEnabled || id !== 'game');
   const cards = {
-    game: featuredGames.map(game => <StoryCard key={game.id}
+    game: featuredGames.map((game, index) => <StoryCard key={game.id}
       title={localizedGameTitle(game, locale)} poster={coverUrl(game) ?? ''} labels={[t(genreLabels[game.genre], undefined, 'game genre')]} coverCaption tryGame
-      onClick={() => onOpenGame(game.id)} />),
+      onClick={() => {
+        trackV2ElementClicked(
+          {
+            page: 'explore',
+            area: 'explore_collection',
+            element: 'open',
+            work_id: sanitizeV2EntityId(game.id),
+            position: index + 1,
+            option_value: 'featured_studios',
+          },
+          { studio: 'game', workType: 'game' },
+        );
+        onOpenGame(game.id);
+      }} />),
     motion: featuredMotion.map(skill => <StoryCard key={skill.id}
       title={skill.title} poster={skill.cover?.poster ?? ''} labels={[t(skill.category)]} coverCaption onClick={() => {
         track('explore_collection', 'open_skill', { skill: skill.id, collection: 'featured_studios' });
@@ -375,6 +390,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const gateway = useMediaCatalog(active && modelsFor !== null);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
@@ -395,7 +411,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
       {modelsFor === kind && <div className="om-index-models" id="om-explore-models">
         <MediaModelChoices {...gateway} kind={kind} onModel={model => { track('capability_index', 'select_model', { medium: kind, model }); onModel(model); }}
           onNavigate={target => { track('capability_index', 'select_model', { medium: kind, ...destinationTarget(target) }); onNavigate(target); }}
-          openProviders={() => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); }} />
+          openProviders={modelProvidersEnabled ? () => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); } : undefined} />
       </div>}
     </div>;
   };
@@ -425,7 +441,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
           <Button variant="plain" className="om-nav-item" onClick={event => { track('capability_index', 'template_library'); openLibrary(event.currentTarget); }}>{t('Template library')}</Button>
           {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_assets'); openAssets(); }}>{t('Workspace assets')}</Button>
-          <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>
+          {modelProvidersEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>}
           {onMcp && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_mcp'); onMcp(); }}>{t('MCP · Connect Agent')}</Button>}
         </div>
       </div>
@@ -437,6 +453,12 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
       }}>{t('Skills')}<RemixIcon name="arrow-right-line" size={16} /></Button></h3>
       <div className="om-index-skill-categories" role="group" aria-label={t('Skill category')}>{skillCategories.map(category =>
         <Button variant="plain" className="om-nav-item" key={category} aria-expanded={skillCategory === category} onClick={() => {
+          trackV2ElementClicked({
+            page: 'explore',
+            area: 'capability_index',
+            element: 'category_select',
+            option_value: skillCategoryId(category),
+          });
           send('ui_click', { page_name: 'explore', area: 'capability_index', element: 'skill_category', skill_category: skillCategoryId(category), expanded: category !== skillCategory });
           setSkillCategory(category === skillCategory ? null : category);
         }}>
@@ -477,7 +499,15 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
             value={locale}
             className="om-capability-locale-trigger"
             onCommit={value => {
-              if (value !== locale) trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
+              if (value !== locale) {
+                trackV2ElementClicked({
+                  page: 'explore',
+                  area: 'capability_index',
+                  element: 'toggle_setting',
+                  option_value: sanitizeSnakeEnum(value),
+                });
+                trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
+              }
               setLocale(value as Locale);
             }}
             options={languages.map(item => ({
@@ -545,6 +575,16 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   }, [communityId, tryVideoPrompt]);
   const shelfCollection = shelf.collection;
   const handleSelectShelfTemplate = useCallback((template: GalleryTemplate, trigger: HTMLButtonElement) => {
+    trackV2ElementClicked(
+      {
+        page: 'explore',
+        area: 'explore_feed',
+        element: 'open_template',
+        template_id: sanitizeV2EntityId(template.id),
+        option_value: sanitizeSnakeEnum(shelfCollection ?? undefined),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
     send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'open_template', ...slugField('template_id', template.id), ...(shelfCollection ? templateShelfTarget(shelfCollection) : {}) });
     openLibrary(trigger, template);
   }, [openLibrary, shelfCollection]);
@@ -579,6 +619,16 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
     if (studio) onChooseStudio(studio);
   }, [onChooseStudio, onOpenGameStudio]);
   const openGameCommunity = useCallback(() => {
+    trackV2ElementClicked(
+      {
+        page: 'explore',
+        area: 'explore_featured',
+        element: 'open',
+        option_value: 'game_community',
+        nav_target: 'studio',
+      },
+      { studio: 'game', workType: 'game' },
+    );
     if (onOpenGameStudio) {
       onOpenGameStudio(undefined, 'news');
       return;
@@ -648,11 +698,29 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
         filters={(!home || facet?.key === 'industries') && <TemplateIndustryMenu portal industries={shelf.industries} selected={facet?.key === 'industries' ? [facet.value] : undefined}
           onSelect={value => {
             const next = value ? industryCollection(value) : 'all';
+            trackV2ElementClicked(
+              {
+                page: 'explore',
+                area: 'explore_feed',
+                element: 'filter',
+                option_value: sanitizeSnakeEnum(value ?? 'all'),
+              },
+              { studio: 'motion', workType: 'motion' },
+            );
             send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', filter_group: 'industries', ...(value ? optionId(value) : { filter_value: 'all' }), ...slugField('collection_id', next) });
             setTemplateFilter(next);
           }} />}
         renderCategory={id => id === 'top-100-brands' ? <TopBrandsLabel /> : undefined}
         onCategory={next => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'explore_feed',
+              element: 'category_select',
+              option_value: sanitizeSnakeEnum(next),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', ...templateShelfTarget(next) });
           setTemplateFilter(next);
         }}
@@ -662,6 +730,15 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
         {!shelf.error && !shelf.loading && !shelfItems.length && <p className="om-muted">{t('No templates available. Open the library or try again later.')}</p>}
         <div aria-busy={shelf.loading} aria-label={shelf.loading ? t('Loading templates…') : undefined}>
           <ExploreGridPreview sectionLabel="Templates" fullRows={home ? 2 : 1} onViewAll={trigger => {
+            trackV2ElementClicked(
+              {
+                page: 'explore',
+                area: 'explore_feed',
+                element: 'view_all',
+                option_value: sanitizeSnakeEnum(shelf.collection ?? 'all'),
+              },
+              { studio: 'motion', workType: 'motion' },
+            );
             send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'view_all_templates', ...templateShelfTarget(shelf.collection) });
             openLibrary(trigger, undefined, shelf.collection ?? undefined);
           }} cards={shelf.loading ? Array.from({ length: shelfPreviewLimit }, (_, n) => <CoverPlaceholder key={n} className="om-feed-template-placeholder" />)
@@ -671,11 +748,29 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
       </ExploreShelf>
       <ExploreShelf title="Skills" categoriesLabel="Skill category" categories={skillFilters} selected={skillFilter} plainCategoryArrows animateSelection={home}
         onCategory={next => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'explore_feed',
+              element: 'category_select',
+              option_value: next === 'all' ? 'all' : skillCategoryId(next),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'skill_category', ...(next === 'all' ? {} : { skill_category: skillCategoryId(next) }) });
           setSkillFilter(next);
         }}
         extraAction={<SkillSubmissionLink explore />}>
         <ExploreGridPreview sectionLabel="Skills" onViewAll={trigger => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'explore_feed',
+              element: 'view_all',
+              option_value: skillFilter === 'all' ? 'skills' : skillCategoryId(skillFilter),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'open_skills', ...(skillFilter === 'all' ? {} : { skill_category: skillCategoryId(skillFilter) }) });
           openSkills(skillFilter === 'all' ? null : skillFilter, trigger);
         }} cards={shelfSkills.map(skill => <SkillFeedCard key={skill.id} skill={skill} section="skills" onSkill={onSkill} />)} />

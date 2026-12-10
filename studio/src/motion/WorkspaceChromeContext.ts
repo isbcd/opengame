@@ -8,7 +8,7 @@ import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { McpEntry } from './pageTracking';
 
 export type GuestSignInIntent = {
-  action: 'use_template' | 'create_project' | 'create_game' | 'open_editor';
+  action: 'use_template' | 'create_project' | 'create_brief' | 'create_game' | 'open_editor';
   templateId?: string;
   instruction?: string;
   idempotencyKey?: string;
@@ -44,6 +44,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openHome: () => void;
   openAssets: () => void;
+  /** Opens one asset (and optionally one version) in Assets. */
+  openAsset?: (assetId: string, assetVersion: string | null) => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
   /** Opens one existing Super Agent conversation. */
   openSuperAgentChat?: (chatId: string) => void;

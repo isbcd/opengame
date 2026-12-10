@@ -608,6 +608,43 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 
+test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-up and eval turns emit forbid', async () => {
+  const cardCapable = setup({ session: { game: undefined } });
+  cardCapable.turn.chat.intent = 'game';
+  cardCapable.turn.chat.messages.push({
+    id: 'u-card-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (cardCapable.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-card-1';
+  await runPilotTurn(cardCapable.turn, turnInput, cardCapable.deps);
+  assert.match(
+    cardCapable.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><\/opendesign_turn_context>/,
+  );
+
+  const evalTurn = setup({ session: { game: undefined } });
+  evalTurn.turn.chat.intent = 'game';
+  evalTurn.turn.chat.remote = { evalSkillsVersion: '2.0.1' };
+  evalTurn.turn.chat.messages.push({
+    id: 'u-eval-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (evalTurn.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-eval-1';
+  await runPilotTurn(evalTurn.turn, turnInput, evalTurn.deps);
+  assert.match(
+    evalTurn.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+});
+
 test('pilot turn: the turn context lists the conversation\'s other projects, newest first', async () => {
   const projects = [
     { studio: 'game' as const, projectId: 'old', shelfProjectId: 'shelf-old', access: 'ro' as const, addedAt: 1 },
@@ -1447,4 +1484,13 @@ test('pilot client: onGameBound hook runs when a bound game is loaded and forwar
   assert.equal(result.state, 'idle');
   assert.deepEqual(boundGames, ['g-1:Star Runner']);
   assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' });
+});
+
+test('the turn context names the outputs folder of a conversation without a writable project (OPEND-6755)', () => {
+  const block = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/projects/_outputs/', access: 'rw' });
+  assert.match(block, /<outputs path="\/workspace\/projects\/_outputs\/">Save the images, audio, video and other files you make for the user in this folder/);
+  assert.doesNotMatch(formatTurnContext('super-agent', undefined, []), /<outputs/);
+  // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
+  const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
+  assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
 });

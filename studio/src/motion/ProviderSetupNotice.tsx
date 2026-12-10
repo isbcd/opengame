@@ -34,12 +34,12 @@ export function ProviderSetupNotice({ message, children }: {
 
 function generationOfferCopy({ scene }: StudioDestination, kind: OfferKind) {
   if (scene.modality === 'image') return {
-    title: '7 days of unlimited flagship image generation',
-    details: kind === 'upgrade' ? 'Annual Pro & Max · Up to 50% off' : 'Annual Pro & Max',
+    title: '10 flagships unlimited up to 365 days',
+    details: kind === 'upgrade' ? 'Year-End · Up to 60% off · Go from $7/mo' : 'Nano3, Seedream 5.5, Seedream 5.0 & more',
   };
   return {
-    title: 'Black Friday: up to 50% off your first year',
-    details: 'Enjoy this offer with Plus or higher',
+    title: 'Year-End: up to 60% off annual plans',
+    details: '10 flagships up to 365 days unlimited · Go from $7/mo',
   };
 }
 
@@ -47,13 +47,14 @@ export function GenerationUpgradeNotice({ destination, onError, onUpgrade, visit
   const { t } = useI18n();
   const prevPlanRef = useRef<Promise<string | undefined> | undefined>(undefined);
   const subscription = useSubscriptionOpener(
-    (element, attribution) => {
-      reportCreativeClick('creative_studio', 'asset_create', element, destinationTarget(destination), attribution);
+    (element, attribution, cardAttributed) => {
+      reportCreativeClick('creative_studio', 'asset_create', element, destinationTarget(destination), attribution, { v2Only: cardAttributed });
     },
     onError,
     checkout => {
       void refreshEntitlementAfterCheckout('creative_studio', checkout.hookId, checkout.entryId, prevPlanRef.current, onError, checkout);
     },
+    { trackCardClicks: true },
   );
   const trackedSubscription = {
     ...subscription,

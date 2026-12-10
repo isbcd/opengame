@@ -7,6 +7,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { startAccountLogin } from './accountLogin';
@@ -43,6 +44,7 @@ import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
 import { useProviderDirectory } from './useProviderDirectory';
+import { isUltraPlanTier } from './yearEndFlagships';
 
 export interface FableModelHubViewProps {
   hub: ModelHub;
@@ -105,11 +107,13 @@ export function FableModelHubView({
   onRemixGame,
 }: FableModelHubViewProps) {
   const { t, locale } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const toast = useToast();
   const { account, error: accountError } = useAccountSummary();
   const { data: agentDir } = useLocalAgents();
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const [startingHostedSignIn, setStartingHostedSignIn] = useState(false);
   const hostedSignInAttempt = useRef<{ retryTimer?: number } | null>(null);
@@ -445,7 +449,7 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && (
+              {bfActive && !isUltra && (
                 <a
                   className="om-hub-promo-pill"
                   href={pricingHref}
@@ -453,7 +457,7 @@ export function FableModelHubView({
                   onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
                   onClick={claimBfOffer}
                 >
-                  {t('Black Friday 50% Off')}
+                  {t('Up to 60% Off')}
                 </a>
               )}
             </div>
@@ -490,7 +494,7 @@ export function FableModelHubView({
                   type="button"
                   variant="ghost"
                   className="om-button h-auto"
-                  onClick={() => openGameDetail(featuredGame, 'hub_hero', activeSpotlightIndex)}
+                  onClick={() => openGameDetail(featuredGame, 'hub_hero', activeSpotlightIndex + 1)}
                 >
                   <RemixIcon name="play-fill" size={15} />
                   <span>{t('Play featured game')}</span>
@@ -498,7 +502,7 @@ export function FableModelHubView({
               )}
             </div>
 
-            {!access.canBuildDirectly && (
+            {!access.canBuildDirectly && (access.kind === 'plan-upgrade-required' || modelProvidersEnabled) && (
               <div className="om-fable-access-hint" data-access-state={access.kind}>
                 {access.kind === 'plan-upgrade-required' && (
                   <Button
@@ -510,18 +514,20 @@ export function FableModelHubView({
                     {t('View plans')}
                   </Button>
                 )}
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-fable-access-hint-link"
-                  onClick={() => {
-                    trackHub('hub_availability', 'connect_key');
-                    onProvider('anthropic');
-                  }}
-                >
-                  <RemixIcon name="plug-line" size={13} />
-                  <span>{t('Connect your own API key')}</span>
-                </Button>
+                {modelProvidersEnabled && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-fable-access-hint-link"
+                    onClick={() => {
+                      trackHub('hub_availability', 'connect_key');
+                      onProvider('anthropic');
+                    }}
+                  >
+                    <RemixIcon name="plug-line" size={13} />
+                    <span>{t('Connect your own API key')}</span>
+                  </Button>
+                )}
               </div>
             )}
           </div>
@@ -561,7 +567,7 @@ export function FableModelHubView({
                           setSpotlightIndex(index);
                           return;
                         }
-                        openGameDetail(game, 'hub_hero', index);
+                        openGameDetail(game, 'hub_hero', index + 1);
                       }}
                     >
                       <img src={cover} alt="" />
@@ -699,7 +705,7 @@ export function FableModelHubView({
                         title={description}
                         onPointerEnter={() => preconnectExternalGame(game)}
                         onFocus={() => preconnectExternalGame(game)}
-                        onClick={() => openGameDetail(game, 'hub_videos', index >= 0 ? index : undefined)}
+                        onClick={() => openGameDetail(game, 'hub_videos', index >= 0 ? index + 1 : undefined)}
                       >
                         {cover ? (
                           <img src={cover} alt="" loading="lazy" decoding="async" />
@@ -763,7 +769,7 @@ export function FableModelHubView({
                               target="_blank"
                               rel="noopener noreferrer"
                               title={t('Original post by {author}', { author })}
-                              onClick={() => trackHub('hub_videos', 'open_external', { game, position: index >= 0 ? index : undefined })}
+                              onClick={() => trackHub('hub_videos', 'open_external', { game, position: index >= 0 ? index + 1 : undefined })}
                             >
                               <span>{author}</span>
                               <RemixIcon name="arrow-right-up-line" size={11} />

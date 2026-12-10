@@ -35,6 +35,8 @@ import { mcpClients as clients, supportsConnection, supportsLocalConnection, typ
 import { readMcpGalleryPosition } from './mcpGallery';
 import { mcpAdvantagePillars, mcpQuickFaq, type McpCaseTarget } from './mcpShowcaseData';
 import * as tracking from './pageTracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SettingsError, SettingsLoading } from './settingsPrimitives';
 import { localizedSkillPrompt, motionSkills, skillShotPrompt, studioSkillDefaults } from './skillCatalog';
 import { useIntegrationInfo } from './useIntegrationInfo';
@@ -107,6 +109,7 @@ export function McpConnectionPage({
   const community = useCommunityLink();
   const { info, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
@@ -333,6 +336,16 @@ export function McpConnectionPage({
       return;
     }
     if (cursorDeeplink) {
+      trackV2ElementClicked(
+        {
+          page: 'settings',
+          scene: 'mcp',
+          area: 'mcp_connect',
+          element: 'cursor_deeplink',
+          option_value: sanitizeSnakeEnum(clientKey),
+        },
+        { studio: 'none', workType: 'none' },
+      );
       const link = document.createElement('a');
       link.href = cursorDeeplink;
       link.style.display = 'none';
@@ -580,7 +593,19 @@ export function McpConnectionPage({
                             <Button
                               variant="plain"
                               className="om-mcp-manual-link"
-                              onClick={() => changeRoute({ settings: 'account', assets: false, skills: false, templates: false })}
+                              onClick={() => {
+                                trackV2ElementClicked(
+                                  {
+                                    page: 'settings',
+                                    scene: 'mcp',
+                                    area: 'mcp_connect',
+                                    element: 'manage_api_tokens',
+                                    nav_target: 'account',
+                                  },
+                                  { studio: 'none', workType: 'none' },
+                                );
+                                changeRoute({ settings: 'account', assets: false, skills: false, templates: false });
+                              }}
                             >
                               {t('Manage API tokens (PAT)')}
                             </Button>
@@ -774,7 +799,7 @@ export function McpConnectionPage({
           onScrollTo={scrollTo}
           onOpenSkill={skillId => openSkill('mcp_footer', skillId)}
           onOpenLibrary={openLibrary('mcp_footer')}
-          onOpenProviders={openProviders('mcp_footer')}
+          onOpenProviders={modelProvidersEnabled ? openProviders('mcp_footer') : undefined}
           onCommunityClick={() => click('mcp_footer', 'community')}
           onDocClick={doc => docLink('mcp_footer', doc)()}
           onReportIssue={() => click('mcp_footer', 'report_issue')}

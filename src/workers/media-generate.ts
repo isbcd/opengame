@@ -188,6 +188,7 @@ interface ParsedGenerationInput {
   clientApp?: string;
   studio?: string;
   workType?: string;
+  workId?: string;
   chatId?: string;
   turnId?: string;
   traceId?: string;
@@ -315,6 +316,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     clientApp: typeof raw.clientApp === 'string' ? raw.clientApp : undefined,
     studio: typeof raw.studio === 'string' ? raw.studio : undefined,
     workType: typeof raw.workType === 'string' ? raw.workType : undefined,
+    workId: typeof raw.workId === 'string' ? raw.workId : undefined,
     chatId: typeof raw.chatId === 'string' ? raw.chatId : undefined,
     turnId: typeof raw.turnId === 'string' ? raw.turnId : undefined,
     traceId: typeof raw.traceId === 'string' ? raw.traceId : undefined,
@@ -400,6 +402,82 @@ async function defaultProbeGeneratedMedia(filePath: string, modality: AssetModal
  *    then commit `assets` + `asset_versions` + `jobs`, publish progress on `om:job:{jobId}`,
  *    and ALWAYS clean up `/tmp` in `finally`.
  */
+export function classifyMediaGenerationFailure(
+  rawCode?: string,
+  stage?: string,
+  savePending = false,
+): {
+  failureStage: V2GenerationFailureStage;
+  failureCode: V2GenerationFailureCode;
+  failureCategory: V2FailureCategory;
+} {
+  const code = (rawCode ?? '').toUpperCase();
+  const mappedStage: V2GenerationFailureStage =
+    stage === 'saving' || savePending
+      ? 'save'
+      : stage === 'downloading'
+        ? 'download'
+        : stage === 'validation'
+          ? 'validation'
+          : stage === 'enqueue' || stage === 'queue'
+            ? 'queue'
+            : 'upstream';
+
+  if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
+    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  }
+  if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (
+    code.includes('ENTITLEMENT') ||
+    code.includes('NOT_ENTITLED') ||
+    code.includes('TIER_MODEL_NOT_ENTITLED') ||
+    code.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
+    code.includes('MODEL_ACCESS_DENIED') ||
+    code.includes('PLAN_REQUIRED') ||
+    code.includes('UPGRADE')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (
+    code.includes('RATE_LIMIT') ||
+    code.includes('TOO_MANY') ||
+    code.includes('CONCURRENCY_LIMIT') ||
+    code.includes('CONCURRENCY_EXCEEDED') ||
+    code.includes('TIER_LIMIT') ||
+    code.includes('TIER_LIMIT_EXCEEDED') ||
+    code.includes('VIDEO_CONCURRENCY_LIMIT_EXCEEDED') ||
+    code.includes('PROVIDER_CONCURRENCY_EXCEEDED')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
+  }
+  if (code.includes('INVALID')) {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
+  }
+  if (code.includes('TIMEOUT')) {
+    return {
+      failureStage: mappedStage,
+      failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
+      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+    };
+  }
+  if (mappedStage === 'download') {
+    return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
+  }
+  if (mappedStage === 'save') {
+    return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('STORAGE')) {
+    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  return {
+    failureStage: mappedStage,
+    failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
+    failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+  };
+}
+
 export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   deps: MediaGenerateDeps,
   name: K,
@@ -431,56 +509,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => {
-    const code = (rawCode ?? '').toUpperCase();
-    const mappedStage: V2GenerationFailureStage =
-      stage === 'saving' || savePending
-        ? 'save'
-        : stage === 'downloading'
-          ? 'download'
-          : stage === 'validation'
-            ? 'validation'
-            : stage === 'enqueue' || stage === 'queue'
-              ? 'queue'
-              : 'upstream';
-
-    if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
-      return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
-    }
-    if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('ENTITLEMENT') || code.includes('PLAN_REQUIRED') || code.includes('UPGRADE')) {
-      return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (code.includes('RATE_LIMIT') || code.includes('TOO_MANY')) {
-      return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
-    }
-    if (code.includes('INVALID')) {
-      return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
-    }
-    if (code.includes('TIMEOUT')) {
-      return {
-        failureStage: mappedStage,
-        failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
-        failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-      };
-    }
-    if (mappedStage === 'download') {
-      return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
-    }
-    if (mappedStage === 'save') {
-      return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('STORAGE')) {
-      return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
-      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-    };
-  };
+  } => classifyMediaGenerationFailure(rawCode, stage, savePending);
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
@@ -503,7 +532,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const clientApp =
       caller === 'external_client' ? normalizeClientApp(spec?.clientApp).clientApp : undefined;
     const attemptNo = Math.max(1, spec?.attemptNo ?? 1);
-    const workId = sanitizeV2EntityId(claimedJob?.projectId ?? undefined);
+    const workId = sanitizeV2EntityId(claimedJob?.projectId ?? spec?.workId ?? undefined);
     const chatId = sanitizeV2EntityId(spec?.chatId);
     const turnId = sanitizeV2EntityId(spec?.turnId);
     const v2Modality: V2Modality = parsedModality;
@@ -513,7 +542,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         accountId: actorUserId,
         workspaceId: resolvedExternalWorkspaceId,
         workspaceType: resolvedWorkspaceType,
-        studio: normalizeStudio(spec?.studio ?? 'motion'),
+        studio: normalizeStudio(
+          spec?.studio ?? (workId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
+        ),
         workType: normalizeWorkType(spec?.workType ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: spec?.traceId ?? claimedJob?.requestId ?? jobId,
