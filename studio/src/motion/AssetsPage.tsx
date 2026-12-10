@@ -46,6 +46,7 @@ import { useAccountSummary } from './AccountSettings';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { workspacePageHref } from './workspacePageRouting';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import '../../../packages/design-system/studio/mcp.css';
@@ -93,7 +94,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const { account } = useAccountSummary({ eager: active && !studio });
   const chrome = useOptionalWorkspaceChrome();
   const [promptAppliedToken, setPromptAppliedToken] = useState(0);
-  const hostedGuest = cloudWeb && (studio?.guestPreview || account?.state === 'signed-out');
+  const cloudGuest = useIsKnownCloudGuest();
+  const hostedGuest = cloudWeb && (cloudGuest || studio?.guestPreview || account?.state === 'signed-out');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const initialHistory = cloudWeb ? undefined : peekCachedAssetHistory();
   const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(Boolean(studio) && !studio?.openCreate), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());

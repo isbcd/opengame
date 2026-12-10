@@ -17,9 +17,9 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateCacheEpoch, readSwrCache, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
-import { getCachedCloudDisklessMode, isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
@@ -64,8 +64,14 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   } catch {
     // Non-JSON error body.
   }
+  if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
   if (!response.ok) {
-    if (response.status === 401 && accountEpoch === getPrivateCacheEpoch()) clearPrivateSwrCache();
+    if (response.status === 401) {
+      // Stop private polling before notifying invalidation subscribers, including
+      // the subscriber that owns this read. Otherwise its immediate refresh can loop on 401.
+      if (getCachedCloudDisklessMode()) setCloudAuthHint('guest');
+      clearPrivateSwrCache();
+    }
     const message = typeof data.error === 'string' && data.error.trim() ? data.error : typeof data.message === 'string' && data.message.trim() ? data.message : 'Workspace connection failed';
     const error: MotionApiError = new Error(message);
     error.status = response.status;
@@ -253,6 +259,7 @@ export function useWorkspace(
       try {
         catalog = await motionApi<ProjectCatalog>('/projects', { signal: controller.signal, priority: editingProject ? 'low' : 'auto' });
       } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
         const status = (err as { status?: number } | null)?.status;
         if (status === 401) {
           if (!controller.signal.aborted) {
@@ -308,6 +315,7 @@ export function useWorkspace(
       try {
         data = await request<WorkspaceStatus>(workspaceStatusPath, { signal: controller.signal });
       } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
         const statusCode = (err as { status?: number } | null)?.status;
         if (statusCode === 401) {
           if (!controller.signal.aborted) {
@@ -368,28 +376,39 @@ export function useWorkspace(
         refreshStatus(activeWorkspaceInterval);
       }
     });
-    const handleAccountChanged = () => {
+    const refreshForAccount = () => {
       if (isKnownCloudGuest()) return;
+      refreshStatus(0);
+      refreshWorkspaceCatalog.current?.(0);
+    };
+    const handleAccountChanged = () => {
+      knownCatalog.current = null;
+      hadActiveAgentTurnRef.current = false;
+      setStatus(null);
       setProjects([]);
       setActiveProjectId(null);
       setSessions([]);
-      setAuthRequired(false);
+      setAuthRequired(isKnownCloudGuest());
       setCatalogLoaded(false);
-      refreshStatus(0);
-      refreshWorkspaceCatalog.current?.(0);
+      // A scope clear can be caused by the very 401 this watcher is processing.
+      // Do not schedule another private read until there is a scope or an explicit
+      // account event; otherwise a denied local read could immediately retry forever.
+      if (getPrivateSwrIdentity()) refreshForAccount();
     };
     const handleFocus = () => {
       if (isKnownCloudGuest() || document.hidden || !effectiveProjectId) return;
       refreshStatus(0);
     };
-    window.addEventListener('motion:account-changed', handleAccountChanged);
+    const unsubscribeAccount = subscribePrivateCacheInvalidation(handleAccountChanged);
+    window.addEventListener('motion:account-changed', refreshForAccount);
     window.addEventListener('focus', handleFocus);
     return () => {
       controller.abort();
       refreshWorkspaceStatus.current = null;
       unsubscribeSaves();
       unsubscribeActivity();
-      window.removeEventListener('motion:account-changed', handleAccountChanged);
+      unsubscribeAccount();
+      window.removeEventListener('motion:account-changed', refreshForAccount);
       window.removeEventListener('focus', handleFocus);
     };
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);

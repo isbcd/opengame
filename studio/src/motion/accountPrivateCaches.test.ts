@@ -6,7 +6,9 @@ import {
 import {
   clearPrivateSwrCache, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
-import { signOutHostedAccount } from './AccountSettings';
+import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
+import { motionApi } from './useWorkspace';
+import { loadGateway, peekCachedGateway } from './gatewayClient';
 import {
   acquireSharedPreviewGrant, bindPreviewLease, preparePreviewLease,
 } from '../player/lib/previewLease';
@@ -103,6 +105,17 @@ describe('private account cache invalidation', () => {
     expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ assetLease: true });
   });
 
+  it('retires private data even when a cold authenticated session has no verified scope yet', async () => {
+    setPrivateSwrIdentity(null);
+    await populate();
+    expect(peekCachedAssetList({})).toBeDefined();
+    expect(peekCachedSuperAgentChatList()).toBeDefined();
+    clearPrivateSwrCache();
+    expectRetired();
+    await acquireSharedPreviewGrant('project-a', origin, newSignal());
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ assetLease: true });
+  });
+
   it('checks the external task cache owner even when it is the first cache read', async () => {
     setCachedCloudDisklessMode(false);
     const externalTask = { studio: 'game', projectId: 'fixture-project' };
@@ -112,6 +125,37 @@ describe('private account cache invalidation', () => {
 
     setCachedCloudDisklessMode(true);
     expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  });
+
+  it('rejects late workspace failures and mutations without clearing or writing the new owner', async () => {
+    let finishRead!: (response: Response) => void;
+    let finishWrite!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve; }));
+    const read = expect(motionApi('/projects')).rejects.toMatchObject({ name: 'AbortError' });
+    const write = expect(motionApi('/projects/fixture', { method: 'PATCH' })).rejects.toMatchObject({ name: 'AbortError' });
+    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    writeSwrCache('private', 'sample', { owner: 'new' });
+    finishRead(Response.json({}, { status: 401 }));
+    finishWrite(Response.json({ projects: [{ id: 'old' }] }));
+    await read;
+    await write;
+    expect(getPrivateSwrIdentity()).toBe('user-b:workspace-b');
+    expect(readSwrCache('private', 'sample')).toEqual({ owner: 'new' });
+    expect(isKnownCloudGuest()).toBe(false);
+  });
+
+  it('retires pending gateway catalog requests on account change', async () => {
+    let finishStatus!: (response: Response) => void;
+    let finishCatalog!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishStatus = resolve; }));
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishCatalog = resolve; }));
+    const rejected = expect(loadGateway()).rejects.toMatchObject({ name: 'AbortError' });
+    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    finishStatus(Response.json({ providers: [], agents: [], routes: {} }));
+    finishCatalog(Response.json({ models: [] }));
+    await rejected;
+    expect(peekCachedGateway()).toBeUndefined();
   });
 
   it('expires list, history and task peek values without refreshing the TTL', async () => {
@@ -190,6 +234,9 @@ describe('private account cache invalidation', () => {
     expectRetired();
     await populate();
     sendStorage(scopeKey, null);
+    expect(isKnownCloudGuest()).toBe(true);
+    expect(getHostedAccountState()).toBe('signed-out');
+    expectRetired();
     const logout = JSON.stringify({ revision: 'remote-logout', signedOut: true });
     sendStorage(changeKey, logout);
     expect(getPrivateSwrIdentity()).toBeNull();

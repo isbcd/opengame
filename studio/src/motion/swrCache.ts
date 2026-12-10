@@ -256,8 +256,7 @@ export function clearSwrScope(scope: SwrCacheScope): void {
 export function clearPrivateSwrCache(): void {
   const previousScope = getPrivateSwrIdentity();
   activePrivateScope = null;
-  if (previousScope !== null) invalidatePrivateAccountCaches();
-  else clearSwrScope('private');
+  invalidatePrivateAccountCaches();
   const storage = getStorage();
   if (storage) {
     try {
@@ -328,6 +327,9 @@ if (typeof window !== 'undefined') {
         notifyRemoteAccountChange(nextScope === null ? 'scope-cleared' : 'scope-changed');
         invalidatePrivateAccountCaches(true);
         notifyPrivateIdentityChanged();
+        // Scope-only transitions also reset mounted account-dependent views. A cleared
+        // scope is a temporary guest boundary, not a confirmed user-initiated logout.
+        dispatchPrivateAccountChanged(nextScope === null, true);
       }
     } catch { /* Ignore unavailable storage or malformed notifications. */ }
   });

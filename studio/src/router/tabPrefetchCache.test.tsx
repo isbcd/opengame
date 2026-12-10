@@ -274,6 +274,21 @@ describe('top-bar & chat tab prefetch caches', () => {
     expect(hook.snapshots[0]?.data).toBeUndefined();
   });
 
+  it('retires standalone integration and workflow prefetches before their consumers mount', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('/integration') ? jsonResponse(sampleIntegration) : jsonResponse({ runs: [{ id: 'run-a' }], nextOffset: null }),
+    ));
+    prefetchIntegrationInfo();
+    prefetchScenarioHub();
+    await flushMicrotasks();
+    expect(peekCachedScenarioList()?.runs).toHaveLength(1);
+
+    window.dispatchEvent(new Event('motion:account-changed'));
+    expect(peekCachedScenarioList()).toBeUndefined();
+    const hook = mountHook(() => useIntegrationInfo());
+    expect(hook.snapshots[0]?.info).toBeNull();
+  });
+
   it('caches Design Studio templates and skills via prefetchDesignScene', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

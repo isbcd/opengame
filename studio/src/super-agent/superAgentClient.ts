@@ -564,6 +564,7 @@ export function subscribeSuperAgentChat(
   let closed = false;
   let reopenTimer: ReturnType<typeof setTimeout> | null = null;
   let reopenAttempt = 0;
+  let unsubscribeOwner = () => {};
   const close = () => {
     if (closed) return;
     closed = true;
@@ -648,7 +649,7 @@ export function subscribeSuperAgentChat(
     }, delay);
   };
   open();
-  const unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
+  unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
   return close;
 }
 

@@ -504,6 +504,7 @@ export async function resolveGameFrameUrl(
     }
     return applyPreviewOrigin(originResult.url, path);
   } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'AbortError') throw error;
     // Cloud project previews require a signed preview URL; never fall back to an unauthenticated
     // main-origin path that can render raw JSON errors inside the iframe (OPEND-6589).
     if (isCloudPreviewRequest() && options?.kind === 'project') throw error;

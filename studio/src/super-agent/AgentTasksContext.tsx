@@ -125,8 +125,6 @@ export function AgentTasksProvider({
   // game) preserves active routes, iframes, and pending replay callbacks.
   const cloudGuest = useIsKnownCloudGuest();
   const owner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
   const prevOwnerRef = useRef(owner);
   const refreshSeqRef = useRef(0);
   const initialCached = cloudGuest ? undefined : peekCachedSuperAgentChatList();
@@ -151,7 +149,7 @@ export function AgentTasksProvider({
       setViewedChatState(null);
       return;
     }
-    const requestOwner = ownerRef.current;
+    const requestOwner = superAgentCacheOwner();
     const seq = ++refreshSeqRef.current;
     if (!hasLoadedRef.current) setLoading(true);
     void listSuperAgentChats(undefined, options)
@@ -237,7 +235,7 @@ export function AgentTasksProvider({
   }, []);
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { pinned });
     if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
@@ -246,7 +244,7 @@ export function AgentTasksProvider({
   }, []);
 
   const rename = useCallback(async (id: string, title: string) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { title });
     if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
@@ -255,7 +253,7 @@ export function AgentTasksProvider({
   }, []);
 
   const remove = useCallback(async (id: string) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     await deleteSuperAgentChat(id);
     if (superAgentCacheOwner() === opOwner) {
       setConversations(previous => previous.filter(item => item.id !== id));

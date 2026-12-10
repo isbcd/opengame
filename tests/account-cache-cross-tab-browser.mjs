@@ -158,6 +158,8 @@ test('account changes retire private caches and live task streams in another tab
     });
     assert.equal(await second.evaluate(() => window.fixture.state().privateSwr), false);
     assert.equal(await second.evaluate(() => window.fixture.state().publicSwr), true);
+    await Promise.all([...connections].map(({ res }) => once(res, 'close')));
+    assert.equal(connections.size, 0);
     assert.ok(!opened.includes('signed-out'));
   } finally {
     await browser?.close();

@@ -654,11 +654,23 @@ export function markHostedAccountSignedOut(): void {
 }
 
 subscribeRemoteAccountChange(change => {
-  if (change !== 'signed-out') return;
-  suppressOneTapAfterConfirmedLogout();
-  markAuthenticatedSession(false);
-  markHostedAccountSignedOut();
-  resetMotionTrackingIdentity();
+  if (change === 'signed-out') {
+    suppressOneTapAfterConfirmedLogout();
+    markAuthenticatedSession(false);
+    markHostedAccountSignedOut();
+    resetMotionTrackingIdentity();
+  } else if (change === 'scope-cleared') {
+    // A 401 or an identity transition can clear the scope before a verified account
+    // summary arrives. Hide the previous account immediately without opting out of sign-in.
+    markHostedAccountSignedOut();
+  } else {
+    // Reject summary reads that started in the previous tab-local account generation,
+    // including reads pending when the storage event arrives before the React hooks.
+    hostedAccountChange++;
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    publishHostedAccount(null);
+  }
 });
 
 /**

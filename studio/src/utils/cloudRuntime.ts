@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isolatedPreviewOrigin } from "../player/lib/previewLease";
-import { dispatchPrivateAccountChanged, isPrivateAccountSignOutDispatch, subscribeRemoteAccountChange } from "../motion/swrCache";
+import { dispatchPrivateAccountChanged, getPrivateCacheEpoch, isPrivateAccountSignOutDispatch, subscribePrivateCacheInvalidation, subscribeRemoteAccountChange } from "../motion/swrCache";
 import { studioApiFetch } from "./studioApiFetch";
 
 export type CloudAuthHint = "guest" | "authenticated" | "unknown";
@@ -114,6 +114,11 @@ export function useCloudAccountEpoch(): number {
     return () => window.removeEventListener("motion:account-changed", bump);
   }, []);
   return epoch;
+}
+
+/** Cache generation for retained private views that must reset sources at the account boundary. */
+export function usePrivateCacheEpoch(): number {
+  return useSyncExternalStore(subscribePrivateCacheInvalidation, getPrivateCacheEpoch, () => 0);
 }
 
 /** True when the cloud shell explicitly declares that Google One Tap is not configured. */
