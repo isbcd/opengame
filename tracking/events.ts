@@ -386,6 +386,13 @@ export const omEvents = {
     entry_id: 'uuid', entry_occurred_at: 'timestamp',
     pricing_surface: pricingSurfaces, pricing_campaign_state: pricingCampaignStates,
   }, required: ['experiment_id', 'experiment_phase', 'experiment_arm', 'hook_id', 'entry_id', 'entry_occurred_at'] },
+  // Local OpenGame attempt creation, before connector preparation or authorization.
+  account_sign_in_started: { producers: ['mcp'], fields: {
+    attempt_id: 'uuid', predecessor_attempt_id: 'uuid',
+    source_product: ['opengame'], source_detail: ['opengame_editor_login', ...entitlementHookIds],
+    hook_id: entitlementHookIds, entry_id: 'uuid', entry_occurred_at: 'timestamp',
+    entry_from: providerSetupEntries, studio_id: 'slug', modality: attributionModality,
+  }, required: ['attempt_id', 'source_product', 'source_detail', 'entry_id', 'entry_occurred_at'] },
   // One per finished OpenDesign sign-in attempt. `replaced` is an interrupted attempt the service refused; the same
   // sign-in continues with a new attempt. Times are milliseconds since the click. Stage values come from the connector
   // protocol; only confirmed account IDs are allowed, never links, authorization codes or credentials.
