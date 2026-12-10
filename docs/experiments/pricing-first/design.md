@@ -30,7 +30,13 @@ five canonical browse hooks: `header_pricing`, `bf_banner`,
 `explore_bf_hero`, `explore_bf_grid`, `model_hub_bf_pill`. Exclude
 authorizing, signed-in, reauthentication, unavailable/unknown accounts,
 feature gates, explicit sign-in, campaign modal image/discount, OpenMotion
-and hosted/cloud. After the campaign, typically only header Pricing remains.
+and hosted/cloud. After the campaign, both the neutral header Pricing
+entry (`PricingEntry`, including its header layout in the sidebar) and
+the persistent sidebar upgrade card (`SidebarUpgradeCard`) remain.
+Both currently use the canonical `header_pricing` hook, which does not
+distinguish them from each other or from other callers of that hook.
+Post-campaign measurement must distinguish these two permanent surfaces
+without changing the hook or randomizing devices separately.
 No changes to pricing, offers, entitlements, account intent security, copy,
 or feature-gate behavior. Do not reuse web sign-in as local authorization.
 
@@ -206,11 +212,21 @@ A short run can establish UX improvement, not business noninferiority.
 
 ## A/A protocol (future authorization required)
 
-1. Confirm the campaign has actually ended (the audited code says
-   December 12 00:00 Beijing time; extensions are possible). Finish
-   cross-service prerequisites, test in an isolated/test telemetry
-   environment and obtain the coordinator's approval of the release,
-   eligible population and run boundaries. Exercise at least 20
+1. Confirm the campaign has actually ended. The Year-End campaign
+   window in `studio/src/motion/campaignAttribution.ts`
+   (`BLACK_FRIDAY_STARTS_AT` / `BLACK_FRIDAY_ENDS_AT`) is
+   December 10, 2026 17:00 to January 2, 2027 00:00 Beijing time
+   (December 10 09:00 UTC to January 1 16:00 UTC), start inclusive
+   and end exclusive. `YEAR_END_HERO_ENDS_AT` is January 1, 2027
+   00:00 Beijing time (December 31, 2026 16:00 UTC): only the hero
+   ends a day earlier. Check the actual deployed campaign across
+   Studio, landing and checkout, including extensions and residual
+   query/local-storage preview overrides for the campaign and hero.
+   A/A enrollment cannot begin before January 2, 2027 Beijing
+   time, and that date is a lower bound, not a scheduled launch.
+   Finish cross-service prerequisites, test in an isolated/test telemetry
+   environment and obtain explicit authorization from the owner for the release,
+   eligible population and run boundaries before enabling enrollment. Exercise at least 20
    end-to-end cases across arms: guest, already signed in, in-progress
    auth, explicit gates, cloud, cancellation, expiry, offline, retries,
    repeated clicks, browser/desktop/iframe, middle/keyboard click,
