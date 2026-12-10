@@ -1347,11 +1347,13 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
   const entry=starter.get('index.html')!.toString();
   const revisions=new Map<string,Map<string,Buffer>>([
     ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
+    ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
     ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
   ]);
-  let latest='broken';
+  let latest='broken',readFails=false;
   const reads:(string|undefined)[]=[];
   service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    if(readFails)throw Object.assign(new Error('Shelf is unavailable'),{status:503});
     const bytes=revisions.get(revision!)?.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
     async(id,revision)=>{assert.equal(id,projectId);const name=revision??latest;
       return {revision:name,files:[...revisions.get(name)!].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
@@ -1364,6 +1366,14 @@ test('a Shelf-bound game is validated against a Shelf revision and becomes ready
   await service.recordShelfDelivery(game.id,'digest-broken',true,'broken');
   assert.equal((await service.get(game.id)).status,'draft');
   assert.equal((await service.promoteIfValid(game.id,'broken')).status,'draft');
+  // Files that cannot be read are not failing files: the error reaches the caller so it can check them again.
+  readFails=true;
+  await assert.rejects(service.promoteIfValid(game.id,'passing'),{status:503});
+  assert.equal((await service.get(game.id)).status,'draft');
+  readFails=false;
+  // Only the revision that was delivered last becomes ready.
+  await service.recordShelfDelivery(game.id,'digest-passing',true,'passing');
+  assert.equal((await service.promoteIfValid(game.id,'earlier')).status,'draft','a passing revision older than the delivery is not promoted');
   assert.equal((await service.promoteIfValid(game.id,'passing')).status,'ready');
 }));
 

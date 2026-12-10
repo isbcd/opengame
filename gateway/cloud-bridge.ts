@@ -498,8 +498,12 @@ export async function createCloudBridge(
       let delivered: string | undefined;
       const delivery = await checkPilotDelivery({ games: service, gameId, shelf: shelf ?? null, onDelivered: revision => { delivered = revision; } });
       if (delivery === 'unreadable' || delivery === 'not-in-shelf') throw new games.GameError('Cannot refresh the game delivery', 503);
-      // Delivered files make the game ready only when they pass validation (OPEND-6782).
-      if (delivered) await service.promoteIfValid(gameId, delivered).catch(() => undefined);
+      // Delivered files make the game ready only when they pass validation (OPEND-6782). A retry after the files
+      // could not be read finds them unchanged and checks the last delivered revision again.
+      if (delivery === 'unchanged') delivered ??= (await service.get(gameId)).deliveredShelfRevision;
+      if (!delivered) return;
+      try { await service.promoteIfValid(gameId, delivered); }
+      catch { throw new games.GameError('Cannot check the delivered game files', 503); }
     },
     async importGameProp(owner, gameId, catalogId, palette) {
       const store = await storeFor(owner);

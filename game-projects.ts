@@ -5229,17 +5229,10 @@ server.listen(port, '127.0.0.1', () => {
    */
   async validate(id: string, options: { selfTestReport?: GameSelfTestReport; revision?: string } = {}) {
     if (options.selfTestReport !== undefined) validateSelfTestReportInput(options.selfTestReport);
-    const { source, resolvedId } = await this.locateCard(id);
-    const projectId = source === 'mine' ? await this.getShelfBinding(resolvedId) : undefined;
-    if (!projectId) return this.validateFiles(id, options);
-    const snapshot = await this.listShelfFiles(projectId, options.revision);
-    if (snapshot.files.reduce((sum, file) => sum + file.bytes, 0) > maxGameExportBytes) throw new GameError('Game files exceed 64 MiB', 413, 'GAME_TOO_LARGE');
-    const copy = await copyGameRevision({
-      gameId: resolvedId, metadata: await this.readMetadata(resolvedId), files: snapshot.files, runtimeRoot: this.runtimeRoot,
-      read: relative => this.readShelfFile(projectId, relative, snapshot.revision),
-    });
+    const copy = await this.copyShelfGame(id, options.revision);
+    if (!copy) return this.validateFiles(id, options);
     let validation;
-    try { validation = await copy.service.validateFiles(resolvedId); }
+    try { validation = await copy.service.validateFiles(path.basename(copy.dir)); }
     finally { await copy.dispose(); }
     if (options.selfTestReport === undefined) return validation;
     const updated = await this.recordSelfTestReport(id, options.selfTestReport);
@@ -5252,14 +5245,24 @@ server.listen(port, '127.0.0.1', () => {
   /**
    * Sets a draft or building game ready when its files pass validation and are not the untouched starter kit. A game
    * that keeps its files in Shelf is validated at `revision`, or its latest revision. Returns the card either way.
+   * Throws when the files could not be read (such as Shelf being unavailable), so the caller can check them again.
    */
   async promoteIfValid(id: string, revision?: string): Promise<GameCard> {
     const game = await this.get(id);
     if (game.source !== 'mine' || (game.status !== 'draft' && game.status !== 'building')) return game;
-    const validation = await this.validate(id, revision ? { revision } : {}).catch(() => null);
+    // Files that fail, a revision that is too large or gone, keep the game unready; any other error is rethrown.
+    const validation = await this.validate(id, revision ? { revision } : {}).catch(error => {
+      if (error instanceof GameError && error.status >= 400 && error.status < 500) return null;
+      throw error;
+    });
     const untouched = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
       || await this.isUntouchedDraft(id).catch(() => false);
     if (!validation?.passed || untouched) return game;
+    // The game may have changed while its files were checked: only a still unready game, at the checked revision,
+    // becomes ready, so a publish or a newer delivery is never overwritten.
+    const current = await this.get(id);
+    if (current.status !== 'draft' && current.status !== 'building') return current;
+    if (revision && current.deliveredShelfRevision && current.deliveredShelfRevision !== revision) return current;
     return this.status(id, 'ready');
   }
   private async validateFiles(id: string, options: { selfTestReport?: GameSelfTestReport } = {}) {
@@ -5578,12 +5581,13 @@ server.listen(port, '127.0.0.1', () => {
    * A Shelf-bound game's current revision copied into a temporary workspace (OPEND-6399): this server's folder for the
    * game is only a cache and may hold none of its files. Undefined for a game kept on disk.
    */
-  private async copyShelfGame(id:string):Promise<GameRevisionCopy|undefined> {
+  /** A copy of a Shelf-bound game's files at `revision` (the latest by default); undefined when it keeps them locally. */
+  private async copyShelfGame(id:string,revision?:string):Promise<GameRevisionCopy|undefined> {
     const located=await this.locateCard(id);
     if(located.source!=='mine')return undefined;
     const projectId=await this.getShelfBinding(located.resolvedId);
     if(!projectId)return undefined;
-    const snapshot=await this.listShelfFiles(projectId);
+    const snapshot=await this.listShelfFiles(projectId,revision);
     if(snapshot.files.reduce((sum,file)=>sum+file.bytes,0)>maxGameExportBytes)throw gameExportTooLarge(maxGameExportBytes);
     const byPath=new Map(snapshot.files.map(file=>[file.path,file]));
     return copyGameRevision({

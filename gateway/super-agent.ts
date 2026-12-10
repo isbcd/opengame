@@ -4298,15 +4298,12 @@ export class SuperAgentConversations {
   }
 
   /**
-   * Removes a game's build-stage placeholder cards (`game:<id>` and `game:<id>@<revision>`) that were never presented,
-   * except `keepId`, and points the open artifact at `replacementId` when it showed one of them (OPEND-6782).
+   * Removes the cards of a game (`game:<id>` and `game:<id>@<revision>`) that `drop` selects, and points the open
+   * artifact at `replacementId` when it showed one of them (OPEND-6782).
    */
-  private dropGameBuildPlaceholders(active: ActiveSuperAgentChat, gameId: string, keepId: string | undefined, replacementId: string | undefined) {
+  private dropGameCards(active: ActiveSuperAgentChat, gameId: string, drop: (item: SuperAgentArtifact) => boolean, replacementId: string | undefined) {
     const dropped = new Set(active.chat.artifacts
-      .filter(item => item.id !== keepId
-        && (item.id === `game:${gameId}` || item.id.startsWith(`game:${gameId}@`))
-        && item.buildPhase === 'building'
-        && item.presentedAt === undefined)
+      .filter(item => (item.id === `game:${gameId}` || item.id.startsWith(`game:${gameId}@`)) && drop(item))
       .map(item => item.id));
     if (!dropped.size) return;
     active.chat.artifacts = active.chat.artifacts.filter(item => !dropped.has(item.id));
@@ -7694,6 +7691,15 @@ export class SuperAgentConversations {
     });
     if (result === 'delivered') {
       (active.writtenGameCodeIds ??= new Set()).add(gameId);
+      return;
+    }
+    if (result === 'unchanged') {
+      // Files delivered earlier whose validation could not run yet are checked again at the end of this turn.
+      const game = await gameProjectsFor(this.store.directory).get(gameId).catch(() => null);
+      if (game?.source === 'mine' && (game.status === 'draft' || game.status === 'building') && game.deliveredShelfRevision) {
+        (active.deliveredGameRevisions ??= new Map()).set(gameId, game.deliveredShelfRevision);
+        (active.writtenGameCodeIds ??= new Set()).add(gameId);
+      }
       return;
     }
     if (result === 'unreadable' || result === 'no-entry') {
@@ -11291,16 +11297,25 @@ export class SuperAgentConversations {
         ...(active.writtenGameCodeIds ?? []),
         ...(active.mutatedGameIds ?? []),
       ]);
-      // A game duplicated this turn from a game that was not ready replaces it (OPEND-6782): duplicates are settled
-      // first, and a source that is still not ready while its duplicate is gets no card and loses its build stage.
+      // A game duplicated this turn from a game that was not ready replaces it (OPEND-6782). The deepest duplicates
+      // are settled first, and a game that is still not ready while a duplicate made from it (directly or through
+      // further duplicates) is gets no card and loses this turn's unfinished cards.
       const turnGames = new Map<string, Awaited<ReturnType<typeof games.get>> | null>();
       for (const gameId of candidateGameIds) turnGames.set(gameId, await games.get(gameId).catch(() => null));
-      const isTurnDuplicate = (gameId: string) => {
-        const source = turnGames.get(gameId)?.remixOf;
-        return Boolean(source && source !== gameId && turnGames.has(source));
+      const copiedFrom = (gameId: string) => {
+        const card = turnGames.get(gameId);
+        const source = card?.remixOf;
+        const createdThisTurn = Date.parse(card?.createdAt ?? '') >= active.turnStartedAt;
+        return source && source !== gameId && turnGames.has(source) && createdThisTurn ? source : undefined;
+      };
+      const sourcesOf = (gameId: string) => {
+        const sources: string[] = [];
+        for (let source = copiedFrom(gameId); source && !sources.includes(source); source = copiedFrom(source)) sources.push(source);
+        return sources;
       };
       const readyGameIds = new Set<string>();
-      for (const gameId of [...candidateGameIds].sort((a, b) => Number(isTurnDuplicate(b)) - Number(isTurnDuplicate(a)))) {
+      let deliveryUnreadable = false;
+      for (const gameId of [...candidateGameIds].sort((a, b) => sourcesOf(b).length - sourcesOf(a).length)) {
         const deliveredRevision = active.deliveredGameRevisions?.get(gameId);
         const latestForGame = [...active.chat.artifacts]
           .reverse()
@@ -11318,11 +11333,13 @@ export class SuperAgentConversations {
         let game = turnGames.get(gameId);
         if (!game) continue;
         const notReady = game.source === 'mine' && (game.status === 'building' || game.status === 'draft');
-        const replacement = notReady ? [...readyGameIds].find(id => turnGames.get(id)?.remixOf === gameId) : undefined;
+        const replacement = notReady ? [...readyGameIds].find(id => sourcesOf(id).includes(gameId)) : undefined;
         if (replacement) {
           const replacementCard = [...active.chat.artifacts].reverse()
             .find(item => item.kind === 'game-project' && item.projectId === replacement);
-          this.dropGameBuildPlaceholders(active, gameId, undefined, replacementCard?.id);
+          this.dropGameCards(active, gameId, item => (item.buildPhase === 'building' || item.buildPhase === 'playable_preview')
+            && (item.presentedAt === undefined || Boolean(active.turnArtifactIds?.has(item.id) || active.presentedArtifactIds?.has(item.id))),
+          replacementCard?.id);
           continue;
         }
         // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, Pilot,
@@ -11331,7 +11348,12 @@ export class SuperAgentConversations {
         // or explicit set_status("ready")).
         if (notReady && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
           const current = game;
-          game = await games.promoteIfValid(gameId, deliveredRevision).catch(() => current);
+          game = await games.promoteIfValid(gameId, deliveredRevision).catch(error => {
+            // The files could not be read: the game stays unready, and the next completed turn checks it again.
+            console.warn('[super-agent] Could not validate the delivered game', { gameId, error: (error as Error)?.message });
+            deliveryUnreadable = true;
+            return current;
+          });
           if (game.status !== 'ready' && game.status !== 'published') continue;
         }
         const pinnedRevision = deliveredRevision ?? (
@@ -11360,7 +11382,7 @@ export class SuperAgentConversations {
           ...(pinnedRevision ? { shelfRevision: pinnedRevision } : {}),
         }).catch(() => null);
         if (artifact) {
-          this.dropGameBuildPlaceholders(active, gameId, artifact.id, artifact.id);
+          this.dropGameCards(active, gameId, item => item.id !== artifact.id && item.buildPhase === 'building' && item.presentedAt === undefined, artifact.id);
           if (pinnedRevision) {
             // Drop any mutable unversioned `game:<id>` card created earlier in this turn (e.g. a
             // building stage placeholder) so this turn resolves to a single pinned revision card.
@@ -11391,6 +11413,11 @@ export class SuperAgentConversations {
           }
           gameReadyAfterTurn = true;
         }
+      }
+      if (deliveryUnreadable) {
+        active.chat.messages.push({
+          id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
+        });
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {
