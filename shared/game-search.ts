@@ -19,8 +19,6 @@ const RELAXED_GENERIC_TOKENS = new Set<string>([
   'html',
   'html5',
   'playable',
-  '游戏',
-  '小游戏',
 ]);
 
 /**
@@ -54,7 +52,8 @@ function charBigrams(text: string): Set<string> {
  * so users and agents searching non-1:1 phrasing still discover closely related playable games.
  */
 export function relaxedGameSimilarity(doc: SearchDocumentInput, query: string): number {
-  const normalized = normalizeSearchText(query);
+  // Chinese game suffixes can be attached to a topic without a word boundary.
+  const normalized = normalizeSearchText(query).replace(/小?游戏/g, ' ').trim();
   if (!normalized) return 0;
 
   const haystack = normalizeSearchText([
@@ -69,7 +68,7 @@ export function relaxedGameSimilarity(doc: SearchDocumentInput, query: string): 
   const compactHay = haystack.replace(/\s+/g, '');
 
   let score = 0;
-  const parsed = parseSearchQuery(query);
+  const parsed = parseSearchQuery(normalized);
 
   // 1. Any individual non-generic concept group (or its synonym/related variants) matching on its own.
   if (parsed.groups.length > 1) {
@@ -156,7 +155,7 @@ export function searchGameCatalog<T extends GameCard>(
   }
   const relaxed = rankRelaxedGameMatches(games, needle, toDoc, {
     minScore: options.relaxedMinScore ?? 0.9,
-    limit: options.relaxedLimit ?? 20,
+    limit: options.relaxedLimit,
   });
   return { matches: relaxed, relaxed: relaxed.length > 0 };
 }

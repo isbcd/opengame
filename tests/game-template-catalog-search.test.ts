@@ -17,6 +17,8 @@ const catalogOpts = {
   importAssets: async () => ({}),
 };
 
+type GameSearchPage = { total: number; templates: Array<{ id: string }>; nextCursor: string | null };
+
 async function withTempStore<T>(fn: (store: WorkspaceStore) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), 'game-template-catalog-'));
   try {
@@ -134,6 +136,18 @@ test('G-01: game template catalog merges community showcase games in list, searc
   });
 });
 
+test('relaxed racing searches do not match on the generic Chinese game suffix alone', async () => {
+  await withTempStore(async store => {
+    const search = { kind: 'templates', action: 'search', studio: 'game', category: 'genre:racing' } as const;
+    const plain = await dispatchCatalogQuery(store, { ...search, query: '猫咪' }, catalogOpts) as GameSearchPage;
+    for (const query of ['猫咪游戏', '猫咪小游戏']) {
+      const result = await dispatchCatalogQuery(store, { ...search, query }, catalogOpts) as GameSearchPage;
+      assert.deepEqual(result.templates, plain.templates);
+      assert.equal(result.total, plain.total);
+    }
+  });
+});
+
 test('G-02: bilingual, synonym, multi-word, and relaxed game template searches recall expected games without false positives', async () => {
   await withTempStore(async store => {
     const queryExpectations: Array<{ query: string; expectedIds: string[] }> = [
@@ -166,11 +180,19 @@ test('G-02: bilingual, synonym, multi-word, and relaxed game template searches r
     // Relaxed CJK fallback rescues non-exact compound Chinese queries.
     const relaxedRes = await dispatchCatalogQuery(
       store,
-      { kind: 'templates', action: 'search', studio: 'game', query: '太空机甲防线守卫战', limit: 10 },
+      { kind: 'templates', action: 'search', studio: 'game', query: '太空机甲防线守卫战', limit: 20 },
       catalogOpts,
     ) as any;
-    assert.ok(relaxedRes.total > 0, 'expected relaxed fallback hits for compound Chinese query');
+    assert.ok(relaxedRes.total > 20, 'expected qualifying matches beyond the first 20');
     assert.equal(relaxedRes.matchMode, 'relaxed');
+    assert.equal(relaxedRes.nextCursor, '20');
+    const beyondTwenty = await dispatchCatalogQuery(store, {
+      kind: 'templates', action: 'search', studio: 'game', query: '太空机甲防线守卫战', cursor: relaxedRes.nextCursor, limit: 10,
+    }, catalogOpts) as GameSearchPage;
+    assert.equal(beyondTwenty.total, relaxedRes.total);
+    assert.equal(beyondTwenty.templates.length, Math.min(10, relaxedRes.total - 20));
+    const firstIds = new Set(relaxedRes.templates.map((t: { id: string }) => t.id));
+    assert.ok(beyondTwenty.templates.every((t: { id: string }) => !firstIds.has(t.id)));
 
     // Missing identifier and gibberish queries must return zero hits (never false-match generic words).
     for (const missQuery of ['nonexistent-template-xyz', 'qxvzlkj blorf', 'qxvzlkj game']) {
