@@ -6,10 +6,10 @@
   z-index: 35;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   height: 52px;
   min-height: 52px;
-  padding: 0 12px;
+  padding: 0 16px;
   background: var(--motion-bg);
   border-bottom: 1px solid var(--motion-border-subtle);
 }
@@ -25,14 +25,14 @@
 .om-home-topnav-brand { flex: none; }
 .om-home-topnav-links { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .om-home-topnav-link {
-  display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px;
-  border-radius: 8px; font-size: 13px; white-space: nowrap; color: var(--motion-muted);
+  display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 12px;
+  border-radius: 8px; font-size: 14px; white-space: nowrap; color: var(--motion-muted);
 }
 .om-home-topnav-link:hover { color: var(--motion-text); background: var(--motion-hover); }
 .om-home-topnav-link[aria-current='page'] { color: var(--motion-strong); background: var(--motion-hover); font-weight: var(--motion-weight-medium); }
 .om-home-topnav-external {
-  gap: 5px;
-  padding: 0 7px;
+  gap: 6px;
+  padding: 0 10px;
   text-decoration: none;
   border: 1px solid transparent;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -84,23 +84,8 @@
     transition: none;
   }
 }
-.om-home-topnav-divider { width: 1px; height: 16px; margin: 0 3px; background: var(--motion-border); flex: none; }
-.om-home-topnav-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-@media (max-width: 1520px) {
-  .om-home-topnav { gap: 6px; padding: 0 10px; }
-  .om-home-topnav-links { gap: 0; }
-  :root[data-motion-ui][data-motion-studio] .om-home-topnav-link {
-    padding: 0 5px;
-    font-size: 12.5px;
-    letter-spacing: -0.01em;
-  }
-  :root[data-motion-ui][data-motion-studio] .om-home-topnav-external {
-    gap: 4px;
-    padding: 0 5px;
-  }
-  .om-home-topnav-divider { margin: 0 2px; }
-  .om-home-topnav-actions { gap: 5px; }
-}
+.om-home-topnav-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--motion-border); flex: none; }
+.om-home-topnav-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
 /* Keep verbose locales (e.g. German "Erweiterungen", Spanish/French/Italian) fully visible without clipping at 1440px & 1280px. */
 @media (max-width: 1520px) {
