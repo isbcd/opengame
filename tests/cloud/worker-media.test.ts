@@ -43,6 +43,7 @@ import {
   buildPreviewProxyJobId,
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
+  LIBRARY_COPY_JOB_OPTIONS,
   type QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
@@ -3537,7 +3538,7 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
     assert.equal(library.files.size, 0, 'the unrecorded copy is removed');
   });
 
-  it('removes its Shelf file and fails for a retry when the library transaction fails', async () => {
+  it('fails for a retry and keeps its Shelf file for that retry when the library transaction fails', async () => {
     const library = new FakeLibraryFileStore();
     await assert.rejects(
       copy({
@@ -3549,7 +3550,15 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
       }),
       /database unavailable/,
     );
-    assert.equal(library.files.size, 0);
+    assert.equal(library.files.size, 1, 'the retry writes the same version and records it');
+    assert.equal(library.trace.some((entry) => entry.startsWith('remove:')), false);
+  });
+
+  it('gives library copies about an hour of retries', () => {
+    const { attempts, backoff } = LIBRARY_COPY_JOB_OPTIONS;
+    const totalWaitMs = Array.from({ length: attempts - 1 }, (_, retry) => backoff.delay * 2 ** retry).reduce((a, b) => a + b, 0);
+    assert.equal(backoff.type, 'exponential');
+    assert.ok(totalWaitMs >= 60 * 60 * 1000, `retries span ${totalWaitMs} ms`);
   });
 
   it('fails for a retry, without recording anything, when Shelf rejects the write', async () => {

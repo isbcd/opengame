@@ -3805,44 +3805,40 @@ export async function handleLibraryCopyJob(
       body: await readFile(localFile),
       contentType: probed.mimeType,
     });
-    const removeCopy = () =>
-      library.remove(payload.workspaceId, location, versionId).catch((error: unknown) => {
+    // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
+    // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
+    const outcome = await deps.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
+      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
+      if (same) return { status: 'reused' as const, ...same };
+      await insertLibraryVersion(tx, {
+        workspaceId: payload.workspaceId,
+        assetId,
+        versionId,
+        createAsset: true,
+        name: payload.name,
+        probed,
+        location,
+        sha256: payload.sha256,
+        sizeBytes: streamed.bytes,
+        parentVersionId: null,
+        jobId: null,
+        requestId: null,
+        requestHash: null,
+        now: new Date(),
+      });
+      return { status: 'copied' as const, assetId, versionId };
+    });
+    // Another upload of the same content recorded its copy first; a retry of this job finds its own.
+    if (outcome.versionId !== versionId) {
+      await library.remove(payload.workspaceId, location, versionId).catch((error: unknown) => {
         deps.logger.warn('Unrecorded library copy left in Shelf', {
           workspaceId: payload.workspaceId,
           versionId,
           error: error instanceof Error ? error.message : String(error),
         });
       });
-    let outcome: { status: 'copied' | 'reused'; assetId: string; versionId: string };
-    try {
-      outcome = await deps.db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
-        const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
-        if (same) return { status: 'reused' as const, ...same };
-        await insertLibraryVersion(tx, {
-          workspaceId: payload.workspaceId,
-          assetId,
-          versionId,
-          createAsset: true,
-          name: payload.name,
-          probed,
-          location,
-          sha256: payload.sha256,
-          sizeBytes: streamed.bytes,
-          parentVersionId: null,
-          jobId: null,
-          requestId: null,
-          requestHash: null,
-          now: new Date(),
-        });
-        return { status: 'copied' as const, assetId, versionId };
-      });
-    } catch (error) {
-      await removeCopy();
-      throw error;
     }
-    // Another upload of the same content recorded its copy first; a retry of this job finds its own.
-    if (outcome.versionId !== versionId) await removeCopy();
     return outcome;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});

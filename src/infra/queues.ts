@@ -197,6 +197,15 @@ export function buildLibraryCopyJobId(workspaceId: string, sourceId: string): st
   return `libcopy__${workspaceId}__${sourceId}`;
 }
 
+/**
+ * Retries of a `library_copy` job (OPEND-6773): about an hour in all, so a Shelf restart or rollout does not keep a
+ * committed project upload out of the library. Nothing else queues the copy again once it fails.
+ */
+export const LIBRARY_COPY_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: 30_000 },
+} as const satisfies JobsOptions;
+
 export function buildVideoSpriteJobId(workspaceId: string, sha256: string): string {
   return `sprite__${workspaceId}__${sha256}`;
 }
@@ -355,6 +364,7 @@ export class QueueService {
     const defaultPriority = defaultMediaIngestPriority(name);
     return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
+      ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
       ...options,
       ...(jobId ? { jobId } : {}),
     });
