@@ -761,6 +761,61 @@ test('P1-11: stop() and openmotion_present_artifact enforce server-side validate
       await codexService.close();
     }
 
+    // Scenario A2: a later turn that only presents the still-broken game leaves an unfinished card with nothing to
+    // play, publish or export (OPEND-6782).
+    let presentOnlyPayload: any = null;
+    class PresentOnlyRpc {
+      private onNotification: (msg: any) => void;
+      constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
+        this.onNotification = onNotification;
+      }
+      async request(method: string) {
+        if (method === 'initialize') return {};
+        if (method === 'thread/start') return { thread: { id: 'thread-present-only' } };
+        if (method === 'turn/start') {
+          queueMicrotask(() => {
+            this.onNotification({
+              id: 1,
+              method: 'item/tool/call',
+              params: {
+                callId: 'po-1',
+                tool: 'openmotion_present_artifact',
+                arguments: { kind: 'game-project', projectId: brokenCodexId },
+              },
+            });
+          });
+          return { turn: { id: 'turn-po-1' } };
+        }
+        return {};
+      }
+      send(payload: any) {
+        if (payload.id !== 1) return;
+        presentOnlyPayload = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+        queueMicrotask(() => {
+          this.onNotification({ method: 'item/completed', params: { item: { id: 'a-po', type: 'agentMessage', text: 'Here it is.' } } });
+          this.onNotification({ method: 'turn/completed', params: { turn: { id: 'turn-po-1', status: 'completed' } } });
+        });
+      }
+      close() {}
+    }
+    const presentOnlyService = new SuperAgentConversations(store, {
+      resolve: async () => '/usr/local/bin/codex',
+      rpc: PresentOnlyRpc as unknown as typeof AssetAgentRpc,
+    });
+    try {
+      const chat = await presentOnlyService.create({ engine: 'codex', intent: 'game', permissionMode: 'auto' });
+      await presentOnlyService.start(chat.id, { requestId: 'req-po', mode: 'game', text: 'Show me the game' }, { origin, phase1: () => phase1 });
+      const done = await presentOnlyService.waitForChat(chat.id);
+      assert.equal(done.state, 'idle');
+      assert.equal(presentOnlyPayload?.validationPassed, false);
+      const art = done.artifacts.find(a => a.kind === 'game-project' && a.projectId === brokenCodexId);
+      assert.equal(art?.buildPhase, 'building');
+      assert.equal(art?.playableRevision, undefined);
+      assert.doesNotMatch(art?.url ?? '', /[?&](?:revision|rev)=/);
+    } finally {
+      await presentOnlyService.close();
+    }
+
     // Scenario B: Codex timeout with broken code must NOT promote to ready
     const brokenTimeout = await games.create({ prompt: 'Broken timeout game', multiplayer: false });
     const brokenTimeoutId = brokenTimeout.game.id;

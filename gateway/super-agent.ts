@@ -10127,7 +10127,9 @@ export class SuperAgentConversations {
       }
       const artifact = await this.resolvePresentedArtifact(rawArgs);
       if (gameValidationFailed && artifact.kind === 'game-project') {
+        // A game that failed its check has nothing playable to present yet (OPEND-6782).
         artifact.buildPhase = 'building';
+        clearPlayableRevision(artifact);
       }
       const stored = await this.presentChatArtifact(active, artifact);
       const designVisualVerification = artifact.kind === 'design-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()
@@ -11719,7 +11721,9 @@ export class SuperAgentConversations {
           const presented = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId }).catch(() => null);
           if (presented) {
             if (gameValidationFailed && presented.kind === 'game-project') {
+              // A game that failed its check has nothing playable to present yet (OPEND-6782).
               presented.buildPhase = 'building';
+              clearPlayableRevision(presented);
             }
             return this.presentChatArtifact(active, presented);
           }
