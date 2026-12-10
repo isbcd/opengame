@@ -68,16 +68,9 @@
   flex-direction: column;
   padding: clamp(8px, 1.2cqw, 16px);
   border-radius: clamp(12px, 1.6cqw, 20px);
-  background: var(--motion-editor-card);
-}
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .card {
-    background:
-      linear-gradient(145deg, color-mix(in srgb, var(--guide-reflection) 12%, transparent), transparent 55%),
-      var(--motion-creation-home-secondary-surface);
-    -webkit-backdrop-filter: var(--motion-glass-backdrop);
-    backdrop-filter: var(--motion-glass-backdrop);
-  }
+  background: color-mix(in srgb, var(--color-black) 50%, transparent);
+  -webkit-backdrop-filter: var(--motion-glass-backdrop);
+  backdrop-filter: var(--motion-glass-backdrop);
 }
 @media (forced-colors: none) {
   .card {
@@ -227,7 +220,7 @@
 }
 .caption p {
   margin: 6px 0 0;
-  color: var(--motion-editor-menu-muted);
+  color: light-dark(var(--color-black), var(--motion-editor-menu-muted));
   font-size: clamp(var(--motion-text-xs), 1.3cqw, var(--motion-text-body));
   line-height: 1.55;
 }
