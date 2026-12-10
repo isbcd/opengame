@@ -129,6 +129,39 @@ export function createVideosNamespace(ctx: ResolvedClientContext, uploads: Uploa
       });
     }
 
+    if (request.images?.length) {
+      let firstFrameCount = 0;
+      let lastFrameCount = 0;
+      let hasExplicitReference = false;
+      let hasUntagged = false;
+      for (const entry of request.images) {
+        if (entry.role === 'first_frame') firstFrameCount += 1;
+        else if (entry.role === 'last_frame') lastFrameCount += 1;
+        else if (entry.role === 'reference') hasExplicitReference = true;
+        else hasUntagged = true;
+      }
+      if (firstFrameCount > 1 || lastFrameCount > 1) {
+        throw new MediaSdkError('Video request accepts at most one first_frame and one last_frame image', {
+          code: 'invalid_request',
+          source: 'local',
+          invalidParam: 'images',
+          invalidReason: 'duplicate_frame_role',
+        });
+      }
+      const hasFrameRole = firstFrameCount > 0 || lastFrameCount > 0;
+      if (hasFrameRole && (hasUntagged || (hasExplicitReference && !request.omniReferenceTaskType))) {
+        throw new MediaSdkError(
+          'Video request cannot mix first_frame/last_frame roles with reference or untagged images',
+          {
+            code: 'invalid_request',
+            source: 'local',
+            invalidParam: 'images',
+            invalidReason: 'conflicting_image_roles',
+          },
+        );
+      }
+    }
+
     const idempotencyKey = request.idempotencyKey
       ? validateIdempotencyKey(request.idempotencyKey)
       : createIdempotencyKey('vid');

@@ -862,3 +862,101 @@ export async function downloadToFile(
     throw error;
   }
 }
+
+/**
+ * Bridge any Web Fetch `(request: Request) => Promise<Response>` handler (such as
+ * `createMediaServerHandler` from `@opendesignai/media-sdk/server`) onto a standard Node.js
+ * `http.createServer` / Express / Fastify `(req, res)` listener with streaming request & response
+ * bodies and clean client-abort propagation.
+ */
+export function toNodeMediaHandler(
+  handler: (request: Request) => Promise<Response>,
+): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
+  return async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.once('close', onClose);
+    try {
+      const host = req.headers.host || '127.0.0.1';
+      const proto =
+        typeof req.headers['x-forwarded-proto'] === 'string' && req.headers['x-forwarded-proto']
+          ? req.headers['x-forwarded-proto'].split(',')[0]!.trim()
+          : 'http';
+      const url = `${proto}://${host}${req.url || '/'}`;
+      const method = (req.method || 'GET').toUpperCase();
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (value === undefined) continue;
+        if (Array.isArray(value)) {
+          for (const item of value) headers.append(key, item);
+        } else {
+          headers.set(key, value);
+        }
+      }
+      const hasBody = method !== 'GET' && method !== 'HEAD';
+      const init: RequestInit & { duplex?: 'half' } = {
+        method,
+        headers,
+        signal: controller.signal,
+        ...(hasBody
+          ? {
+              body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,
+              duplex: 'half' as const,
+            }
+          : {}),
+      };
+      const webReq = new Request(url, init);
+      const webRes = await handler(webReq);
+
+      res.statusCode = webRes.status;
+      webRes.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!webRes.body || method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const reader = webRes.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          if (!res.write(value)) {
+            await waitForWritableDrain(res, controller.signal);
+          }
+        }
+        if (!res.writableEnded) res.end();
+      } catch (streamErr) {
+        await reader.cancel().catch(() => {});
+        if (!res.writableEnded) res.destroy(streamErr instanceof Error ? streamErr : undefined);
+      } finally {
+        reader.releaseLock();
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            error: {
+              code: 'internal_error',
+              category: 'infra_error',
+              uiAction: 'retry',
+              message: err instanceof Error ? err.message : 'Internal server error',
+              retryable: true,
+            },
+          }),
+        );
+      } else if (!res.writableEnded) {
+        res.destroy();
+      }
+    } finally {
+      res.off('close', onClose);
+    }
+  };
+}

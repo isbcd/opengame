@@ -1055,6 +1055,11 @@ export function normalizeMediaModel(
         : isRecord(livePublicProps?.music_length_ms)
           ? livePublicProps.music_length_ms
           : undefined;
+      const liveDurSpec = isRecord(liveParamProps?.duration)
+        ? liveParamProps.duration
+        : isRecord(livePublicProps?.duration)
+          ? livePublicProps.duration
+          : undefined;
       const paramProps = isRecord(publicProps?.parameters) && isRecord(publicProps.parameters.properties)
         ? publicProps.parameters.properties
         : undefined;
@@ -1063,35 +1068,73 @@ export function normalizeMediaModel(
         : isRecord(publicProps?.music_length_ms)
           ? publicProps.music_length_ms
           : undefined;
+      const durSpec = isRecord(paramProps?.duration)
+        ? paramProps.duration
+        : isRecord(publicProps?.duration)
+          ? publicProps.duration
+          : undefined;
       const capDurationBounds = isRecord(caps.duration_bounds) ? caps.duration_bounds : undefined;
       const capMsSpec = isRecord(caps.music_length_ms) ? caps.music_length_ms : undefined;
+      const capDurSpec = isRecord(caps.duration) ? caps.duration : undefined;
 
-      const maxMs =
-        typeof capMsSpec?.maximum === 'number'
-          ? capMsSpec.maximum
-          : typeof capDurationBounds?.max_seconds === 'number'
-            ? capDurationBounds.max_seconds * 1000
-            : typeof msSpec?.maximum === 'number'
-              ? msSpec.maximum
-              : 300_000;
-      const minSeconds =
-        typeof capDurationBounds?.min_seconds === 'number'
-          ? Math.max(1, Math.round(capDurationBounds.min_seconds))
-          : typeof capMsSpec?.minimum === 'number'
-            ? Math.max(1, Math.round(capMsSpec.minimum / 1000))
-            : typeof liveMsSpec?.minimum === 'number'
-              ? Math.max(1, Math.round(liveMsSpec.minimum / 1000))
-              : registryOverride?.musicMinDurationSeconds !== undefined
-                ? registryOverride.musicMinDurationSeconds
-                : typeof msSpec?.minimum === 'number'
-                  ? Math.max(1, Math.round(msSpec.minimum / 1000))
+      const usesSecondsWire =
+        !liveMsSpec && !msSpec && !capMsSpec && Boolean(liveDurSpec || durSpec || capDurSpec);
+
+      if (usesSecondsWire) {
+        const minSeconds =
+          typeof capDurationBounds?.min_seconds === 'number'
+            ? Math.max(1, Math.round(capDurationBounds.min_seconds))
+            : typeof capDurSpec?.minimum === 'number'
+              ? Math.max(1, Math.round(capDurSpec.minimum))
+              : typeof liveDurSpec?.minimum === 'number'
+                ? Math.max(1, Math.round(liveDurSpec.minimum))
+                : typeof durSpec?.minimum === 'number'
+                  ? Math.max(1, Math.round(durSpec.minimum))
                   : 1;
-      durationBounds = {
-        minSeconds,
-        maxSeconds: Math.round(maxMs / 1000),
-        unit: 'ms',
-        step: 1,
-      };
+        const maxSeconds =
+          typeof capDurationBounds?.max_seconds === 'number'
+            ? Math.round(capDurationBounds.max_seconds)
+            : typeof capDurSpec?.maximum === 'number'
+              ? Math.round(capDurSpec.maximum)
+              : typeof liveDurSpec?.maximum === 'number'
+                ? Math.round(liveDurSpec.maximum)
+                : typeof durSpec?.maximum === 'number'
+                  ? Math.round(durSpec.maximum)
+                  : 300;
+        durationBounds = {
+          minSeconds,
+          maxSeconds,
+          unit: 'seconds',
+          step: 1,
+        };
+      } else {
+        const maxMs =
+          typeof capMsSpec?.maximum === 'number'
+            ? capMsSpec.maximum
+            : typeof capDurationBounds?.max_seconds === 'number'
+              ? capDurationBounds.max_seconds * 1000
+              : typeof msSpec?.maximum === 'number'
+                ? msSpec.maximum
+                : 300_000;
+        const minSeconds =
+          typeof capDurationBounds?.min_seconds === 'number'
+            ? Math.max(1, Math.round(capDurationBounds.min_seconds))
+            : typeof capMsSpec?.minimum === 'number'
+              ? Math.max(1, Math.round(capMsSpec.minimum / 1000))
+              : typeof liveMsSpec?.minimum === 'number'
+                ? Math.max(1, Math.round(liveMsSpec.minimum / 1000))
+                : registryOverride?.musicMinDurationSeconds !== undefined
+                  ? registryOverride.musicMinDurationSeconds
+                  : typeof msSpec?.minimum === 'number'
+                    ? Math.max(1, Math.round(msSpec.minimum / 1000))
+                    : 1;
+        durationBounds = {
+          minSeconds,
+          maxSeconds: Math.round(maxMs / 1000),
+          unit: 'ms',
+          step: 1,
+        };
+      }
     } else if (audioKind === 'sfx') {
       const paramProps = isRecord(publicProps?.parameters) && isRecord(publicProps.parameters.properties)
         ? publicProps.parameters.properties
@@ -1708,6 +1751,7 @@ function buildModelFields(
       }
     } else if (aud.audioKind === 'music') {
       const bounds = aud.durationBounds ?? { minSeconds: 1, maxSeconds: 300, unit: 'ms' as const, step: 1 };
+      const wireNote = bounds.unit === 'seconds' ? 'sent as integer seconds duration on wire' : 'mapped to music_length_ms on wire';
       fields.push({
         key: 'duration',
         standardKey: 'duration',
@@ -1719,7 +1763,7 @@ function buildModelFields(
         min: bounds.minSeconds,
         max: bounds.maxSeconds,
         step: 1,
-        description: `Music length in whole seconds (${bounds.minSeconds}–${bounds.maxSeconds}s; mapped to music_length_ms on wire).`,
+        description: `Music length in whole seconds (${bounds.minSeconds}–${bounds.maxSeconds}s; ${wireNote}).`,
         uiOrder: order++,
       });
       if (paramProps) {
@@ -1728,7 +1772,7 @@ function buildModelFields(
           paramReq,
           'audio',
           'parameters',
-          new Set(['prompt']),
+          new Set(['prompt', 'duration']),
           order,
         ).map(field =>
           field.key === 'music_length_ms'
@@ -2338,14 +2382,22 @@ export function prepareModelParameters(
 
   // 2. Audio music duration <-> music_length_ms conflict prevention
   if (model.audio?.audioKind === 'music') {
+    const usesSecondsWire = model.audio.durationBounds?.unit === 'seconds';
     if (input.music_length_ms !== undefined && input.duration === undefined) {
       delete resolved.duration;
     } else if (input.duration !== undefined && input.music_length_ms === undefined) {
       delete resolved.music_length_ms;
     }
-    if (options.convertMusicDurationToMs && typeof resolved.duration === 'number' && resolved.music_length_ms === undefined) {
+    if (
+      !usesSecondsWire &&
+      options.convertMusicDurationToMs &&
+      typeof resolved.duration === 'number' &&
+      resolved.music_length_ms === undefined
+    ) {
       resolved.music_length_ms = Math.round(resolved.duration * 1000);
       delete resolved.duration;
+    } else if (usesSecondsWire && typeof resolved.duration === 'number') {
+      resolved.duration = Math.round(resolved.duration);
     }
   }
 

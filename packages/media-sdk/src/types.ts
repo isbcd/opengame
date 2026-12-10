@@ -597,8 +597,10 @@ export type AudioSpeechRequest = RequestControlOptions & {
 export type AudioMusicRequest = RequestControlOptions & {
   readonly model: string;
   readonly prompt: string;
-  /** Convenience duration in seconds; converted to `music_length_ms` unless `musicLengthMs` is also provided. */
+  /** Convenience duration in seconds; converted to `music_length_ms` (default) or integer `duration` when `durationWireKey === 'duration'`. */
   readonly durationSeconds?: number;
+  /** Wire field used when `durationSeconds` is supplied (`music_length_ms` for ElevenLabs-style routes; `duration` for seconds/minute-billed Atlas routes). */
+  readonly durationWireKey?: 'music_length_ms' | 'duration';
   readonly musicLengthMs?: number;
   readonly parameters?: Record<string, unknown>;
 };

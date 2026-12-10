@@ -21,6 +21,12 @@ const NEUTRAL_ENTRIES = {
   capabilities: path.join(pkgDir, 'src/capabilities/index.ts'),
   registry: path.join(pkgDir, 'src/registry/index.ts'),
   'agent-tools': path.join(pkgDir, 'src/agent-tools/index.ts'),
+  server: path.join(pkgDir, 'src/server/index.ts'),
+  browser: path.join(pkgDir, 'src/browser/index.ts'),
+};
+
+const REACT_ENTRIES = {
+  react: path.join(pkgDir, 'src/react/index.ts'),
 };
 
 const NODE_ENTRIES = {
@@ -60,7 +66,39 @@ await Promise.all([
   }),
 ]);
 
-// 2. Node bundles (Desktop / CLI / Node cloud backends)
+// 2. React hooks bundles (peer-external react, zero node:* imports)
+await Promise.all([
+  build({
+    entryPoints: REACT_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    external: ['react'],
+    mainFields: ['module', 'main'],
+    outExtension: { '.js': '.mjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: REACT_ENTRIES,
+    outdir: distDir,
+    bundle: true,
+    format: 'cjs',
+    target: 'es2022',
+    platform: 'neutral',
+    external: ['react'],
+    mainFields: ['main', 'module'],
+    outExtension: { '.js': '.cjs' },
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+  }),
+]);
+
+// 3. Node bundles (Desktop / CLI / Node cloud backends)
 await Promise.all([
   build({
     entryPoints: NODE_ENTRIES,
@@ -113,7 +151,7 @@ async function rewriteDeclarationExtensions(dir) {
 }
 await rewriteDeclarationExtensions(distDir);
 
-// 4. Verify neutral bundles contain zero node:* specifiers
+// 4. Verify neutral & react bundles contain zero node:* specifiers
 for (const file of [
   'index.mjs',
   'index.cjs',
@@ -123,6 +161,12 @@ for (const file of [
   'registry.cjs',
   'agent-tools.mjs',
   'agent-tools.cjs',
+  'server.mjs',
+  'server.cjs',
+  'browser.mjs',
+  'browser.cjs',
+  'react.mjs',
+  'react.cjs',
 ]) {
   const code = await fs.readFile(path.join(distDir, file), 'utf8');
   if (/from\s+["']node:|require\(["']node:/.test(code)) {
@@ -131,7 +175,7 @@ for (const file of [
 }
 
 // 5. Measure minified gzip sizes
-const [coreProbe, capProbe, registryProbe, agentToolsProbe] = await Promise.all([
+const [coreProbe, capProbe, registryProbe, agentToolsProbe, serverProbe, browserProbe, reactProbe] = await Promise.all([
   build({
     entryPoints: [NEUTRAL_ENTRIES.index],
     bundle: true,
@@ -172,14 +216,51 @@ const [coreProbe, capProbe, registryProbe, agentToolsProbe] = await Promise.all(
     minify: true,
     treeShaking: true,
   }),
+  build({
+    entryPoints: [NEUTRAL_ENTRIES.server],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: [NEUTRAL_ENTRIES.browser],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    minify: true,
+    treeShaking: true,
+  }),
+  build({
+    entryPoints: [REACT_ENTRIES.react],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    target: 'es2022',
+    platform: 'neutral',
+    external: ['react'],
+    minify: true,
+    treeShaking: true,
+  }),
 ]);
 
 const coreGzipKb = (gzipSync(coreProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const capGzipKb = (gzipSync(capProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const registryGzipKb = (gzipSync(registryProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 const agentToolsGzipKb = (gzipSync(agentToolsProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const serverGzipKb = (gzipSync(serverProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const browserGzipKb = (gzipSync(browserProbe.outputFiles[0].contents).length / 1024).toFixed(2);
+const reactGzipKb = (gzipSync(reactProbe.outputFiles[0].contents).length / 1024).toFixed(2);
 console.log('[@opendesignai/media-sdk build] Done.');
 console.log(`  - Core (neutral, minified + gzip):         ${coreGzipKb} KB`);
 console.log(`  - Capabilities (neutral, minified + gzip): ${capGzipKb} KB`);
 console.log(`  - Registry (neutral, minified + gzip):     ${registryGzipKb} KB`);
 console.log(`  - Agent-tools (neutral, minified + gzip):  ${agentToolsGzipKb} KB`);
+console.log(`  - Server BFF (neutral, minified + gzip):   ${serverGzipKb} KB`);
+console.log(`  - Browser (neutral, minified + gzip):      ${browserGzipKb} KB`);
+console.log(`  - React hooks (peer react, min + gzip):    ${reactGzipKb} KB`);
