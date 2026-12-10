@@ -31,6 +31,7 @@ import {
 import { getDesktopBridge, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
@@ -1155,17 +1156,20 @@ export function AppSidebar({
     >
       {!workspaceOnly ? (
         <div className="om-app-sidebar-head" onPointerEnter={() => scheduleCloseFlyout(70)}>
-          <Tooltip label={brand.editorName} side="bottom">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-nav-item om-app-brand"
-              aria-label={brand.editorName}
-              onClick={() => navigateAndClose(() => onOpenPage('explore'))}
-            >
-              <BrandLogo variant="editor" compact />
-            </Button>
-          </Tooltip>
+          <div className="om-app-brand-group">
+            <Tooltip label={brand.editorName} side="bottom">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-nav-item om-app-brand"
+                aria-label={brand.editorName}
+                onClick={() => navigateAndClose(() => onOpenPage('explore'))}
+              >
+                <BrandLogo variant="editor" compact />
+              </Button>
+            </Tooltip>
+            <BetaBadge />
+          </div>
           <div className="om-app-sidebar-head-actions">
             <WorkspaceSearchTrigger
               onSkill={onSkill}
@@ -1803,15 +1807,18 @@ export function AppCollapsedTopBar({
         {!isOverlay && (effectiveTitle ? (
           <span className="om-app-collapsed-title">{effectiveTitle}</span>
         ) : sidebarCollapsed ? (
-          <Button
-            variant="plain"
-            type="button"
-            className="om-nav-item om-app-brand"
-            aria-label={brand.editorName}
-            onClick={() => onOpenPage('explore')}
-          >
-            <BrandLogo variant="editor" compact />
-          </Button>
+          <div className="om-app-brand-group">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-nav-item om-app-brand"
+              aria-label={brand.editorName}
+              onClick={() => onOpenPage('explore')}
+            >
+              <BrandLogo variant="editor" compact />
+            </Button>
+            <BetaBadge />
+          </div>
         ) : null)}
       </div>
 
