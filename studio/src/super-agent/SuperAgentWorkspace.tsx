@@ -344,6 +344,14 @@ function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentInten
   return undefined;
 }
 
+function hasAutoPreviewContent(artifacts: SuperAgentArtifact[]) {
+  return artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
+}
+
+function viewerChoiceKey(owner: string, chatId: string) {
+  return `motion.super-agent.viewer-choice.${owner}.${chatId}`;
+}
+
 function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
   const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
   const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
@@ -880,6 +888,13 @@ export function SuperAgentWorkspace({
   const [sidebarOpen, setSidebarOpen] = useState(!narrow);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerExpanded, setViewerExpanded] = useState(false);
+  const viewerChoices = useRef(new Map<string, boolean>());
+  const rememberViewerChoice = (open: boolean) => {
+    if (!chatId) return;
+    const key = viewerChoiceKey(chatOwner, chatId);
+    viewerChoices.current.set(key, open);
+    try { sessionStorage.setItem(key, String(open)); } catch { /* The current workspace still remembers the choice. */ }
+  };
   const previousHomeVisit = useRef(homeVisit);
   useEffect(() => {
     if (previousHomeVisit.current === homeVisit) return;
@@ -1014,7 +1029,7 @@ export function SuperAgentWorkspace({
     if (!active || !activeChat || activeChat.id !== chatId) return;
     const explicitIds = presentedAssetIds(activeChat);
     const latest = activeChat.artifacts.find(artifact => artifact.id === activeChat.activeArtifactId);
-    if (!latest?.assetPresentationAt || !explicitIds.has(latest.id)) return;
+    if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat.artifacts)) return;
     const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
     const receipt = `${latest.id}:${latest.assetPresentationAt}`;
     let seen = viewedPresentations.current.get(key);
@@ -1438,20 +1453,22 @@ export function SuperAgentWorkspace({
         : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID;
       setActiveTabId(current => (!switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
       const initialArtifact = artifacts.find(item => item.id === initialActive);
-      if (
-        next.messages.length === 0
-        && initialArtifact?.kind === 'motion-project'
-        && initialArtifact.projectId
-      ) {
-        setAutomaticallyOpenedMotionId(initialArtifact.id);
-        setViewerOpen(true);
-      } else if (
-        (next.state === 'running' || next.state === 'waiting')
-        && initialArtifact?.kind === 'game-project'
-        && initialArtifact.buildPhase === 'building'
-      ) {
-        setViewerOpen(true);
+      const key = viewerChoiceKey(superAgentCacheOwner(), next.id);
+      let open = viewerChoices.current.get(key);
+      if (open === undefined) {
+        try {
+          const saved = sessionStorage.getItem(key);
+          if (saved !== null) open = saved === 'true';
+        } catch { /* Use the default when storage is unavailable. */ }
       }
+      const newMotion = next.messages.length === 0 && initialArtifact?.kind === 'motion-project' && initialArtifact.projectId;
+      const buildingGame = (next.state === 'running' || next.state === 'waiting')
+        && initialArtifact?.kind === 'game-project' && initialArtifact.buildPhase === 'building';
+      if (newMotion && open !== false) setAutomaticallyOpenedMotionId(initialArtifact.id);
+      if (open !== undefined || switchedBetweenChats || newMotion || buildingGame) {
+        setViewerOpen(open ?? Boolean(newMotion || buildingGame));
+      }
+      if (switchedBetweenChats) setViewerExpanded(false);
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
       const newIds = allIds.filter(id => !prev.artifactIds.includes(id) && !pendingPublicTrials.current.has(id));
       const activePresentedAt = activeId ? presentedById[activeId] : undefined;
@@ -1625,6 +1642,10 @@ export function SuperAgentWorkspace({
         acceptSnapshot(cached, true);
         setLoadingChat(false);
       } else {
+        if (lastArtifactStateRef.current.chatId && lastArtifactStateRef.current.chatId !== targetId) {
+          setViewerOpen(false);
+          setViewerExpanded(false);
+        }
         setLoadingChat(true);
       }
       setLoadFailed(false);
@@ -1731,7 +1752,7 @@ export function SuperAgentWorkspace({
       return conversation;
     }
     applyChatSnapshot(conversation, true);
-    if (conversation.artifacts.length > 0) setViewerOpen(true);
+    if (hasAutoPreviewContent(conversation.artifacts)) setViewerOpen(true);
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
@@ -2251,6 +2272,7 @@ export function SuperAgentWorkspace({
   const handleOpenArtifactId = async (requestedId: string) => {
     previewNavigationSeqRef.current += 1;
     const artifactId = chatArtifacts.replaced.get(requestedId) ?? requestedId;
+    rememberViewerChoice(true);
     setAutomaticallyOpenedMotionId(null);
     setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
     setActiveTabId(artifactId);
@@ -3509,6 +3531,7 @@ export function SuperAgentWorkspace({
       setActiveTabId(nextTabs.at(-1) ?? NEW_VIEWER_TAB_ID);
     }
     if (shouldCloseViewer) {
+      rememberViewerChoice(false);
       setViewerOpen(false);
       handledRequestedGameRef.current = null;
       onRequestedGameIdChangeRef.current?.(null);
@@ -4152,6 +4175,7 @@ export function SuperAgentWorkspace({
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleViewer={() => {
               setAutomaticallyOpenedMotionId(null);
+              rememberViewerChoice(!viewerOpen);
               if (viewerOpen) {
                 closeViewer();
               } else {
@@ -4312,7 +4336,10 @@ export function SuperAgentWorkspace({
                 if (pendingViewerRestore.current) pendingViewerRestore.current.expanded = expanded;
                 setViewerExpanded(expanded);
               }}
-              onClosePane={closeViewer}
+              onClosePane={() => {
+                rememberViewerChoice(false);
+                closeViewer();
+              }}
               onAttachArtifact={handleAttachArtifact}
               onUseGameInAgent={handleUseGameInAgent}
               pendingDeployArtifactId={pendingDeployArtifactId}
