@@ -245,26 +245,18 @@ export function HappyWanResultOffer({ studioId, checkoutReturn }: { studioId: st
 }
 
 /** hw_01 · Explore card chip: shown during Year-End to anyone not already annual. Display only. */
+/**
+ * hw_01: whether the Explore card shows the annual chip, and the fields its card exposure and click add. The chip has no
+ * exposure of its own: it rides on the card's `explore_featured` exposure and click, so all three share the card's entry.
+ */
 export function useHappyWanCardOffer() {
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const viewer = happyWanAudience(account);
   // Guests and Free / Go see what annual brings; paid plans see it while they are not yet annual.
   const show = campaign && (viewer.audience === 'guest' || viewer.audience === 'needs_plus' || canSwitchToAnnual(viewer));
-  const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const fields = happyWanOfferFields('hw_01', 'go_annual', account, campaign);
-  useYearEndExposure(show, yearEndExposureKey(fields, entryId), () =>
-    send('surface_view', { page_name: 'explore', area: 'model_offer', element: 'upgrade', ...fields, hook_id: 'happywan_card', entry_id: entryId, hub_id: 'happywan', modality: 'video' }));
-  return {
-    show,
-    /** Fields the card's own click adds, so the click joins this chip's exposure; the next view gets a new entry. */
-    clickFields: () => {
-      if (!show) return {};
-      const clicked = { ...fields, hook_id: 'happywan_card' as const, entry_id: entryId };
-      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
-      return clicked;
-    },
-  };
+  const fields = { ...happyWanOfferFields('hw_01', 'go_annual', account, campaign), hook_id: 'happywan_card' as const };
+  return { show, fields: show ? fields : undefined };
 }
 
 export function HappyWanCardChip() {

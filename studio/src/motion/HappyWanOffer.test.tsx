@@ -161,25 +161,27 @@ it('hw_05: a finished HappyWan video offers annual during Year-End to plans not 
   expect(container.querySelector('[role="note"]')).toBeNull();
 });
 
-it('hw_01: the Explore card chip reports one exposure and hands its entry to the card click', async () => {
-  let fields: Record<string, unknown> = {};
+it('hw_01: the Explore card chip adds its fields to the card exposure and click, which keep the card entry', async () => {
+  let offer: ReturnType<typeof useHappyWanCardOffer> | undefined;
   function Probe() {
-    const offer = useHappyWanCardOffer();
-    return <button type="button" data-show={offer.show} onClick={() => { fields = offer.clickFields(); }} />;
+    offer = useHappyWanCardOffer();
+    return null;
   }
   account(FREE);
   await render(<Probe />);
-  expect(container.querySelector('button')?.getAttribute('data-show')).toBe('true');
-  await act(async () => { container.querySelector('button')!.click(); });
-  expectValid();
-  const view = calls().find(([name]) => name === 'surface_view')?.[1];
-  expect(view).toMatchObject({ page_name: 'explore', area: 'model_offer', touchpoint_id: 'hw_01', hook_id: 'happywan_card' });
-  expect(fields).toMatchObject({ touchpoint_id: 'hw_01', entry_id: view?.entry_id, hook_id: 'happywan_card' });
-  expect(validProperties(studioEvents, 'ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', hub_id: 'happywan', nav_target: 'model-hub', ...fields })).toBe(true);
+  expect(offer?.show).toBe(true);
+  expect(offer?.fields).toMatchObject({ touchpoint_id: 'hw_01', hook_id: 'happywan_card', offer_variant: 'go_annual' });
+  expect(offer?.fields).not.toHaveProperty('entry_id');
+  // The chip has no exposure of its own; the card's carries its fields under the card's entry.
+  expect(calls().filter(([name]) => name === 'surface_view')).toHaveLength(0);
+  const entry = '6f1c5ad2-8a40-4b0e-9a33-1b2c3d4e5f60';
+  expect(validProperties(studioEvents, 'surface_view', { page_name: 'explore', area: 'explore_featured', element: 'card', hub_id: 'happywan', entry_id: entry, ...offer?.fields })).toBe(true);
+  expect(validProperties(studioEvents, 'ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', hub_id: 'happywan', nav_target: 'model-hub', entry_id: entry, ...offer?.fields })).toBe(true);
 
   account(PRO_ANNUAL);
   await render(<Probe key="annual" />);
-  expect(container.querySelector('button')?.getAttribute('data-show')).toBe('false');
+  expect(offer?.show).toBe(false);
+  expect(offer?.fields).toBeUndefined();
 });
 
 it('hw_04: a follower owned by the history receives the clicked entry, so checkout return survives the job finishing', async () => {

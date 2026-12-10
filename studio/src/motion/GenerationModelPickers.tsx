@@ -373,7 +373,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           const tierState = modelTierState(model);
           const rowBadge = renderTierBadge(tierState, 'picker-option');
           return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
-            onClick={() => {
+            onClick={event => {
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = tierEntryId;
@@ -396,6 +396,13 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                   }
                 });
                 return;
+              }
+              // hw_06 on a row the plan cannot run yet (guest, or video without media): choosing it is the touchpoint's
+              // click; the composer card then offers sign-in or the upgrade.
+              if (happyWanNote(model, tierState)) {
+                reportYearEndClick('creative_studio', 'model_picker', 'select_model', {
+                  ...happyWanFields, hook_id: 'studio_generate', entry_id: tierEntryId, modality: 'video', interaction_method: interactionMethod(event),
+                });
               }
               if (!chosen) onChoose(model.id);
             }}>
