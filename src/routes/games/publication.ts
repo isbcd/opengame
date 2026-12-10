@@ -24,13 +24,10 @@ import type { MotionWebPublishService } from '../../services/motion-web-publish.
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
 import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
+import { NO_STORE_HEADERS } from '../../../shared/http-header.ts';
 
 /** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
-const SHARE_NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store',
-  'CDN-Cache-Control': 'no-store',
-  'Cloudflare-CDN-Cache-Control': 'no-store',
-} as const;
+const SHARE_NO_STORE_HEADERS = NO_STORE_HEADERS;
 
 function parseQualityHeader(header: string): Array<{ value: string; q: number; index: number }> {
   return header

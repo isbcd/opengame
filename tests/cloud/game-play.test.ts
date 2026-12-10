@@ -308,6 +308,11 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
       assert.equal(jsRes.status, 200);
       assert.match(jsRes.headers.get('content-type') ?? '', /^text\/javascript/);
       assert.doesNotMatch(jsRes.headers.get('cache-control') ?? '', /no-transform/);
+      // A private game file reached through a CDN must not be kept there for other visitors (OPEND-6533).
+      for (const res of [htmlRes, jsRes]) {
+        assert.equal(res.headers.get('cdn-cache-control'), 'no-store');
+        assert.equal(res.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+      }
       assert.equal(await jsRes.text(), 'window.__gameReady = true;');
 
       const svgRes = await app.request(new URL('./assets/icon.svg', baseDirUrl).href);

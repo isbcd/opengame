@@ -1078,7 +1078,7 @@ test('a cloud revision copy loads its /motion-api playUrl in the headless browse
 test('a DOM game without canvas or #game records its trailer clips in the headless browser (OPEND-6533)',async t=>{
   if(!await browserExecutable().catch(()=>undefined)){t.skip('Local Chrome is unavailable; no browser download attempted');return;}
   const tmp=await mkdtemp(path.join(tmpdir(),'game-dom-trailer-'));
-  // The page check already accepts a visible #app, #root, main or svg root; recording must accept the same games.
+  // The page check and the trailer cover accept a visible #app, #root, main or svg root; recording must accept it too.
   const sources:Record<string,string>={
     'index.html':'<!doctype html><style>body{margin:0;background:#123}main{position:relative;width:100vw;height:100vh}#star{position:absolute;width:80px;height:80px;background:#fbbf24}</style><main><div id="star"></div><p>Score <span id="score">0</span></p></main><script src="./client.js"></script>',
     'client.js':"const star=document.getElementById('star');let x=0;window.__omGame={getState:()=>({running:true})};setInterval(()=>{x=(x+12)%600;star.style.left=x+'px';star.style.top=(100+x/3)+'px';},50);",
@@ -1257,7 +1257,7 @@ test('a kept trailer file is served with no-store for browsers and CDNs (OPEND-6
   const served=await httpCall(port,'GET',`/api/games/${game.id}/play/trailer/trailer.mp4`);
   assert.equal(served.status,200);assert.equal(served.body,'test-only rendered bytes');
   assert.equal(served.headers['cache-control'],'no-store');
-  assert.equal(served.headers['cdn-cache-control'],'no-store');
+  assert.equal(served.headers['cdn-cache-control'],'no-store');assert.equal(served.headers['cloudflare-cdn-cache-control'],'no-store');
 }));
 
 test('persistent trailer state machine, active coalescing, restart and catalog projection use the GameTrailer contract',()=>fixture(async(_,workspace)=>{

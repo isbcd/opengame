@@ -1,5 +1,6 @@
 import { readGameAdsManifest } from '../../shared/game-sdk/schema.ts';
 import { injectGameAdsMockHtml } from '../../shared/game-sdk/preview-mock-script.ts';
+import { EDGE_NO_STORE_HEADERS } from '../../shared/http-header.ts';
 import { createHash } from 'node:crypto';
 import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -977,6 +978,8 @@ export class GamePlayService {
       'Content-Type': file.mime,
       // Keep edge-injected analytics scripts out of sandboxed game documents.
       'Cache-Control': file.mime.startsWith('text/html') ? `${cacheControl}, no-transform` : cacheControl,
+      // Every file here is private or a revocable share: a CDN must never keep a copy for other visitors.
+      ...EDGE_NO_STORE_HEADERS,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
