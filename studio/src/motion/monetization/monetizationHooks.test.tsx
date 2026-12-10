@@ -91,16 +91,17 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(videoConcurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
     expect(videoConcurrency?.studioId).toBeUndefined();
 
-    const conversationConcurrency = detectMonetizationGateFromError(
-      new Error('Finish an active conversation before starting another'),
-      { pageName: 'explore', activeCount: 3 },
+    const exploreConcurrency = detectMonetizationGateFromError(
+      { code: 'concurrency_limit_exceeded' },
+      { provider: 'opendesign', pageName: 'explore', activeCount: 3 },
     );
-    expect(conversationConcurrency).toMatchObject({
+    expect(exploreConcurrency).toMatchObject({
       kind: 'concurrency',
       reason: 'concurrency_limit',
       pageName: 'explore',
       activeCount: 3,
     });
+    expect(detectMonetizationGateFromError(new Error('Finish an active conversation before starting another'))).toBeNull();
     expect(detectMonetizationGateFromError({ status: 503, message: 'insufficient balance' })).toBeNull();
     expect(detectMonetizationGateFromError({ status: 502, message: 'Bad Gateway' })).toBeNull();
     expect(readPreviewGateFromSearch('?previewGate=balance')).toMatchObject({ kind: 'balance' });

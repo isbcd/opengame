@@ -2162,6 +2162,7 @@ export function SuperAgentWorkspace({
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
       const activeRunning = conversations.filter(item => item.state === 'running').length;
       const gateHandled = handleMonetizationGateError(error, {
+        provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined,
         pageName: activeChat ? 'creative_studio' : 'explore',
         ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
       });

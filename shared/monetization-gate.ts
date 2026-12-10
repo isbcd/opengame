@@ -121,7 +121,7 @@ export const LOW_BALANCE_ERROR_RE = new RegExp(
 );
 
 export const CONCURRENCY_LIMIT_ERROR_RE = new RegExp(
-  `${codeWordPattern(CONCURRENCY_GATE_ERROR_CODES)}|concurrency limit|concurrent tasks? limit|finish an active conversation before starting another`,
+  `${codeWordPattern(CONCURRENCY_GATE_ERROR_CODES)}|concurrency limit|concurrent tasks? limit`,
   'i',
 );
 
