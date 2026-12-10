@@ -54,8 +54,10 @@ import type {
   V2WorkType,
 } from '../../tracking/v2/enums.ts';
 import {
+  assertWorkspaceWritable,
   hasMinRole,
   hasScope,
+  isWriteScope,
   type AuthContext,
   type PatScope,
 } from '../contracts/auth.ts';
@@ -82,6 +84,10 @@ import {
 // Injected Domain Service Ports (Wired to Wave 2B Services in Wave 2C)
 // ---------------------------------------------------------------------------
 
+export interface McpToolCallMeta {
+  readonly clientName?: string;
+}
+
 export interface McpDomainPorts {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -91,14 +97,14 @@ export interface McpDomainPorts {
   componentFiles?: MotionComponentFiles;
   projects?: {
     getProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    createProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    editProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    openPreview(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    createProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    editProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    openPreview(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
     manageProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   };
   versions?: {
     listVersions(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    restoreVersion(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    restoreVersion(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   exports?: {
     exportRequest(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -192,6 +198,16 @@ const DEFERRED_P2_DESIGN_TOOLS = new Set([
 ]);
 
 function requireToolScopes(auth: AuthContext, scopes: readonly PatScope[]): void {
+  if (scopes.some(isWriteScope)) {
+    assertWorkspaceWritable(auth);
+    if (!hasMinRole(auth, 'editor')) {
+      throw new CloudError('FORBIDDEN', 'Workspace access is read-only for this role and does not permit write operations.', {
+        status: 403,
+        applied: false,
+        details: { requiredRole: 'editor', actualRole: auth.role },
+      });
+    }
+  }
   if (!hasScope(auth, 'mcp:tools')) {
     throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'mcp:tools'", {
       status: 403,
@@ -941,7 +957,9 @@ export class McpToolDispatcher {
         if (!this.ports.projects) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
         }
-        return this.ports.projects.createProject(auth, args);
+        return this.ports.projects.createProject(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_edit_project': {
@@ -949,7 +967,9 @@ export class McpToolDispatcher {
         if (!this.ports.projects) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
         }
-        return this.ports.projects.editProject(auth, args);
+        return this.ports.projects.editProject(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_open_preview': {
@@ -971,7 +991,9 @@ export class McpToolDispatcher {
         ) {
           effectiveArgs.sessionId = ctx.boundSessionId;
         }
-        return this.ports.projects.openPreview(auth, effectiveArgs);
+        return this.ports.projects.openPreview(auth, effectiveArgs, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_import_assets': {
@@ -996,7 +1018,9 @@ export class McpToolDispatcher {
         if (!this.ports.versions) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Version service is not wired', { status: 503, applied: false });
         }
-        return this.ports.versions.restoreVersion(auth, args);
+        return this.ports.versions.restoreVersion(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_export_request': {
@@ -1141,13 +1165,14 @@ export class McpToolDispatcher {
           ? this.ports.gateway.getBillingSummary(callCtx)
           : Promise.resolve(null),
       ]);
-      // Never leak raw balanceUsd to MCP inspect (advisory entitlement/plan/hasBalance only).
+      // The status builder evaluates the scoped gift, but exposes only advisory eligibility, never its amount.
       const safeBilling = billing
         ? {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
+            ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
           }
         : null;
       return {

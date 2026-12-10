@@ -96,10 +96,11 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   assert.equal(optRes.status, 204);
   assert.equal(optRes.headers.get('access-control-allow-origin'), '*');
 
-  // 2. Valid POST with Origin: null + text/plain (sandboxed game share)
+  // 2. Valid POST with Origin: null + text/plain + top-level scope_id (sandboxed game share)
   const validPayload = {
     schema_version: 1,
     spmA: 5,
+    scope_id: 'g-1',
     batch: [
       {
         schema_version: 1,
@@ -130,6 +131,30 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   assert.equal(upstreamCalls[0].headers.get('origin'), null, 'must not forward Origin: null to Tracert');
   assert.equal(upstreamCalls[0].headers.get('cookie'), null, 'must not forward cookies to Tracert');
   assert.equal(upstreamCalls[0].body.spmA, 5);
+  assert.equal(upstreamCalls[0].body.scope_id, 'g-1', 'must forward top-level CollectRequest.scope_id');
+
+  // 2b. Rejects malformed top-level scope_id (400)
+  for (const badScope of ['', '   ', 123, 'x'.repeat(129), 'bad\nscope']) {
+    const badScopeRes = await app.request('https://play.open-design.app/t/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ ...validPayload, scope_id: badScope }),
+    });
+    assert.equal(badScopeRes.status, 400);
+  }
+  assert.equal(upstreamCalls.length, 1);
+
+  // 2c. Client-asserted scope_id distinct from event properties.game_id is forwarded verbatim without DB lookup
+  const mismatchRes = await app.request('https://play.open-design.app/t/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify({ ...validPayload, scope_id: 'other-client-scope' }),
+  });
+  assert.equal(mismatchRes.status, 204);
+  assert.equal(upstreamCalls.length, 2);
+  assert.equal(upstreamCalls[1].body.scope_id, 'other-client-scope');
+  assert.equal((upstreamCalls[1].body.batch as Array<Record<string, any>>)[0].properties.game_id, 'g-1');
+  upstreamCalls.pop();
 
   // 3. Rejects mismatched spmA (403)
   const badSpm = await app.request('https://play.open-design.app/t/events', {
@@ -284,9 +309,14 @@ test('publicPreviewRoutes allows analytics relay in game CSP connect-src and com
     await win.OpenDesignGameSDK.analytics.flush({ urgent: true });
 
     assert.equal(upstreamBatches.length >= 1, true);
+    assert.equal(upstreamBatches[0].spmA, 5);
+    assert.equal(upstreamBatches[0].scope_id, 'game-uuid-42', 'public share relay must receive top-level scope_id === gameId');
     const allEvents = upstreamBatches.flatMap((b) => (b.batch as Array<Record<string, any>>));
     const tut = allEvents.find((e) => e.event === 'tutorial_completed');
     assert.ok(tut, 'tutorial_completed must arrive at upstream Tracert via relay');
+    assert.equal('scope_id' in tut, false, 'scope_id must not be on individual event envelope');
+    assert.equal('scope_id' in tut.context, false, 'scope_id must not be in context');
+    assert.equal('scope_id' in tut.properties, false, 'scope_id must not be in properties');
     assert.equal(tut.properties.game_id, 'game-uuid-42');
     assert.equal(tut.properties.publication_id, slug);
     assert.equal(tut.properties.publish_version, 'v3');
@@ -295,4 +325,46 @@ test('publicPreviewRoutes allows analytics relay in game CSP connect-src and com
   } finally {
     dom.window.close();
   }
+});
+
+test('publicPreviewRoutes emits CDN no-store headers on frozen share HTML, static PNG assets, and stopped 404 responses (OPEND-6426)', async () => {
+  const slug = '22222222-2222-4222-8222-222222222222';
+  const shareOrigin = 'https://play.open-design.app';
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  let published = true;
+
+  const stubService = {
+    origin: shareOrigin,
+    async readShare(requestedSlug: string, name: string) {
+      if (!published || requestedSlug !== slug) {
+        const { CloudError } = await import('../src/contracts/errors.ts');
+        throw new CloudError('NOT_FOUND', 'Share not found');
+      }
+      if (name === 'assets/poster.png') return pngBytes;
+      return Buffer.from('<!doctype html><html><body>share</body></html>');
+    },
+  };
+
+  const app = new Hono()
+    .route('/share/motion', publicPreviewRoutes('motion', stubService, 'https://apps.open-design.ai'))
+    .route('/share/game', publicPreviewRoutes('game', stubService, 'https://apps.open-design.ai'));
+
+  for (const url of [
+    `${shareOrigin}/share/motion/${slug}/index.html`,
+    `${shareOrigin}/share/motion/${slug}/assets/poster.png`,
+    `${shareOrigin}/share/game/${slug}/assets/poster.png`,
+  ]) {
+    const res = await app.request(url);
+    assert.equal(res.status, 200, url);
+    assert.equal(res.headers.get('cache-control'), 'no-store', url);
+    assert.equal(res.headers.get('cdn-cache-control'), 'no-store', url);
+    assert.equal(res.headers.get('cloudflare-cdn-cache-control'), 'no-store', url);
+  }
+
+  published = false;
+  const stoppedRes = await app.request(`${shareOrigin}/share/motion/${slug}/assets/poster.png`);
+  assert.equal(stoppedRes.status, 404);
+  assert.equal(stoppedRes.headers.get('cache-control'), 'no-store');
+  assert.equal(stoppedRes.headers.get('cdn-cache-control'), 'no-store');
+  assert.equal(stoppedRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
 });

@@ -71,6 +71,7 @@ import {
   createApiApp,
   createMcpDomainPorts,
   resolveCloudTrackingActorForOwner,
+  resolveExternalMcpUtm,
   type ApiEventBusPort,
   type ApiQueuesPort,
 } from '../../src/entrypoints/api.ts';
@@ -99,10 +100,12 @@ import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { PublishApprovals, LocalPublishApprovalStore } from '../../shared/publish-approval.ts';
 import {
+  appendLocalAgentUtm,
   canonicalV2TurnId,
   didPlaytestClientsPass,
   normalizeToolName,
   resolveCanonicalFeedbackTurnId,
+  resolveLocalAgentUtmCampaign,
   sanitizeSearchQuery,
   sanitizeV2EntityId,
   sanitizeV2ShortText,
@@ -140,7 +143,7 @@ function baseTestEnv(overrides: Record<string, string | undefined> = {}): NodeJS
 }
 
 describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', () => {
-  it('fails closed in NODE_ENV=production when APP_TRACKING_ENV is missing, and defaults off in local dev', () => {
+  it('fails closed in NODE_ENV=production when both APP_TRACKING_ENV and APP_PUBLIC_ORIGIN are missing, and defaults off in local dev', () => {
     const prodMissing = createCloudTracking('1.0.0', {
       NODE_ENV: 'production',
       APP_TRACKING_ENABLED: '1',
@@ -148,12 +151,172 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     });
     assert.equal(prodMissing.isEnabled(), false);
 
+    // Secondary vars alone (without APP_PUBLIC_ORIGIN or APP_TRACKING_ENV) must not silently promote to production.
+    const secondaryOnly = createCloudTracking('1.0.0', {
+      NODE_ENV: 'production',
+      APP_TRACKING_ENABLED: '1',
+      APP_POSTHOG_TOKEN: 'phc_prod_key',
+      SENTRY_ENVIRONMENT: 'production',
+      PRISM_CONTENT_ENV: 'prod',
+    });
+    assert.equal(secondaryOnly.isEnabled(), false);
+
     const localDefault = createCloudTracking('1.0.0', {
       NODE_ENV: 'development',
       APP_TRACKING_ENABLED: '1',
       APP_POSTHOG_TOKEN: 'phc_dev_key',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
     });
     assert.equal(localDefault.isEnabled(), false);
+  });
+
+  it('infers tracking env from APP_PUBLIC_ORIGIN in NODE_ENV=production when APP_TRACKING_ENV is unset', () => {
+    const baseProdContainer: NodeJS.ProcessEnv = {
+      NODE_ENV: 'production',
+      APP_TRACKING_ENABLED: '1',
+      APP_POSTHOG_TOKEN: 'phc_prod_valid_key',
+      APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+    };
+
+    // 1. Production HTTPS origin in default allowlist -> production (consistent across api / worker-media / worker-render)
+    const prodOriginWarnings: string[] = [];
+    const fromProdOrigin = createCloudTracking(
+      '1.0.0',
+      {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+      },
+      { onInferredTestOrigin: (hostname) => prodOriginWarnings.push(hostname) },
+    );
+    assert.equal(fromProdOrigin.isEnabled(), true);
+    assert.equal(fromProdOrigin.env(), 'production');
+    assert.deepEqual(prodOriginWarnings, []);
+
+    // 2. Unrecognized HTTPS test/lane origin -> test (never production) and warns operators,
+    //    even if SENTRY_ENVIRONMENT is left at production.
+    const testOriginWarnings: string[] = [];
+    const fromTestOrigin = createCloudTracking(
+      '1.0.0',
+      {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: 'https://test.opengame.example.test',
+        SENTRY_ENVIRONMENT: 'production',
+      },
+      { onInferredTestOrigin: (hostname) => testOriginWarnings.push(hostname) },
+    );
+    assert.equal(fromTestOrigin.isEnabled(), true);
+    assert.equal(fromTestOrigin.env(), 'test');
+    assert.deepEqual(testOriginWarnings, ['test.opengame.example.test']);
+
+    // 3. The same unrecognized origin warns loudly through console.warn when no callback is supplied.
+    const defaultWarnMessages: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      defaultWarnMessages.push(args.map((arg) => String(arg)).join(' '));
+    };
+    try {
+      const inferredWithDefaultWarning = createCloudTracking('1.0.0', {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: 'https://test.opengame.example.test',
+      });
+      assert.equal(inferredWithDefaultWarning.env(), 'test');
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.equal(defaultWarnMessages.length, 1);
+    assert.match(defaultWarnMessages[0] ?? '', /APP_TRACKING_PROD_HOSTS/);
+
+    // 4. Insecure HTTP origin fails closed (an operator must opt in explicitly).
+    const fromInsecureHttpProdOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'http://apps.open-design.ai',
+    });
+    assert.equal(fromInsecureHttpProdOrigin.isEnabled(), false);
+
+    // 5. Loopback origin fails closed, closing the docker-compose http://127.0.0.1:4173 default.
+    for (const loopbackOrigin of ['http://127.0.0.1:4173', 'http://localhost:4173', 'http://[::1]:4173']) {
+      const fromLoopback = createCloudTracking('1.0.0', {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: loopbackOrigin,
+      });
+      assert.equal(fromLoopback.isEnabled(), false, loopbackOrigin);
+    }
+
+    // 6. RFC 2606 placeholder origins fail closed, closing the k8s configmap https://motion.example.com default.
+    for (const placeholderOrigin of [
+      'https://motion.example.com',
+      'https://app.example.org',
+      'https://preview.openmotion.example.net',
+    ]) {
+      const fromPlaceholder = createCloudTracking('1.0.0', {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: placeholderOrigin,
+      });
+      assert.equal(fromPlaceholder.isEnabled(), false, placeholderOrigin);
+    }
+
+    // 7. Custom prod host allowlist allows self-hosted HTTPS production origin, including a
+    //    placeholder-shaped host that the operator explicitly recognizes.
+    for (const allowlistedOrigin of ['https://studio.custom-domain.example', 'https://motion.example.com']) {
+      const fromCustomProdHost = createCloudTracking('1.0.0', {
+        ...baseProdContainer,
+        APP_PUBLIC_ORIGIN: allowlistedOrigin,
+        APP_TRACKING_PROD_HOSTS: new URL(allowlistedOrigin).hostname,
+      });
+      assert.equal(fromCustomProdHost.isEnabled(), true, allowlistedOrigin);
+      assert.equal(fromCustomProdHost.env(), 'production', allowlistedOrigin);
+    }
+
+    // 8. Malformed APP_PUBLIC_ORIGIN fails closed
+    const fromMalformedOrigin = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'not-a-valid-url',
+    });
+    assert.equal(fromMalformedOrigin.isEnabled(), false);
+
+    // 9. Key isolation still fires on inferred production/test env when PostHog is active
+    const inferredKeyMismatch = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+      APP_POSTHOG_TOKEN: 'phc_nonprod_key',
+      APP_TRACKING_PROD_API_KEY: 'phc_prod_key',
+      APP_TRACKING_NONPROD_API_KEY: 'phc_nonprod_key',
+    });
+    assert.equal(inferredKeyMismatch.isEnabled(), false);
+
+    // 10. Explicit APP_TRACKING_ENV still overrides inferred origin
+    const explicitOverride = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+      APP_TRACKING_ENV: 'test',
+    });
+    assert.equal(explicitOverride.isEnabled(), true);
+    assert.equal(explicitOverride.env(), 'test');
+  });
+
+  it('honors an explicit APP_TRACKING_ENV on origins that fail closed when inferred', () => {
+    const baseProdContainer: NodeJS.ProcessEnv = {
+      NODE_ENV: 'production',
+      APP_TRACKING_ENABLED: '1',
+      APP_POSTHOG_TOKEN: 'phc_prod_valid_key',
+      APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+    };
+
+    const optedInDevelopment = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173',
+      APP_TRACKING_ENV: 'development',
+    });
+    assert.equal(optedInDevelopment.isEnabled(), true);
+    assert.equal(optedInDevelopment.env(), 'development');
+
+    const optedInTestOnPlaceholder = createCloudTracking('1.0.0', {
+      ...baseProdContainer,
+      APP_PUBLIC_ORIGIN: 'https://motion.example.com',
+      APP_TRACKING_ENV: 'test',
+    });
+    assert.equal(optedInTestOnPlaceholder.isEnabled(), true);
+    assert.equal(optedInTestOnPlaceholder.env(), 'test');
   });
 
   it('alerts and disables on unregistered APP_TRACKING_ENV (e.g. staging)', () => {
@@ -3212,23 +3375,77 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     };
     assert.doesNotThrow(() => parseConfig(baseProdEnv));
 
-    // Enabling a sink in production without APP_TRACKING_ENV must still fail closed.
-    const activeSinkMissingEnv: NodeJS.ProcessEnv = {
+    // Enabling a sink in production without APP_TRACKING_ENV infers from APP_PUBLIC_ORIGIN (no startup crash).
+    const activeSinkInferredProd: NodeJS.ProcessEnv = {
       ...baseProdEnv,
       APP_TRACKING_ENABLED: '1',
       APP_POSTHOG_TOKEN: ['phc', 'testtoken123456'].join('_'),
       APP_TRACERT_SPM_A: 'a1234',
       APP_TRACKING_ENV: '',
     };
-    assert.throws(() => parseConfig(activeSinkMissingEnv), /Missing APP_TRACKING_ENV/);
+    assert.doesNotThrow(() => parseConfig(activeSinkInferredProd));
+    const inferredProdTracking = createCloudTracking('1.0.0', activeSinkInferredProd);
+    assert.equal(inferredProdTracking.isEnabled(), true);
+    assert.equal(inferredProdTracking.env(), 'production');
 
-    // Emergency kill switches (APP_TELEMETRY=0 or DO_NOT_TRACK=1) disable sinks cleanly at boot even when APP_TRACKING_ENV is unset.
-    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingEnv, APP_TELEMETRY: '0' }));
-    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingEnv, DO_NOT_TRACK: '1' }));
+    // Test origin without APP_TRACKING_ENV infers test cleanly.
+    const activeSinkInferredTest: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_PUBLIC_ORIGIN: 'https://test.opengame.example.test',
+    };
+    assert.doesNotThrow(() => parseConfig(activeSinkInferredTest));
+    const inferredTestTracking = createCloudTracking('1.0.0', activeSinkInferredTest, {
+      onInferredTestOrigin: () => {},
+    });
+    assert.equal(inferredTestTracking.isEnabled(), true);
+    assert.equal(inferredTestTracking.env(), 'test');
+
+    // Loopback, non-HTTPS, and placeholder origins fail closed unless APP_TRACKING_ENV is explicit.
+    for (const ambiguousOrigin of [
+      'http://127.0.0.1:4173',
+      'http://apps.open-design.ai',
+      'https://motion.example.com',
+    ]) {
+      const ambiguousEnv: NodeJS.ProcessEnv = { ...activeSinkInferredProd, APP_PUBLIC_ORIGIN: ambiguousOrigin };
+      assert.throws(() => parseConfig(ambiguousEnv), /Missing APP_TRACKING_ENV/, ambiguousOrigin);
+    }
+    assert.doesNotThrow(() =>
+      parseConfig({ ...activeSinkInferredProd, APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173', APP_TRACKING_ENV: 'development' }),
+    );
+    assert.doesNotThrow(() =>
+      parseConfig({ ...activeSinkInferredProd, APP_PUBLIC_ORIGIN: 'https://motion.example.com', APP_TRACKING_ENV: 'test' }),
+    );
+
+    // Enabling a sink in production with NO APP_TRACKING_ENV and NO APP_PUBLIC_ORIGIN still fails closed.
+    const activeSinkMissingAllEnvSignals: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_PUBLIC_ORIGIN: undefined,
+    };
+    assert.throws(() => parseConfig(activeSinkMissingAllEnvSignals), /Missing APP_TRACKING_ENV/);
+
+    // Emergency kill switches (APP_TELEMETRY=0 or DO_NOT_TRACK=1) and disabled tracking bypass key-isolation checks cleanly at boot.
+    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingAllEnvSignals, APP_TELEMETRY: '0' }));
+    assert.doesNotThrow(() => parseConfig({ ...activeSinkMissingAllEnvSignals, DO_NOT_TRACK: '1' }));
+    const mismatchedKeyEnv: NodeJS.ProcessEnv = {
+      ...activeSinkInferredProd,
+      APP_POSTHOG_TOKEN: 'phc_nonprod_key',
+      APP_TRACKING_PROD_API_KEY: 'phc_prod_key',
+      APP_TRACKING_NONPROD_API_KEY: 'phc_nonprod_key',
+    };
+    assert.throws(() => parseConfig(mismatchedKeyEnv), /Tracking key isolation violation/);
+    assert.doesNotThrow(() => parseConfig({ ...mismatchedKeyEnv, APP_TELEMETRY: '0' }));
+    assert.doesNotThrow(() => parseConfig({ ...mismatchedKeyEnv, DO_NOT_TRACK: '1' }));
+    assert.doesNotThrow(() =>
+      parseConfig({ ...mismatchedKeyEnv, APP_TRACKING_ENABLED: '0', APP_TRACERT_SPM_A: '' }),
+    );
+    // Tracert-only with APP_TRACKING_ENABLED=0 must not trip PostHog activeApiKey mismatch.
+    assert.doesNotThrow(() =>
+      parseConfig({ ...mismatchedKeyEnv, APP_TRACKING_ENABLED: '0', APP_TRACERT_SPM_A: 'a1234' }),
+    );
 
     // Explicitly invalid APP_TRACKING_ENV still fails closed even under emergency opt-out.
     assert.throws(
-      () => parseConfig({ ...activeSinkMissingEnv, APP_TELEMETRY: '0', APP_TRACKING_ENV: 'staging' }),
+      () => parseConfig({ ...activeSinkMissingAllEnvSignals, APP_TELEMETRY: '0', APP_TRACKING_ENV: 'staging' }),
       /Unregistered APP_TRACKING_ENV/,
     );
 
@@ -3705,7 +3922,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(exRes.status, 200);
     assert.equal(exchangeRequests.length, 1);
     const exReq = exchangeRequests[0]!;
-    assert.equal(exReq.body.surface, 'cloud_web');
+    assert.equal(exReq.body.surface, 'motion_web');
     assert.equal(exReq.headers.get('x-od-surface'), 'cloud_web');
     assert.equal(exReq.headers.get('x-od-device-id'), null);
     assert.equal((exReq.body.attribution as Record<string, unknown> | undefined)?.deviceId, undefined);
@@ -4934,6 +5151,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     const ports = createMcpDomainPorts({
       db: {} as Database,
       storage: {} as StoragePort,
+      queues: {} as never,
       config,
       runtimeRoot: process.cwd(),
       authStore: new InMemoryAuthStore(),
@@ -6496,5 +6714,232 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       );
       assert.equal(ev.properties.workspace_id ?? null, null);
     }
+  });
+});
+
+describe('local-agent UTM attribution for Cloud URLs', () => {
+  it('resolves canonical mainstream agents, preserves emerging agent slugs, and rejects PII/secrets', () => {
+    assert.equal(resolveLocalAgentUtmCampaign('claude-code/1.2.0'), 'claude');
+    assert.equal(resolveLocalAgentUtmCampaign('Codex CLI'), 'codex');
+    assert.equal(resolveLocalAgentUtmCampaign('WorkBuddy Desktop'), 'workbuddy');
+    assert.equal(resolveLocalAgentUtmCampaign('cursor'), 'cursor');
+    assert.equal(resolveLocalAgentUtmCampaign('OpenCode'), 'opencode');
+    assert.equal(resolveLocalAgentUtmCampaign('antigravity-ide'), 'antigravity');
+    assert.equal(resolveLocalAgentUtmCampaign('Windsurf'), 'windsurf');
+    assert.equal(resolveLocalAgentUtmCampaign('CodeBuddy-CLI'), 'codebuddy-cli');
+    assert.equal(resolveLocalAgentUtmCampaign('Trae Agent'), 'trae_agent');
+    assert.equal(resolveLocalAgentUtmCampaign(''), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign(null), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign(undefined), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('user@example.com'), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('https://evil.example/agent'), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('sk-1234567890abcdef1234567890'), 'other');
+  });
+
+  it('appends UTM params to absolute and relative URLs while preserving hashes and caller-owned utm_source', () => {
+    const editorTagged = appendLocalAgentUtm('https://apps.open-design.ai/editor/p1?session=s1&embed=1#project/p1', {
+      clientName: 'WorkBuddy/1.0',
+      medium: 'mcp',
+      content: 'motion_editor',
+    });
+    const parsedEditor = new URL(editorTagged);
+    assert.equal(parsedEditor.pathname, '/editor/p1');
+    assert.equal(parsedEditor.hash, '#project/p1');
+    assert.equal(parsedEditor.searchParams.get('session'), 's1');
+    assert.equal(parsedEditor.searchParams.get('embed'), '1');
+    assert.equal(parsedEditor.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(parsedEditor.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(parsedEditor.searchParams.get('utm_campaign'), 'workbuddy');
+    assert.equal(parsedEditor.searchParams.get('utm_content'), 'motion_editor');
+
+    const relativeTagged = appendLocalAgentUtm('/mcp-setup?host=mcp', {
+      clientName: 'workbuddy',
+      medium: 'connect_guide',
+      content: 'connect_guide',
+    });
+    assert.equal(
+      relativeTagged,
+      '/mcp-setup?host=mcp&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=workbuddy&utm_content=connect_guide',
+    );
+
+    const existingForeign = 'https://apps.open-design.ai/explore?utm_source=twitter&utm_campaign=launch';
+    assert.equal(
+      appendLocalAgentUtm(existingForeign, {
+        clientName: 'codex',
+        medium: 'mcp',
+        content: 'explore',
+      }),
+      existingForeign,
+    );
+  });
+
+  it('tags external MCP preview URLs with client identity while excluding internal pilot_turn and web callers', async () => {
+    assert.deepEqual(
+      resolveExternalMcpUtm(
+        { authMethod: 'oauth_bearer', entry: 'mcp', clientId: 'oauth-client-1' },
+        { clientName: 'WorkBuddy' },
+        'motion_editor',
+      ),
+      { clientName: 'WorkBuddy', medium: 'mcp', content: 'motion_editor' },
+    );
+    assert.equal(
+      resolveExternalMcpUtm(
+        { authMethod: 'pilot_turn', entry: 'mcp', clientId: 'pilot' },
+        { clientName: 'codex' },
+        'motion_editor',
+      ),
+      undefined,
+    );
+    assert.equal(
+      resolveExternalMcpUtm(
+        { authMethod: 'session_cookie', entry: 'web', clientId: null },
+        undefined,
+        'templates',
+      ),
+      undefined,
+    );
+
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const fakeProject = {
+      id: randomUUID(),
+      sessionId: randomUUID(),
+      revision: 'rev-1',
+      currentVersionId: 'ver-1',
+    };
+    const ports = createMcpDomainPorts({
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: {} as never,
+      config,
+      runtimeRoot: process.cwd(),
+      authStore: new InMemoryAuthStore(),
+      workspace: {
+        getCatalog: async () => ({ activeId: fakeProject.id }),
+        getProject: async () => fakeProject,
+        selectProject: async () => fakeProject,
+      } as never,
+      history: {} as never,
+      files: {} as never,
+      assets: {} as never,
+      assetNames: {} as never,
+      exports: {} as never,
+      workRounds: {} as never,
+      archives: {} as never,
+      catalog: {} as never,
+      importAssets: {} as never,
+      gateway: new MockModelGateway(),
+      mediaJobs: {} as never,
+    });
+    const dispatcher = new McpToolDispatcher(config, ports);
+    const externalAuth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      role: 'editor',
+      scopes: ['projects:read', 'projects:write', 'mcp:tools'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'oauth-fallback',
+    };
+    const pilotAuth: AuthContext = {
+      ...externalAuth,
+      authMethod: 'pilot_turn',
+    };
+
+    const extTemplates = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { target: 'templates' },
+      { auth: externalAuth, clientName: 'WorkBuddy', supportsMcpAppsUi: false },
+    );
+    assert.equal(extTemplates.isError, undefined);
+    const extTemplatesUrl = new URL(String(extTemplates.structuredContent?.previewUrl ?? ''));
+    assert.equal(extTemplatesUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_campaign'), 'workbuddy');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_content'), 'templates');
+
+    const extProject = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { projectId: fakeProject.id },
+      { auth: externalAuth, clientName: 'claude-code', supportsMcpAppsUi: false },
+    );
+    assert.equal(extProject.isError, undefined, JSON.stringify(extProject));
+    const extProjectPreviewUrl = new URL(String(extProject.structuredContent?.previewUrl ?? ''));
+    const extProjectSessionUrl = new URL(String(extProject.structuredContent?.sessionUrl ?? ''));
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_campaign'), 'claude');
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_content'), 'motion_editor');
+    assert.equal(extProjectPreviewUrl.hash, `#project/${fakeProject.id}`);
+    assert.equal(extProjectSessionUrl.searchParams.get('utm_campaign'), 'claude');
+
+    const pilotProject = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { projectId: fakeProject.id },
+      { auth: pilotAuth, clientName: 'pilot', supportsMcpAppsUi: false },
+    );
+    assert.equal(pilotProject.isError, undefined);
+    const pilotProjectUrl = new URL(String(pilotProject.structuredContent?.previewUrl ?? ''));
+    assert.equal(pilotProjectUrl.searchParams.get('utm_source'), null);
+    assert.equal(pilotProjectUrl.searchParams.get('utm_campaign'), null);
+  });
+
+  it('redirects /connect/guide HTML visits to /mcp-setup with local-agent UTM while preserving host and caller UTM', async () => {
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const { app } = createApiApp({
+      config,
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: { enqueueRender: async () => ({ jobId: 'j1' }), enqueueMediaGenerate: async () => ({ jobId: 'j2' }) } as unknown as ApiQueuesPort,
+      eventBus: { publish: async () => {} } as unknown as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      disableWelcomeBootstrap: true,
+    });
+
+    const codexRes = await app.request('/connect/guide?host=codex', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(codexRes.status, 302);
+    assert.equal(
+      codexRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=codex&utm_content=connect_guide',
+    );
+
+    const workbuddyRes = await app.request('/connect/guide?host=workbuddy', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(workbuddyRes.status, 302);
+    assert.equal(
+      workbuddyRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=workbuddy&utm_content=connect_guide',
+    );
+
+    const foreignUtmRes = await app.request('/connect/guide?host=codex&utm_source=partner&utm_campaign=q4', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(foreignUtmRes.status, 302);
+    assert.equal(
+      foreignUtmRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=partner&utm_campaign=q4',
+    );
   });
 });

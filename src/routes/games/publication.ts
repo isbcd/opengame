@@ -23,6 +23,13 @@ import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
 import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
 
+/** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
+const SHARE_NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+} as const;
+
 export const gameRequestContext: MiddlewareHandler<AuthEnv> = (c, next) =>
   withGameRequestHeaders(c.req.raw.headers, next);
 
@@ -61,7 +68,7 @@ function publicationRouter() {
     }
     if (!(error instanceof CloudError)) throw error;
     if (error.status === 423) c.header('Retry-After', String(error.details?.retryAfterSeconds ?? 3));
-    return c.json(error.toJSON(), error.status as ContentfulStatusCode, { 'Cache-Control': 'no-store' });
+    return c.json(error.toJSON(), error.status as ContentfulStatusCode, SHARE_NO_STORE_HEADERS);
   });
   return router;
 }
@@ -331,8 +338,15 @@ async function readBoundedRequestBody(req: Request, maxBytes: number): Promise<U
  * 1. Sandboxed shares send `Origin: null`, which Tracert Collector rejects with `403 ORIGIN_NOT_ALLOWED`.
  *    Relaying server-to-server omits `Origin: null` and cookies cleanly.
  * 2. Keeps requests on the share host (`/t/events`, no `analytics` keyword) to avoid AdBlocker drops.
- * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, `1..100` batch entries, and `<= 48 KiB`
+ * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, optional top-level `scope_id`
+ *    (non-empty string, <= 128 chars, no control chars), `1..100` batch entries, and `<= 48 KiB`
  *    so the route cannot be abused as an open proxy.
+ *
+ * Note on `scope_id` trust model:
+ * Just like direct browser ingestion to Tracert Collector v1 (where `spmA: 5` is a public write-only
+ * site ID), `scope_id` is client-asserted and validated for syntax/bounds only — the relay runs on the
+ * hot unauthenticated beacon path before session/DB resolution and intentionally does not perform a
+ * per-beacon publication ownership lookup.
  */
 export function tracertRelayRoutes(options: {
   spmA: number;
@@ -402,6 +416,19 @@ export function tracertRelayRoutes(options: {
         headers: { ...headers, 'Content-Type': 'application/json' },
       });
     }
+    if (record.scope_id !== undefined) {
+      if (
+        typeof record.scope_id !== 'string'
+        || record.scope_id.trim().length === 0
+        || record.scope_id.length > 128
+        || /[\u0000-\u001f\u007f]/.test(record.scope_id)
+      ) {
+        return new Response(JSON.stringify({ code: 'INVALID_SCOPE_ID' }), {
+          status: 400,
+          headers: { ...headers, 'Content-Type': 'application/json' },
+        });
+      }
+    }
     if (record.batch.length === 0 || record.batch.length > MAX_RELAY_BATCH_EVENTS) {
       return new Response(JSON.stringify({ code: 'INVALID_BATCH_SIZE' }), {
         status: 400,
@@ -424,11 +451,18 @@ export function tracertRelayRoutes(options: {
       }
     }
 
+    const forwardPayload: Record<string, unknown> = {
+      schema_version: 1,
+      spmA: record.spmA,
+      ...(typeof record.scope_id === 'string' ? { scope_id: record.scope_id } : {}),
+      batch: record.batch,
+    };
+
     try {
       const upstreamRes = await fetchImpl(upstream, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(forwardPayload),
         signal: AbortSignal.timeout(RELAY_UPSTREAM_TIMEOUT_MS),
       });
       await upstreamRes.body?.cancel().catch(() => undefined);
@@ -487,7 +521,9 @@ export function publicPreviewRoutes(
   router.use('*', async (c, next) => {
     c.header('Origin-Agent-Cluster', '?1');
     c.header('Content-Security-Policy', "sandbox; default-src 'none'");
-    c.header('Cache-Control', 'no-store');
+    c.header('Cache-Control', SHARE_NO_STORE_HEADERS['Cache-Control']);
+    c.header('CDN-Cache-Control', SHARE_NO_STORE_HEADERS['CDN-Cache-Control']);
+    c.header('Cloudflare-CDN-Cache-Control', SHARE_NO_STORE_HEADERS['Cloudflare-CDN-Cache-Control']);
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
     await next();
@@ -666,7 +702,7 @@ export function publicPreviewRoutes(
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, 'Cache-Control': 'no-store',
+      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, ...SHARE_NO_STORE_HEADERS,
       'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer', 'Origin-Agent-Cluster': '?1',
     } });

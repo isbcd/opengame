@@ -35,10 +35,13 @@ import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from 
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
@@ -109,7 +112,7 @@ function isWorkItem(message: SuperAgentMessage): boolean {
 }
 
 function isFailedGameValidation(event?: SuperAgentToolEvent): boolean {
-  if (!event || event.status === 'running') return false;
+  if (!event || event.status === 'running' || event.status === 'blocked') return false;
   if (event.validation !== undefined) return event.validation.passed === false;
   const parsedArgs = parseToolInputArgs(event.inputPreview);
   return (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview, parsedArgs)) === false;
@@ -147,6 +150,7 @@ function resolveLiveTurnStatusText(
 function categoryIcon(category: SuperAgentToolCategory | undefined, status: SuperAgentToolEvent['status']): string {
   if (status === 'running') return 'loader-4-line';
   if (status === 'failed') return 'error-warning-line';
+  if (status === 'blocked') return 'shield-check-line';
   switch (category) {
     case 'command':
       return 'terminal-box-fill';
@@ -1014,7 +1018,7 @@ function ToolStepRow({
       : t(ev.label || message.text);
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
-    : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
+    : ev.status === 'blocked' && ev.summary ? t(ev.summary) : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
   const showExitPill = ev.exitCode !== undefined && !(isMemoryProbe && ev.exitCode === 0);
 
   const headerContent = (
@@ -2511,6 +2515,16 @@ export function ExecutionTimeline({
               onOpenFilePath={onOpenFilePath}
             />
 
+            {[...new Set(turn.workItems.flatMap(item =>
+              item.toolEvent?.status === 'blocked' && item.toolEvent.summary ? [item.toolEvent.summary] : [],
+            ))].map(summary => (
+              <article key={summary} className="om-sa-message" data-role="assistant" role="status">
+                <div className="om-sa-message-body">
+                  <div className="om-sa-assistant-content"><p>{t(summary)}</p></div>
+                </div>
+              </article>
+            ))}
+
             {(() => {
               const storeImages = taptapStoreImages(turn.workItems, turn.artifacts);
               const otherArtifacts = storeImages
@@ -3226,6 +3240,7 @@ export function GateActionCard({
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const meta = actionCardMeta(card);
   const hookId = actionCardHookId(card.kind);
@@ -3241,13 +3256,25 @@ export function GateActionCard({
       entry_id: entryId,
       ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
     });
+    trackV2ElementViewed(
+      {
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId(hookId),
+        entry_id: entryId,
+      },
+      { studio: 'game' },
+    );
   }, [hookId, entryId, campaign]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp });
+  const { account } = useAccountSummary({ eager: isTopUp || isConcurrency });
+  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
+  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
@@ -3257,11 +3284,22 @@ export function GateActionCard({
 
   function handleTrigger() {
     if (hookId) {
+      const isSignIn = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
       reportEntitlementGateClick(
         'creative_studio',
-        card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
+        isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+      trackV2ElementClicked(
+        {
+          page: 'chat',
+          area: 'entitlement_gate',
+          element: isSignIn ? 'sign_in' : isTopUp ? 'recharge' : 'upgrade',
+          hook_id: normalizeHookId(hookId),
+          entry_id: entryId,
+        },
+        { studio: 'game' },
       );
     }
     if (isTopUp) {
@@ -3328,6 +3366,16 @@ export function GateActionCard({
         'view_running_tasks',
         hookId,
         { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+      trackV2ElementClicked(
+        {
+          page: 'chat',
+          area: 'entitlement_gate',
+          element: 'cta_secondary',
+          hook_id: normalizeHookId(hookId),
+          entry_id: entryId,
+        },
+        { studio: 'game' },
       );
     }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
@@ -3446,8 +3494,8 @@ export function GateActionCard({
               </div>
             )}
             <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+              <span>{t('Queue status')}</span>
+              <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
         </div>
@@ -3462,16 +3510,18 @@ export function GateActionCard({
             >
               {t('View running tasks')}
             </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{ctaLabel}</span>
-            </Button>
+            {!isTopConcurrencyPlan && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{ctaLabel}</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -3515,7 +3565,7 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            {onOpenSettings && (
+            {onOpenSettings && modelProvidersEnabled && (
               <Button
                 variant="plain"
                 type="button"

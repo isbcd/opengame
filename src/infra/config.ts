@@ -13,8 +13,9 @@ import {
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
-import { resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
+import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -48,18 +49,33 @@ const renderCaptureWorkersEnv = z.preprocess((value) => {
   return value;
 }, z.union([z.literal('auto'), z.number().int().min(1).max(8)]));
 
+const pgStatementTimeoutEnv = z.preprocess((value) => {
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  return value;
+}, z.coerce.number().int().refine((value) => value === 0 || value >= 1000, {
+  message: 'PG_STATEMENT_TIMEOUT_MS must be 0 or an integer >= 1000',
+}).default(30_000));
+
 /** Default hard limit of one Pilot turn in minutes (OPEND-6261). */
 export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 60;
+
+const NON_PROD_CLOUD_TRACKING_ENVS = new Set(['test', 'staging', 'development', 'preview']);
 
 const rawConfigSchema = z.object({
   // Core service
   APP_PRODUCT: z.enum(['openmotion', 'opengame']),
+  APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
+  STUDIO_CSP_ENFORCE: booleanEnv.optional(),
+  AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
+  AMR_EMBEDDED_AUTH_ORIGIN: optionalUrl,
+  AMR_EMBEDDED_AUTH_CLIENT_ID: optionalNonEmptyString,
+  AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   PRISM_CONTENT_ENV: z.preprocess(value => value === '' ? undefined : value, z.enum(['dev', 'prod']).optional()),
   PRISM_PUBLIC_ORIGIN: optionalUrl,
   CATALOG_FILMSTRIP_AUTO_BAKE: booleanEnv.default(true),
@@ -68,7 +84,10 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  NODE_ENV: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.enum(['development', 'test', 'production']).default('development'),
+  ),
   WORKER_ROLE: z.enum(['api', 'media', 'render']).default('api'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 
@@ -81,6 +100,7 @@ const rawConfigSchema = z.object({
   // Postgres
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   PG_POOL_MAX: z.coerce.number().int().min(1).max(200).default(20),
+  PG_STATEMENT_TIMEOUT_MS: pgStatementTimeoutEnv,
 
   // Redis
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
@@ -130,6 +150,7 @@ const rawConfigSchema = z.object({
 
   // Unified OpenDesign Model Gateway & AMR Identity
   MODEL_GATEWAY_MODE: z.enum(['opendesign', 'mock']).default('opendesign'),
+  PILOT_URLS: optionalNonEmptyString,
   AMR_API_INTERNAL_URL: optionalUrl,
   OPENGAME_INTERNAL_API_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Pilot's confidential OAuth client: it refreshes each turn's OpenGame MCP tokens at `POST /oauth/token` (OPEND-6188).
@@ -214,6 +235,7 @@ function cloudInput(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...env,
     APP_PRODUCT: product,
+    APP_DEPLOYMENT_MODE: runtime.raw('deploymentMode')?.trim().toLowerCase() || undefined,
     PRISM_CONTENT_ENV: env.PRISM_CONTENT_ENV || inheritedEnv,
     PRISM_PUBLIC_ORIGIN: env.PRISM_PUBLIC_ORIGIN?.trim() || (inheritedEnv && prismPublicOrigin(inheritedEnv)),
     APP_PUBLIC_ORIGIN: runtime.raw('publicOrigin'),
@@ -247,6 +269,63 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   if (Boolean(config.PILOT_OAUTH_CLIENT_ID) !== Boolean(config.PILOT_OAUTH_CLIENT_SECRET)) {
     throw new Error('INVALID_CONFIG: PILOT_OAUTH_CLIENT_ID and PILOT_OAUTH_CLIENT_SECRET must be set together.');
+  }
+
+  // Fail-closed production cloud startup latch: forbid dev/eval/mock overrides and unencrypted/unauthenticated Pilot grants.
+  // In cloud mode, default to fail-closed production enforcement unless explicitly opted into a non-production
+  // environment via APP_TRACKING_ENV (test/staging/development/preview) or an explicit non-prod NODE_ENV (development/test).
+  const normalizedTrackingEnv = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
+  const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
+  const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
+  // Test deployments exercise the enforcing policy before production opts in.
+  config.STUDIO_CSP_ENFORCE ??= config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
+  if (config.STUDIO_CSP_ENFORCE && !hasIsolatedStudioContentOrigins(config)) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
+  }
+  if (config.AMR_EMBEDDED_AUTH_ENABLED && (
+    !config.STUDIO_CSP_ENFORCE || !hasIsolatedStudioContentOrigins(config) ||
+    !normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) ||
+    !config.AMR_EMBEDDED_AUTH_CLIENT_ID || !config.AMR_EMBEDDED_AUTH_CLIENT_SECRET ||
+    config.AUTH_MODE !== 'oidc' || !config.OPENGAME_INTERNAL_API_TOKEN ||
+    !(config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY) || config.TRUST_PROXY_HOPS <= 0
+  )) throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires approved HTTPS isolation, enforcing CSP, enrolled AMR and Pilot service credentials, and trusted ingress.');
+  const isProductionCloud =
+    config.APP_DEPLOYMENT_MODE === 'cloud' &&
+    (
+      normalizedTrackingEnv === 'production' ||
+      normalizedTrackingEnv === 'prod' ||
+      (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
+    );
+  if (isProductionCloud) {
+    if (config.ALLOW_INSECURE_DEV_AUTH === true) {
+      throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
+    }
+    if (config.PAT_AUTH_ENABLED === true) {
+      throw new Error('INVALID_CONFIG: PAT_AUTH_ENABLED cannot be enabled in production cloud mode.');
+    }
+    if (config.AUTH_MODE !== 'oidc') {
+      throw new Error('INVALID_CONFIG: AUTH_MODE must be oidc in production cloud mode.');
+    }
+    if (config.MODEL_GATEWAY_MODE === 'mock') {
+      throw new Error('INVALID_CONFIG: MODEL_GATEWAY_MODE=mock cannot be used in production cloud mode.');
+    }
+    if (config.APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE === true) {
+      throw new Error('INVALID_CONFIG: APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE cannot be enabled in production cloud mode.');
+    }
+    if (config.APP_GAME_ARCHIVE_IMPORT_ENABLED === true) {
+      throw new Error('INVALID_CONFIG: APP_GAME_ARCHIVE_IMPORT_ENABLED cannot be enabled in production cloud mode.');
+    }
+    const hasPilotUrls = Boolean(config.PILOT_URLS?.split(',').some((entry) => entry.trim().length > 0));
+    if (hasPilotUrls && !config.PILOT_GRANT_ENCRYPTION_KEY) {
+      throw new Error(
+        'INVALID_CONFIG: PILOT_GRANT_ENCRYPTION_KEY is required in production cloud mode when PILOT_URLS is configured.',
+      );
+    }
+    if (hasPilotUrls && !config.PILOT_OAUTH_CLIENT_SECRET) {
+      throw new Error(
+        'INVALID_CONFIG: PILOT_OAUTH_CLIENT_SECRET is required in production cloud mode when PILOT_URLS is configured.',
+      );
+    }
   }
 
   // Hard production safety latch: never allow dev auth bypass in production unless explicitly overridden.
@@ -304,15 +383,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
   const posthogToken = runtimeVars.get('posthogToken') || runtimeVars.get('posthogKey') || '';
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
-  const hasTrackingSink =
-    !trackingLockedOff &&
-    (Boolean(config.APP_TRACERT_SPM_A) ||
-      ((trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken)));
+  const posthogRequested =
+    !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
+  const hasTrackingSink = !trackingLockedOff && (Boolean(config.APP_TRACERT_SPM_A) || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,
+    publicOrigin: runtimeVars.raw('publicOrigin'),
+    prodHostAllowlist: parseProdHostList(config.APP_TRACKING_PROD_HOSTS),
     hasAnySinkConfigured: hasTrackingSink,
-    activeApiKey: posthogToken || undefined,
+    activeApiKey: posthogRequested ? posthogToken : undefined,
     prodApiKey: config.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: config.APP_TRACKING_NONPROD_API_KEY,
   });
@@ -342,6 +422,21 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...config,
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
+  });
+}
+
+/** A credential-bearing app must not share its cookie hostname with executable user content. */
+export function hasIsolatedStudioContentOrigins(config: Pick<AppConfig,
+  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'WEB_PUBLISH_PUBLIC_ORIGIN' | 'APP_GAME_PREVIEW_ORIGIN'
+>): boolean {
+  const app = normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN);
+  const preview = normalizeStrictHttpsCspOrigin(config.PREVIEW_PUBLIC_ORIGIN);
+  if (!app || !preview) return false;
+  const hostname = new URL(app).hostname;
+  const contentOrigins = [preview, config.WEB_PUBLISH_PUBLIC_ORIGIN, config.APP_GAME_PREVIEW_ORIGIN].filter((origin): origin is string => Boolean(origin));
+  return contentOrigins.every(raw => {
+    const origin = normalizeStrictHttpsCspOrigin(raw);
+    return origin !== null && new URL(origin).hostname !== hostname;
   });
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Queue, QueueEvents, type JobsOptions } from 'bullmq';
+import { Queue, QueueEvents, type Job, type JobsOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
@@ -84,6 +84,12 @@ export function buildRenderThumbnailJobId(
   return `thumb__${workspaceId}__${projectId}__${cacheKey}`;
 }
 
+/** One record job per trailer run, so a repeated enqueue of the same run is deduplicated (OPEND-6533). */
+export function gameTrailerRecordJobId(runId: string): string {
+  // BullMQ v5 rejects custom jobIds containing ':'.
+  return `trailer__${runId}`;
+}
+
 export function buildCatalogFilmstripJobId(
   formatVersion: number,
   templateBakeHash: string,
@@ -153,10 +159,25 @@ export function buildWaveformPeaksJobId(workspaceId: string, sha256: string): st
   return `waveform__${workspaceId}__${sha256}`;
 }
 
+/**
+ * One `extract_asset_read` job per pinned version and selection: a repeated read attaches to the job still
+ * running, or reuses the previews of the one that finished, instead of decoding the same frames again.
+ */
+export function buildAssetReadJobId(workspaceId: string, versionId: string, selection: unknown): string {
+  const key = createHash('sha256').update(JSON.stringify(selection)).digest('hex').slice(0, 16);
+  return `read__${workspaceId}__${versionId}__${key}`;
+}
+
 const DERIVED_DEDUPE_JOB_PREFIXES = ['probe__', 'imgthumb__', 'sprite__', 'waveform__', 'proxy__'] as const;
 
 function isDerivedDedupeJobId(jobId: string | undefined): boolean {
   return Boolean(jobId && DERIVED_DEDUPE_JOB_PREFIXES.some((prefix) => jobId.startsWith(prefix)));
+}
+
+/** Retained states that a re-enqueue clears; a finished asset read keeps its result for the next read. */
+function staleRetainedStates(jobId: string | undefined): string[] {
+  if (isDerivedDedupeJobId(jobId)) return ['completed', 'failed'];
+  return jobId?.startsWith('read__') ? ['failed'] : [];
 }
 
 function defaultMediaIngestPriority(name: MediaIngestJobName): number {
@@ -185,6 +206,8 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
   }
 }
 
+const MAX_MEDIA_INGEST_WAITERS = 256;
+
 export class QueueService {
   readonly mediaIngest: Queue;
   readonly mediaGenerate: Queue;
@@ -192,6 +215,7 @@ export class QueueService {
   readonly blobGc: Queue;
   private readonly redisUrl: string;
   private readonly connection: Redis;
+  private mediaIngestEvents?: { events: QueueEvents; close: () => Promise<void> };
 
   constructor(redisUrl: string) {
     this.redisUrl = redisUrl;
@@ -260,12 +284,13 @@ export class QueueService {
                   : undefined;
     const jobId = options?.jobId ?? defaultJobId;
     // BullMQ silently ignores add() when a terminal job with the same custom jobId is still retained.
-    // Clear terminal derived jobs on explicit re-enqueue while keeping active/waiting jobs deduplicated.
-    if (jobId && isDerivedDedupeJobId(jobId)) {
+    // Clear stale terminal jobs on explicit re-enqueue while keeping active/waiting jobs deduplicated.
+    const staleStates = staleRetainedStates(jobId);
+    if (jobId && staleStates.length) {
       const existing = await this.mediaIngest.getJob(jobId).catch(() => undefined);
       if (existing) {
         const state = await existing.getState().catch(() => null);
-        if (state === 'completed' || state === 'failed') {
+        if (state && staleStates.includes(state)) {
           await existing.remove().catch(() => {});
         }
       }
@@ -319,15 +344,17 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : buildCatalogFilmstripJobId(
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
-            );
+          : name === 'game_trailer_record'
+            ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
+            : buildCatalogFilmstripJobId(
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
+              );
     // Give export renders highest priority (1), user thumbnails (5), and background catalog
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || name === 'game_trailer_record' ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.
@@ -400,7 +427,30 @@ export class QueueService {
     };
   }
 
+  /**
+   * Waits for a media-ingest job this process just queued and returns its result. One QueueEvents
+   * subscription is shared by every waiter; `ttlMs` bounds the wait and removes its listeners.
+   */
+  async waitForMediaIngestJob<T>(job: Job, ttlMs: number): Promise<T> {
+    if (!this.mediaIngestEvents) {
+      this.mediaIngestEvents = this.createQueueEvents(QUEUE_NAMES.mediaIngest);
+      // Every concurrent waiter adds listeners to the queue and the shared subscription.
+      this.mediaIngest.setMaxListeners(Math.max(this.mediaIngest.getMaxListeners(), MAX_MEDIA_INGEST_WAITERS));
+      this.mediaIngestEvents.events.setMaxListeners(Math.max(this.mediaIngestEvents.events.getMaxListeners(), MAX_MEDIA_INGEST_WAITERS));
+    }
+    await this.mediaIngestEvents.events.waitUntilReady();
+    return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
+  }
+
+  /** Removes a finished media-ingest job so the next enqueue with its jobId runs again. */
+  async removeFinishedMediaIngestJob(jobId: string): Promise<void> {
+    const job = await this.mediaIngest.getJob(jobId);
+    const state = await job?.getState();
+    if (state === 'completed' || state === 'failed') await job!.remove();
+  }
+
   async close(): Promise<void> {
+    await this.mediaIngestEvents?.close().catch(() => {});
     await Promise.allSettled([
       this.mediaIngest.close(),
       this.mediaGenerate.close(),

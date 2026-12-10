@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   buildBusinessInstructions,
   buildCloudHostEnvironment,
   buildPilotInstructions,
+  BUSINESS_INSTRUCTIONS_MAX_CHARS,
   PILOT_INSTRUCTIONS_MAX_BYTES,
   PILOT_INSTRUCTIONS_VERSION,
 } from '../gateway/cloud/pilot/instructions.ts';
@@ -16,8 +19,9 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 14);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 19);
     assert.equal(l1, buildSharedBusinessInstructions());
+    assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
     assert.ok(l1.endsWith('\n</business_instructions>'));
     assert.ok(l2.startsWith('<host_environment>\n'));
@@ -28,6 +32,13 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const fullBytes = Buffer.byteLength(full, 'utf8');
     assert.ok(l1Bytes < 4096, `Expected lean L1 (<4 KB), got ${l1Bytes} bytes`);
     assert.ok(fullBytes < PILOT_INSTRUCTIONS_MAX_BYTES, `Expected L1+L2 < ${PILOT_INSTRUCTIONS_MAX_BYTES}, got ${fullBytes}`);
+  });
+
+  it('tells the Agent to create a design project from the attached template and design system (OPEND-6489)', () => {
+    const l2 = buildCloudHostEnvironment();
+    assert.match(l2, /design project takes `title` and `scenario` instead of `prompt`/);
+    assert.match(l2, /`templateId` of an attached `design-template`/);
+    assert.match(l2, /`designSystemId` of an attached `design-system`/);
   });
 
   it('establishes neutral OpenDesign 2.0 multi-studio identity in L1 without a static deliverable routing table', () => {
@@ -42,7 +53,13 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l1, /posters and store covers/);
     assert.match(l1, /editable Motion videos/);
     assert.match(l1, /multimodal assets \(images, video, audio, 3D\)/);
-    assert.match(l1, /Default to building or refining a playable browser game when intent is ambiguous/);
+    assert.match(l1, /Skills & default-first build/);
+    assert.match(l1, /Default to building immediately/);
+    assert.match(l1, /Honor `<clarification>` in `<opendesign_turn_context>`/);
+    assert.match(l1, /consultation\/inspection and ask-first stay exempt/);
+    assert.match(l1, /Bounded clarification \(max 1 turn\)/);
+    assert.match(l1, /1 recommended default pre-selected/);
+    assert.match(l1, /Never ask a second clarifying round/);
 
     // Routing delegates strictly to L3 <available_skills> without a static skill-name routing table in L1
     assert.match(l1, /<available_skills>/);
@@ -86,7 +103,25 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /1280x720.*720x1280.*assets\/cover\.png.*capture_cover/);
     assert.match(l2, /window\.__omGame\.runSelfTests\(\)/);
     assert.match(l2, /provenance\.json.*verifier="compliance"/);
-    assert.match(l2, /action="customize".*4 MiB.*assets\/remix\/.*second time.*shelfRevision/s);
+    assert.match(l2, /action="customize".*post-write `shelfRevision`.*references\/game-remix-customize\.md/);
+    assert.doesNotMatch(l2, /ai-candy-volcano/, 'Detailed multi-part Remix tutorial must live in Tier-3 game reference, not L2');
+
+    const remixRef = readFileSync(
+      path.resolve(import.meta.dirname, '../skills-v2/game/references/game-remix-customize.md'),
+      'utf8',
+    );
+    assert.match(remixRef, /4 MiB/);
+    assert.match(remixRef, /assets\/remix\//);
+    assert.match(remixRef, /must start with `ai-`.*1–76.*Invalid drawn theme/);
+    assert.match(remixRef, /a second time.*shelfRevision/s);
+    assert.match(remixRef, /remix\.themeAi\.parts/);
+    assert.match(remixRef, /remix-state\.json/);
+
+    assert.match(l2, /Choice Card \(when clarifying & allowed\)/);
+    assert.match(l2, /opendesign-choice-card/);
+    assert.match(l2, /no `conceptArtOption`/);
+    assert.match(l2, /<clarification>no_card<\/clarification>/);
+    assert.match(l2, /<clarification>forbid<\/clarification>/);
 
     // Zero legacy tool names, zero retired skill names, zero outdated 3D/video prohibition
     assert.doesNotMatch(full, /\bopenmotion_[a-z0-9_]+\b/i);
