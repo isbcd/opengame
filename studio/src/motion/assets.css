@@ -2936,7 +2936,7 @@ video.om-step-output-art {
 }
 .om-assets-page[data-image-dock="true"] .om-image-guide {
   gap: clamp(var(--motion-space-10), 1.6vh, var(--motion-space-16));
-  padding: 0 var(--motion-space-12) var(--motion-space-16);
+  padding: clamp(var(--motion-space-16), 3cqi, var(--motion-space-32)) var(--motion-space-12) var(--motion-space-16);
   margin-block: 0 auto;
 }
 .om-assets-page[data-image-dock="true"] .om-canvas-head {
