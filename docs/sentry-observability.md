@@ -15,7 +15,7 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
   - Sentry v11 automatic PII collection (`userInfo`, `cookies`, `httpHeaders`, `httpBodies`, `urlQueryParams`) is explicitly disabled.
   - Only opaque IDs (`user.id`, `workspace_id`, `project_id`) are attached — never emails, display names, or session cookies.
   - `beforeSend` / `beforeSendTransaction` / `beforeBreadcrumb` redact `preview_token`, S3 `X-Amz-*` signatures, OAuth `code`/`state`, tokens, and emails, and strip `request.cookies` / `request.data`.
-  - By default, Studio propagates trace headers on same-origin `/api/`, `/motion-api/` and `/cloud-api/` business requests (`/cloud-api/` carries Super Agent and the other migrated API groups). Asset delivery routes that can redirect to presigned storage are excluded under all three prefixes, even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket. The Super Agent conversation stream uses `EventSource`, which carries no trace header.
+  - By default, Studio propagates trace headers on same-origin `/api/`, `/motion-api/` and `/cloud-api/` business requests (`/cloud-api/` carries Super Agent and the other migrated API groups). Asset delivery routes that can redirect to presigned storage are excluded under all three prefixes, even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket. This covers the render and export `view`, `download` and `file` routes. The Super Agent conversation stream uses `EventSource`, which carries no trace header.
   - Untrusted project previews on `PREVIEW_PUBLIC_ORIGIN` never receive the Studio bootstrap script and errors originating from `PREVIEW_PUBLIC_ORIGIN` or `/api/projects/*/preview` are dropped.
 
 ---
@@ -153,9 +153,17 @@ find studio/build -type f -name '*.map' -delete
 ### Errors & Crash Boundaries
 - Unhandled `window` errors and unhandled Promise rejections (including early-boot errors buffered while the lazy Sentry chunk downloads).
 - React ErrorBoundary crashes via `StudioErrorBoundary` (`error_boundary: StudioErrorBoundary` + `componentStack`).
-- Page and Settings render failures caught by `RouteErrorBoundary` and `SettingsSurfaceBoundary`, which recover in place. Their events carry `error_boundary` and a `route` tag on that event only, so later events are not attributed to a boundary that already recovered. The route keeps the first path segment and lowercase words; IDs and other segments become `:id`, and the query string and fragment are dropped (for example `/agent/:id`).
+- Page and Settings render failures caught by `RouteErrorBoundary` and `SettingsSurfaceBoundary`, which recover in place. Their events carry `error_boundary` and a `route` tag on that event only, so later events are not attributed to a boundary that already recovered. They are sent with strict privacy (below), because a render error can quote what the person typed.
+- Their browser diagnostics (`route_error`, `settings_error`) name the error type only, such as `TypeError`, with the React component stack. The diagnostic ZIP therefore shows no error text for these two crashes; the recovery page still shows it. Known gap: the recovery page's shared `ErrorNotice` still records an `operation_error` diagnostic with the message, as other diagnostic kinds do; removing message text from all diagnostics sent to the server is a follow-up.
 - React 19 root `onUncaughtError` / `onRecoverableError` (intentionally omitting `onCaughtError` to prevent duplicate ErrorBoundary reports).
 - Per-session cap of **50** error events to prevent runaway render loops from exhausting quota.
+
+### Strict Privacy Events
+Reports passed with `strictPrivacy` (the two boundaries above and every Super Agent failure report) are redacted in `beforeSend`, after the Lens sanitization:
+- `route` tag, `transaction` and `request.url`: the route pattern of the page, such as `/agent/:chatId` or `/settings/:section`, resolved from Studio's route table at the moment of the error; `(unresolved)` if no pattern matches. The page path and query are never sent; request headers keep `User-Agent` only.
+- Exception values: replaced by `[redacted]`, except engine messages that name code only (`Cannot read properties of undefined (reading 'x')`, `x is not a function`, `x is not defined`, `Maximum call stack size exceeded`), the number of a minified React error, and the fixed wording of a lazy chunk load failure without its URL. The error type and stack frames are kept; frame URLs lose their query.
+- Breadcrumbs: only `type`, `category`, `level`, `timestamp` and `event_id`, plus the HTTP method, status and URL without query of requests, and the route patterns a navigation went from and to. Breadcrumb messages (console lines, earlier events, clicked elements) and other data are dropped.
+- Tags and extras set by the caller are kept as given.
 
 ### Super Agent Failure Reports
 The Super Agent page reports failures the server cannot see as handled `SuperAgentFailure` events (`area: super_agent`), grouped by `['super-agent', <failure>, <error code>]`:
@@ -168,9 +176,11 @@ The Super Agent page reports failures the server cannot see as handled `SuperAge
 | `preview_load_failed` | The signed game preview URL cannot be resolved, or the game reports a failed startup or does not start within 120 seconds. Once per preview URL or frame. | `error` |
 | `stream_stalled` | A running turn (not waiting for approval) streams no change for 60 seconds. Once per turn; never after the turn ends. | `warning` |
 
-- Tags: `super_agent_failure`, `super_agent_error_code` (a server `code`, `http_<status>`, `network_error`, a closed turn code such as `TIMEOUT` or `MODEL_ERROR`, `turn_limit`, or `unknown`), `super_agent_stage`, `super_agent_engine`, `http_status`, `conversation_id`, `turn_id`. For a failed send, `turn_id` is the send's request ID, from which the server derives the turn.
+- Tags: `super_agent_failure`, `super_agent_error_code`, `super_agent_stage`, `super_agent_engine`, `http_status`, `conversation_id`, `turn_id`, `route`. For a failed send, `turn_id` is the send's request ID, from which the server derives the turn.
+- `super_agent_error_code` is one of a fixed list: the turn codes such as `TIMEOUT` or `MODEL_ERROR`, the Super Agent API codes such as `MODEL_LOCKED` or `PILOT_UNAVAILABLE`, `http_<status>`, `network_error`, `turn_limit`, `no_progress`, `retry_budget`, `access_lost`, `startup_failed`, `startup_timeout` or `unknown`. Any other code becomes `unrecognized`, in the tag and in the grouping key; add new API codes to the list in `studio/src/super-agent/superAgentObservability.ts`.
 - Extras: `request_id`, `thread_id`, `project_id`, `artifact_id`, `error_name`, `waited_seconds`, `reconnects`.
-- These events never contain user input, the error message or server response text, URLs, headers, cookies or tokens. The message is fixed per failure, and every field must match a strict ID or code pattern or it is dropped (codes become `invalid`). The details stay on the server; correlate through `conversation_id`, `turn_id` and the event's trace context.
+- These events never contain user input, the error message or server response text, URLs, headers, cookies or tokens. The message is fixed per failure; IDs must match a strict pattern and must not look like a credential (such as `amr-…`, `sk-…`, or a `token` or `secret` segment), or they are dropped; stages and engines that fail their pattern become `invalid`; and the event is sent with strict privacy. The details stay on the server; correlate through `conversation_id`, `turn_id` and the event's trace context.
+- `turn_failed`, `stream_reconnect_exhausted` and `stream_stalled` are sent at most once per conversation turn, also after switching to another conversation and back, or after the page remounts.
 
 ### Filtered Noise (Dropped Automatically)
 - `ResizeObserver loop` browser warnings.
