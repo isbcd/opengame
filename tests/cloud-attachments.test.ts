@@ -354,6 +354,7 @@ function startPilot() {
   const received: { text: string; attachments?: { uri: string }[] }[] = [];
   const mounts: { name: string; shelfProjectId: string; access: string; remount?: boolean }[] = [];
   const created = new Set<string>();
+  const sessionProjects: { name: string; shelfProjectId: string; access: string }[] = [];
   const reply = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -369,7 +370,10 @@ function startPilot() {
       return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true, inputModalities: ['text', 'image'] }] });
     }
     if (req.method === 'POST' && url.pathname === '/v1/sessions') {
-      created.add((await readBody(req)).requestId);
+      const body = await readBody(req);
+      created.add(body.requestId);
+      // Pilot mounts the projects named at creation, as it reports them back.
+      sessionProjects.push(...(body.projects ?? []));
       return reply(res, 200, { sessionId: 's-1' });
     }
     if (req.method === 'POST' && url.pathname === '/v1/sessions/s-1/inputs') {
@@ -389,14 +393,14 @@ function startPilot() {
       return reply(res, 200, { mount: mounted(mount) });
     }
     if (req.method === 'GET' && url.pathname === '/v1/sessions/s-1') {
-      return reply(res, 200, { sessionId: 's-1', mounts: [...new Map(mounts.map(mount => [mount.name, mounted(mount)])).values()] });
+      return reply(res, 200, { sessionId: 's-1', mounts: [...new Map([...sessionProjects, ...mounts].map(mount => [mount.name, mounted(mount)])).values()] });
     }
     if (url.pathname === '/v1/sessions/s-1/inputs') {
       return reply(res, 200, { requestId: url.searchParams.get('requestId'), state: 'completed', finalCursor: '1', reason: null });
     }
     return reply(res, 404, { error: { code: 'not_found' } });
   });
-  return { server, received, mounts };
+  return { server, received, mounts, sessionProjects };
 }
 
 test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fails the send before Pilot', () => fixture(async store => {
@@ -434,6 +438,11 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
     assert.ok(chatProject && chatProject !== 'p-1', 'not the workspace attachments project');
     assert.ok(shelf.has(chatProject, `.openmotion/attachments/${first.id}/levels/one/map.json`));
     assert.deepEqual(pilot.mounts, [{ name: '_attachments', shelfProjectId: chatProject, access: 'ro' }]);
+    // Without a game to write, the session gets the conversation's writable outputs project (OPEND-6755).
+    const outputsProject = shelf.projectOf('og-chat-outputs:');
+    assert.ok(outputsProject && outputsProject !== chatProject);
+    assert.deepEqual(pilot.sessionProjects, [{ name: '_outputs', shelfProjectId: outputsProject, access: 'rw' }]);
+    assert.match(sent.text, /<outputs path="\/workspace\/projects\/_outputs\/">/);
 
     const missing = { ...first, id: '00000000-0000-4000-8000-000000000999' };
     await assert.rejects(service.start(chat.id, { requestId: 'req-2', text: 'And this one', attachments: [missing] }, runtime),
