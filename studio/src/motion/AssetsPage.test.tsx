@@ -1952,7 +1952,7 @@ it('uses backLabel and onBackToSource in AssetDetailWorkspace when opened from a
   expect(onAssetRoute).not.toHaveBeenCalledWith(null, null);
 });
 
-it('uploads a local file directly from inside the unified AssetPicker modal and filters the Image gallery by model and ratio', async () => {
+it('uploads a local file directly from the image composer flyout and filters the Image gallery by model and ratio', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const sunburst = {
     id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst',
@@ -2013,10 +2013,24 @@ it('uploads a local file directly from inside the unified AssetPicker modal and 
   const picker = document.querySelector<HTMLElement>('.om-asset-picker')!;
   expect(picker.querySelector('.om-picker-upload-tile')).not.toBeNull();
   expect(picker.querySelector('.om-asset-picker-toolbar')).toBeNull();
-  const sourceLabels = [...picker.querySelectorAll('[aria-label="Source"] .om-picker-segment-btn')].map(el => el.textContent);
-  expect(sourceLabels).toEqual(['All', 'Generated', 'Uploaded']);
-  const sortLabels = [...picker.querySelectorAll('[aria-label="Sort"] .om-picker-segment-btn')].map(el => el.textContent);
-  expect(sortLabels).toEqual(['Descending', 'Ascending']);
+  const dialog = picker.closest('[role="dialog"]')!;
+  expect(document.querySelector('.om-settings-backdrop')).toBeNull();
+  expect(dialog.classList.contains('om-image-picker-flyout')).toBe(true);
+  const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.map(tab => tab.textContent)).toEqual(['Local upload', 'AI generated']);
+  expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+  await act(async () => tabs[1].click()); await flush();
+  expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+  expect(picker.querySelector('.om-picker-upload-tile')).toBeNull();
+  expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.action === 'list' && args.source === 'generated' && args.modality === 'image')).toBe(true);
+  const filterButton = [...picker.querySelectorAll('button')].find(item => item.textContent === 'Filter')!;
+  await act(async () => filterButton.click()); await flush();
+  const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(options.map(option => option.textContent)).toEqual(['Newest first', 'Oldest first', 'Name', 'Images']);
+  await act(async () => options[1].click()); await flush();
+  expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.source === 'generated' && args.sort === 'oldest')).toBe(true);
+  await act(async () => tabs[0].click()); await flush();
+  expect(picker.querySelector('.om-picker-upload-tile')).not.toBeNull();
   const uploaded = { ...fixture('picked-local'), name: 'Studio Ref' };
   vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(uploaded);
   const pickerInput = picker.querySelector<HTMLInputElement>('input[data-picker-upload="true"]')!;
