@@ -37,6 +37,44 @@ it('retains allowlisted landing values through navigation and module reload, wit
   expect(reloaded.captureLandingAttribution()).toMatchObject({ od_campaign_id: 'new_campaign', tracking_context: context });
 });
 
+it('replaces a new UTM touch as a group without losing the independent campaign and context', () => {
+  window.history.replaceState(null, '', '/explore?' + landing);
+  captureLandingAttribution();
+  window.history.replaceState(null, '', '/explore?utm_source=new_source');
+  expect(captureLandingAttribution()).toEqual({
+    od_campaign_id: 'qa_camp_02', tracking_context: context, utm_source: 'new_source',
+  });
+  window.history.replaceState(null, '', '/settings/subscription');
+  expect(captureLandingAttribution()).toEqual({
+    od_campaign_id: 'qa_camp_02', tracking_context: context, utm_source: 'new_source',
+  });
+});
+
+it('retains in-memory attribution after a storage write failure, even when reads succeed', () => {
+  const set = vi.spyOn(window.sessionStorage, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+  });
+  try {
+    window.history.replaceState(null, '', '/explore?' + landing);
+    expect(captureLandingAttribution().tracking_context).toBe(context);
+    expect(set).toHaveBeenCalled();
+    expect(window.sessionStorage.length).toBe(0);
+    window.history.replaceState(null, '', '/settings/subscription');
+    expect(captureLandingAttribution()).toEqual(Object.fromEntries(landing));
+    window.history.replaceState(null, '', '/explore?utm_source=new_source');
+    expect(captureLandingAttribution()).toEqual({
+      od_campaign_id: 'qa_camp_02', tracking_context: context, utm_source: 'new_source',
+    });
+  } finally {
+    set.mockRestore();
+  }
+  window.history.replaceState(null, '', '/settings/subscription');
+  // Recovery retries the failed write and retains the newer in-memory state.
+  expect(captureLandingAttribution()).toEqual({
+    od_campaign_id: 'qa_camp_02', tracking_context: context, utm_source: 'new_source',
+  });
+});
+
 it('keeps fallback campaign and omits invalid landing context when nothing valid arrived', () => {
   window.history.replaceState(null, '', '/explore?tracking_context=invalid&od_campaign_id=&utm_source=%0A%00&access_token=not-attribution');
   const params = new URLSearchParams({ od_campaign_id: 'black_friday_2026' });
@@ -45,6 +83,34 @@ it('keeps fallback campaign and omits invalid landing context when nothing valid
   expect(currentTrackingContext()).toBeUndefined();
   const init = { headers: { Accept: 'application/json' } };
   expect(trackingContextRequestInit('/cloud-api/games', init)).toBe(init);
+});
+
+it('omits context from storage and cross-origin game-play redirect families', () => {
+  window.history.replaceState(null, '', '/explore?' + landing);
+  captureLandingAttribution();
+  const paths = [
+    'projects/example/preview/index.html',
+    'projects/example/sprite-sheet',
+    'projects/example/image-thumbnail',
+    'projects/example/thumbnail',
+    'projects/example/renders/file',
+    'assets/example/versions/example/file',
+    'assets/example/versions/example/thumbnail',
+    'render/example/view',
+    'exports/example/download',
+    'project-archives/example/file',
+    'templates/example/source',
+    'templates/example/poster',
+    'templates/example/preview',
+    'template-source',
+    'games/example/play/index.html',
+  ];
+  for (const prefix of ['/cloud-api/', '/motion-api/']) {
+    for (const path of paths) {
+      const init = { headers: { Accept: 'application/octet-stream' } };
+      expect(trackingContextRequestInit(prefix + path + '?v=1', init)).toBe(init);
+    }
+  }
 });
 
 it('adds the same stored context to all same-origin cloud and motion API fetches without changing other headers or destinations', async () => {

@@ -1,6 +1,8 @@
 // Run after build:studio with node --test tests/studio-upgrade-attribution-browser.mjs.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import path from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -8,7 +10,7 @@ import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
 const designSystem = new URL('../packages/design-system/', import.meta.url);
-const origin = 'https://opengame.test';
+const assetRedirectPath = '/cloud-api/templates/example/preview';
 const incoming = new URLSearchParams({
   tracking_context: '22222222-2222-2222-2222-222222222222',
   od_campaign_id: 'qa_camp_02',
@@ -17,7 +19,7 @@ const incoming = new URLSearchParams({
 });
 const contentTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 
-function assertAttribution(href) {
+function assertAttribution(href, origin) {
   const url = new URL(href, origin);
   for (const [key, value] of incoming) assert.equal(url.searchParams.get(key), value, key);
   assert.equal(url.searchParams.has('access_token'), false);
@@ -29,16 +31,44 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
+  const assetRequests = [];
+  let origin, storageOrigin;
+  // Playwright does not intercept the destination of a followed redirect.
+  // Use two real loopback origins for the asset path so Chromium exercises CORS.
+  const product = createServer((req, res) => {
+    const pathname = new URL(req.url, origin).pathname;
+    if (['/explore', '/settings/subscription', '/agent', '/'].includes(pathname)) {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return;
+    }
+    if (pathname !== assetRedirectPath) { res.writeHead(404); res.end(); return; }
+    assetRequests.push({ method: req.method, headers: req.headers });
+    res.writeHead(302, { Location: storageOrigin + '/preview' });
+    res.end();
+  });
+  const storage = createServer((req, res) => {
+    assetRequests.push({ method: req.method, headers: req.headers });
+    // The storage origin permits a simple GET, but not extra request headers.
+    res.writeHead(200, { 'Access-Control-Allow-Origin': origin, 'Content-Type': 'text/plain' });
+    res.end('asset');
+  });
   try {
+    product.listen(0, '127.0.0.1');
+    storage.listen(0, '127.0.0.1');
+    await Promise.all([once(product, 'listening'), once(storage, 'listening')]);
+    origin = 'http://127.0.0.1:' + product.address().port;
+    storageOrigin = 'http://127.0.0.1:' + storage.address().port;
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en-US', serviceWorkers: 'block' });
     const apiRequests = [];
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.origin === storageOrigin) return route.continue();
       if (url.origin !== origin) return route.abort();
       const pathname = url.pathname;
       if (pathname === '/explore' || pathname === '/settings/subscription' || pathname === '/agent' || pathname === '/') {
-        return route.fulfill({ contentType: 'text/html', body: html });
+        return route.continue();
       }
       if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
         const file = pathname.startsWith('/editor-assets/') ? new URL('.' + pathname, build)
@@ -47,6 +77,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
           return route.fulfill({ contentType: contentTypes[path.extname(pathname)] || 'application/octet-stream', body: await readFile(file) });
         } catch { return route.fulfill({ status: 404 }); }
       }
+      if (pathname === assetRedirectPath) return route.continue();
       if (pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/')) {
         apiRequests.push({ pathname, headers: await request.allHeaders() });
       }
@@ -69,14 +100,14 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     // and top campaign banner are mounted on the Agent workspace.
     const hero = page.locator('a[href*="od_entry_source=explore_bf_hero"]').first();
     await hero.waitFor({ timeout: 15000 });
-    assertAttribution(await hero.getAttribute('href'));
+    assertAttribution(await hero.getAttribute('href'), origin);
     await page.goto(origin + '/agent');
     const sidebar = page.locator('a[data-layout="sidebar"]');
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();
     await sidebar.waitFor({ timeout: 15000 });
     await banner.waitFor();
-    assertAttribution(await sidebar.getAttribute('href'));
-    assertAttribution(await banner.getAttribute('href'));
+    assertAttribution(await sidebar.getAttribute('href'), origin);
+    assertAttribution(await banner.getAttribute('href'), origin);
 
     // A direct settings navigation removes the query and reloads the app.
     await page.goto(origin + '/settings/subscription');
@@ -86,7 +117,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     await upgrade.click();
     const popup = await popupPromise;
     await popup.waitForURL(origin + '/auth/upgrade-handoff?**');
-    assertAttribution(popup.url());
+    assertAttribution(popup.url(), origin);
     await popup.close();
 
     // Both real startup requests and API calls following a reload use the same context.
@@ -97,7 +128,18 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     assert.ok(apiRequests.some(row => row.pathname.startsWith('/cloud-api/')));
     assert.ok(apiRequests.some(row => row.pathname.startsWith('/motion-api/')));
     for (const request of apiRequests) assert.equal(request.headers['x-tracking-context'], incoming.get('tracking_context'), request.pathname);
+
+    // An API asset redirect must keep its simple GET when it crosses origins.
+    const asset = await page.evaluate(async path => (await fetch(path)).text(), assetRedirectPath);
+    assert.equal(asset, 'asset');
+    assert.equal(assetRequests.length, 2);
+    for (const request of assetRequests) {
+      assert.equal(request.method, 'GET');
+      assert.equal(request.headers['x-tracking-context'], undefined);
+    }
   } finally {
     await browser.close();
+    product.closeAllConnections(); storage.closeAllConnections();
+    product.close(); storage.close();
   }
 });

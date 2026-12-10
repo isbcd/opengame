@@ -192,7 +192,9 @@ Hosted Studio upgrade and subscription links additionally preserve explicit land
 from tab-scoped session storage. The incoming campaign wins over the active
 campaign default. The upgrade handoff forwards those fields on its allowlisted
 target path; both Studio API prefixes use the same stored `X-Tracking-Context`
-for same-origin fetches. This navigation attribution is separate from the
+for same-origin API fetches, excluding asset routes that can redirect to signed
+storage or an external play origin. New UTM touches replace the preceding UTM
+set. This navigation attribution is separate from the
 visit-scoped v2 analytics cookies and contains no arbitrary landing query fields.
 
 The Black Friday banner above the application header and the header **Pricing** entry link to the

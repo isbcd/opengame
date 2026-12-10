@@ -311,7 +311,7 @@ export function buildMagi2ConsolePlanUrl(
       appendLandingAttribution(target.searchParams, options?.locationHref ? parseLandingAttribution(current.searchParams) : undefined);
       // Preserve the two additional marketing keys already supported by this modal.
       for (const key of ['gclid', 'partner']) {
-        const value = current.searchParams.get(key);
+        const value = current.searchParams.get(key)?.trim();
         if (value && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value)) target.searchParams.set(key, value);
       }
       target.searchParams.set('od_bf_source_origin', current.origin);

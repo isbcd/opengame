@@ -1,11 +1,15 @@
 /** Explicit incoming marketing fields allowed on upgrade and subscription links. */
-export const LANDING_ATTRIBUTION_KEYS = [
-  'od_campaign_id',
+export const LANDING_UTM_KEYS = [
   'utm_source',
   'utm_medium',
   'utm_campaign',
   'utm_content',
   'utm_term',
+] as const;
+
+export const LANDING_ATTRIBUTION_KEYS = [
+  'od_campaign_id',
+  ...LANDING_UTM_KEYS,
   'tracking_context',
 ] as const;
 

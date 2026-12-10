@@ -1,4 +1,4 @@
-import { currentTrackingContext } from '../../../tracking/browser-attribution';
+import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { subscribePrivateSwrIdentity } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
@@ -64,11 +64,12 @@ export async function gatewayRequest<T>(
   options?: { suppressAuthRecovery?: boolean },
 ): Promise<T> {
   if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') invalidateGatewayCache();
-  const trackingContext = currentTrackingContext();
+  const endpoint = apiUrl(path);
+  const trackingContext = trackingContextForRequest(endpoint);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
-  const response = await fetch(apiUrl(path), {
+  const response = await fetch(endpoint, {
     method,
     headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
