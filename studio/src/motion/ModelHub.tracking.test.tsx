@@ -145,7 +145,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
       area: 'hub_header',
       element: 'claim_offer',
       hub_id: 'seedance-2-5',
-      campaign_id: 'black_friday_2026',
+      campaign_id: 'year_end_2026',
       hook_id: 'model_hub_bf_pill',
       entry_id: pillEntryId,
     });

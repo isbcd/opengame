@@ -90,6 +90,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
       entry_id: clickedId,
     });
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, {
+      campaignId: BLACK_FRIDAY_CAMPAIGN,
       persistAuthContext: true,
     });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
@@ -107,7 +108,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
       </time>
       <strong className="om-home-grid-campaign-title" lang="en"><span>BLACK FRIDAY</span><span>50% OFF</span></strong>
       <p>{copy.cnHeadline}</p>
-      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId)} {...pricingLinkTargetProps()}
+      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId, { campaignId: BLACK_FRIDAY_CAMPAIGN })} {...pricingLinkTargetProps()}
         onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{copy.primaryCta}</a>
     </div>
   );

@@ -4653,6 +4653,65 @@ it('opens only explicit media presentations in a mixed project for the selected 
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
 });
 
+it.each(['create response', 'live update'] as const)('waits for a playable cloud game when the draft arrives in the %s', async arrival => {
+  const id = 'dadadada-dada-4ada-8ada-dadadadadada';
+  const game: SuperAgentArtifact = {
+    id: 'game:sky', kind: 'game-project', projectId: 'sky', title: 'Sky',
+    buildPhase: 'building', revision: '1', url: '/motion-api/games/sky/play/index.html?revision=1',
+    createdAt: 2000, updatedAt: 2000,
+  };
+  const building: SuperAgentChat = {
+    ...sampleChat, id, runtimeId: 'service:pilot', engine: 'pilot', intent: 'game', state: 'running', approvals: [],
+    messages: [{ id: 'u', role: 'user', text: 'Make a game', createdAt: 1000 }],
+    activeArtifactId: game.id, artifacts: [game],
+  };
+  let snapshot = arrival === 'create response' ? building : { ...building, activeArtifactId: undefined, artifacts: [] };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') return Promise.resolve(Response.json({ conversation: snapshot, turnStarted: true }));
+    if (url === `${SUPER_AGENT_API}/chats/${id}`) return Promise.resolve(Response.json({ conversation: snapshot }));
+    return fallback(input, init);
+  };
+  const changeChat = vi.fn();
+  const viewer = () => container.querySelector('.om-sa-viewer');
+  const emit = async (next: SuperAgentChat) => {
+    snapshot = next;
+    await act(async () => {
+      for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) fn({ data: JSON.stringify(next) } as MessageEvent);
+    });
+    await flush();
+  };
+  if (arrival === 'create response') {
+    await renderNewConversation(null, changeChat);
+    await typeInComposer(getComposerEditor(container), 'Make a game');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+    await flush();
+    expect(changeChat).toHaveBeenCalledWith(id, true);
+    expect(viewer()).toBeNull();
+  }
+  await renderNewConversation(id, changeChat);
+  await emit({ ...building, updatedAt: 3000 });
+  expect(viewer()).toBeNull();
+
+  // Older cloud drafts could carry the starter's storage revision, even before validation.
+  await emit({ ...building, updatedAt: 4000, artifacts: [{ ...game, playableRevision: '1', presentedAt: 4000 }] });
+  expect(viewer()).toBeNull();
+  await act(async () => root.render(null));
+  await renderNewConversation(id, changeChat);
+  expect(viewer()).toBeNull();
+
+  const playable: SuperAgentArtifact = {
+    ...game, buildPhase: arrival === 'create response' ? 'playable_preview' : 'ready',
+    playableRevision: '2', revision: '2', url: '/motion-api/games/sky/play/index.html?revision=2', updatedAt: 5000,
+  };
+  await emit({ ...building, updatedAt: 5000, artifacts: [playable] });
+  expect(viewer()?.querySelector('iframe')?.getAttribute('src')).toContain('/games/sky/play/index.html');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  await emit({ ...building, updatedAt: 6000, artifacts: [{ ...playable, updatedAt: 6000 }] });
+  expect(viewer()).toBeNull();
+});
+
 it.each([false, true])('preserves the game viewer flow when play while waiting is %s', async playWhileWaiting => {
   const GAME_CHAT_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
   const GAME_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';

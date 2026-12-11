@@ -24,6 +24,9 @@ test('presentation documents and game template content skip product regressions'
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
     full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
   });
+  assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
+    full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
+  });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
   assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
   assert.equal(classifyChanges(['src/routes/games.ts']).dockerSmoke, false);
@@ -204,19 +207,24 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
-  assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  assert(stepBody(distribution, 'Validate tracking').includes('tests/design-system.test.ts'));
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
-  const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
-  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
+  const prSuites = JSON.parse(matrix[1]);
+  const fullSuites = JSON.parse(matrix[2]);
+  assert.deepEqual(prSuites, ['runtime', 'runtime-core']);
+  assert.deepEqual(fullSuites, ['runtime', 'rendering', 'transcript', 'export']);
+  const suites = new Set([...prSuites, ...fullSuites]);
+  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.has(suite), `Unknown suite: ${suite}`);
+  assert(stepBody(distribution, 'OpenGame runtime regression').includes(
+    "if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')",
+  ));
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
   assert(stepBody(distribution, 'Workspace, wrapper and session regression').includes("matrix.suite == 'runtime'"));
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).

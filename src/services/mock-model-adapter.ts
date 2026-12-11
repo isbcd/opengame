@@ -446,6 +446,7 @@ export class MockModelGateway implements PlatformModelGateway {
     if (submitFailCode && ['insufficient_balance', 'tier_model_not_entitled', 'unauthorized'].includes(submitFailCode)) {
       throw new GatewayError(submitFailCode, normalizeGatewayErrorMessage(submitFailCode), {
         status: submitFailCode === 'unauthorized' ? 401 : 402,
+        upstreamCode: submitFailCode,
       });
     }
 
@@ -510,6 +511,7 @@ export class MockModelGateway implements PlatformModelGateway {
           message: normalizeGatewayErrorMessage(task.failCode),
           retryable: false,
           outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(task.failCode),
+          upstreamCode: task.failCode,
         },
       };
     }

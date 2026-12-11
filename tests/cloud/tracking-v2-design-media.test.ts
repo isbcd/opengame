@@ -684,4 +684,182 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       deterministicV2EventId('generation_finished', 'pilot:job:job-img-1', 1),
     );
   });
+
+  it('aligns Pilot media failure classification and forwards upstream_error_code without leaking internal codes', async () => {
+    // 1. Numeric "429" inside message/ID must NOT trigger rate_limited/user
+    const fake429Text = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-fake429',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-429-1', modality: '3d', capabilityId: 'text-to-3d', model: 'hunyuan/hy-3d-3.6' },
+      output: {
+        ok: false,
+        code: 'capability_run_failed',
+        error: 'Job mit_429001 failed after 429ms in local capability runner',
+      },
+      ok: false,
+      durationMs: 429,
+      chatId: 'chat-3d',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(fake429Text.length, 1);
+    assert.equal(fake429Text[0]!.failureCode, 'unknown_error');
+    assert.equal(fake429Text[0]!.failureCategory, 'product');
+    assert.equal(fake429Text[0]!.upstreamErrorCode, undefined);
+
+    // 2. Explicit tier_limit_exceeded -> user; provider_concurrency_exceeded & httpStatus 429 -> upstream
+    const tierLimit = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-tier',
+      tool: 'opendesign_job_read',
+      args: { action: 'wait_all', jobIds: ['job-tier-1'] },
+      output: {
+        ok: true,
+        jobs: [{
+          id: 'job-tier-1',
+          state: 'failed',
+          modality: 'image',
+          model: 'google/nano-banana-3-lite',
+          errorCode: 'tier_limit_exceeded',
+          remoteTaskId: 'mit_tier_001',
+          error: 'Tier limit reached',
+        }],
+      },
+      ok: true,
+      durationMs: 300,
+      chatId: 'chat-img',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(tierLimit[0]!.failureCode, 'rate_limited');
+    assert.equal(tierLimit[0]!.failureCategory, 'user');
+    assert.equal(tierLimit[0]!.upstreamErrorCode, 'tier_limit_exceeded');
+
+    const upstream429 = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-up429',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-up429', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
+      output: { ok: false, httpStatus: 429, error: 'Too many upstream requests' },
+      ok: false,
+      durationMs: 250,
+      chatId: 'chat-img',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(upstream429[0]!.failureCode, 'rate_limited');
+    assert.equal(upstream429[0]!.failureCategory, 'upstream');
+    assert.equal(upstream429[0]!.upstreamErrorCode, 'http_429');
+
+    // 3. Download failure -> infra; media_api_disabled -> internal_error/infra; upstream 502 -> upstream_error/upstream + http_502
+    const downloadFail = extractPilotMediaGenerationEvent({
+      callId: 'call-dl-1',
+      tool: 'generate_media',
+      args: { kind: 'image', model: 'bytedance/seedream-5.0-flash' },
+      output: { error: 'Download failed from upstream CDN', taskId: 'mit_dl_001' },
+      ok: false,
+      durationMs: 800,
+      chatId: 'chat-dl',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(downloadFail?.failureStage, 'download');
+    assert.equal(downloadFail?.failureCode, 'download_failed');
+    assert.equal(downloadFail?.failureCategory, 'infra');
+
+    const disabledFail = extractPilotMediaGenerationEvent({
+      callId: 'call-disabled-1',
+      tool: 'generate_media',
+      args: { kind: 'video', model: 'happywan/happywan-lite' },
+      output: { errorCategory: 'media_api_disabled', code: 'media_api_disabled', error: 'Media API disabled' },
+      ok: false,
+      durationMs: 50,
+      chatId: 'chat-vid',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(disabledFail?.failureCode, 'internal_error');
+    assert.equal(disabledFail?.failureCategory, 'infra');
+    assert.equal(disabledFail?.upstreamErrorCode, undefined);
+
+    const upstream502 = extractPilotMediaGenerationEvents({
+      callId: 'call-502-1',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-502', modality: 'video', capabilityId: 'text-to-video', model: 'happywan/happywan-lite' },
+      output: { ok: false, httpStatus: 502, error: 'Bad Gateway' },
+      ok: false,
+      durationMs: 600,
+      chatId: 'chat-vid',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(upstream502[0]!.failureCode, 'upstream_error');
+    assert.equal(upstream502[0]!.failureCategory, 'upstream');
+    assert.equal(upstream502[0]!.upstreamErrorCode, 'http_502');
+
+    // 4. Success events omit upstreamErrorCode
+    const okJob = extractPilotMediaGenerationEvents({
+      callId: 'call-ok-1',
+      tool: 'opendesign_job_read',
+      args: { action: 'wait_all', jobIds: ['job-ok-1'] },
+      output: {
+        ok: true,
+        jobs: [{
+          id: 'job-ok-1',
+          state: 'completed',
+          modality: '3d',
+          model: 'hunyuan/hy-3d-3.6',
+          remoteTaskId: 'm3d_ok_001',
+        }],
+      },
+      ok: true,
+      durationMs: 1200,
+      chatId: 'chat-3d',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(okJob[0]!.outcome, 'success');
+    assert.equal(okJob[0]!.upstreamErrorCode, undefined);
+
+    // 5. Full contract validation through createCloudTracking
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '2.2.0',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_TRACKING_ENV: 'test',
+        APP_POSTHOG_TOKEN: ['phc', 'testtoken123456'].join('_'),
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+    const ev = tierLimit[0]!;
+    const emitted = tracking.trackGenerationFinished(
+      {
+        accountId: 'acc-pilot-1',
+        workspaceId: 'ws-pilot-1',
+        workspaceType: 'personal',
+        studio: ev.studio,
+        workType: ev.workType,
+        surface: 'cloud_web',
+        traceId: ev.traceId ?? ev.generationId,
+      },
+      {
+        generation_id: ev.generationId,
+        attempt_no: ev.attemptNo,
+        modality: ev.modality,
+        model_id: ev.modelId,
+        model_provider: ev.modelProvider,
+        billing_route: ev.billingRoute,
+        caller: ev.caller,
+        outcome: ev.outcome,
+        failure_stage: ev.failureStage,
+        failure_code: ev.failureCode,
+        failure_category: ev.failureCategory,
+        upstream_error_code: ev.upstreamErrorCode,
+        duration_ms: ev.durationMs,
+      },
+    );
+    assert.equal(emitted, true);
+    await tracking.shutdown({ timeoutMs: 2000 });
+    assert.equal(capture.events.length, 1);
+    assert.equal(capture.events[0]!.properties.upstream_error_code, 'tier_limit_exceeded');
+  });
 });

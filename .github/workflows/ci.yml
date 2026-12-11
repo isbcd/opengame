@@ -61,12 +61,13 @@ jobs:
         run: |
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then unset BASE_SHA; fi
           node scripts/game-template-publication.ts --check-edits
+          node scripts/check-game-template-sdk.ts
           node --experimental-strip-types scripts/check-skills-v2.ts
           npm run templates:check -- --final-tree
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
           node --test tests/repository-publication.test.ts
-          node --test tests/template-library.test.ts tests/ci-scope.test.mjs
+          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs
       - name: Install scanner
         run: node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
       - name: Scan tracked source without publication credentials
@@ -220,14 +221,20 @@ jobs:
       - name: Check source and Studio types
         if: needs.policy.outputs.full == 'true'
         run: |
-          npm run check
-          npm run design:test
           npm run models:test
-          node --test tests/source-build-state.test.ts tests/runtime-env.test.ts tests/cloud-models.test.ts
-          npm run typecheck:studio
-          npm run typecheck:backend
-          npm run typecheck:cloud
-          npm run build:observability
+          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/cloud-models.test.ts) &
+          p1=$!
+          npm run typecheck:studio &
+          p2=$!
+          npm run typecheck:backend &
+          p3=$!
+          (npm run build:observability && npm run typecheck:cloud) &
+          p4=$!
+          status=0
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       - name: Check desktop contracts, connection and release policy
         if: needs.policy.outputs.full == 'true'
         run: |
@@ -356,7 +363,7 @@ jobs:
         env: *ci-install-env
         run: *ci-install
       - name: Studio regression
-        run: npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2
+        run: npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:
@@ -373,7 +380,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime"]' || '["runtime","rendering","transcript","export"]') }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
     defaults:
@@ -472,12 +479,11 @@ jobs:
           node --test tests/studio-upgrade-attribution-browser.mjs
           node --test tests/studio-embedded-login-browser.mjs
           node --test tests/nb3-signup-grant-browser.mjs
-          node --experimental-strip-types --test --test-concurrency=4 tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/cloud/cloud-tracking.test.ts
       - name: OpenGame runtime regression
-        if: matrix.suite == 'runtime'
+        if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')
         run: |
           node --test --test-concurrency=4 \
-            tests/provider-settings.test.ts tests/original-remake.test.ts tests/game-template-catalog-search.test.ts tests/game-skill-fusion-e2e.test.ts tests/design-verify-and-export.test.ts tests/game-playtest-reliability.test.ts tests/asset-library.test.ts tests/byok.test.ts \
+            tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/asset-library.test.ts tests/byok.test.ts \
             tests/onboarding-selection.test.ts tests/mcp-template-recommendations.test.ts tests/template-cards-ui.test.ts \
             tests/install.test.ts tests/native-runtime.test.ts tests/source-install.test.ts tests/source-update.test.ts \
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \
@@ -491,14 +497,11 @@ jobs:
             tests/performance-lifecycle.test.ts tests/triggers.test.ts tests/mcp-registry.test.ts tests/public-names.test.ts tests/mcp-runtime.test.ts \
             tests/mcp-upgrade.test.ts tests/preview.test.ts tests/editor-urls.test.ts tests/workspace-studio.test.ts tests/preview-fonts.test.ts \
             tests/studio-render-attempts.test.ts tests/sync.test.ts tests/phase1.test.ts tests/project-archive.test.ts tests/project-management.test.ts \
-            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-import-asset.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts \
-            tests/scenario-bundle.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
+            tests/design-import-asset.test.ts \
             tests/webmcp.test.ts tests/preview-handoff.test.ts tests/adapters.test.ts tests/template-delivery.test.ts tests/library-install.test.mjs \
-            tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
+            tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
-            tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts \
-            tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/opendesign-kernel-e2e.test.ts tests/kernel-v2-game-parity.test.ts \
-            tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts
+            tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts
       - name: Game model sourcing adapter regression
         if: matrix.suite == 'runtime'
         run: |
@@ -521,15 +524,7 @@ jobs:
           exit "$status"
       - name: OpenGame read ownership
         if: matrix.suite == 'runtime'
-        run: |
-          node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts &
-          api_pid=$!
-          node --test --test-concurrency=4 tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts &
-          cas_pid=$!
-          status=0
-          wait "$api_pid" || status=1
-          wait "$cas_pid" || status=1
-          exit "$status"
+        run: node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts
       - name: Local workspace read ownership
         if: matrix.suite == 'runtime'
         run: |
@@ -682,7 +677,14 @@ jobs:
           HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
           HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
         run: |
-          node --test --test-concurrency=4 \
+          node --experimental-strip-types --test --test-concurrency=4 \
+            tests/original-remake.test.ts tests/game-template-catalog-search.test.ts tests/design-verify-and-export.test.ts \
+            tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/opendesign-kernel-e2e.test.ts tests/kernel-v2-game-parity.test.ts \
+            tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
+            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
+            tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/cloud/cloud-tracking.test.ts \
+            tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts \
+            tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
             tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
             tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
