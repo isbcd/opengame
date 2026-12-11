@@ -136,7 +136,7 @@
 .textarea:focus,
 .input:focus {
   outline: none;
-  border-color: color-mix(in srgb, var(--motion-text) 20%, transparent);
+  border-color: var(--motion-creation-home-accent);
   background: var(--motion-panel);
 }
 
@@ -164,15 +164,15 @@
 }
 
 .chip[aria-pressed='true'] {
-  background: var(--motion-action);
-  border-color: var(--motion-action);
-  color: var(--motion-on-action);
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 15%, transparent);
+  border-color: var(--motion-creation-home-accent);
+  color: var(--motion-creation-home-accent);
   font-weight: var(--motion-weight-semibold);
 }
 
 .chip[aria-pressed='true']:hover {
-  background: var(--motion-action-hover);
-  color: var(--motion-on-action);
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 20%, transparent);
+  color: var(--motion-creation-home-accent);
 }
 
 .otherInput {
@@ -210,14 +210,14 @@
   height: var(--motion-space-40);
   padding: 0 var(--motion-space-24);
   border-radius: var(--motion-radius-full);
-  background: var(--motion-action);
-  color: var(--motion-on-action);
+  background: var(--motion-creation-home-accent);
+  color: var(--motion-creation-home-accent-ink);
   font-size: var(--motion-text-body);
   font-weight: var(--motion-weight-semibold);
 }
 
 .primaryBtn:hover:not(:disabled) {
-  background: var(--motion-action-hover);
+  filter: brightness(1.06);
 }
 
 .primaryBtn:disabled {
@@ -243,8 +243,8 @@
   width: var(--motion-space-56);
   height: var(--motion-space-56);
   border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-status-on) 15%, transparent);
-  color: var(--motion-status-on);
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 15%, transparent);
+  color: var(--motion-creation-home-accent);
 }
 
 .successTitle {
