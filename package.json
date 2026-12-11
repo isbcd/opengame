@@ -53,6 +53,7 @@
     "build:template-cards": "npm run typecheck:template-cards && node --experimental-strip-types scripts/build-template-cards.mjs",
     "design:metrics": "node scripts/ui-metrics.ts",
     "dev:web": "node scripts/dev-unified.mjs --mode=web",
+    "dev:studio:remote": "node --experimental-strip-types scripts/dev-studio-remote.mjs",
     "dev:desktop": "node scripts/dev-unified.mjs --mode=desktop",
     "desktop:build": "node desktop/scripts/build.mjs",
     "desktop:build:hosted": "node desktop/scripts/build-hosted.mjs",
