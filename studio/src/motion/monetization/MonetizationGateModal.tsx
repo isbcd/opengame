@@ -46,12 +46,18 @@ function hasEntitlementImproved(
   prevBalance: number | null,
   prevQuota: number | null,
   updated: AccountSummary | null | undefined,
+  options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
   const nextPlan = readAccountPlan(updated);
-  switch (gateKind) {
+  const effectiveKind: MonetizationGateKind =
+    gateKind === 'balance' && options?.reason === 'plan_not_included' ? 'plan' : gateKind;
+  switch (effectiveKind) {
     case 'plan':
+      if (options?.requiredPlan === 'pro') {
+        return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+      }
       return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
     case 'resolution':
       return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
@@ -83,6 +89,17 @@ function describeGatePresentation(
 ): GatePresentation {
   switch (gate.kind) {
     case 'plan':
+      if (gate.requiredPlan === 'pro') {
+        return {
+          tone: 'accent',
+          icon: 'sparkling-line',
+          badge: t('Pro or above'),
+          title: t('Upgrade to Pro'),
+          description: t('Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.'),
+          perksTitle: t('Included with OpenDesign Pro & above'),
+          ctaLabel: t('Upgrade plan'),
+        };
+      }
       return {
         tone: 'accent',
         icon: 'sparkling-line',
@@ -292,6 +309,7 @@ export function MonetizationGateModal() {
         baselineRef.current.balance,
         baselineRef.current.quota,
         updated,
+        { reason: current.reason, requiredPlan: current.requiredPlan },
       );
       const refreshExtra = {
         ...(current.studioId ? { studio_id: current.studioId } : {}),
@@ -357,6 +375,7 @@ export function MonetizationGateModal() {
   if (!gate) return null;
 
   const isPlanNotIncluded = gate.kind === 'plan' || (gate.kind === 'balance' && gate.reason === 'plan_not_included');
+  const requiresProPlan = isPlanNotIncluded && gate.requiredPlan === 'pro';
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
   const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
@@ -367,7 +386,7 @@ export function MonetizationGateModal() {
     hookId,
     studioId: gate.studioId ?? 'unknown',
     modality: gate.modality ?? 'all',
-    ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
+    ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
   });
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
@@ -425,7 +444,7 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
-      ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
+      ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
       ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
     routeUpgradeClick(event, source, entryId, {
@@ -554,7 +573,7 @@ export function MonetizationGateModal() {
     ? { label: t('Payment due'), tone: 'danger' as const }
     : isBalance && !isPlanNotIncluded
       ? { label: t('Credits required'), tone: 'warn' as const }
-      : isResolution
+      : isResolution || requiresProPlan
         ? { label: t('Pro or above'), tone: 'neutral' as const }
         : isPlanNotIncluded
           ? { label: t('Plus or above'), tone: 'neutral' as const }
@@ -565,6 +584,8 @@ export function MonetizationGateModal() {
   ];
   if (isPastDue) {
     kvRows.push({ label: t('Billing status'), value: t('Payment method required'), tone: 'danger' });
+  } else if (requiresProPlan) {
+    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
   } else if (isPlanNotIncluded) {
     kvRows.push({ label: t('Required plan'), value: t('Plus or above') });
   } else if (isResolution) {
