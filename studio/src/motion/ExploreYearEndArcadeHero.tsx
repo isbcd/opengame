@@ -644,9 +644,7 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, {
-    persistAuthContext: true,
-  });
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
