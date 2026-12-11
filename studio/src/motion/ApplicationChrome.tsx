@@ -24,6 +24,8 @@ import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
@@ -117,8 +119,13 @@ export function ApplicationAccountMenu({
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
+  const cloudWeb = useCloudWebMode();
   const billingAvailable = signedIn && !account.billingUnavailable;
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
+  // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
+    { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem && !cloudWeb });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
   const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 
@@ -136,7 +143,7 @@ export function ApplicationAccountMenu({
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
-      {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} share={share} trackingPage={trackingPage} />}
+      {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
       {!showYearEndMenuItem && <MenuSeparator />}
       <MenuItem onClick={() => {
         trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });

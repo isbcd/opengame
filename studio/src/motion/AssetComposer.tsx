@@ -47,7 +47,8 @@ import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../..
 import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
 import { attachableReferenceLimit, creationModels } from './creationModels';
-import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, providerDisplayName } from './imageMenuModels';
+import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
+import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
@@ -966,7 +967,32 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
       </div>}
     </div> : undefined;
+  const requestedHubId = isModelHubId(draft.source?.hubId)
+    ? draft.source.hubId
+    : hubIdForModelSpec(draft.preferredModel);
+  const requestedHubLabel = requestedHubId ? modelHubLatestModel(requestedHubId) : undefined;
+  const hubFallbackNotice = Boolean(
+    studio
+      && gateway
+      && !modelId
+      && selected
+      && requestedHubId
+      && requestedHubLabel
+      && !nb3Blocked
+      && !unconfiguredPreferred
+      && !accountNotIncluded
+      && !cloudModelsUnavailable
+      && !matchesModelHubText(requestedHubId, [selected.id, selected.modelId, selected.label]),
+  );
   const setup = nb3Notice ?? <>
+      {hubFallbackNotice && (
+        <p className="om-muted" role="status">
+          {t('{requested} is not currently available for this workspace. Using {fallback} instead.', {
+            requested: requestedHubLabel!,
+            fallback: modelFamilyLabel(selected!),
+          })}
+        </p>
+      )}
       {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
           <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
@@ -1024,6 +1050,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         }
         openBalanceGate({
           reason: 'plan_not_included',
+          requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
           pageName: trackingPage,
           studioId: effectiveStudioId,
           modality: draft.modality,
@@ -1052,8 +1079,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
-    onLockedResolutionClick={(_val, labelText) => {
-      openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+    onLockedResolutionClick={(_val, labelText, entryId) => {
+      openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
@@ -1432,6 +1459,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const hasDockCapabilityControls = Boolean(feature === 'relight' || (!feature && !videoFeatureRule && capabilityControls.length > 0));
     const hasSetupContent = Boolean(
       nb3Notice
+      || hubFallbackNotice
       || unconfiguredPreferred
       || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
       || (showInlineSubscriptionNotice && accountNotIncluded)

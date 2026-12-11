@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentActionCard, SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { workspacePageHref } from '../motion/workspacePageRouting';
 import { ExecutionTimeline } from './ExecutionTimeline';
 
@@ -24,6 +26,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  closeMonetizationGate();
 });
 
 function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
@@ -61,6 +64,68 @@ function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
     approvals: [],
   };
 }
+
+const timelineCallbacks = {
+  onOpenArtifactId: () => {},
+  onPreviewAttachment: () => {},
+  onCopyText: () => {},
+  onApprove: () => {},
+};
+
+it.each([
+  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: 'Subscription & usage' },
+  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
+] as const)('renders the $code card with its recovery actions and hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
+  const chat = {
+    ...chatWithCards([]),
+    state: 'failed' as const,
+    error: 'An opaque failure message',
+    pilotFailure,
+  };
+  const openSubscriptionSettings = vi.fn();
+  const onChooseModel = vi.fn();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+          <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} onChooseModel={onChooseModel} />
+        </WorkspaceChromeContext.Provider>
+      </I18nProvider>,
+    );
+  });
+  const card = container.querySelector('.om-sa-action-card');
+  expect(card?.textContent).toContain('An opaque failure message');
+  expect(container.querySelector('.om-sa-error-card')).toBeNull();
+  const buttons = [...card!.querySelectorAll('button')];
+  expect(buttons.map(button => button.textContent)).toEqual([secondary, primary]);
+  buttons[0]!.click();
+  expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+  buttons[1]!.click();
+  const topUp = pilotFailure.guidance === 'top_up';
+  expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
+  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
+  expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
+});
+
+it.each(['An ordinary pause', 'A temporary network error'])('keeps Continue usable for %s', async error => {
+  const chat = { ...chatWithCards([]), state: 'failed' as const, error };
+  const onContinue = vi.fn();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<I18nProvider initialLocale="en">
+      <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={onContinue} />
+    </I18nProvider>);
+  });
+  const paused = container.querySelector('.om-sa-error-card');
+  expect(paused?.textContent).toContain('Conversation paused');
+  paused?.querySelector('button')?.click();
+  expect(onContinue).toHaveBeenCalledOnce();
+});
 
 it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
   const chat = chatWithCards([]);

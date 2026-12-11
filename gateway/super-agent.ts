@@ -129,7 +129,6 @@ import {
   countUnifiedDiffStats,
   describeSuperAgentApproval,
   designScenarioToSuperAgentIntent,
-  detectIntentFromPrompt,
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   formatSuperAgentToolLabel,
@@ -154,6 +153,7 @@ import {
   resolveProjectMutationIntentFromTool,
   resolveSuperAgentTurnTrack,
   resolveTurnChatIntent,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
@@ -164,6 +164,7 @@ import {
   type SuperAgentApproval,
   type SuperAgentArtifact,
   type SuperAgentChat,
+  type SuperAgentPilotFailure,
   type SuperAgentChatSummary,
   type SuperAgentChoiceCard,
   type SuperAgentChoiceCardResponse,
@@ -381,6 +382,7 @@ type StopOptions = {
   userCancelled?: boolean;
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
+  pilotFailure?: SuperAgentPilotFailure;
 };
 type ApprovalDecision =
   | { accepted: true }
@@ -2846,7 +2848,7 @@ function mergeItems<T extends Item>(base: T[], stored: T[], ours: T[]): T[] {
 }
 
 /** What a running turn alone decides; a process reading the conversation meanwhile may only infer them. */
-const TURN_FIELDS = new Set(['state', 'approvals', 'turnActivity', 'error', 'errorCode', 'remote']);
+const TURN_FIELDS = new Set(['state', 'approvals', 'turnActivity', 'error', 'errorCode', 'pilotFailure', 'remote']);
 
 /**
  * Takes into a running turn's conversation what requests handled by other processes saved since `base`, the
@@ -5380,6 +5382,7 @@ export class SuperAgentConversations {
       active.chat.state = 'failed';
       active.chat.error = TURN_END_NOT_SAVED;
       active.chat.errorCode = undefined;
+      active.chat.pilotFailure = undefined;
     }
     this.scheduleNotify(active, true);
   }
@@ -5935,6 +5938,7 @@ export class SuperAgentConversations {
         mode: effectiveInput.mode,
         promptText: effectiveInput.text,
       });
+      const turnClarification = resolveTurnContextClarification(resolvedTrack);
 
       // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
       // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
@@ -5984,6 +5988,7 @@ export class SuperAgentConversations {
         limitMs: resolvedRuntimeId === PILOT_RUNTIME_ID ? pilotTurnLimitMs() : SUPER_AGENT_TURN_TIMEOUT_MS,
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
+        ...(turnClarification ? { clarification: turnClarification } : {}),
       });
       this.active.set(id, active);
       holding = false;
@@ -6019,6 +6024,7 @@ export class SuperAgentConversations {
       chat.state = 'running';
       chat.error = undefined;
       chat.errorCode = undefined;
+      chat.pilotFailure = undefined;
       chat.turnLimitReached = undefined;
       chat.turnLimitMs = undefined;
       chat.lastTurnDiagnostics = undefined;
@@ -6144,6 +6150,7 @@ export class SuperAgentConversations {
         ...(effectiveInput.mode && SUPER_AGENT_MODE_IDS.includes(effectiveInput.mode) ? { mode: effectiveInput.mode } : {}),
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
+        ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
       await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
@@ -7868,7 +7875,9 @@ export class SuperAgentConversations {
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
     await this.endPilotTurn(active, await runPilotTurn(active, {
-      ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+      ...input,
+      ...(input.failFastOnApproval === true || active.failFastOnApproval === true ? { failFastOnApproval: true } : {}),
+      mediaPolicy: await this.resolvePilotMediaPolicy(active),
     }, {
       ...this.pilotTurnDeps(active, runtime),
       resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
@@ -8047,8 +8056,10 @@ export class SuperAgentConversations {
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
+    const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
-    await this.stop(active.chat.id, error, outcome.state, { ...stop?.options, pilotAnswered: true });
+    const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
+    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure });
     await this.indexPilotOutputs(active, outcome);
   }
 
@@ -12428,6 +12439,7 @@ export class SuperAgentConversations {
     if (!error && state === 'idle') active.chat.engineSwitchHistory = undefined;
     // Closed failure category so Studio can offer the right recovery (sign in, switch Agent, continue after timeout).
     active.chat.errorCode = error ? errorAttribution?.error_code : undefined;
+    active.chat.pilotFailure = options?.pilotFailure;
     // Only the per-turn timer stop (not idle, request or network timeouts) is the hard turn limit.
     const turnLimit = failure instanceof Error ? failure as Error & { turnLimitReached?: boolean; turnLimitMs?: number } : undefined;
     active.chat.turnLimitReached = turnLimit?.turnLimitReached === true ? true : undefined;
@@ -12587,11 +12599,11 @@ export class SuperAgentConversations {
           v2FailureStage = 'timeout';
           v2FailureCode = 'timeout';
           v2FailureCategory = 'infra';
-        } else if (rawErrCode.includes('BALANCE') || rawErrCode.includes('CREDIT') || rawErrDetail.includes('balance') || rawErrDetail.includes('credit')) {
+        } else if (options?.pilotFailure?.code === 'quota_exceeded' || rawErrCode.includes('BALANCE') || rawErrCode.includes('CREDIT') || rawErrDetail.includes('balance') || rawErrDetail.includes('credit')) {
           v2FailureStage = 'model';
           v2FailureCode = 'insufficient_balance';
           v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
+        } else if (options?.pilotFailure?.code === 'model_not_entitled' || rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
           v2FailureCategory = 'user';

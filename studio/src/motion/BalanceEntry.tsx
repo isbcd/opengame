@@ -5,15 +5,16 @@ import { useI18n } from '../i18n/I18n';
 import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useAccountSummary } from './AccountSettings';
-import { useCloudWebMode } from './entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
-import { YEAR_END_CAMPAIGN, campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { templateTrackingIds } from './entitlementAttribution';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
+import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './BalanceEntry.module.css';
 import { formatBalance } from './balanceFormat';
 
@@ -90,20 +91,34 @@ export function BalanceMenuItem({ balance, quota, trackingPage, openUsage }: { b
 /** Account menu Year-End promo / low-quota nudge row (suppressed for Ultra subscribers and outside campaigns). */
 export function YearEndAccountMenuItem({
   plan,
+  billingInterval,
   share,
   trackingPage,
+  onCheckout,
 }: {
   plan?: string | null;
+  billingInterval?: 'month' | 'year';
   share: number | null;
   trackingPage?: CreativePage;
+  /** Arms the checkout-return refresh in the always-mounted account chrome: this row unmounts when the menu closes. */
+  onCheckout?: (entryId: string) => void;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
   const cloudWeb = useCloudWebMode();
   const { account } = useAccountSummary();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  if (!campaign || isUltraPlanTier(plan)) return null;
+  const shown = campaign && !isUltraPlanTier(plan);
   const lowQuota = share !== null && share <= 0.25;
+  // Touchpoint 06: the row is rendered only while the account menu is open, so each opening is one exposure.
+  const yearEnd = yearEndFields('ye_06', { account: { state: 'signed-in', plan: plan ?? undefined, billingInterval }, campaign });
+  const offerVariant = lowQuota ? { offer_variant: 'low_quota' as const } : {};
+  useYearEndExposure(shown && Boolean(trackingPage), yearEndExposureKey(yearEnd, lowQuota ? 'low_quota' : 'promo'), () => {
+    if (!trackingPage) return;
+    reportYearEndView(trackingPage, 'account_menu', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId, ...offerVariant });
+    reportYearEndViewV2('account_menu', mapCreativePageToV2Page(trackingPage), entryId, {}, templateTrackingIds());
+  });
+  if (!shown) return null;
   const source = productCampaignSource('header_pricing');
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
@@ -112,6 +127,10 @@ export function YearEndAccountMenuItem({
     : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all' });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
+    const method = interactionMethod(event);
+    // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+    if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'account_menu' });
+    else onCheckout?.(clickedId);
     if (trackingPage) {
       trackV2ElementClicked({
         page: mapCreativePageToV2Page(trackingPage),
@@ -128,15 +147,13 @@ export function YearEndAccountMenuItem({
       : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true });
     const report = (destination: UpgradeDestination) => {
       if (trackingPage) {
-        void trackMotion('ui_click', {
-          page_name: trackingPage,
-          area: 'header',
-          element: 'open_pricing',
-          campaign_id: YEAR_END_CAMPAIGN,
+        reportYearEndClick(trackingPage, 'account_menu', 'open_pricing', {
+          ...yearEnd,
+          ...offerVariant,
           hook_id: 'header_pricing',
           entry_id: clickedId,
           destination,
-          interaction_method: event.detail === 0 ? 'keyboard' : 'pointer',
+          interaction_method: method,
         });
       }
     };

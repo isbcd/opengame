@@ -489,6 +489,7 @@ function assertUnsupportedFixedOpenDesignImageParameters(
   resolved: Record<string, unknown>,
   imageProfiles: PublishedImageProfiles | undefined,
   opProfiles: PublishedImageProfiles | undefined,
+  hasInputImage = false,
 ): boolean {
   if (!isOpenDesignMedia(model) || model.modality !== 'image' || hasMultiRatioProfiles(imageProfiles)) return false;
   if (/^gpt-image-2\.6-/.test(model.modelId)) {
@@ -501,10 +502,15 @@ function assertUnsupportedFixedOpenDesignImageParameters(
     return true;
   }
   if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
-    const unsupported = ['output', 'aspect_ratio', 'resolution', 'background', 'image_size', 'ratio'].filter(key => resolved[key] !== undefined);
+    const allowsBackground = publishedBackgroundValues(model, hasInputImage) !== undefined;
+    const unsupportedKeys = allowsBackground
+      ? ['output', 'aspect_ratio', 'resolution', 'image_size', 'ratio']
+      : ['output', 'aspect_ratio', 'resolution', 'background', 'image_size', 'ratio'];
+    const unsupported = unsupportedKeys.filter(key => resolved[key] !== undefined);
     if (unsupported.length) {
       const sizes = seedreamSizes(model).values.join('|');
-      throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: size (${sizes}).`);
+      const suffix = allowsBackground ? ' and optional background ("transparent")' : '';
+      throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: size (${sizes})${suffix}.`);
     }
     if (resolved.size !== undefined) {
       const sizeError = openDesignImageSizeError(model, resolved.size, opProfiles);
@@ -521,9 +527,17 @@ function assertOpenDesignImageParameters(
   resolved: Record<string, unknown>,
   imageProfiles: PublishedImageProfiles | undefined,
   opProfiles: PublishedImageProfiles | undefined,
+  hasInputImage = false,
 ) {
   if (!isOpenDesignMedia(model) || model.modality !== 'image') return;
-  if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opProfiles)) return;
+  if (
+    resolved.background === 'transparent'
+    && typeof resolved.output_format === 'string'
+    && /^jpe?g$/i.test(resolved.output_format.trim())
+  ) {
+    throw new Error('Transparent background cannot be combined with JPEG output format; use PNG or omit output_format.');
+  }
+  if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opProfiles, hasInputImage)) return;
   if (resolved.output !== undefined) {
     const out = resolved.output;
     const extraKeys = isRecord(out) ? Object.keys(out).filter(key => key !== 'aspect_ratio' && key !== 'resolution') : [];
@@ -591,7 +605,14 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
     }
     // Validate fixed-shape models (gpt-image-2.6-*, seedream-5.0-flash, seedream-5.5) first so unsupported
     // aspect_ratio/resolution/size inputs never fall through to contradictory pair-required or profile-completion errors.
-    if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles)) {
+    if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles, isEdit)) {
+      if (
+        resolved.background === 'transparent'
+        && typeof resolved.output_format === 'string'
+        && /^jpe?g$/i.test(resolved.output_format.trim())
+      ) {
+        throw new Error('Transparent background cannot be combined with JPEG output format; use PNG or omit output_format.');
+      }
       return resolved;
     }
     if (resolved.size !== undefined && resolved.output !== undefined) throw new Error('Cannot combine size with output.');
@@ -646,7 +667,7 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
           : 'OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.');
       }
     }
-    assertOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles);
+    assertOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles, isEdit);
   }
   return resolved;
 }
@@ -698,6 +719,50 @@ function publishedAudioToggle(model: Model): { default: boolean } | undefined {
   return undefined;
 }
 
+/**
+ * Published AMR `capabilities.parameters.background` enum values valid for the current image operation
+ * (`image_generations` or `image_edits`). Falls back to `['auto', 'opaque', 'transparent']` for
+ * `gpt-image-2.6-*` when `capabilities.parameters.background` is absent.
+ */
+function publishedBackgroundValues(model: Model, hasInputImage: boolean): string[] | undefined {
+  const params = isRecord(model.nativeOptions?.parameters) ? model.nativeOptions.parameters : undefined;
+  const bg = isRecord(params?.background) ? params.background : undefined;
+  if (bg) {
+    const rawValues = Array.isArray(bg.values) ? bg.values : Array.isArray(bg.enum) ? bg.enum : undefined;
+    const values = rawValues
+      ? [...new Set(rawValues.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))]
+      : [];
+    if (!values.length) return undefined;
+    const ops = Array.isArray(bg.operations) ? bg.operations : undefined;
+    if (ops) {
+      const currentOp = hasInputImage ? 'image_edits' : 'image_generations';
+      if (!ops.includes(currentOp)) return undefined;
+    }
+    return values;
+  }
+  return /^gpt-image-2\.6-/.test(model.modelId) ? ['auto', 'opaque', 'transparent'] : undefined;
+}
+
+/**
+ * Whether an OpenDesign image model supports general transparent background output in the Studio UI.
+ * Reads live AMR `capabilities.parameters.background` first (e.g. `seedream-5.5`, `nano-banana-3`,
+ * `gpt-image-2.6-*`), requiring `image_generations` support so edit-only alpha-preserving models
+ * (`seedream-5.0-flash`/`pro`, which reject opaque inputs) do not advertise a broken general toggle.
+ * Falls back to `gpt-image-2.6-*` when `capabilities.parameters.background` is absent.
+ */
+function supportsPublishedTransparentBackground(model: Model, hasInputImage: boolean): boolean {
+  const params = isRecord(model.nativeOptions?.parameters) ? model.nativeOptions.parameters : undefined;
+  const bg = isRecord(params?.background) ? params.background : undefined;
+  if (bg) {
+    const values = publishedBackgroundValues(model, hasInputImage);
+    if (!values || !values.includes('transparent')) return false;
+    const ops = Array.isArray(bg.operations) ? bg.operations : undefined;
+    if (!ops) return true;
+    return ops.includes('image_generations');
+  }
+  return /^gpt-image-2\.6-/.test(model.modelId);
+}
+
 /** Whether an OpenDesign Cloud/account video model permanently generates native audio with no toggle. */
 export function videoAudioAlwaysOn(model: Model): boolean {
   if (!isOpenDesignMedia(model) || model.modality !== 'video') return false;
@@ -728,7 +793,7 @@ function sortQualityValues(values: string[]): string[] {
 /** Transitional fallback for fixed-shape OpenDesign image models whose native ADR 0005 catalog omits
  * transparent background or multi-ratio profiles. GPT Image 2.6 ignores sizes and ratios; Seedream rejects
  * any ratio but 1:1, so neither shows one. `background` offers only "transparent", the value background removal sends. */
-function openDesignImageFields(model: Model): GenerationOption[] | undefined {
+function openDesignImageFields(model: Model, hasInputImage = false): GenerationOption[] | undefined {
   if (/^gpt-image-2\.6-/.test(model.modelId)) {
     const published = publishedStrings(model.nativeOptions?.quality);
     const values = sortQualityValues(published?.values ?? [...qualityChoiceOrder]);
@@ -739,7 +804,11 @@ function openDesignImageFields(model: Model): GenerationOption[] | undefined {
   }
   if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
     const sizes = seedreamSizes(model);
-    return [choice('size', 'Resolution', sizes.values, sizes.default)];
+    const fixed: GenerationOption[] = [choice('size', 'Resolution', sizes.values, sizes.default)];
+    if (supportsPublishedTransparentBackground(model, hasInputImage)) {
+      fixed.push({ ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] });
+    }
+    return fixed;
   }
   return undefined;
 }
@@ -792,7 +861,7 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
   ];
   const publishedForFixed = isOpenDesignMedia(model) && model.modality === 'image' ? publishedImageProfiles(model, hasInputImage) : undefined;
   const fixedImageFields = isOpenDesignMedia(model) && model.modality === 'image' && !hasMultiRatioProfiles(publishedForFixed)
-    ? openDesignImageFields(model)
+    ? openDesignImageFields(model, hasInputImage)
     : undefined;
   if (fixedImageFields) fields = fixedImageFields;
   // Cloud and account image models publish output profile pairs (`profiles`), legacy `sizes`, and optional `quality`.
@@ -813,8 +882,7 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     }
     const quality = publishedStrings(model.nativeOptions?.quality);
     if (quality) imageFields.push(choice('quality', 'Quality', sortQualityValues(quality.values), quality.default));
-    // GPT Image 2.6 supports background="transparent" (not published in ADR 0005 `capabilities`).
-    if (/^gpt-image-2\.6-/.test(model.modelId)) {
+    if (supportsPublishedTransparentBackground(model, hasInputImage)) {
       imageFields.push({ ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] });
     }
     if (imageFields.length) fields = imageFields;
@@ -937,6 +1005,15 @@ export function validateGenerationOptions(
     if (field.key === 'duration' && value === -1 && supportsAutoVideoDuration(model)) {
       continue;
     }
+    // UI exposes only the "transparent" toggle for OpenDesign image models, while API/MCP callers may
+    // send any AMR-published background enum value (e.g. "auto", "opaque", "transparent").
+    if (field.key === 'background' && isOpenDesignMedia(model) && model.modality === 'image') {
+      const allowedBackgrounds = publishedBackgroundValues(model, isEdit);
+      if (allowedBackgrounds) {
+        if (typeof value === 'string' && allowedBackgrounds.includes(value)) continue;
+        throw new Error(`Invalid ${field.label}: ${field.key} (allowed: ${allowedBackgrounds.join(', ')})`);
+      }
+    }
     const valid = field.kind === 'choice' ? field.choices?.some(c => c.value === value)
       : field.kind === 'boolean' ? typeof value === 'boolean'
       : field.kind === 'text' ? typeof value === 'string' && (!field.required || !!value.trim())
@@ -952,7 +1029,7 @@ export function validateGenerationOptions(
   }
   const imageProfiles = publishedImageProfiles(model, isEdit);
   const opImageProfiles = exactOperationImageProfiles(model, isEdit);
-  assertOpenDesignImageParameters(model, parameters, imageProfiles, opImageProfiles);
+  assertOpenDesignImageParameters(model, parameters, imageProfiles, opImageProfiles, isEdit);
   if (imageProfiles && typeof parameters.aspect_ratio === 'string' && typeof parameters.resolution === 'string') {
     if (!imageProfiles.profiles.some(p => p.aspect_ratio === parameters.aspect_ratio && p.resolution === parameters.resolution)) {
       const availableForRatio = [...new Set(imageProfiles.profiles.filter(p => p.aspect_ratio === parameters.aspect_ratio).map(p => p.resolution))].join(', ');

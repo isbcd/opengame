@@ -37,6 +37,7 @@ import {
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
+const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
@@ -456,11 +457,18 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'text-to-speech'
               : `text-to-${row.kind}`;
 
+        const rawDisplayName =
+          typeof row.display_name === 'string' && row.display_name.trim()
+            ? row.display_name.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+            : typeof row.label === 'string' && row.label.trim()
+              ? row.label.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+              : row.model;
+
         const model: Model = {
           id,
           provider: 'opendesign',
           modelId: row.model,
-          label: typeof row.label === 'string' && row.label.trim() ? row.label.trim() : row.model,
+          label: rawDisplayName,
           modality,
           mode,
           source: 'live',

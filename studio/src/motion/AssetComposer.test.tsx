@@ -3694,3 +3694,123 @@ it('keeps NB3 hub model unpinned and single-image when a cloud guest signs in di
     resetAccountSummaryCacheForTest();
   }
 });
+
+it('falls back cleanly with an inline notice when a paid user opens Nano Banana 3 or Happywan hub without that model in the live catalog', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const plusProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    plan: 'plus',
+    mediaEntitlement: 'included',
+  };
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'image', prompt: 'neon fox', preferredModel: 'hub:nano-banana-3', source: { hubId: 'nano-banana-3' }, references: [] }}
+      studio={{
+        catalog: { catalog: { models: [flare], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-image'),
+      }}
+    />,
+  ));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('GPT Image 2.6 Flare');
+  expect(translate).toHaveBeenCalledWith(
+    '{requested} is not currently available for this workspace. Using {fallback} instead.',
+    { requested: 'Nano Banana 3', fallback: 'GPT Image 2.6 Flare' },
+  );
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
+
+  const seedance: Model = {
+    id: 'opendesign:doubao-seedance-2-5-260628',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-5-260628',
+    label: 'Seedance 2.5',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+  };
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'video', prompt: 'rainy street', source: { hubId: 'happywan' }, references: [] }}
+      studio={{
+        catalog: { catalog: { models: [seedance], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-video'),
+      }}
+    />,
+  ));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Seedance 2.5');
+  expect(translate).toHaveBeenCalledWith(
+    '{requested} is not currently available for this workspace. Using {fallback} instead.',
+    { requested: 'Happywan', fallback: 'Seedance 2.5' },
+  );
+});
+
+it('passes requiredPlan=pro when a Plus user clicks a Pro/Max-locked Seedream 5.5 model in the picker', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const plusProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    plan: 'plus',
+    mediaEntitlement: 'included',
+  };
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const seedream: Model = {
+    id: 'opendesign:seedream-5.5',
+    provider: 'opendesign',
+    modelId: 'seedream-5.5',
+    label: 'Seedream 5.5',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  resetAccountSummaryCacheForTest();
+  setCachedCloudDisklessMode(true);
+  gatewayRequest.mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' });
+  closeMonetizationGate();
+  try {
+    await act(async () => root.render(
+      <AssetComposer
+        {...props}
+        draft={{ modality: 'image', prompt: 'cyber cat', references: [] }}
+        studio={{
+          catalog: { catalog: { models: [flare, seedream], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+          chooseModel: vi.fn(),
+          remember: vi.fn(),
+          destination: mediaEditorDestination('text-to-image'),
+        }}
+      />,
+    ));
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    const seedreamOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('Seedream 5.5'))!;
+    expect(seedreamOption).not.toBeUndefined();
+    await act(async () => seedreamOption.click());
+    const snap = getMonetizationGateSnapshot();
+    expect(snap).toMatchObject({ reason: 'plan_not_included', requiredPlan: 'pro' });
+  } finally {
+    closeMonetizationGate();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});

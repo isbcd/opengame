@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId, ProviderSetupEntry } from '../../../tracking/events.ts';
@@ -309,6 +309,8 @@ export function useCheckoutReturnRefresh(
   options?: { enabled?: boolean },
 ) {
   const enabled = options?.enabled ?? true;
+  // A checkout started while enabled is still followed to its return after the entry hides (e.g. the campaign ends).
+  const [armed, setArmed] = useState(false);
   const pendingRef = useRef<{
     entryId: string;
     trackingPage: TrackingPageName;
@@ -319,7 +321,7 @@ export function useCheckoutReturnRefresh(
   const entryFrom = context?.entryFrom;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled && !armed) return;
     const refreshContext: AttributionContext = {
       ...(studioId ? { studioId } : {}),
       ...(modality ? { modality } : {}),
@@ -337,6 +339,8 @@ export function useCheckoutReturnRefresh(
     const onPlansOpened = (event: Event) => {
       const detail = (event as CustomEvent<UpgradePlansOpenedDetail>).detail;
       if (!detail || detail.claimed || detail.hookId !== hookId) return;
+      const owns = pendingRef.current?.entryId === detail.entryId;
+      if (!enabled && !owns) return;
       const claim = () => {
         if (detail.claimed) return;
         detail.claimed = true;
@@ -347,10 +351,11 @@ export function useCheckoutReturnRefresh(
           prevPlanPromise: captureCurrentPlan(),
         };
       };
-      // Entries sharing a hook (the header banner and the game feed banner) differ by studio. The entry of the
-      // clicked studio takes it at once; an entry with no studio of its own only when none of them did.
-      if (studioId && detail.studioId) { if (studioId === detail.studioId) claim(); }
-      else queueMicrotask(claim);
+      // The entry that holds this click takes it at once. Otherwise entries sharing a hook (the header banner and the
+      // game feed banner) differ by studio: the clicked studio's entry next, an entry with no studio of its own last.
+      if (owns) claim();
+      else if (studioId && detail.studioId) { if (studioId === detail.studioId) queueMicrotask(claim); }
+      else queueMicrotask(() => queueMicrotask(claim));
     };
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
@@ -360,10 +365,11 @@ export function useCheckoutReturnRefresh(
       document.removeEventListener('visibilitychange', onReturn);
       window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, onPlansOpened);
     };
-  }, [enabled, trackingPage, hookId, studioId, modality, entryFrom]);
+  }, [enabled, armed, trackingPage, hookId, studioId, modality, entryFrom]);
 
   return useCallback((entryId: string) => {
     if (!enabled) return;
     pendingRef.current = { entryId, trackingPage, prevPlanPromise: captureCurrentPlan() };
+    setArmed(true);
   }, [enabled, trackingPage]);
 }

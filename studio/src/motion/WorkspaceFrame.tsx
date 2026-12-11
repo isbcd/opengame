@@ -1275,6 +1275,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               <AppSidebar
                 {...appNavProps}
                 workspaceOnly
+                visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
               />

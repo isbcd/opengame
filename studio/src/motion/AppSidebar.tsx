@@ -698,12 +698,15 @@ export function AppSidebar({
   onPricingCheckout,
   inDrawer = false,
   workspaceOnly = false,
+  visible = true,
 }: AppNavigationProps & {
   onCollapse: () => void;
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
   workspaceOnly?: boolean;
+  /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
+  visible?: boolean;
 }) {
   const { t } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
@@ -1699,7 +1702,7 @@ export function AppSidebar({
         data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
-        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} />
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} />
       </div>
       {!workspaceOnly && (
         <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>

@@ -2,16 +2,9 @@
 
 Use this guide when converting an OpenGame / OpenDesign browser H5 game into a self-contained **SUD OpenPaaS Runtime 3** MiniGame package ready for **PinK (`Project → Third-party build`)**, where no browser BOM or DOM exists.
 
-## MCP tool names
-
-Whichever namespace your session exposes can run this port.
-
-- **Persist files under `openpaas-minigame/`** with project file writing. A session limited to legacy names reaches the same writer through the older project file writing tool.
-- **Bring the game back to `ready`** — only when browser-game files outside `openpaas-minigame/` were touched — with project metadata/status update, or the older game status update tool when the session has no Kernel v2 surface.
-
 ## Output
 
-Write all ported files strictly under `openpaas-minigame/` so the original web game (`index.html`, web preview, and `ready`/`published` lifecycle status) stays untouched:
+Write all ported files strictly under `openpaas-minigame/` in the game's mounted workspace directory so the original web game (`index.html`, web preview, and `ready`/`published` lifecycle status) stays untouched. Only restore `ready` status if browser-game files outside `openpaas-minigame/` were modified and re-verified:
 
 - `openpaas-minigame/main.js` — CommonJS Runtime 3 entry point (PinK `Project → Third-party build` validates `main.js` at the package root; Studio flattens `openpaas-minigame/` to the ZIP root on export and strips `index.html`).
 - `openpaas-minigame/game-core.js` (optional) — zero-DOM gameplay modules required by `main.js` via CommonJS `require('./...')`.
@@ -19,7 +12,7 @@ Write all ported files strictly under `openpaas-minigame/` so the original web g
 - `openpaas-minigame/mock-sud-test.js` — Node smoke test described below (excluded from the exported ZIP).
 - `openpaas-minigame/port-report.json` — written last, **only after** `mock-sud-test.js` passes (excluded from the exported ZIP).
 
-Do **not** write `openpaas-ads-bridge.js` or `publish/ads-config.json` permanently as authoritative copies — both Studio's Publish panel (**SUD OpenPaaS**) and MCP studio action flatten `openpaas-minigame/` (writing `exports/<slug>-openpaas.zip` via MCP) and generate fresh copies at the ZIP root from configured `adUnitId` values (final `.sp` signing, upload, and review stay manual in PinK and the OpenPaaS console). Include exact `{ "path", "bytes" }` sizes for packaged files in `port-report.json` so exporters detect stale reports if ported files change afterward.
+Do **not** write `openpaas-ads-bridge.js` or `publish/ads-config.json` permanently as authoritative copies — Studio's Publish panel (**SUD OpenPaaS**) flattens `openpaas-minigame/` on export and generates fresh copies at the ZIP root from configured `adUnitId` values (final `.sp` signing, upload, and review stay manual in PinK and the OpenPaaS console). Include exact `{ "path", "bytes" }` sizes for packaged files in `port-report.json` so exporters detect stale reports if ported files change afterward.
 
 ## Runtime 3 Rules
 

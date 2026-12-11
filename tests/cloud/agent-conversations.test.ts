@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CHAT_SAVE_CONFLICT, CHAT_TURN_HELD_ELSEWHERE, type StoredChat } from '../../src/contracts/agent-conversations.ts';
 import { createPgConversationStores } from '../../src/services/agent-conversations.ts';
 import { createPgPilotTurnStores } from '../../src/services/agent-turns.ts';
+import type { SuperAgentPilotFailure } from '../../shared/super-agent.ts';
 
 const devConfig = { PILOT_GRANT_ENCRYPTION_KEY: undefined, AUTH_MODE: 'dev', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'test' } as const;
 
@@ -116,6 +117,15 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       assert.equal((await b.chats.read('chat-1'))!.chat.state, 'idle', 'nothing was saved');
       const saved = await a.chats.save({ ...current.chat, title: 'Not a turn' }, { version: current.version });
       assert.equal(saved, current.version + 1, 'a save outside a turn is not fenced');
+
+      // A turn's failure guidance uses the existing conversation data, and is absent on legacy records.
+      const legacy = (await b.chats.read('chat-1'))!;
+      assert.equal(legacy.chat.pilotFailure, undefined);
+      const pilotFailure: SuperAgentPilotFailure = { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' };
+      const failedVersion = await a.chats.save({ ...legacy.chat, state: 'failed', pilotFailure }, { version: legacy.version });
+      assert.deepEqual((await b.chats.read('chat-1'))!.chat.pilotFailure, pilotFailure);
+      await a.chats.save({ ...legacy.chat, state: 'running' }, { version: failedVersion });
+      assert.equal((await b.chats.read('chat-1'))!.chat.pilotFailure, undefined);
 
       // Text jsonb cannot keep is saved as close as it can: U+0000 dropped, half an emoji replaced.
       const halfEmoji = '😀'.slice(0, 1);

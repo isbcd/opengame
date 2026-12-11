@@ -12,7 +12,7 @@ Official sources (checked 2026-12-05):
 
 ## Architecture & compliance rules
 
-1. **Keep source files external-URL-free:** Never hardcode `https://bridge.playgama.com/...` directly inside the source workspace `index.html`. OpenGame's `playgama` export target (`buildPlatformPackage(..., 'playgama')` and `buildChannelExportPackage(..., { format: 'playgama' })`) automatically injects `<script src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"></script>`, `./playgama-opengame-bridge.js`, and `./playgama-bridge-config.json` into the zip root at export time. This keeps source games 100% self-contained for `scripts/audit-original-remake.mjs` and preserves `LGPL-3.0-or-later` CDN dynamic linking compliance.
+1. **Keep source files external-URL-free:** Never hardcode `https://bridge.playgama.com/...` directly inside the source workspace `index.html`. OpenGame Studio's **Playgama** export target automatically injects `<script src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"></script>`, `./playgama-opengame-bridge.js`, and `./playgama-bridge-config.json` into the zip root at export time. This keeps source games 100% self-contained for compliance audits and preserves `LGPL-3.0-or-later` CDN dynamic linking compliance.
 2. **Write games against `window.OpenDesignGameSDK` (backwards-compatible aliases `OpenGameSDK`, `GameBridge`, `OpenGamePlaygama` are also mounted):**
    - Initialize on startup: `if (window.OpenDesignGameSDK?.init) await window.OpenDesignGameSDK.init();`
    - Signal readiness after the first interactive frame renders: `window.OpenDesignGameSDK?.lifecycle?.ready?.();`
@@ -35,7 +35,7 @@ Official sources (checked 2026-12-05):
 
 ## Verifying live ad triggers
 
-1. Download `<slug>-playgama.zip` from the **Playgama** publish panel card (or export via `buildChannelExportPackage` with `format: 'playgama'`).
+1. Download `<slug>-playgama.zip` from the **Playgama** publish panel card in Studio.
 2. Sign in to <https://developer.playgama.com/>, click **Add Game**, and upload `<slug>-playgama.zip`.
 3. Once Playgama's automated archive check passes, click **Test Game** to open Playgama's official **QA Tool**, start a run, and trigger both rewarded (`revive` / `double_coins`) and interstitial (`game_over`) placements to confirm simulated ad overlays, audio mute, gameplay pause, and reward delivery.
 4. Complete metadata, covers (`square`, `portrait`, `landscape`), and distribution settings, then click **Submit Game**.

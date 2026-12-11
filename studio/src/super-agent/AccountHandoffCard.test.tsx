@@ -190,7 +190,8 @@ describe('AccountHandoffCard', () => {
     const target = { ...card, kind };
     account = { state: 'signed-in', plan: kind === 'upgrade_go' ? 'go' : 'free', consoleUrl: '' };
     await render(target);
-    expect(reportEntitlementGateView).toHaveBeenCalledWith('creative_studio', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String) });
+    expect(reportEntitlementGateView).toHaveBeenCalledWith('creative_studio', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String),
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
     await click('Use my own API key');
     expect(onOpenSettings).toHaveBeenCalledWith(target, 'api_key');
     await openPlansLink('Upgrade to Plus');
@@ -206,7 +207,8 @@ describe('AccountHandoffCard', () => {
     account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
     await render({ ...card, kind: 'upgrade_free' });
     await openPlansLink('Upgrade · 60% OFF');
-    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'year_end_2026' });
+    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'year_end_2026',
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
     expect(status()).toBe('awaiting_upgrade');
     // "Continue in browser" reopens the plans dialog through the local service with the same entry, not Pricing.
     const opened = request.mock.calls.filter(call => call[0] === 'settings/account/subscription');
@@ -214,7 +216,8 @@ describe('AccountHandoffCard', () => {
     const reopened = request.mock.calls.filter(call => call[0] === 'settings/account/subscription');
     expect(reopened).toHaveLength(opened.length + 1);
     expect(reopened.at(-1)![2]).toEqual(opened.at(-1)![2]);
-    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: (opened.at(-1)![2] as { entryId: string }).entryId, destination: 'amr_plans', campaign_id: 'year_end_2026' });
+    expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: (opened.at(-1)![2] as { entryId: string }).entryId, destination: 'amr_plans', campaign_id: 'year_end_2026',
+      touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
   });
   it('signs a signed-out upgrade card in locally before offering plans', async () => {
     await render({ ...card, kind: 'upgrade_free' });

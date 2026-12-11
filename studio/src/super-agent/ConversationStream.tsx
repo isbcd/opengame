@@ -3321,6 +3321,7 @@ export function ConversationStream({
               onOpenInAssets={onOpenInAssets}
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
+              onChooseModel={() => setModelMenuOpen(true)}
               onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
                 interactionTrack: 'direct',
                 supportsChoiceCard: false,
