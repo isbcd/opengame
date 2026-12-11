@@ -4,6 +4,7 @@
 // Prompts, search words and model display names never leave the browser — only ids, counts and fixed enums.
 import { mediaGenerationAspectRatios, mediaGenerationErrorCodes, mediaGenerationResolutions } from '../../../tracking/tool-field-enums.ts';
 import type { GenerationJob, Model } from '../../../shared/gateway';
+import { MEDIA_SHOWCASE_HUB_TARGETS } from './mediaHubTargets';
 import { modelFields, send, slugField, type Fields } from './reporting';
 
 type Click = Fields<'ui_click'>;
@@ -25,9 +26,19 @@ export type GenerationContext = { studio?: string; scene?: string; model?: strin
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const entryField = (entryId: string | undefined) => (entryId && UUID.test(entryId) ? { entry_id: entryId } : {});
+/**
+ * The model hub a catalogue model belongs to (`happywan` for HappyWan and HappyWan Lite), from the hub's primary model
+ * pattern, so generation events join the hub's own page view and clicks by `hub_id`. Other models carry no hub.
+ */
+export function hubField(modelKey: string | null | undefined): { hub_id?: string } {
+  const { model_id } = modelFields(modelKey);
+  if (!model_id) return {};
+  const hub = MEDIA_SHOWCASE_HUB_TARGETS.find(target => target.primaryModelPattern.test(model_id));
+  return hub ? slugField('hub_id', hub.id) : {};
+}
 const contextFields = (context: GenerationContext) => ({
   page_name: 'creative_studio' as const, ...slugField('studio_id', context.studio), ...slugField('scene_id', context.scene), ...modelFields(context.model),
-  ...entryField(context.entryId), ...modalityField(context.modality),
+  ...hubField(context.model), ...entryField(context.entryId), ...modalityField(context.modality),
 });
 /** A fresh entry_id for a new (scene, model) view. */
 export const newEntryId = () => crypto.randomUUID();
@@ -36,6 +47,8 @@ export const newEntryId = () => crypto.randomUUID();
 export function aspectField(value: unknown): { aspect?: Aspect } {
   if (typeof value !== 'string' || !value.trim()) return {};
   const normalized = value.trim().toLowerCase();
+  // Video models such as HappyWan call their follow-the-input ratio `adaptive`: the same choice as `auto`.
+  if (normalized === 'adaptive') return { aspect: 'auto' };
   return { aspect: (mediaGenerationAspectRatios as readonly string[]).includes(normalized) ? normalized as Aspect : 'other' };
 }
 /** A resolution as reported: one of the fixed tiers, `auto`, or `other`. */
@@ -44,13 +57,25 @@ export function resolutionField(value: unknown): { resolution?: Resolution } {
   const normalized = value.trim().toLowerCase();
   return { resolution: (mediaGenerationResolutions as readonly string[]).includes(normalized) ? normalized as Resolution : 'other' };
 }
-/** The aspect and resolution a request or job carries, wherever the model keeps them. */
+/**
+ * A video's requested length. A positive number of seconds is `duration_sec`; the model's automatic length is
+ * `duration_auto: true` without seconds. HappyWan publishes `-1` among its durations for "automatic", so `-1` (and any
+ * other value ≤ 0, or the string `auto`) is reported as automatic instead of being sent as a negative length or dropped.
+ */
+export function durationFields(value: unknown): Pick<Click, 'duration_sec' | 'duration_auto'> {
+  const seconds = typeof value === 'string' && value.trim() ? (value.trim().toLowerCase() === 'auto' ? -1 : Number(value)) : value;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return {};
+  if (seconds <= 0) return { duration_auto: true };
+  return { duration_sec: Math.min(3600, Math.round(seconds)) };
+}
+/** The aspect, resolution and (video) duration a request or job carries, wherever the model keeps them. */
 export function parameterFields(parameters: Record<string, unknown> | undefined) {
   if (!parameters || typeof parameters !== 'object') return {};
   const output = parameters.output && typeof parameters.output === 'object' && !Array.isArray(parameters.output) ? parameters.output as Record<string, unknown> : undefined;
-  return { ...aspectField(parameters.aspect_ratio ?? parameters.ratio ?? output?.aspect_ratio), ...resolutionField(parameters.resolution ?? output?.resolution ?? parameters.size) };
+  return { ...aspectField(parameters.aspect_ratio ?? parameters.ratio ?? output?.aspect_ratio), ...resolutionField(parameters.resolution ?? output?.resolution ?? parameters.size),
+    ...durationFields(parameters.duration ?? output?.duration) };
 }
-const shapeKeys = ['aspect_ratio', 'ratio', 'resolution', 'size'] as const;
+const shapeKeys = ['aspect_ratio', 'ratio', 'resolution', 'size', 'duration'] as const;
 /**
  * Request parameters with the model's own aspect/resolution defaults beneath them, so an untouched control is still reported.
  * The model's saved defaults win; then `options`, the active option set when it differs from the base one (e.g. the edit options
@@ -61,7 +86,7 @@ export function withShapeDefaults(model: Pick<Model, 'defaults' | 'generationOpt
   if (!model) return parameters;
   // A shape the request sets inside `output` wins over the model's top-level default, which parameterFields would read first.
   const output = parameters?.output && typeof parameters.output === 'object' && !Array.isArray(parameters.output) ? parameters.output as Record<string, unknown> : undefined;
-  const setInOutput = (key: typeof shapeKeys[number]) => key === 'aspect_ratio' || key === 'ratio' ? output?.aspect_ratio !== undefined : output?.resolution !== undefined;
+  const setInOutput = (key: typeof shapeKeys[number]) => key === 'aspect_ratio' || key === 'ratio' ? output?.aspect_ratio !== undefined : output?.[key === 'size' ? 'resolution' : key] !== undefined;
   const defaults: Record<string, unknown> = {};
   for (const key of shapeKeys) {
     if (setInOutput(key)) continue;
@@ -142,6 +167,27 @@ export function reportResolutionSelect(context: GenerationContext, value: unknow
   const field = resolutionField(value);
   if (!field.resolution) return;
   send('ui_click', { ...contextFields(context), area: 'generation_params', element: 'resolution_select', ...field, blocked });
+}
+/** A video's length in the parameter strip; `-1` (HappyWan's automatic length) is reported as `duration_auto`. */
+export function reportDurationSelect(context: GenerationContext, value: unknown) {
+  const field = durationFields(value);
+  if (!Object.keys(field).length) return;
+  send('ui_click', { ...contextFields(context), area: 'generation_params', element: 'duration_select', ...field });
+}
+type ReferenceRole = NonNullable<Click['reference_role']>;
+/** The video sidebar's Reference / Frames tabs: whether people drive a video with free references or first / end frames. */
+export function reportReferenceModeSwitch(context: GenerationContext, mode: 'reference' | 'frames') {
+  send('ui_click', { ...contextFields(context), area: 'asset_create', element: 'reference_mode_switch', reference_mode: mode });
+}
+/**
+ * An add-media slot in the video sidebar: a free reference, the first frame or the end frame. `reference_count` is how many
+ * the draft already holds, so a click on a full slot (the plan's or model's limit) can be told apart.
+ */
+export function reportReferenceAdd(context: GenerationContext, role: ReferenceRole, referenceCount: number) {
+  send('ui_click', { ...contextFields(context), area: 'asset_create', element: 'reference_add', reference_role: role, reference_count: referenceCount });
+}
+export function reportReferenceClear(context: GenerationContext, referenceCount: number) {
+  send('ui_click', { ...contextFields(context), area: 'asset_create', element: 'reference_clear', reference_count: referenceCount });
 }
 /** `pointer` or `keyboard`, from the click's detail (0 when Enter or Space activated the control), as on the Year-End touchpoints. */
 export const interactionMethod = (event: { detail: number }) => (event.detail === 0 ? 'keyboard' as const : 'pointer' as const);

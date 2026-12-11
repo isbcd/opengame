@@ -258,7 +258,7 @@ export function ye08SignInFields(campaign: boolean): YearEndFields {
   return { ...yearEndFields('ye_08', { campaign }), plan_tier: 'guest', offer_variant: 'sign_in_first' };
 }
 
-export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, lockedResolutionSignIn = false, onSwitchRatioModel, suppressCampaign = false, onChange }: {
+export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, lockedResolutionSignIn = false, onSwitchRatioModel, optionMark, fieldFooter, suppressCampaign = false, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
@@ -267,6 +267,10 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   onLockedResolutionClick?: (value: string, label: string, entryId?: string, event?: { detail: number }) => void;
   /** Signed-out visitor: the lock hint states the sign-in perk and locked resolutions start sign-in (touchpoint ye_08). */
   lockedResolutionSignIn?: boolean;
+  /** A short plan mark beside an option the current plan cannot use (e.g. 'Plus'); it does not block picking it. */
+  optionMark?: (key: string, value: unknown) => string | undefined;
+  /** Extra content under one field's options (e.g. an upgrade line). */
+  fieldFooter?: (key: string) => ReactNode;
   onSwitchRatioModel?: () => void;
   suppressCampaign?: boolean;
   onChange: (draft: ParameterDraft) => void;
@@ -463,12 +467,14 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 onClick={event => set(field, option.value, true, event)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
+                {!locked && optionMark?.(field.key, option.value) && <span className="om-picker-lock-badge" data-tier="plus"><RemixIcon name="lock-line" size={10} />{optionMark(field.key, option.value)}</span>}
                 {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
               </Button>
             );
           })}
         </div>
         {renderLockedResolutionHint(field, list)}
+        {fieldFooter?.(field.key)}
       </>
     );
   };
@@ -495,12 +501,13 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 onClick={event => set(field, option.value, closeOnPick, event)}
               >
                 {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
-                {locked && <RemixIcon name="lock-line" size={12} />}
+                {locked ? <RemixIcon name="lock-line" size={12} /> : optionMark?.(field.key, option.value) && <span className="om-picker-lock-badge" data-tier="plus"><RemixIcon name="lock-line" size={10} />{optionMark(field.key, option.value)}</span>}
               </Button>
             );
           })}
         </div>
         {renderLockedResolutionHint(field, options)}
+        {fieldFooter?.(field.key)}
       </>
     );
   };
@@ -627,6 +634,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                   </div>
                   <DurationControl field={durationField} boxed={boxed} currentValue={typeof value(durationField) === 'number' ? value(durationField) as number : undefined}
                     onCommit={v => set(durationField, v)} />
+                  {fieldFooter?.(durationField.key)}
                 </Popover>
               )}
               {ratioField ? (
@@ -640,6 +648,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                     {Object.hasOwn(draft.values, ratioField.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(ratioField, undefined)}>{t('Reset')}</Button>}
                   </div>
                   {renderRatioTiles(ratioField, true)}
+                  {fieldFooter?.(ratioField.key)}
                 </Popover>
               ) : inputImageRatio ? (
                 <span className="om-strip-pill om-strip-pill-static" title={t('Aspect ratio follows the first frame.')}>

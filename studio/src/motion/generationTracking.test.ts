@@ -35,7 +35,7 @@ it('reports a finished job once with its duration, parameters and error category
   tracking.reportGenerationJobResult({ studio: 'design', scene: 'text-to-image' }, job({ state: 'completed', errorCode: undefined }));
   tracking.reportGenerationJobResult({ studio: 'design', scene: 'text-to-image' }, job({ state: 'running' }));
   expect(sent.map(row => row.properties.outcome)).toEqual(['failed', 'failed', 'completed']);
-  expect(sent[0].properties).toEqual({ page_name: 'creative_studio', studio_id: 'design', scene_id: 'text-to-image', model_provider: 'account', model_id: 'nano-banana-3-lite',
+  expect(sent[0].properties).toEqual({ page_name: 'creative_studio', studio_id: 'design', scene_id: 'text-to-image', model_provider: 'account', model_id: 'nano-banana-3-lite', hub_id: 'nano-banana-3',
     modality: 'image', job_id: '5a1f0d1e-8a7b-4c2d-9e3f-1a2b3c4d5e6f', outcome: 'failed', duration_ms: 12_500, capability_id: 'text-to-image', aspect: '9:16', resolution: '4k',
     error_category: 'provider_content_policy', error_code: 'CONTENT_BLOCKED' });
   expect(sent[1].properties).toMatchObject({ error_category: 'provider_timeout', error_code: 'TIMEOUT' });
@@ -122,4 +122,68 @@ it('keeps a shape the request sets inside output over the model default', async 
   const model = { defaults: { aspect_ratio: '1:1', resolution: '1K' } } as never;
   expect(parameterFields(withShapeDefaults(model, { output: { aspect_ratio: '16:9', resolution: '4K' } }))).toEqual({ aspect: '16:9', resolution: '4k' });
   expect(parameterFields(withShapeDefaults(model, {}))).toEqual({ aspect: '1:1', resolution: '1k' });
+});
+
+it('reports a video length in whole seconds, and HappyWan\'s -1 or "auto" as an automatic length', () => {
+  expect(tracking.durationFields(5)).toEqual({ duration_sec: 5 });
+  expect(tracking.durationFields('10')).toEqual({ duration_sec: 10 });
+  expect(tracking.durationFields(7.6)).toEqual({ duration_sec: 8 });
+  expect(tracking.durationFields(99_999)).toEqual({ duration_sec: 3600 });
+  expect(tracking.durationFields(-1)).toEqual({ duration_auto: true });
+  expect(tracking.durationFields('-1')).toEqual({ duration_auto: true });
+  expect(tracking.durationFields('Auto')).toEqual({ duration_auto: true });
+  expect(tracking.durationFields(undefined)).toEqual({});
+  expect(tracking.durationFields('long')).toEqual({});
+  // HappyWan's "adaptive" ratio follows the input, the same as an automatic aspect.
+  expect(tracking.aspectField('adaptive')).toEqual({ aspect: 'auto' });
+  expect(tracking.parameterFields({ ratio: '21:9', resolution: '1080p', duration: -1 })).toEqual({ aspect: '21:9', resolution: '1080p', duration_auto: true });
+});
+
+it('names the model hub a model belongs to, and nothing for models without one', () => {
+  expect(tracking.hubField('account:happywan')).toEqual({ hub_id: 'happywan' });
+  expect(tracking.hubField('account:happywan-lite')).toEqual({ hub_id: 'happywan' });
+  expect(tracking.hubField('opendesign:some-other-video-model')).toEqual({});
+  expect(tracking.hubField(undefined)).toEqual({});
+});
+
+it('reports HappyWan video controls and the job result with the hub, length and entry, never the prompt', () => {
+  const entryId = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b';
+  const video = { studio: 'cinema', scene: 'text-to-video', model: 'account:happywan', entryId, modality: 'video' };
+  const happywan = { id: 'account:happywan', provider: 'account', modelId: 'happywan', label: 'Happywan', modality: 'video', source: 'live', mode: 'text-to-video',
+    generationOptions: { fields: [{ key: 'ratio', label: 'Ratio', kind: 'choice', default: 'adaptive' }, { key: 'resolution', label: 'Resolution', kind: 'choice', default: '480p' },
+      { key: 'duration', label: 'Duration', kind: 'choice', default: 5 }] } } as unknown as Model;
+  tracking.reportComposerView(video, { capability: 'text-to-video', modality: 'video' });
+  tracking.reportDurationSelect(video, 14);
+  tracking.reportDurationSelect(video, -1);
+  tracking.reportReferenceModeSwitch(video, 'frames');
+  tracking.reportReferenceAdd(video, 'first_frame', 0);
+  tracking.reportReferenceAdd(video, 'last_frame', 1);
+  tracking.reportReferenceClear(video, 2);
+  tracking.reportGenerateClick(video, { capability: 'image-to-video', parameters: { ratio: '16:9', duration: 14 }, referenceCount: 2, prompt: 'PRIVATE', modality: 'video' });
+  tracking.reportGenerationJobResult({ studio: 'cinema', scene: 'text-to-video', entryId },
+    job({ modality: 'video', model: happywan, parameters: {}, capabilityId: 'text-to-video', state: 'completed', errorCode: undefined, createdAt: 0, updatedAt: 95_000 }));
+  tracking.reportGenerationJobResult({ studio: 'cinema', scene: 'text-to-video', entryId },
+    job({ modality: 'video', model: happywan, parameters: { duration: -1, resolution: '1080p' }, capabilityId: 'text-to-video', errorCode: 'BALANCE_LOW' }));
+  expect(sent.map(row => [row.event, row.properties.area, row.properties.element])).toEqual([
+    ['surface_view', 'asset_create', 'composer'], ['ui_click', 'generation_params', 'duration_select'], ['ui_click', 'generation_params', 'duration_select'],
+    ['ui_click', 'asset_create', 'reference_mode_switch'], ['ui_click', 'asset_create', 'reference_add'], ['ui_click', 'asset_create', 'reference_add'],
+    ['ui_click', 'asset_create', 'reference_clear'], ['ui_click', 'asset_create', 'generate_click'], ['asset_generation_job_result', undefined, undefined],
+    ['asset_generation_job_result', undefined, undefined],
+  ]);
+  expect(sent.every(row => row.properties.entry_id === entryId && row.properties.hub_id === 'happywan' && row.properties.model_id === 'happywan'
+    && row.properties.modality === 'video')).toBe(true);
+  expect(sent[1].properties).toMatchObject({ duration_sec: 14 });
+  expect(sent[2].properties).toMatchObject({ duration_auto: true });
+  expect(sent[2].properties).not.toHaveProperty('duration_sec');
+  expect(sent[3].properties).toMatchObject({ reference_mode: 'frames' });
+  expect(sent[4].properties).toMatchObject({ reference_role: 'first_frame', reference_count: 0 });
+  expect(sent[5].properties).toMatchObject({ reference_role: 'last_frame', reference_count: 1 });
+  expect(sent[6].properties).toMatchObject({ reference_count: 2 });
+  expect(sent[7].properties).toMatchObject({ capability_id: 'image-to-video', aspect: '16:9', duration_sec: 14, reference_count: 2 });
+  // Untouched controls fall back to the model's own defaults: adaptive ratio, 480p, 5 seconds.
+  expect(sent[8].properties).toMatchObject({ outcome: 'completed', duration_ms: 95_000, aspect: 'auto', resolution: '480p', duration_sec: 5 });
+  expect(sent[9].properties).toMatchObject({ outcome: 'failed', resolution: '1080p', duration_auto: true, error_category: 'quota_insufficient', error_code: 'BALANCE_LOW' });
+  expect(sent[9].properties).not.toHaveProperty('duration_sec');
+  expect(JSON.stringify(sent)).not.toContain('PRIVATE');
+  expectAdmitted();
 });

@@ -121,6 +121,7 @@ export function StudioFreeGateCard({
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',
+            recommendedPlan: 'plus',
             ...(validGameId ? { gameId: validGameId } : {}),
           })}
           {...pricingLinkTargetProps()}

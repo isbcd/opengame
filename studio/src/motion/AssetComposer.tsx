@@ -6,6 +6,7 @@ import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type Libra
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
+import { HAPPYWAN_PARAMETER_KEYS, HappyWanParamsOffer, happyWanBeyondLite, isHappyWanModel, useHappyWanCheckoutReturn } from './HappyWanOffer';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -38,12 +39,13 @@ import { hasLiveSignInPerk, signInPerkFocus, signInPerkText } from './signInPerk
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
-import { setPendingAttribution } from './entitlementAttribution';
+import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { useLastAccountSummary } from './AccountSettings';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
 import { yearEndFields } from './yearEndTracking';
+import { routeGateUpgradeClick } from './upgradeRouting';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import * as generationTracking from './generationTracking';
@@ -61,7 +63,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean;
   /** `submittedEntryId`: the page entry the generation was submitted under, read before the request. */
   onCreated: (job: GenerationJob, submittedEntryId?: string) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
-  /** The model the picker currently shows, so the page can report it with its composer exposure. */
+  /** The model the picker currently shows, so the page can report it with its composer exposure and gallery clicks. */
   onResolvedModel?: (model: string | null) => void;
   /** The generation page's entry_id for this (scene, model) view; composer clicks and submit results carry it. */
   trackingEntryId?: string;
@@ -72,6 +74,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const campaign = useBlackFridayActive();
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
+  // Back from the plans page after a locked-model click, refresh the account so the upgraded models unlock.
+  const markModelPickerCheckout = useCheckoutReturnRefresh(trackingPage, 'model_picker_upgrade', { studioId: effectiveStudioId, modality: draft.modality }, { enabled: active });
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
@@ -176,6 +180,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
+  // hw_07's checkout follower lives here: its line sits in a popover that closes on the click.
+  const happyWanParamsReturn = useHappyWanCheckoutReturn('hw_07', 'cinema');
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
     if (draft.references.some(item => item.reference.role === 'first_frame' || item.reference.role === 'last_frame')) return 'frames';
     if (draft.references.some(item => item.reference.role === 'reference')) return 'reference';
@@ -865,6 +871,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         onInfo?.(t('Switched to {to}.', { to: modelFamilyLabel(multiRatioCandidate) }));
       }
     : undefined;
+  // hw_07 reads whether the account still needs to sign in or upgrade for this model.
   const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
   // Generation page touchpoint ig_03: visitors on the image and video pages get a Generate button that starts sign-in.
   const touchpointModality = scene?.modality === 'video' ? 'video' as const : 'image' as const;
@@ -902,7 +909,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
-      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
+      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+      onLockedModelClick={() => {
+        const entryId = newCampaignEntryId();
+        markModelPickerCheckout(entryId);
+        // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
+        routeGateUpgradeClick('opengame_model_picker', entryId, {
+          locale,
+          context: { studioId: effectiveStudioId, modality: draft.modality },
+          recommendedPlan: 'plus',
+          report: destination => tracking.reportEntitlementGateClick(trackingPage, 'open_pricing', 'model_picker_upgrade', {
+            studio_id: effectiveStudioId,
+            modality: draft.modality,
+            entry_id: entryId,
+            destination,
+          }),
+        });
+      }}
+      popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
       onOpenModels={generationContext ? () => generationTracking.reportModelPickerOpen(generationContext) : undefined} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
@@ -914,6 +938,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {modelPickerNotice}
   </>;
   const modelNotice = unknownReferences || cloudModelMissing ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const happyWanParams = Boolean(accountGuide && draft.modality === 'video' && parameterModel && isHappyWanModel(parameterModel.id, parameterModel.label));
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const showStudioBatch = !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
@@ -924,6 +949,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
+    // hw_07: guests and plans without video see what Plus adds on HappyWan's options; nothing is blocked here.
+    optionMark={happyWanParams ? (key, value) => happyWanBeyondLite(key, value) ? 'Plus' : undefined : undefined}
+    fieldFooter={happyWanParams ? key => HAPPYWAN_PARAMETER_KEYS.includes(key) ? <HappyWanParamsOffer studioId="cinema" checkoutReturn={happyWanParamsReturn} /> : null : undefined}
     lockedResolutionSignIn={guestHighRes}
     onLockedResolutionClick={(value, labelText, entryId, event) => {
       if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
@@ -942,6 +970,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         const resolutionKey = ['resolution', 'size'].find(key => key in value.values || key in parameters.values);
         if (ratioKey && value.values[ratioKey] !== parameters.values[ratioKey]) generationTracking.reportAspectSelect(generationContext, value.values[ratioKey]);
         if (resolutionKey && value.values[resolutionKey] !== parameters.values[resolutionKey]) generationTracking.reportResolutionSelect(generationContext, value.values[resolutionKey], false);
+        if ('duration' in value.values && value.values.duration !== parameters.values.duration) generationTracking.reportDurationSelect(generationContext, value.values.duration);
       }
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
@@ -1041,13 +1070,22 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       );
     }
     if (isVideoSidebar) {
-      const clearReferences = () => setDraft(current => ({ ...current, references: [] }));
+      const clearReferences = () => {
+        if (generationContext) generationTracking.reportReferenceClear(generationContext, draft.references.length);
+        setDraft(current => ({ ...current, references: [] }));
+      };
+      /** Opens the asset picker for one slot; the click is reported with how many references the draft already holds. */
+      const addVideoReference = (role: 'reference' | 'first_frame' | 'last_frame', pickerRole: 'reference' | 'first_frame' | 'last_frame' | undefined = role) => {
+        if (generationContext) generationTracking.reportReferenceAdd(generationContext, role, draft.references.length);
+        onReference(pickerRole);
+      };
       const removeReference = (target: AssetDraft['references'][number]) => setDraft(current => ({
         ...current,
         references: current.references.filter(reference => reference !== target),
       }));
       const switchVideoMediaMode = (nextMode: 'reference' | 'frames') => {
         if (nextMode === videoMediaMode) return;
+        if (generationContext) generationTracking.reportReferenceModeSwitch(generationContext, nextMode);
         setVideoMediaMode(nextMode);
         setDraft(current => {
           if (!current.references.length) return current;
@@ -1120,7 +1158,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   <div className="om-video-frame-slot" data-filled={Boolean(videoFirstFrameItem) || undefined}>
                     {videoFirstFrameItem ? (
                       <>
-                        <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('First frame')} onClick={() => onReference('first_frame')}>
+                        <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('First frame')} onClick={() => addVideoReference('first_frame')}>
                           <img src={assetMediaUrl(videoFirstFrameItem.reference.assetId, videoFirstFrameItem.reference.versionId)} alt="" />
                           <span className="om-video-frame-scrim" aria-hidden="true" />
                           <span className="om-video-frame-tag">{t('First frame')}</span>
@@ -1139,7 +1177,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         className="om-video-frame-empty-btn"
                         disabled={uploadingReferences}
                         aria-busy={uploadingReferences || undefined}
-                        onClick={() => onReference('first_frame')}
+                        onClick={() => addVideoReference('first_frame')}
                       >
                         <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                         <span>{t('Add first frame')}</span>
@@ -1169,7 +1207,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     <div className="om-video-frame-slot" data-filled={Boolean(videoLastFrameItem) || undefined}>
                       {videoLastFrameItem ? (
                         <>
-                          <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('End frame')} onClick={() => onReference('last_frame')} disabled={!videoSupportsEndFrame}>
+                          <Button variant="plain" className="om-video-frame-preview-btn" aria-label={t('End frame')} onClick={() => addVideoReference('last_frame')} disabled={!videoSupportsEndFrame}>
                             <img src={assetMediaUrl(videoLastFrameItem.reference.assetId, videoLastFrameItem.reference.versionId)} alt="" />
                             <span className="om-video-frame-scrim" aria-hidden="true" />
                             <span className="om-video-frame-tag">{t(videoSupportsEndFrame ? 'End frame' : 'First frame only')}</span>
@@ -1188,7 +1226,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           className="om-video-frame-empty-btn"
                           disabled={uploadingReferences}
                           aria-busy={uploadingReferences || undefined}
-                          onClick={() => onReference('last_frame')}
+                          onClick={() => addVideoReference('last_frame')}
                         >
                           <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={15} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                           <span>{t('Add end frame')}</span>
@@ -1218,7 +1256,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                         aria-label={t('Choose an asset')}
                         disabled={uploadingReferences}
                         aria-busy={uploadingReferences || undefined}
-                        onClick={() => onReference(attachableReferences > 1 ? 'reference' : undefined)}
+                        onClick={() => addVideoReference('reference', attachableReferences > 1 ? 'reference' : undefined)}
                       >
                         <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                         <span className="sr-only">{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
@@ -1352,6 +1390,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           aria-label={t('Expand composer')}
           onClick={() => {
             captureDockSurfaceRect();
+            if (generationContext) generationTracking.reportComposerToggle(generationContext, true);
             onDockCollapsedChange?.(false);
             window.requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }));
           }}
@@ -1404,6 +1443,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     aria-label={t('Collapse composer')}
                     icon={<RemixIcon name="arrow-down-s-line" size={16} />}
                     onClick={() => {
+                      if (generationContext) generationTracking.reportComposerToggle(generationContext, false);
                       captureDockSurfaceRect();
                       onDockCollapsedChange?.(true);
                     }}

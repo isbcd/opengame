@@ -11,7 +11,7 @@ import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
-import { entryField, parameterFields, type GenerationSubmitFailure } from './generationTracking';
+import { entryField, hubField, parameterFields, type GenerationSubmitFailure } from './generationTracking';
 
 export { newTrackingId };
 type Click = Fields<'ui_click'>;
@@ -173,7 +173,7 @@ export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success
   const rawCap = typeof studio?.capabilityId === 'string' ? studio.capabilityId.trim() : '';
   const capabilityField = rawCap ? { capability_id: /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(rawCap) && rawCap.length <= 64 ? rawCap : 'other' } : {};
   send('asset_generation_submit_result', { ...(studio ? { page_name: 'creative_studio' as const, ...slugField('studio_id', studio.studio), ...slugField('scene_id', studio.scene),
-    ...modelFields(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
+    ...modelFields(studio.model), ...hubField(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
     ...parameterFields(details.parameters), ...entryField(details.entryId), ...(outcome === 'failure' && details.failureReason ? { failure_reason: details.failureReason } : {}) });
 }
 /** Which change an asset write made: only the kind of change, never the new name. */

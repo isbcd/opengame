@@ -209,23 +209,32 @@ export type CampaignEntrySource =
   | 'openmotion_header_pricing'
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
+  | 'opengame_failure_card_concurrency'
   | 'opengame_resolution_gate'
   | 'opengame_studio_free_gate'
+  | 'opengame_model_picker'
+  | 'opengame_export_upsell'
   | 'opengame_agent_upgrade'
   | 'opengame_agent_tier_upgrade'
   | 'opengame_agent_billing_attention'
   | 'opengame_publish_unlisted'
   | 'opengame_model_hub_bf_pill'
   | 'opengame_explore_bf_hero'
-  | 'opengame_explore_bf_grid';
+  | 'opengame_explore_bf_grid'
+  | 'opengame_happywan_hub'
+  | 'opengame_model_hub_signin'
+  | 'opengame_happywan_params';
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   openmotion_bf_banner: 'bf_banner',
   openmotion_header_pricing: 'header_pricing',
   opengame_balance_gate: 'balance_gate_topup',
   opengame_concurrency_gate: 'concurrency_gate_upgrade',
+  opengame_failure_card_concurrency: 'failure_card_concurrency',
   opengame_resolution_gate: 'studio_res_gate',
   opengame_studio_free_gate: 'studio_free_gate',
+  opengame_model_picker: 'model_picker_upgrade',
+  opengame_export_upsell: 'export_done_upsell',
   opengame_agent_upgrade: 'studio_free_gate',
   opengame_agent_tier_upgrade: 'failure_card_tier_upgrade',
   opengame_agent_billing_attention: 'failure_card_billing_attention',
@@ -233,6 +242,9 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_model_hub_bf_pill: 'model_hub_bf_pill',
   opengame_explore_bf_hero: 'explore_bf_hero',
   opengame_explore_bf_grid: 'explore_bf_grid',
+  opengame_happywan_hub: 'happywan_hub',
+  opengame_model_hub_signin: 'model_hub_signin',
+  opengame_happywan_params: 'happywan_params',
 };
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
@@ -240,8 +252,11 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
+  opengame_failure_card_concurrency: 'game',
   opengame_resolution_gate: 'unknown',
   opengame_studio_free_gate: 'assets',
+  opengame_model_picker: 'assets',
+  opengame_export_upsell: 'unknown',
   opengame_agent_upgrade: 'game',
   opengame_agent_tier_upgrade: 'game',
   opengame_agent_billing_attention: 'game',
@@ -249,6 +264,9 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_model_hub_bf_pill: 'model_hub',
   opengame_explore_bf_hero: 'explore',
   opengame_explore_bf_grid: 'explore',
+  opengame_happywan_hub: 'model_hub',
+  opengame_model_hub_signin: 'model_hub',
+  opengame_happywan_params: 'cinema',
 };
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -260,6 +278,7 @@ export type CampaignPricingContext = {
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
+  recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
   /** A campaign that owns this entry; it is always sent and replaces the Black Friday window check. */
@@ -299,6 +318,7 @@ export function campaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   }).toString();

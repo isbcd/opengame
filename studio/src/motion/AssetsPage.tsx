@@ -22,9 +22,9 @@ import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
-import { newEntryId, reportComposerView, reportGenerationJobResult, terminalJob, type GenerationContext } from './generationTracking';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
+import { newEntryId, reportComposerView, reportGalleryClick, reportGenerationJobResult, terminalJob, type GenerationContext } from './generationTracking';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
 import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
@@ -593,7 +593,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions]);
-  // Generation page reporting (#880): the composer exposure opens the view's entry_id; each job submitted
+  // Generation page reporting (#880): the composer exposure opens the view's entry_id, and gallery clicks carry the Studio, scene
+  // and the composer's model; each job submitted
   // from this page view reports its final state once (later reloads are covered by the worker's own result event).
   const studioDestinationId = studio?.destination.studio.id, studioSceneId = studio?.destination.scene.id;
   // The composer's resolved model, tagged with the scene it was resolved for so a scene switch never reports the old model.
@@ -607,6 +608,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: trackedModel, entryId, modality: studio.destination.scene.modality }
     : undefined;
   const reportedComposerEntry = useRef<string | undefined>(undefined);
+  const onTrackingEntry = studio?.onTrackingEntry;
+  useEffect(() => { onTrackingEntry?.(entryId); }, [onTrackingEntry, entryId]);
   const composerModality = studio?.destination.scene.modality, studioCapability = studio?.destination.scene.id;
   useEffect(() => {
     if (!active || !entryId || !composerModel || reportedComposerEntry.current === entryId) return;
@@ -1023,6 +1026,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t('Prompt and settings loaded'), 'info');
   };
   const selectStudioTab = (nextTab: StudioRouteTab, nextHub: MediaShowcaseHubId | null = nextTab === 'community' ? communityHub : null) => {
+    const galleryTab = (tab: StudioRouteTab) => tab === 'guide' ? 'guide' : tab === 'community' ? 'community' : 'history';
+    const currentTab = guide ? 'guide' : communityView ? 'community' : 'history';
+    if (generationContext && studio && galleryTab(nextTab) !== currentTab) {
+      reportGalleryClick(generationContext, 'gallery_tab', { gallery_tab: galleryTab(nextTab), modality: studio.destination.scene.modality });
+    }
     const resolvedHub = nextTab === 'community' ? nextHub : null;
     pendingBannerHubRef.current = null;
     setStudioTab(nextTab);
@@ -1047,6 +1055,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     promptText: string,
     sourceHubId: MediaShowcaseHubId | null,
     aspectLabel: string,
+    position?: number,
   ) => {
     if (!studio) return;
     pendingBannerHubRef.current = null;
@@ -1056,7 +1065,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
     const trimmedPrompt = promptText.trim();
     if (sourceHubId) {
-      reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId });
+      // hub_video_id and position identify the remixed case (e.g. a HappyWan showcase video).
+      reportHubClick(sourceHubId, 'hub_hero', 'open_in_studio', { model: matchedModelId ?? sourceHubId, video: item.id, ...(position ? { position } : {}) });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
     const currentPinned = studio.destination.model
@@ -1190,6 +1200,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           placeholderJobs={placeholderJobs}
           emptyContent={studioEmpty}
           blankCanvas={blankCanvas}
+          trackingContext={generationContext}
           onOpenDetail={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }}
           onReusePrompt={applyPrompt}
           onUseReference={studio.destination.scene.modality === 'image' ? attachReference : undefined}
