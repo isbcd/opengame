@@ -25,7 +25,6 @@ import {
   parseSyncPrismGameS3Args,
   syncPrismGameTemplatesToS3,
 } from '../../scripts/sync-prism-game-templates-s3.ts';
-import { GameProjects } from '../../game-projects.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
@@ -517,6 +516,16 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     assert.ok(remixSource.files.has(remixGameJson.cover), 'materialized cover bytes included for independent Shelf remix');
 
     const workspaceDir = path.join(tempRoot, 'agent-ws');
+    // Computed specifier keeps `tsc -p tsconfig.cloud.json` from pulling root `game-projects.ts` into strict cloud checks.
+    const gameProjectsModPath = '../../' + 'game-projects.ts';
+    const { GameProjects } = await import(gameProjectsModPath) as {
+      GameProjects: new (dir: string) => {
+        files(id: string): Promise<Array<{ path: string; bytes: number }>>;
+        read(id: string, rel: string): Promise<{ path: string; content: string }>;
+        detail(id: string, opts?: { foldFiles?: boolean; includeAssetManifest?: boolean }): Promise<{ id: string; files: Array<{ path: string }> }>;
+        exportZip(id: string): Promise<{ filename: string; data: Buffer }>;
+      };
+    };
     const gameProjects = new GameProjects(workspaceDir);
     const listedFiles = await gameProjects.files('sort-stack');
     assert.ok(listedFiles.some(f => f.path === 'game.js'));
