@@ -4,6 +4,7 @@
 // cancelled before the next one is sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk } from '../gateway/cloud/pilot/approvals.ts';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -933,7 +934,7 @@ async function cloudService(store: any, pilot: FakePilot, run: (ctx: {
   restart: () => Promise<void>;
   runtime: any;
   grants: PilotGrants;
-}) => Promise<void>) {
+}) => Promise<void>, options: SuperAgentConversations['options'] = {}) {
   const saved = { ...process.env };
   process.env.APP_DEPLOYMENT_MODE = 'cloud';
   const grants: PilotGrants = { opened: 0, revoked: 0, released: 0, adopted: [], discarded: [], signedOut: false };
@@ -957,13 +958,13 @@ async function cloudService(store: any, pilot: FakePilot, run: (ctx: {
     discard: async grant => { grants.discarded.push(grant.id); },
   };
   const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); }, pilotAccess };
-  let current = new SuperAgentConversations(store, { pilotStopConfirmMs: 60 });
+  let current = new SuperAgentConversations(store, { pilotStopConfirmMs: 60, ...options });
   try {
     await run({
       service: () => current,
       restart: async () => {
         await current.close();
-        current = new SuperAgentConversations(store, { pilotStopConfirmMs: 60 });
+        current = new SuperAgentConversations(store, { pilotStopConfirmMs: 60, ...options });
       },
       runtime,
       grants,
@@ -975,6 +976,212 @@ async function cloudService(store: any, pilot: FakePilot, run: (ctx: {
 }
 
 const onDisk = async (service: SuperAgentConversations, id: string) => JSON.parse(await readFile(await service.file(id), 'utf8')) as SuperAgentChat;
+
+for (const flag of [undefined, '0', '1'] as const) {
+  test(`cloud media approvals: flag ${flag ?? 'unset'} preserves the old ask send unless enabled`, () => fixture(async store => {
+    const pilot = new FakePilot();
+    const sdk = new MockPilotApprovalSdk();
+    let reads = 0;
+    const list = sdk.listApprovals.bind(sdk);
+    sdk.listApprovals = (...args) => { reads++; return list(...args); };
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      if (flag === undefined) delete process.env.OPENGAME_PILOT_MEDIA_APPROVALS;
+      else process.env.OPENGAME_PILOT_MEDIA_APPROVALS = flag;
+      await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      const text = 'Create one image.\nAsk before spending.';
+      const requestId = pilotInputRequestId(chat.id, 'req-1');
+      const scope = { sessionId: 's-1', requestId };
+      sdk.seed(scope, { revision: 1, approvals: [{
+        approvalId: 'image-1', status: 'pending', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+      }] });
+      await service().start(chat.id, { requestId: 'req-1', text }, runtime);
+      await until(() => pilot.inputs.has(requestId), 'input accepted');
+      if (flag === '1') {
+        await until(async () => (await service().get(chat.id)).approvals.length === 1, 'approval card');
+        const waiting = await service().get(chat.id);
+        assert.equal(waiting.state, 'waiting');
+        assert.equal(waiting.turnActivity?.phase, 'waiting_approval');
+        assert.equal(waiting.approvals[0].estimatedCredits, 91);
+        assert.equal(waiting.approvals[0].singleUse, true);
+        assert.equal(waiting.messages.find(msg => msg.role === 'user')?.text, text);
+        assert.equal(sdk.decisions.length, 0);
+      } else {
+        await settle();
+        assert.equal(reads, 0);
+        assert.equal((await service().get(chat.id)).approvals.length, 0);
+        assert.equal((await service().get(chat.id)).state, 'running');
+      }
+      assert.deepEqual(pilot.mediaPolicies, [{ version: 1, mode: 'ask' }]);
+      assert.equal(sdk.decisions.length, 0);
+      pilot.emit(reply('1', 'Done.'));
+      pilot.finish(requestId, 'completed');
+      assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    }, { pilotApprovals: client => { assert.equal(client, pilot); return sdk; }, pilotApprovalPollMs: 10 });
+  }));
+}
+
+for (const accepted of [true, false]) {
+  test(`cloud media approvals: ${accepted ? 'approve' : 'decline'} after restart, duplicate clicks and receipts`, () => fixture(async store => {
+    const pilot = new FakePilot();
+    const sdk = new MockPilotApprovalSdk();
+    await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+      process.env.OPENGAME_PILOT_MEDIA_APPROVALS = '1';
+      await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      const requestId = pilotInputRequestId(chat.id, 'req-1');
+      const scope = { sessionId: 's-1', requestId };
+      sdk.seed(scope, { revision: 1, approvals: [{
+        approvalId: 'image-1', status: 'pending', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+      }] });
+      await service().start(chat.id, { requestId: 'req-1', text: 'Make an image' }, runtime);
+      await until(async () => (await onDisk(service(), chat.id)).approvals?.length === 1, 'persisted approval');
+      const card = (await onDisk(service(), chat.id)).approvals[0];
+      await restart();
+      assert.equal((await service().get(chat.id)).state, 'waiting');
+      assert.deepEqual((await service().get(chat.id)).approvals, [card]);
+      await service().resumePilot(chat.id, runtime);
+      await until(() => service().active.has(chat.id), 'turn picked up');
+      await until(async () => (await service().get(chat.id)).approvals.length === 1, 'same card after pickup');
+      await assert.rejects(service().answer(chat.id, card.id, true, true), /no longer pending/);
+      await Promise.all([service().answer(chat.id, card.id, accepted), service().answer(chat.id, card.id, accepted)]);
+      assert.deepEqual(sdk.decisions, [{
+        scope, approvalId: 'image-1', body: { decision: accepted ? 'approve' : 'decline', expectedRevision: 1 },
+      }]);
+      await assert.rejects(service().answer(chat.id, card.id, !accepted), /no longer pending/);
+      const decided = await service().get(chat.id);
+      assert.equal(decided.approvals.length, 0);
+      assert.equal(decided.state, 'running');
+      assert.equal(decided.messages.filter(message => message.text === (accepted ? 'Paid media approved.' : 'Paid media declined.')).length, 1);
+      assert.equal(decided.generationAutoApproved, undefined);
+      assert.deepEqual(pilot.sent, [requestId]);
+      pilot.emit(reply('1', 'Done.'));
+      pilot.finish(requestId, 'completed');
+      assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+      await restart();
+      assert.equal((await service().get(chat.id)).approvals.length, 0);
+      assert.equal((await service().get(chat.id)).messages.filter(message => message.text === (accepted ? 'Paid media approved.' : 'Paid media declined.')).length, 1);
+      assert.equal((await service().answer(chat.id, card.id, accepted)).state, 'idle');
+      await assert.rejects(service().answer(chat.id, card.id, !accepted), /no longer pending/);
+      assert.equal(sdk.decisions.length, 1);
+    }, { pilotApprovals: client => { assert.equal(client, pilot); return sdk; }, pilotApprovalPollMs: 10 });
+  }));
+}
+
+for (const failure of ['timeout', 'error'] as const) {
+  test(`cloud media approvals: ${failure} does not approve, and the pending card recovers`, () => fixture(async store => {
+    const pilot = new FakePilot();
+    const sdk = new MockPilotApprovalSdk();
+    let failList = false;
+    let failDecision = true;
+    const list = sdk.listApprovals.bind(sdk);
+    const decide = sdk.decideApproval.bind(sdk);
+    const fail = async (): Promise<never> => {
+      if (failure === 'timeout') return new Promise(() => {});
+      throw new Error('Private upstream details');
+    };
+    sdk.listApprovals = (...args) => failList ? fail() : list(...args);
+    sdk.decideApproval = (...args) => {
+      if (!failDecision) return decide(...args);
+      failList = true;
+      return fail();
+    };
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      process.env.OPENGAME_PILOT_MEDIA_APPROVALS = '1';
+      await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      const requestId = pilotInputRequestId(chat.id, 'req-1');
+      sdk.seed({ sessionId: 's-1', requestId }, { revision: 1, approvals: [{
+        approvalId: 'image-1', status: 'pending', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+      }] });
+      await service().start(chat.id, { requestId: 'req-1', text: 'Make an image' }, runtime);
+      await until(async () => (await service().get(chat.id)).approvals.length === 1, 'first card');
+      const card = (await service().get(chat.id)).approvals[0];
+      await assert.rejects(service().answer(chat.id, card.id, true), new RegExp('Could not check paid media approvals'));
+      assert.equal(sdk.decisions.length, 0);
+      await until(async () => (await service().get(chat.id)).turnActivity?.label === APPROVAL_CONNECTION_MESSAGE, 'degraded hint');
+      assert.equal((await service().get(chat.id)).approvals.length, 0);
+      assert.equal(pilot.inputs.get(requestId)?.state, 'processing');
+      failList = false;
+      failDecision = false;
+      await until(async () => (await service().get(chat.id)).approvals.length === 1, 'recovered card');
+      assert.deepEqual((await service().get(chat.id)).approvals, [card]);
+      await service().answer(chat.id, card.id, false);
+      assert.equal(sdk.decisions.length, 1);
+      pilot.emit(reply('1', 'Done.'));
+      pilot.finish(requestId, 'completed');
+      assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    }, { pilotApprovals: client => { assert.equal(client, pilot); return sdk; }, pilotApprovalPollMs: 10, pilotApprovalTimeoutMs: 50 });
+  }));
+}
+
+test('cloud media approvals: stale quotes and foreign cards cannot authorize, lost decisions reconcile once', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const sdk = new MockPilotApprovalSdk();
+  let loseReceipt = true;
+  const decide = sdk.decideApproval.bind(sdk);
+  sdk.decideApproval = async (...args) => {
+    const receipt = await decide(...args);
+    if (loseReceipt) {
+      loseReceipt = false;
+      throw new Error('Response lost after commit');
+    }
+    return receipt;
+  };
+  await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+    process.env.OPENGAME_PILOT_MEDIA_APPROVALS = '1';
+    await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const requestId = pilotInputRequestId(chat.id, 'req-1');
+    const scope = { sessionId: 's-1', requestId };
+    const item = { approvalId: 'image-1', status: 'pending' as const, model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000 };
+    sdk.seed(scope, { revision: 1, approvals: [item] });
+    sdk.seed({ sessionId: 'foreign', requestId }, { revision: 1, approvals: [item] });
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make an image' }, runtime);
+    await until(async () => (await service().get(chat.id)).approvals.length === 1, 'initial card');
+    const original = (await service().get(chat.id)).approvals[0];
+    sdk.seed(scope, { revision: 2, approvals: [{ ...item, quote: { credits: 120 } }] });
+    await assert.rejects(service().answer(chat.id, original.id, true), /no longer pending/);
+    assert.equal(sdk.decisions.length, 0);
+    const requoted = (await service().get(chat.id)).approvals[0];
+    assert.equal(requoted.estimatedCredits, 120);
+    assert.notEqual(requoted.id, original.id);
+    await assert.rejects(service().answer(chat.id, 'pilot-approval:foreign', true), /no longer pending/);
+    await service().updatePreferences({ paidGenerationPolicy: 'forbid' });
+    await assert.rejects(service().answer(chat.id, requoted.id, true), /no longer pending/);
+    assert.equal(sdk.decisions.length, 0);
+    await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+    await assert.rejects(service().answer(chat.id, requoted.id, true), /Could not check paid media approvals/);
+    assert.equal(sdk.decisions.length, 1);
+    await restart();
+    await service().resumePilot(chat.id, runtime);
+    await until(() => service().active.has(chat.id), 'turn picked up');
+    await service().answer(chat.id, requoted.id, true);
+    assert.equal(sdk.decisions.length, 1, 'a committed decision is never submitted a second time');
+    assert.equal((await sdk.listApprovals({ sessionId: 'foreign', requestId }, new AbortController().signal)).approvals[0].status, 'pending');
+    assert.equal((await service().get(chat.id)).messages.filter(message => message.text === 'Paid media approved.').length, 1);
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(requestId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  }, { pilotApprovals: () => sdk, pilotApprovalPollMs: 10 });
+}));
+
+test('cloud media approvals: enabling the flag without an injected SDK leaves the old Pilot path intact', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    process.env.OPENGAME_PILOT_MEDIA_APPROVALS = '1';
+    await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const requestId = pilotInputRequestId(chat.id, 'req-1');
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make an image' }, runtime);
+    await until(() => pilot.inputs.has(requestId), 'input accepted');
+    assert.equal((await service().get(chat.id)).approvals.length, 0);
+    assert.deepEqual(pilot.mediaPolicies, [{ version: 1, mode: 'ask' }]);
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(requestId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
 
 test('cloud turn: Stop cancels the input on Pilot and the conversation can send again', () => fixture(async store => {
   const pilot = new FakePilot();

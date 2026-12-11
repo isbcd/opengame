@@ -836,6 +836,9 @@ export type SuperAgentApproval = {
   detail: string;
   summary?: string;
   target?: string;
+  /** Remote paid-media approval permits a single operation, never a session-wide grant. */
+  singleUse?: boolean;
+  estimatedCredits?: number;
 };
 
 export type SuperAgentApprovalDisplay = {
@@ -3277,7 +3280,7 @@ function extractApprovalFilePaths(parsed: Record<string, unknown> | null): strin
  * any Super Agent approval request (both structured approvals and raw RPC JSON).
  */
 export function describeSuperAgentApproval(
-  approval: Pick<SuperAgentApproval, 'kind' | 'title' | 'detail' | 'summary' | 'target'>,
+  approval: Pick<SuperAgentApproval, 'kind' | 'title' | 'detail' | 'summary' | 'target' | 'estimatedCredits'>,
 ): SuperAgentApprovalDisplay {
   const rawDetail = typeof approval.detail === 'string' ? approval.detail.trim() : '';
   const parsed = tryParseApprovalJson(rawDetail);
@@ -3305,8 +3308,12 @@ export function describeSuperAgentApproval(
           : 'Generate media';
     return {
       headingKey,
-      summaryKey: 'Generate a media asset using your configured model.',
-      ...(prompt ? { summaryText: prompt } : approval.summary ? { summaryText: approval.summary } : {}),
+      summaryKey: approval.estimatedCredits === undefined
+        ? 'Generate a media asset using your configured model.'
+        : 'Estimated cost: {credits} credits',
+      ...(approval.estimatedCredits === undefined
+        ? (prompt ? { summaryText: prompt } : approval.summary ? { summaryText: approval.summary } : {})
+        : { summaryVars: { credits: approval.estimatedCredits } }),
       ...(model ? { target: model } : modality ? { target: modality } : {}),
       technicalDetail: rawDetail,
     };

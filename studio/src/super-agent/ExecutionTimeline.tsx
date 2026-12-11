@@ -2719,7 +2719,8 @@ export function ExecutionTimeline({
             />
 
             {[...new Set(turn.workItems.flatMap(item =>
-              item.toolEvent?.status === 'blocked' && item.toolEvent.summary ? [item.toolEvent.summary] : [],
+              (item.toolEvent?.status === 'blocked' || item.toolEvent?.tool === 'paid_media_approval')
+                && item.toolEvent.summary ? [item.toolEvent.summary] : [],
             ))].map(summary => (
               <article key={summary} className="om-sa-message" data-role="assistant" role="status">
                 <div className="om-sa-message-body">
@@ -4081,25 +4082,27 @@ export function ApprovalCard({
           <RemixIcon name="check-line" size={15} />
           <span>{t('Approve')}</span>
         </Button>
-        <Button
-          variant="plain"
-          className="om-sa-approval-btn"
-          disabled={sending}
-          onClick={() => {
-            trackV2ElementClicked(
-              {
-                page: 'chat',
-                area: 'agent_approval',
-                element: 'always_allow_action',
-                option_value: sanitizeSnakeEnum(approval.kind),
-              },
-              { studio: 'super_agent' },
-            );
-            onApprove(approval.id, true, true);
-          }}
-        >
-          <span>{t('Always allow')}</span>
-        </Button>
+        {!approval.singleUse && (
+          <Button
+            variant="plain"
+            className="om-sa-approval-btn"
+            disabled={sending}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: 'chat',
+                  area: 'agent_approval',
+                  element: 'always_allow_action',
+                  option_value: sanitizeSnakeEnum(approval.kind),
+                },
+                { studio: 'super_agent' },
+              );
+              onApprove(approval.id, true, true);
+            }}
+          >
+            <span>{t('Always allow')}</span>
+          </Button>
+        )}
         <Button
           variant="plain"
           className="om-sa-approval-btn"

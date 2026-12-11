@@ -6,7 +6,7 @@ import type { SuperAgentActionCard, SuperAgentChat } from '../../../shared/super
 import { I18nProvider } from '../i18n/I18n';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { workspacePageHref } from '../motion/workspacePageRouting';
-import { ExecutionTimeline } from './ExecutionTimeline';
+import { ApprovalCard, ExecutionTimeline } from './ExecutionTimeline';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
 
@@ -61,6 +61,35 @@ function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
     approvals: [],
   };
 }
+
+it('offers only single-operation decisions for a Pilot media approval', async () => {
+  const onApprove = vi.fn();
+  const approval = {
+    id: 'pilot-approval:one', kind: 'generation' as const, title: 'Generate media', detail: '',
+    target: 'test-model', estimatedCredits: 91, singleUse: true,
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const renderCard = async (sending: boolean, singleUse = true) => {
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ApprovalCard approval={{ ...approval, singleUse }} sending={sending} onApprove={onApprove} />
+      </I18nProvider>,
+    ));
+  };
+  await renderCard(false);
+  const buttons = () => Array.from(container!.querySelectorAll('button'));
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Decline']);
+  expect(container.textContent).toContain('Estimated cost: 91 credits');
+  await act(async () => buttons()[0].click());
+  await act(async () => buttons()[1].click());
+  expect(onApprove.mock.calls).toEqual([[approval.id, true], [approval.id, false]]);
+  await renderCard(true);
+  expect(buttons().every(button => button.disabled)).toBe(true);
+  await renderCard(false, false);
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Always allow', 'Decline']);
+});
 
 it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
   const chat = chatWithCards([]);

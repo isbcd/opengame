@@ -150,6 +150,8 @@ export type PilotTurnDeps = {
   record?(): Promise<void>;
   /** Aborted when the user stops the turn or the conversation closes. */
   signal: AbortSignal;
+  /** Independent approval reconciliation for this accepted input, stopped before the input is cleared. */
+  watchApprovals?: (record: SuperAgentPilotInput, client: PilotInputClient) => { close(terminal?: boolean): Promise<void> } | undefined;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
   /** Receives structured live media job creation, progress, and completion updates from Pilot. */
@@ -717,6 +719,8 @@ async function followToEnd(input: {
   const log: Log = deps.log ?? (() => {});
   let final: FinalInput;
   let cursorAdvanced = false;
+  const approvals = deps.watchApprovals?.(record, client);
+  let terminal = false;
   try {
     ({ final } = await followPilotTurn({
       client,
@@ -749,6 +753,7 @@ async function followToEnd(input: {
       log,
     }));
     checkStopped();
+    terminal = true;
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
       await clearActiveInput(record.requestId);
@@ -774,6 +779,8 @@ async function followToEnd(input: {
     }
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
+  } finally {
+    await approvals?.close(terminal);
   }
   await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
   if (final.state === 'completed') {
