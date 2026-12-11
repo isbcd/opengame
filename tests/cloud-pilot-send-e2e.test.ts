@@ -1291,6 +1291,171 @@ test('cloud turn: overwriting an outputs image in a later turn advances the card
   }
 }));
 
+test('cloud turn: redrawing a cover image on a building game uses the turn committed Shelf revision, not the older delivered revision (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  process.env.APP_DEPLOYMENT_MODE = 'cloud';
+  const service = new SuperAgentConversations(store);
+  const games = gameProjectsFor(store.directory);
+  const gameShelfId = 'shelf-game-cover-6755';
+  const indexHtml = new TextEncoder().encode('<!doctype html><canvas></canvas>');
+  const coverBytes = new TextEncoder().encode('png-v2');
+  // Seed a building game whose previous delivery recorded rev-10 for index.html (cover.png is excluded from digest).
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: gameShelfId, revision: '1' }),
+    commit: async () => ({ revision: '1', files: [] }),
+    list: async (input: { revision?: string }) => ({
+      revision: input.revision ?? '11',
+      entries: [
+        { kind: 'file', path: 'index.html', size: indexHtml.byteLength, etag: 'e-index' },
+        { kind: 'file', path: 'assets/cover.png', size: coverBytes.byteLength, etag: 'e-cover-v2' },
+      ],
+    }),
+  } as unknown as ShelfClient);
+  const { game: { id: gameId } } = await games.create({ prompt: 'Cover Redraw', multiplayer: false });
+  const { shelfFilesDigest } = await import('../gateway/cloud/pilot/delivery.ts');
+  const initialDigest = shelfFilesDigest([{ path: 'index.html', size: indexHtml.byteLength, etag: 'e-index' }]);
+  await games.recordShelfDelivery(gameId, initialDigest, true, '10');
+  await games.status(gameId, 'building');
+
+  const pilot = startPilot(
+    async () => ({}),
+    () => true,
+    mountsOf,
+    () => [
+      {
+        type: 'assistant',
+        text: '',
+        calls: [{ id: 'cap-cover', name: 'opendesign_capability_run', arguments: { requestId: 'req-cover-v2', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/cover.png', prompt: 'New cover' } }],
+        usage: { input: 1, output: 1, total: 2, cost: 0 },
+        outcome: 'toolUse',
+      },
+      {
+        type: 'tool',
+        callId: 'cap-cover',
+        name: 'opendesign_capability_run',
+        outcome: 'ok',
+        text: JSON.stringify({ ok: true, job: { id: 'mjob-cover-v2', requestId: 'req-cover-v2', state: 'completed', modality: 'image', capabilityId: 'text-to-image', path: 'assets/cover.png', bytes: coverBytes.byteLength, mimeType: 'image/png' } }),
+      },
+    ],
+    () => undefined,
+    () => ({ [gameShelfId]: '11' }),
+  );
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    await service.start(chat.id, {
+      requestId: 'req-cover-turn',
+      text: 'Redraw assets/cover.png',
+      attachments: [{ id: gameId, kind: 'game-project', title: 'Cover Redraw' }],
+    }, runtime);
+    const finished = await service.waitForChat(chat.id);
+    assert.equal(finished.state, 'idle', finished.error);
+
+    const coverCard = finished.artifacts.find(a => a.id === `pilot-asset:${gameId}:assets/cover.png`);
+    assert.ok(coverCard?.previewUrl);
+    assert.equal(new URL(coverCard.previewUrl, 'http://localhost').searchParams.get('v'), 'rev-11');
+  } finally {
+    await service.close();
+    setGameShelfForTesting(undefined);
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: stopping a turn when cancel confirmation times out still advances the media card URL past the mid-turn job key (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store, { pilotStopConfirmMs: 50 });
+  const outputsShelfProjectId = 'shelf-outputs-stop-6755';
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: outputsShelfProjectId, revision: '1' }),
+    list: async () => ({ revision: '1', entries: [] }),
+  } as unknown as ShelfClient);
+
+  const pilot = startPilot(
+    async () => ({}),
+    () => false,
+    mountsOf,
+    () => [
+      {
+        type: 'assistant',
+        text: '',
+        calls: [{ id: 'cap-stop', name: 'opendesign_capability_run', arguments: { requestId: 'qa6755-stop-01', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/stop-card.png', prompt: 'Stop test' } }],
+        usage: { input: 1, output: 1, total: 2, cost: 0 },
+        outcome: 'toolUse',
+      },
+      {
+        type: 'tool',
+        callId: 'cap-stop',
+        name: 'opendesign_capability_run',
+        outcome: 'ok',
+        text: JSON.stringify({
+          ok: true,
+          job: {
+            id: 'mjob-stop',
+            requestId: 'qa6755-stop-01',
+            state: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            path: '/workspace/projects/_outputs/assets/stop-card.png',
+            bytes: 4096,
+            mimeType: 'image/png',
+          },
+        }),
+      },
+    ],
+  );
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'chat' });
+    const artifactId = `pilot-asset:${chat.id}:assets/stop-card.png`;
+    let sawMidTurn = false;
+    const midTurnReady = new Promise<void>(resolve => {
+      void observeChatStream(service, chat.id, snapshot => {
+        const url = snapshot.artifacts.find(a => a.id === artifactId)?.previewUrl;
+        if (url && new URL(url, 'http://localhost').searchParams.get('v') === 'qa6755-stop-01' && !sawMidTurn) {
+          sawMidTurn = true;
+          resolve();
+        }
+      });
+    });
+
+    await service.start(chat.id, { requestId: 'turn-stop', text: 'Draw a stop card' }, runtime);
+    await Promise.race([midTurnReady, delay(5_000)]);
+    assert.equal(sawMidTurn, true, 'expected mid-turn card before stopping');
+
+    const stopped = await service.stop(chat.id);
+    assert.equal(stopped.state, 'cancelled');
+    const card = stopped.artifacts.find(a => a.id === artifactId);
+    assert.ok(card?.previewUrl);
+    const version = new URL(card.previewUrl, 'http://localhost').searchParams.get('v') ?? '';
+    assert.match(version, /^settled-/);
+    assert.notEqual(version, 'qa6755-stop-01');
+  } finally {
+    await service.close();
+    setGameShelfForTesting(undefined);
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
 test('cloud turn: remote opendesign_present presents non-game artifact directly into chat artifacts and activeArtifactId', () => fixture(async store => {
   const saved = { ...process.env };
   const service = new SuperAgentConversations(store);

@@ -494,21 +494,39 @@ describe('SupportingAssetsSection component', () => {
     expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
 
     // Once Pilot commits the turn to Shelf, the artifact URL advances to the committed version.
-    const committedUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fstar.png&raw=1&v=rev-2';
-    await act(async () => {
-      root!.render(
-        <I18nProvider initialLocale="en">
-          <SupportingAssetsSection
-            assets={[{ ...baseArtifact, url: committedUrl, previewUrl: committedUrl, updatedAt: 2000 }]}
-            onOpenArtifactId={vi.fn()}
-            onOpenInAssets={vi.fn()}
-          />
-        </I18nProvider>,
-      );
-    });
-    await flush();
+    // Simulate a synchronously-complete image on remount to verify the layout effect clears the skeleton immediately.
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');
+    const heightDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalHeight');
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { configurable: true, get: () => 512 });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', { configurable: true, get: () => 512 });
+    try {
+      const committedUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fstar.png&raw=1&v=rev-2';
+      await act(async () => {
+        root!.render(
+          <I18nProvider initialLocale="en">
+            <SupportingAssetsSection
+              assets={[{ ...baseArtifact, url: committedUrl, previewUrl: committedUrl, updatedAt: 2000 }]}
+              onOpenArtifactId={vi.fn()}
+              onOpenInAssets={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await flush();
 
-    const refreshedImg = container.querySelector<HTMLImageElement>('.om-sa-visual-card-img');
-    expect(refreshedImg?.getAttribute('src')).toBe(committedUrl);
+      const refreshedImg = container.querySelector<HTMLImageElement>('.om-sa-visual-card-img');
+      expect(refreshedImg?.getAttribute('src')).toBe(committedUrl);
+      expect(refreshedImg?.getAttribute('data-loaded')).toBe('true');
+      expect(container.querySelector('.om-sa-visual-skeleton')).toBeNull();
+    } finally {
+      if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, 'complete', completeDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).complete;
+      if (widthDesc) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', widthDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).naturalWidth;
+      if (heightDesc) Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', heightDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).naturalHeight;
+    }
   });
 });

@@ -467,6 +467,10 @@ interface ActiveSuperAgentChat {
   revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
+  /** True when this turn was picked up after a process restart (OPEND-6755). */
+  pilotPickedUp?: boolean;
+  /** True once post-commit media artifact URLs have been refreshed for this turn (OPEND-6755). */
+  refreshedPilotMediaArtifacts?: boolean;
   carriedDraftGameId?: string;
   initialGameFingerprints?: Map<string, string>;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
@@ -8076,6 +8080,36 @@ export class SuperAgentConversations {
     await this.indexPilotOutputs(active, outcome);
   }
 
+  private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
+    return active.chat.artifacts.filter(artifact =>
+      artifact.id.startsWith('pilot-asset:')
+      && (active.turnArtifactIds?.has(artifact.id) || (active.pilotPickedUp === true && artifact.updatedAt >= active.turnStartedAt)),
+    );
+  }
+
+  private applyPilotMediaArtifactVersions(
+    active: ActiveSuperAgentChat,
+    artifacts: readonly SuperAgentArtifact[],
+    versionFor: (artifact: SuperAgentArtifact) => string,
+  ): void {
+    const now = Date.now();
+    for (const artifact of artifacts) {
+      const version = versionFor(artifact);
+      if (artifact.url) artifact.url = withUrlVersionParam(artifact.url, version);
+      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
+      artifact.updatedAt = Math.max(now, artifact.updatedAt);
+    }
+    active.refreshedPilotMediaArtifacts = true;
+  }
+
+  private refreshPilotMediaArtifactsFallback(active: ActiveSuperAgentChat): void {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, () => fallbackVersion);
+  }
+
   /**
    * Pilot commits mounted project writes to Shelf only when the turn ends, whereas `syncPilotMediaJobs` updates
    * the media card mid-turn as soon as the job finishes inside the sandbox (OPEND-6755). A browser that requested
@@ -8084,39 +8118,32 @@ export class SuperAgentConversations {
    * to a post-commit version so the thumbnail and lightbox re-fetch the newly committed file without a reload.
    */
   private async refreshPilotMediaArtifacts(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<void> {
-    const turnArtifacts = active.chat.artifacts.filter(artifact =>
-      artifact.id.startsWith('pilot-asset:')
-      && (active.turnArtifactIds?.has(artifact.id) || artifact.updatedAt >= active.turnStartedAt),
-    );
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
     if (!turnArtifacts.length) return;
 
     const revisions = outcome.state === 'idle' ? outcome.revisions : undefined;
     const outputsProjectId = chatOutputsShelfProject(active.chat);
     const outputsRevision = outputsProjectId ? revisions?.[outputsProjectId] : undefined;
     const gameRevisions = new Map<string, string | undefined>();
-    const games = revisions ? gameProjectsFor(this.store.directory) : undefined;
-    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
-    const now = Date.now();
-
-    for (const artifact of turnArtifacts) {
-      let committedRevision: string | undefined;
-      if (artifact.projectId) {
-        committedRevision = active.deliveredGameRevisions?.get(artifact.projectId);
-        if (!committedRevision && revisions && games) {
-          if (!gameRevisions.has(artifact.projectId)) {
-            const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
-            gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
-          }
-          committedRevision = gameRevisions.get(artifact.projectId);
-        }
-      } else {
-        committedRevision = outputsRevision;
+    if (revisions) {
+      const games = gameProjectsFor(this.store.directory);
+      for (const artifact of turnArtifacts) {
+        if (!artifact.projectId || gameRevisions.has(artifact.projectId)) continue;
+        const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
+        gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
       }
-      const version = committedRevision ? `rev-${committedRevision}` : fallbackVersion;
-      if (artifact.url) artifact.url = withUrlVersionParam(artifact.url, version);
-      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
-      artifact.updatedAt = Math.max(now, artifact.updatedAt + 1);
     }
+    if (active.stopped || active.refreshedPilotMediaArtifacts) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, artifact => {
+      // Prefer the Shelf revision Pilot just committed this turn over `deliveredGameRevisions`, which may still
+      // carry an earlier revision when a cover/media overwrite did not change the playable digest.
+      const committedRevision = artifact.projectId
+        ? (gameRevisions.get(artifact.projectId) ?? active.deliveredGameRevisions?.get(artifact.projectId))
+        : outputsRevision;
+      return committedRevision ? `rev-${committedRevision}` : fallbackVersion;
+    });
   }
 
   /**
@@ -8339,6 +8366,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
+      active.pilotPickedUp = true;
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
@@ -12425,6 +12453,9 @@ export class SuperAgentConversations {
           && item.buildPhase === 'ready'
           && Boolean(item.projectId && active.mutatedGameIds!.has(item.projectId)),
       );
+    }
+    if (!active.deleted && active.runtimeId === PILOT_RUNTIME_ID && !active.refreshedPilotMediaArtifacts) {
+      this.refreshPilotMediaArtifactsFallback(active);
     }
     const finishedAt = Date.now();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);

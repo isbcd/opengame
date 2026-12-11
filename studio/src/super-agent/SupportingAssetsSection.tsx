@@ -452,7 +452,7 @@ function VisualAssetCard({
     } else if (srcChanged) {
       setImgLoaded(false);
     }
-  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, rawPosterSrc]);
+  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
 
   const handleDownload = async () => {
     if (!mediaDownloadUrl || downloadBusy) return;
