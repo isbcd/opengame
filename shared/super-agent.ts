@@ -2887,7 +2887,8 @@ export function resolveArtifactChatIntent(
 }
 
 export function inferSuperAgentIntent(
-  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
+  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>
+    & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir' | 'runtimeId' | 'engine'>>,
 ): SuperAgentIntent {
   const normalizedChatIntent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   const artifacts = chat.artifacts ?? [];
@@ -2921,6 +2922,9 @@ export function inferSuperAgentIntent(
     return normalizedChatIntent;
   }
 
+  // Cloud Pilot runs creative studio projects inside a Linux sandbox (using bash/read_file/edit_file),
+  // so sandbox tool usage must not downgrade an unlabeled cloud conversation into local coding mode.
+  const isCloudPilot = chat.runtimeId === 'service:pilot' || chat.engine === 'pilot';
   let sawCodingTool = false;
   const messages = chat.messages ?? [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -2932,7 +2936,8 @@ export function inferSuperAgentIntent(
     if (mutatedIntent) return mutatedIntent;
     const rawTool = normalizeOpenMotionToolName(ev.tool);
     if (
-      !rawTool.startsWith('openmotion_')
+      !isCloudPilot
+      && !rawTool.startsWith('openmotion_')
       && !rawTool.startsWith('opendesign_')
       && !rawTool.startsWith('motion_')
       && ev.category
