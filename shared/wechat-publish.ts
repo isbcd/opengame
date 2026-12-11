@@ -128,8 +128,9 @@ export function measureWechatPackage(input: {
 
 /**
  * Validates `wechat-minigame/port-report.json`.
- * Requires `smokeTest === "passed"`, and when an optional `files` manifest is recorded, verifies that listed
- * packaged files still match their recorded byte lengths so stale reports after source edits are rejected.
+ * Requires `smokeTest === "passed"`. When the optional `files` manifest is present, verifies every listed
+ * non-exempt entry matches its current byte length on disk/Shelf so stale reports are rejected; entries omitted
+ * from `files` (and legacy reports without `files`) are not freshness-checked.
  */
 export function verifyWechatPortReport(
   raw: unknown,

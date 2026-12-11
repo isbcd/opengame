@@ -169,16 +169,6 @@ function turnCreateKey(chatId: string, turnId: string): string {
 const MAX_SNAPSHOT_FILES = 5000;
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 const MAX_SCREENSHOT_BYTES = 16 * 1024 * 1024;
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-/** Allows minimal IHDR-only PNG fixtures used by unit tests while rejecting corrupt/non-image payloads. */
-function hasMinimalPngHeader(bytes: Buffer): boolean {
-  return bytes.length >= 24
-    && bytes.subarray(0, 8).equals(PNG_SIGNATURE)
-    && bytes.toString('ascii', 12, 16) === 'IHDR'
-    && bytes.readUInt32BE(16) > 0
-    && bytes.readUInt32BE(20) > 0;
-}
 /** Where the Agent saves the cover it screenshots in its sandbox; the same path the local capture writes. */
 const COVER_PATH = 'assets/cover.png';
 
@@ -287,9 +277,16 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     } catch (error) {
       throw shelfFailure(error, revision);
     }
-    // A screenshot taken before the game paints is one flat color; the server-side capture rejected those too.
+    // A screenshot taken before the game paints is one flat color, and an undecodable/oversized file cannot verify the cover.
     const frame = await analyzeImageFrame(bytes);
-    if (frame?.isBlank) {
+    if (!frame) {
+      throw fail(
+        `${COVER_PATH} is not a readable image. Screenshot the running game in your sandbox browser and save a valid PNG, JPEG, WebP, AVIF, or GIF to ${projectMountPath(location.id, 'rw')}${COVER_PATH} first.`,
+        400,
+        'GAME_COVER_INVALID',
+      );
+    }
+    if (frame.isBlank) {
       throw fail(`${COVER_PATH} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Wait until the game has drawn its scene, then screenshot it again.`, 422, 'GAME_BLANK_SCREEN');
     }
     try {
@@ -335,18 +332,18 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         throw shelfFailure(error, revision);
       }
       const frame = await analyzeImageFrame(bytes);
-      if (frame?.isBlank) {
-        throw fail(
-          `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
-          422,
-          'GAME_BLANK_SCREEN',
-        );
-      }
-      if (!frame && !hasMinimalPngHeader(bytes)) {
+      if (!frame) {
         throw fail(
           `${shot} is not a readable image. Capture a valid PNG, JPEG, WebP, AVIF, or GIF screenshot after the game draws its scene.`,
           400,
           'GAME_SCREENSHOT_INVALID',
+        );
+      }
+      if (frame.isBlank) {
+        throw fail(
+          `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
+          422,
+          'GAME_BLANK_SCREEN',
         );
       }
     }
