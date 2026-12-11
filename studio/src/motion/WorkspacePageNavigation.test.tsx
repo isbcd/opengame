@@ -1511,7 +1511,9 @@ it('lists primary destinations in the persistent top bar and keeps personal work
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['Explore', 'Nano Banana 3', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
+  expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['Library']);
@@ -1557,7 +1559,9 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', 'Nano Banana 3', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
+  expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['库']);
@@ -2586,7 +2590,7 @@ it('omits both open-source labels and the license separator from the cloud Explo
   expect(container.querySelector('.om-capability-copyright')?.textContent).toBe('© 2026 Powerformer, Inc.');
 });
 
-it('opens the localized NB3 hub from Explore and the persistent top navigation', async () => {
+it('opens the localized NB3 hub from Explore and exposes Nano Banana 3 and HappyWan external links after MCP', async () => {
   localStorage.setItem('motion.studio.locale', 'en');
   await mount();
   await click('Explore');
@@ -2596,12 +2600,12 @@ it('opens the localized NB3 hub from Explore and the persistent top navigation',
   await act(async () => card.click());
   expect(location.pathname).toBe('/en/models/nano-banana-3');
   await waitForMount(() => container.querySelector('.om-model-hub[data-hub="nano-banana-3"] h1'), 'Nano Banana 3 hub');
+  expect(button('Explore').getAttribute('aria-current')).toBe('page');
   await traverse(-1);
   expect(location.href).toBe(exploreUrl);
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
-  const entry = [...topNav.querySelectorAll('button')].find(node => node.textContent?.trim() === 'Nano Banana 3')!;
-  await act(async () => entry.click());
-  expect(location.pathname).toBe('/en/models/nano-banana-3');
-  expect(page()).toMatchObject({ modelHub: 'nano-banana-3', modelOverview: null });
-  expect(entry.getAttribute('aria-current')).toBe('page');
+  const nanoLink = topNav.querySelector<HTMLAnchorElement>('a[data-external-product="nano3"]')!;
+  const happyLink = topNav.querySelector<HTMLAnchorElement>('a[data-external-product="happywan"]')!;
+  expect(nanoLink.getAttribute('href')).toBe('https://banana3.live/');
+  expect(happyLink.getAttribute('href')).toBe('https://happywan4.live/');
 });
