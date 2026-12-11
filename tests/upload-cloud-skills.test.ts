@@ -6,7 +6,14 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildPilotInstructions } from '../gateway/cloud/pilot/instructions.ts';
-import { validatePrismSchema } from '../scripts/check-skills-v2.ts';
+import {
+  checkInlineReferencePaths,
+  checkMarkdownAnchors,
+  checkMarkdownBackticks,
+  FORBIDDEN_SKILL_PATTERNS,
+  slugifyMarkdownHeading,
+  validatePrismSchema,
+} from '../scripts/check-skills-v2.ts';
 import {
   buildSkillInstructions,
   buildSkillPackage,
@@ -224,4 +231,171 @@ test('publish resumes an editing version with the same number and refuses a rele
 test('publish reports a failed dev delivery', async () => {
   const prism = fakePrism({ schemas: [{ id: 'schema-1', state: 'published', schema_json: SKILL_PACKAGE_SCHEMA }], delivery: ['failed'] });
   await assert.rejects(publishSkillPackage(SAMPLE, { resourceId: RESOURCE, version: '1.0.0', run: prism.run, pollMs: 1 }), /failed to deliver/);
+});
+
+test('checkMarkdownBackticks validates CommonMark inline spans and fenced code blocks', () => {
+  const validDoc = [
+    '# Heading',
+    'Single `code` and nested `` `code` `` and triple ```raw``` spans.',
+    'Escaped backtick \\` in prose, plus escaped backslash before code \\\\`ok`.',
+    'Code span holding a single backslash: `\\`.',
+    'Prose fence tag reference: ONE fenced ```opendesign-choice-card JSON block (`{ id }`).',
+    '```js',
+    'const template = `unclosed inside fenced block ${x};',
+    '```',
+    '~~~txt',
+    'another `unbalanced` line with orphan ` inside tilde fence',
+    '~~~',
+  ].join('\n');
+  assert.deepEqual(checkMarkdownBackticks(validDoc), []);
+
+  const orphanSingle = checkMarkdownBackticks('Run verification(studio="game")` now.');
+  assert.equal(orphanSingle.length, 1);
+  assert.match(orphanSingle[0], /line 1: unbalanced inline backtick/);
+
+  const unclosedDouble = checkMarkdownBackticks('Broken `` `code` span');
+  assert.equal(unclosedDouble.length, 1);
+  assert.match(unclosedDouble[0], /line 1: unbalanced inline backtick/);
+
+  const danglingTriple = checkMarkdownBackticks('Stray ``` without fence tag');
+  assert.equal(danglingTriple.length, 1);
+  assert.match(danglingTriple[0], /line 1: unbalanced inline backtick/);
+
+  const unclosedFence = checkMarkdownBackticks('Intro\n```json\n{"a": 1}\n');
+  assert.equal(unclosedFence.length, 1);
+  assert.match(unclosedFence[0], /line 2: unclosed fenced code block/);
+
+  const unclosedTildeFence = checkMarkdownBackticks('~~~md\nhello');
+  assert.equal(unclosedTildeFence.length, 1);
+  assert.match(unclosedTildeFence[0], /line 1: unclosed fenced code block/);
+});
+
+test('checkInlineReferencePaths catches missing backticked reference files outside fences', () => {
+  const skillFileSet = new Set(['SKILL.md', 'references/valid.md']);
+  const content = [
+    'Read `references/valid.md` and `references/valid.md#section` first.',
+    '```md',
+    'Ignored inside fence: `references/does-not-exist.md`',
+    '```',
+    'Broken path: `references/game-lookup.md`.',
+  ].join('\n');
+  const errs = checkInlineReferencePaths(content, skillFileSet);
+  assert.equal(errs.length, 1);
+  assert.match(errs[0], /line 5: broken inline reference path `references\/game-lookup\.md`/);
+});
+
+test('checkMarkdownAnchors validates same-file and cross-file heading fragments with GitHub slugification', () => {
+  assert.equal(
+    slugifyMarkdownHeading('Audio-Visual Anchors: Use When Sound Carries a Role'),
+    'audio-visual-anchors-use-when-sound-carries-a-role',
+  );
+  assert.equal(slugifyMarkdownHeading('Foo & Bar (`baz`)'), 'foo--bar-baz');
+
+  const validFiles = new Map<string, string>([
+    [
+      'media/references/materials.md',
+      [
+        '# Shared materials',
+        '## Generation boundary',
+        '### Generation timing ladder',
+        '## Overview',
+        '## Overview',
+      ].join('\n'),
+    ],
+    [
+      'video/references/workflow.md',
+      [
+        '# Workflow',
+        '## Audio-Visual Anchors: Use When Sound Carries a Role',
+        'See [self](#audio-visual-anchors-use-when-sound-carries-a-role).',
+        'See [boundary](../../media/references/materials.md#generation-boundary).',
+        'See [ladder](../../media/references/materials.md#generation-timing-ladder).',
+        'See [dup](../../media/references/materials.md#overview-1).',
+        'Inline code `[ignored](#missing)` and external [docs](https://example.com#missing) are skipped.',
+        '```md',
+        '[ignored-in-fence](#missing)',
+        '```',
+      ].join('\n'),
+    ],
+  ]);
+  assert.deepEqual(checkMarkdownAnchors(validFiles), []);
+
+  const brokenFiles = new Map<string, string>([
+    ['media/references/materials.md', '## Generation boundary\n'],
+    [
+      'video/references/workflow.md',
+      [
+        '# Workflow',
+        'Bad self [link](#non-existent).',
+        'Bad cross [link](../../media/references/materials.md#removed-heading).',
+      ].join('\n'),
+    ],
+  ]);
+  const errs = checkMarkdownAnchors(brokenFiles);
+  assert.equal(errs.length, 2);
+  assert.match(errs[0], /video\/references\/workflow\.md \(line 2\): broken anchor -> #non-existent/);
+  assert.match(errs[1], /video\/references\/workflow\.md \(line 3\): broken anchor -> \.\.\/\.\.\/media\/references\/materials\.md#removed-heading/);
+});
+
+test('FORBIDDEN_SKILL_PATTERNS catches cloud-incompatible leaks with zero false positives on safe text', () => {
+  const matchLabels = (text: string): string[] =>
+    FORBIDDEN_SKILL_PATTERNS.filter(({ regex }) => {
+      regex.lastIndex = 0;
+      return regex.test(text);
+    }).map(({ label }) => label);
+
+  const forbiddenSamples: ReadonlyArray<[string, string]> = [
+    ['Use openmotion_* or opendesign_* tools', 'legacy openmotion_* tool'],
+    ['Use opendesign_* tools', 'hardcoded opendesign_* tool'],
+    ['Read openmotion-director and openmotion-template-to-video and openmotion-recreate', 'legacy skill name'],
+    ['Route via (api|motion-api) host', 'host API route leak'],
+    ['Fetch <host-served-asset-url> or <host-served-path> or <runtimeRoot>', 'broken replacement placeholder'],
+    ['Use <absolute-path-to-store-images> or <hyperframesCli>', 'broken replacement placeholder'],
+    ['Call "OpenMotion MCP tools" or {"tool": "x"} or media use discovery', 'garbled tool-replacement literal'],
+    ['Avoid the local preview host, the local preview host loop', 'garbled tool-replacement literal'],
+    ['Run project verification(studio="game", verifier="validate")', 'broken pseudo-tool-call artifact'],
+    ['Restore via game status update("ready")', 'broken pseudo-tool-call artifact'],
+    ['Call preview opening({target: "templates"})', 'broken pseudo-tool-call artifact'],
+    ['Call game wechat(id, action)', 'broken pseudo-tool-call artifact'],
+    ['Saved in ~/.config/opendesign-wechat/ or ~/.cache/fonts', 'local home dotfile/cache path'],
+    ['Read OD_NODE_BIN, OD_BIN, or openmotion-install.json', 'local runtime env var or install manifest'],
+    ['Run scripts/prepare-font.ts or scripts/audit-original-remake.mjs or hyperframes.mjs', 'local repo/runtime script path'],
+    ['Use codex:image-generation or tools live-artifacts or MCP resources/read', 'host-specific/desktop tool or MCP protocol leak'],
+    ['Pass action="open_in" or action: "inspect" or action: "transcript"', 'disabled cloud action or desktop-only parameter'],
+    ['Pass sourcePath or caption_add', 'disabled cloud action or desktop-only parameter'],
+    ['Inside a read-only sandbox or `read-only` sandboxes', 'read-only sandbox contradiction'],
+    ['Emit <question-form> blocks', 'deprecated host form tag'],
+    ['Platforms such as ChatCut or templates/game-kits/ or templates/games/', 'competitor or repo-internal asset/code leak'],
+    ['See apps/daemon/src/, shared/game-contract, packages/opengame-sdk, buildPlatformPackage, buildChannelExportPackage, markDeliverable', 'competitor or repo-internal asset/code leak'],
+    ['Call write_files or OpenMotion MCP or project file writing', 'stale cloud-incompatible MCP/tool token'],
+    ['Use preview annotation management or design file editing or section="start"', 'stale cloud-incompatible MCP/tool token'],
+    ['Check the the duplicate word', 'stale cloud-incompatible MCP/tool token'],
+  ];
+
+  for (const [sample, expectedLabel] of forbiddenSamples) {
+    const labels = matchLabels(sample);
+    assert.ok(
+      labels.includes(expectedLabel),
+      `Expected "${sample}" to trigger "${expectedLabel}", got: [${labels.join(', ')}]`,
+    );
+  }
+
+  const safeSamples = [
+    "window.parent.postMessage({ type: 'openmotion:cta', url }, '*');",
+    '> Written for OpenMotion; see ../PROVENANCE.md for MIT attribution.',
+    'Run taptap-cli version or upload via miniprogram-ci in Desktop Studio.',
+    'Download <exportUrl>, check <filesUrl>, and preview at <playUrl> on <origin> for <slug> (<gameId>).',
+    'Identify exact target channel(s) and compute log(n+1) before building.',
+    'function track(id) { return run(id); } const out = await build(id);',
+    'References are mounted read-only at /workspace/refs/<projectId>/.',
+    'Bundle scripts/game.js inside the mounted project directory.',
+  ];
+
+  for (const safe of safeSamples) {
+    assert.deepEqual(
+      matchLabels(safe),
+      [],
+      `Expected safe sample to produce zero forbidden matches: "${safe}"`,
+    );
+  }
 });

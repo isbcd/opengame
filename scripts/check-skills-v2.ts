@@ -33,20 +33,323 @@ const PRISM_PATH_RE = /^[a-z0-9][a-z0-9-]*\/[^\\]+$/;
 const MAX_L3_DESCRIPTION_CHARS = 450;
 
 export const FORBIDDEN_SKILL_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: 'legacy openmotion_* tool', regex: /\bopenmotion_[a-z0-9_]+\b/gi },
-  { label: 'hardcoded opendesign_* tool', regex: /\bopendesign_[a-z0-9_]+\b/gi },
+  { label: 'legacy openmotion_* tool', regex: /\bopenmotion_(?:[a-z0-9_]+\b|\*)/gi },
+  { label: 'hardcoded opendesign_* tool', regex: /\bopendesign_(?:[a-z0-9_]+\b|\*)/gi },
   { label: 'legacy openmotion:// URI', regex: /openmotion:\/\//gi },
   { label: 'legacy opendesign:// URI', regex: /opendesign:\/\//gi },
   { label: 'Pilot internal tool name', regex: /\b(?:generate_media|list_media_models|read_skill|list_skills)\b/g },
   { label: 'host browser tool name', regex: /\b(?:ego-browser|agent-browser)\b/gi },
-  { label: 'host API route leak', regex: /\/motion-api\//gi },
+  { label: 'host API route leak', regex: /\bmotion-api\b/gi },
   { label: 'local loopback URL', regex: /\b(?:127\.0\.0\.1|localhost:\d+)\b/gi },
   { label: 'local env/secret leak', regex: /\b(?:(?:APP|MOTION|OPENMOTION|OPENDESIGN)_[A-Z0-9_]+|secrets\.json|forge\.py)\b/g },
-  { label: 'legacy skill name', regex: /\bopenmotion-(?:game|design|video|media)\b/gi },
+  {
+    label: 'legacy skill name',
+    regex: /\bopenmotion-(?:game|design|video|media|director|template-to-video|recreate)\b/gi,
+  },
   { label: 'legacy od CLI command', regex: /\bod\s+(?:brand|design|game)\b/g },
   { label: 'local device script leak', regex: /\b(?:game_model_tools\.py|local_3d_generate\.py|forge_workers)\b/g },
-  { label: 'raw replaced tool call artifact', regex: /\b(?:project file writing|project inspection|project file reading)\(action=/g },
+  {
+    label: 'broken replacement placeholder',
+    regex: /<(?:host-served-asset-url|host-served-path|same-origin-download-url|runtimeRoot|runtime|local-origin|hyperframesCli|existing-locked-runtime|absolute-path-to-[a-z0-9-]+)>/gi,
+  },
+  {
+    label: 'garbled tool-replacement literal',
+    regex: /"OpenMotion MCP tools"|"Node"\s+"OpenMotion|\{"tool"\s*:|the local preview host,\s*the local preview host|\bmedia use discovery\b|\bassets use generation\b|your available MCP read-only tools/gi,
+  },
+  {
+    label: 'broken pseudo-tool-call artifact',
+    regex: /\b(?!function |return |await |new |const |let |var )[a-z]{2,}(?: [a-z]{2,}){1,3}\(\s*(?:\{|(?:action|studio|target|verifier|projectId|playableAd|orientation|modality|status)\s*[:=]|id\s*[,)]|"(?:ready|building|draft)")/g,
+  },
+  { label: 'local home dotfile/cache path', regex: /~\/\.[a-z0-9_-]+/gi },
+  { label: 'local runtime env var or install manifest', regex: /\b(?:OD_NODE_BIN|OD_BIN|openmotion-install\.json)\b/g },
+  {
+    label: 'local repo/runtime script path',
+    regex: /\b(?:scripts\/)?(?:prepare-font\.ts|font-specimen\.ts|lint-project\.mjs|audit-original-remake\.mjs|game-glb-inspect\.mjs|npm-runtime\.mjs|hyperframes\.mjs)\b/gi,
+  },
+  {
+    label: 'host-specific/desktop tool or MCP protocol leak',
+    regex: /\bcodex:[a-z0-9_-]+|\btools\s+live-artifacts\b|\bMCP\s+resources\/(?:read|list)\b|`resources\/(?:read|list)`/gi,
+  },
+  {
+    label: 'disabled cloud action or desktop-only parameter',
+    regex: /\baction\s*[:=]\s*["'](?:open_in|inspect|web_publish|transcript)["']|\b(?:sourcePath|caption_add)\b/g,
+  },
+  { label: 'read-only sandbox contradiction', regex: /\bread-only`?\s+sandbox(?:es)?\b/gi },
+  { label: 'deprecated host form tag', regex: /<\/?question-form\b/gi },
+  {
+    label: 'competitor or repo-internal asset/code leak',
+    regex: /\bChatCut\b|\btemplates\/(?:game-kits|games)\/|\bapps\/daemon\/src\/|\bshared\/(?:game-contract|onboarding-templates|game-sdk\/)|\bpackages\/opengame-sdk\b|\b(?:buildPlatformPackage|buildChannelExportPackage|markDeliverable)\b/g,
+  },
+  {
+    label: 'stale cloud-incompatible MCP/tool token',
+    regex: /\bwrite_files\b|\bOpenMotion MCP\b|\bpreview annotation management\b|\bdesign file editing\b|\bdesign project management\b|\bproject file (?:writing|reading)\b|\bsection\s*=\s*["']start["']|\bthe\s+the\b/gi,
+  },
 ];
+
+const L1_L2_FORBIDDEN_LABELS = new Set<string>([
+  'legacy openmotion_* tool',
+  'legacy openmotion:// URI',
+  'legacy opendesign:// URI',
+  'host browser tool name',
+  'host API route leak',
+  'local loopback URL',
+  'local env/secret leak',
+  'legacy skill name',
+  'legacy od CLI command',
+  'local device script leak',
+  'broken replacement placeholder',
+  'garbled tool-replacement literal',
+  'local home dotfile/cache path',
+  'local runtime env var or install manifest',
+  'local repo/runtime script path',
+  'host-specific/desktop tool or MCP protocol leak',
+  'read-only sandbox contradiction',
+  'deprecated host form tag',
+  'competitor or repo-internal asset/code leak',
+]);
+
+type OpenFence = { char: '`' | '~'; len: number; line: number };
+
+function scanNonFencedLines(
+  content: string,
+  onLine: (line: string, lineNo: number) => void,
+): OpenFence | null {
+  const lines = content.split(/\r?\n/);
+  let openFence: OpenFence | null = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    if (!openFence) {
+      const fenceMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceMatch && (fenceMatch[1][0] === '~' || !fenceMatch[2].includes('`'))) {
+        openFence = { char: fenceMatch[1][0] as '`' | '~', len: fenceMatch[1].length, line: lineNo };
+        continue;
+      }
+      onLine(line, lineNo);
+    } else {
+      const closeMatch = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.len) {
+        openFence = null;
+      }
+    }
+  }
+  return openFence;
+}
+
+type BacktickRun = { start: number; len: number };
+
+function findBacktickRuns(line: string): BacktickRun[] {
+  const runs: BacktickRun[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '`') {
+      let end = i;
+      while (end < line.length && line[end] === '`') end += 1;
+      runs.push({ start: i, len: end - i });
+      i = end - 1;
+    }
+  }
+  return runs;
+}
+
+function isEscapedAt(line: string, idx: number): boolean {
+  let slashes = 0;
+  for (let p = idx - 1; p >= 0 && line[p] === '\\'; p -= 1) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+/**
+ * CommonMark-aware fenced code block and inline backtick balance checker.
+ * Validates matching backtick run lengths (so `` `` `code` `` `` is valid) and unclosed fences at EOF.
+ */
+export function checkMarkdownBackticks(content: string): string[] {
+  const errors: string[] = [];
+  const openFence = scanNonFencedLines(content, (line, lineNo) => {
+    const runs = findBacktickRuns(line);
+    if (runs.length === 0) return;
+
+    let i = 0;
+    while (i < runs.length) {
+      const run = runs[i];
+      if (isEscapedAt(line, run.start)) {
+        i += 1;
+        continue;
+      }
+      // Find matching closing run of identical length on this line (CommonMark §6.1).
+      let closeIdx = -1;
+      for (let j = i + 1; j < runs.length; j += 1) {
+        if (runs[j].len === run.len) {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx >= 0) {
+        i = closeIdx + 1;
+        continue;
+      }
+      // Allow inline prose references to a literal triple-backtick fence tag (e.g. `fenced ```opendesign-choice-card JSON block`).
+      const afterRun = line.slice(run.start + run.len);
+      const beforeRun = run.start === 0 ? '' : line[run.start - 1];
+      if (
+        run.len === 3
+        && (run.start === 0 || /\s/.test(beforeRun))
+        && /^[a-z][a-z0-9_-]*(?:\s|$)/i.test(afterRun)
+      ) {
+        i += 1;
+        continue;
+      }
+      errors.push(`line ${lineNo}: unbalanced inline backtick span (unclosed ${'`'.repeat(run.len)})`);
+      break;
+    }
+  });
+  if (openFence) {
+    errors.push(`line ${openFence.line}: unclosed fenced code block (${openFence.char.repeat(openFence.len)})`);
+  }
+  return errors;
+}
+
+/**
+ * Validates backticked `references/<file>.md` paths outside fenced code blocks against `skillFileSet`.
+ */
+export function checkInlineReferencePaths(
+  content: string,
+  skillFileSet: ReadonlySet<string>,
+): string[] {
+  const errors: string[] = [];
+  const inlineRefRe = /`(references\/[A-Za-z0-9._/-]+\.md)(?:#[^`]+)?`/g;
+  scanNonFencedLines(content, (line, lineNo) => {
+    inlineRefRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = inlineRefRe.exec(line)) !== null) {
+      const refPath = path.posix.normalize(m[1]);
+      if (!skillFileSet.has(refPath)) {
+        errors.push(`line ${lineNo}: broken inline reference path \`${refPath}\``);
+      }
+    }
+  });
+  return errors;
+}
+
+/** GitHub-compatible markdown heading slugifier (matching github-slugger). */
+export function slugifyMarkdownHeading(headingText: string): string {
+  const plain = headingText
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/(?:\*\*|__|~~|\*)/g, '')
+    .replace(/(^|\s)_([^_]+)_(?=\s|$)/g, '$1$2')
+    .trim()
+    .toLowerCase();
+  return plain
+    .replace(/[^\p{L}\p{M}\p{N} _-]/gu, '')
+    .replace(/ /g, '-');
+}
+
+/** Extracts all GitHub-style heading anchors from a markdown document (ignoring fenced code blocks). */
+export function extractMarkdownAnchors(content: string): Set<string> {
+  const anchors = new Set<string>();
+  const counts = new Map<string, number>();
+  scanNonFencedLines(content, line => {
+    const headingMatch = /^[ \t]{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/.exec(line);
+    if (!headingMatch) return;
+    const base = slugifyMarkdownHeading(headingMatch[1]);
+    if (!base) return;
+    const seen = counts.get(base) ?? 0;
+    let slug = seen === 0 ? base : `${base}-${seen}`;
+    let nextCount = seen + 1;
+    while (anchors.has(slug)) {
+      slug = `${base}-${nextCount}`;
+      nextCount += 1;
+    }
+    counts.set(base, nextCount);
+    anchors.add(slug);
+  });
+  return anchors;
+}
+
+function stripInlineCodeSpans(line: string): string {
+  const runs = findBacktickRuns(line);
+  if (runs.length === 0) return line;
+  let out = '';
+  let cursor = 0;
+  let i = 0;
+  while (i < runs.length) {
+    const run = runs[i];
+    if (isEscapedAt(line, run.start)) {
+      i += 1;
+      continue;
+    }
+    let closeIdx = -1;
+    for (let j = i + 1; j < runs.length; j += 1) {
+      if (runs[j].len === run.len) {
+        closeIdx = j;
+        break;
+      }
+    }
+    if (closeIdx >= 0) {
+      out += line.slice(cursor, run.start);
+      const spanEnd = runs[closeIdx].start + runs[closeIdx].len;
+      out += ' '.repeat(spanEnd - run.start);
+      cursor = spanEnd;
+      i = closeIdx + 1;
+    } else {
+      i += 1;
+    }
+  }
+  out += line.slice(cursor);
+  return out;
+}
+
+/**
+ * Validates same-file and cross-file markdown `#anchor` link fragments across `filesByPath`
+ * (keys are normalized POSIX paths such as `video/references/workflow-recreate.md`).
+ */
+export function checkMarkdownAnchors(filesByPath: ReadonlyMap<string, string>): string[] {
+  const anchorsByPath = new Map<string, Set<string>>();
+  for (const [filePath, content] of filesByPath) {
+    anchorsByPath.set(filePath, extractMarkdownAnchors(content));
+  }
+
+  const errors: string[] = [];
+  const anchorLinkRe = /(!?)\[[^\]]*\]\(([^)]+)\)/g;
+
+  for (const [filePath, content] of filesByPath) {
+    scanNonFencedLines(content, (line, lineNo) => {
+      const cleaned = stripInlineCodeSpans(line);
+      anchorLinkRe.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = anchorLinkRe.exec(cleaned)) !== null) {
+        if (m[1] === '!') continue;
+        const rawHref = m[2].trim().split(/\s+/)[0].replace(/^<|>$/g, '');
+        if (/^(?:https?:|mailto:)/i.test(rawHref)) continue;
+        const hashIdx = rawHref.indexOf('#');
+        if (hashIdx < 0) continue;
+        const filePart = rawHref.slice(0, hashIdx);
+        const rawFragment = rawHref.slice(hashIdx + 1);
+        if (!rawFragment) continue;
+        let decodedFragment = rawFragment;
+        try {
+          decodedFragment = decodeURIComponent(rawFragment);
+        } catch {
+          decodedFragment = rawFragment;
+        }
+        const fragment = decodedFragment.toLowerCase();
+        const targetPath = filePart === ''
+          ? filePath
+          : path.posix.normalize(path.posix.join(path.posix.dirname(filePath), filePart));
+        const targetAnchors = anchorsByPath.get(targetPath);
+        if (!targetAnchors) continue;
+        if (!targetAnchors.has(fragment)) {
+          errors.push(
+            `${filePath} (line ${lineNo}): broken anchor -> ${rawHref} (heading #${fragment} not found in ${targetPath})`,
+          );
+        }
+      }
+    });
+  }
+
+  return errors;
+}
 
 type JsonSchemaNode = {
   type?: 'object' | 'array' | 'string' | 'integer';
@@ -198,6 +501,7 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
   );
 
   const errors: string[] = [];
+  const allSkillFiles = new Map<string, string>();
   let totalFiles = 0;
   let l3CatalogBytes = 0;
 
@@ -232,6 +536,7 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
       const fullPath = path.join(skillDir, rel);
       const content = await readFile(fullPath, 'utf8');
       const prismPath = `${skillName}/${rel}`;
+      allSkillFiles.set(prismPath, content);
       if (!PRISM_PATH_RE.test(prismPath)) {
         errors.push(`${prismPath}: fails Prism path regex`);
       }
@@ -243,6 +548,13 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
           const uniq = [...new Set(matches)].slice(0, 5).join(', ');
           errors.push(`${prismPath}: contains forbidden ${label}: ${uniq}`);
         }
+      }
+
+      for (const backtickErr of checkMarkdownBackticks(content)) {
+        errors.push(`${prismPath}: ${backtickErr}`);
+      }
+      for (const inlineRefErr of checkInlineReferencePaths(content, skillFileSet)) {
+        errors.push(`${prismPath}: ${inlineRefErr}`);
       }
 
       LINK_RE.lastIndex = 0;
@@ -277,6 +589,10 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
     }
   }
 
+  for (const anchorErr of checkMarkdownAnchors(allSkillFiles)) {
+    errors.push(anchorErr);
+  }
+
   // Validate L1 (<business_instructions>) and Cloud L2 (<host_environment>) contracts.
   const l1 = buildBusinessInstructions();
   const l2 = buildCloudHostEnvironment();
@@ -294,17 +610,21 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
   if (instructionsBytes > PILOT_INSTRUCTIONS_MAX_BYTES) {
     errors.push(`gateway/cloud/pilot/instructions.ts: instructions size ${instructionsBytes} > ${PILOT_INSTRUCTIONS_MAX_BYTES}`);
   }
-  const legacyToolMatches = fullInstructions.match(/\bopenmotion_[a-z0-9_]+\b/gi);
-  if (legacyToolMatches?.length) {
-    errors.push(`gateway/cloud/pilot/instructions.ts: contains legacy openmotion_* tool names: ${[...new Set(legacyToolMatches)].join(', ')}`);
-  }
   const legacyPilotMediaMatches = fullInstructions.match(/\b(?:generate_media|list_media_models)\b/g);
   if (legacyPilotMediaMatches?.length) {
     errors.push(`gateway/cloud/pilot/instructions.ts: contains retired Pilot media tool names: ${[...new Set(legacyPilotMediaMatches)].join(', ')}`);
   }
-  const legacySkillMatches = fullInstructions.match(/\bopenmotion-(?:game|design|video|media)\b/gi);
-  if (legacySkillMatches?.length) {
-    errors.push(`gateway/cloud/pilot/instructions.ts: contains retired legacy skill names: ${[...new Set(legacySkillMatches)].join(', ')}`);
+  for (const { label, regex } of FORBIDDEN_SKILL_PATTERNS) {
+    if (!L1_L2_FORBIDDEN_LABELS.has(label)) continue;
+    regex.lastIndex = 0;
+    const matches = fullInstructions.match(regex);
+    if (matches && matches.length > 0) {
+      const uniq = [...new Set(matches)].slice(0, 5).join(', ');
+      errors.push(`gateway/cloud/pilot/instructions.ts: contains forbidden ${label}: ${uniq}`);
+    }
+  }
+  for (const backtickErr of checkMarkdownBackticks(fullInstructions)) {
+    errors.push(`gateway/cloud/pilot/instructions.ts: ${backtickErr}`);
   }
   if (/Do not make 3D models or video/i.test(fullInstructions)) {
     errors.push('gateway/cloud/pilot/instructions.ts: still contains outdated 3D/video ban');
