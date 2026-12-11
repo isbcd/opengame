@@ -28,7 +28,7 @@
   background:
     radial-gradient(
       ellipse 88% 200% at 92% 50%,
-      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent) 0%,
       color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent) 48%,
       transparent 82%
     ),
@@ -40,7 +40,7 @@
   background: linear-gradient(
     105deg,
     color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-inset)) 100%
   );
   color: var(--motion-strong);
 }
@@ -87,7 +87,7 @@
 
 .cta:hover,
 .cta:focus-visible {
-  background: color-mix(in srgb, var(--motion-creation-home-accent) 88%, var(--motion-strong));
+  background: color-mix(in srgb, var(--motion-strong) 12%, var(--motion-creation-home-accent));
   color: var(--motion-creation-home-accent-ink);
   text-decoration: none;
 }
@@ -104,7 +104,7 @@
 
 .offer[data-campaign="year-end"] .cta:hover,
 .offer[data-campaign="year-end"] .cta:focus-visible {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 88%, var(--motion-yearend-arcade-orchid-bright));
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 12%, var(--motion-yearend-arcade-white));
   color: var(--motion-yearend-arcade-ink-deep);
 }
 
