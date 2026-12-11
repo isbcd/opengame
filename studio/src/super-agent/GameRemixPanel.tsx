@@ -324,8 +324,9 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   // A trial has no conversation yet: drawing first keeps it as the player's copy, then asks that copy's Agent.
   const ask = (prompt: string) => (mode === 'trial' ? props.onMakeMine?.(prompt) : send(prompt, 'draw'));
   const askAgent: DrawRequests | undefined = props.drawWithAgent && (mode === 'trial' ? props.onMakeMine : props.onSendPrompt) ? {
-    theme: description => ask(t('Draw a new theme for this game with AI: {theme}', { theme: description })),
-    hero: description => ask(t('Draw a new hero for this game with AI: {hero}', { hero: description })),
+    // Without a description the Agent chooses the new look (or hero) itself.
+    theme: description => ask(description ? t('Draw a new theme for this game with AI: {theme}', { theme: description }) : t('Draw a new theme for this game with AI.')),
+    hero: description => ask(description ? t('Draw a new hero for this game with AI: {hero}', { hero: description }) : t('Draw a new hero for this game with AI.')),
   } : undefined;
 
   const hasScoreGoal = Boolean(

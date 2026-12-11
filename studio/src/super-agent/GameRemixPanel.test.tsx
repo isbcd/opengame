@@ -398,6 +398,22 @@ describe('GameRemixPanel', () => {
     expect(onMakeMine).toHaveBeenLastCalledWith();
   });
 
+  it('lets a trial hand AI drawing to the Agent without a description', async () => {
+    const onMakeMine = vi.fn();
+    show({ onMakeMine, drawWithAgent: true });
+    await act(async () => { q('remix-theme-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect((q('remix-theme-generate') as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { q('remix-theme-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(onMakeMine).toHaveBeenCalledTimes(1);
+    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new theme for this game with AI.');
+
+    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect((q('remix-hero-generate') as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(onMakeMine).toHaveBeenCalledTimes(2);
+    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new hero for this game with AI.');
+  });
+
   it('draws in the browser when the Agent does not draw (local)', async () => {
     draw.setup.account = undefined;
     draw.prompts = [];

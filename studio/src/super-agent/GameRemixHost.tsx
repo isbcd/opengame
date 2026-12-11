@@ -368,7 +368,8 @@ export function GameRemixHost({
   const handedToAgent = mode === 'copy' && Boolean(remix.agentEdits[gameId]) && drawnAt === undefined;
   const inFeed = Boolean(feedRail) && mode === 'trial';
   const showPanel = !handedToAgent && (!inFeed || panelOpen);
-  const panelVisible = Boolean(showPanel && (mode === 'copy' || (mode === 'trial' && template && selection)));
+  // The panel belongs to the template trial only; a copy plays full width in its own conversation.
+  const panelVisible = Boolean(showPanel && mode === 'trial' && template && selection);
   const shownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!panelVisible || shownRef.current === `${mode}:${gameId}`) return;
@@ -523,11 +524,8 @@ export function GameRemixHost({
         {frameNode && !inFeed ? frameNode : (
           <GameStageOverrideContext.Provider value={inFeed ? { stage: frameNode, railTarget: stacked ? null : railSlot, reskin: reskinToggle } : null}>{children}</GameStageOverrideContext.Provider>
         )}
-        {mode === 'copy' && template && !handedToAgent && !annotating && (
-          <span className="om-remix-stage-tag" data-testid="remix-stage-tag">{t(compare === 'original' ? 'Original version' : 'My version')}</span>
-        )}
       </div>
-      {showPanel && (
+      {panelVisible && (
         <GameRemixPanel
           mode={mode}
           game={templateGame ?? null}
