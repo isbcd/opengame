@@ -341,8 +341,10 @@ function refreshScope() {
   activeScope = scope;
   keepThemeInMemory = null;
   state = initialState();
-  if (guestIntent && selection) {
-    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null, selections: { ...state.selections, [guestIntent]: selection } };
+  if (guestIntent) {
+    // An untouched trial uses its defaults without storing a selection; its request still survives sign-in.
+    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null,
+      selections: { ...state.selections, ...(selection ? { [guestIntent]: selection } : {}) } };
   }
   return state;
 }

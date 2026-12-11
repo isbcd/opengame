@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { claimAgentEdit, getRemixState, remixTemplateFor, resetGameSkinsForTest, startAgentEdit } from '../motion/game/gameSkins';
+import { reportGameRemixClick } from '../motion/game/gameTracking';
 
 vi.mock('../motion/game/gameTracking', () => ({ reportGameRemixClick: vi.fn(), reportGameRemixShown: vi.fn(), reportGameRemixResult: vi.fn() }));
 // The drawing service: what stands in the way, and what one drawing returns.
@@ -412,6 +413,24 @@ describe('GameRemixPanel', () => {
     await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
     expect(onMakeMine).toHaveBeenCalledTimes(2);
     expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new hero for this game with AI.');
+  });
+
+  it.each([
+    ['theme', false, ''],
+    ['theme', true, 'Cyberpunk night market'],
+    ['hero', false, ''],
+    ['hero', true, 'A corgi driving a tiny excavator'],
+  ] as const)('hands trial %s drawing to the Agent exactly once (described=%s)', async (kind, described, description) => {
+    vi.mocked(reportGameRemixClick).mockClear();
+    const onMakeMine = vi.fn();
+    show({ onMakeMine, drawWithAgent: true });
+    await act(async () => q(`remix-${kind}-ai`)!.click());
+    if (described) click(all(`remix-${kind}-example`)[0]);
+    await act(async () => q(`remix-${kind}-generate`)!.click());
+    const prompt = `Draw a new ${kind} for this game with AI${described ? `: ${description}` : '.'}`;
+    expect(onMakeMine).toHaveBeenCalledExactlyOnceWith(prompt);
+    expect(vi.mocked(reportGameRemixClick).mock.calls.filter(([event]) => event === `${kind}_ai_generate`))
+      .toEqual([[`${kind}_ai_generate`, base.gameId, described ? 'agent_described' : 'agent']]);
   });
 
   it('draws in the browser when the Agent does not draw (local)', async () => {

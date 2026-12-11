@@ -205,6 +205,21 @@ describe('game remix spec', () => {
 describe('making a trial mine after signing in', () => {
   beforeEach(() => { sessionStorage.clear(); localStorage.clear(); resetGameSkinsForTest(); });
 
+  it('keeps a default-selection AI request across sign-in without a stored pick', () => {
+    vi.spyOn(cloudRuntime, 'getCachedCloudDisklessMode').mockReturnValue(true);
+    const auth = vi.spyOn(cloudRuntime, 'getCloudAuthHint').mockReturnValue('guest');
+    const identity = vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue(null);
+    try {
+      getRemixState();
+      const prompt = 'Draw a new theme for this game with AI.';
+      setPendingMakeMine('demo', prompt);
+      expect(getRemixState().selections.demo).toBeUndefined();
+      auth.mockReturnValue('authenticated');
+      identity.mockReturnValue('player-workspace');
+      expect(getRemixState()).toMatchObject({ pendingMakeMine: 'demo', pendingFirstPrompt: prompt });
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('keeps the drawing request asked from the trial with the pick across sign-in', () => {
     vi.spyOn(cloudRuntime, 'getCachedCloudDisklessMode').mockReturnValue(true);
     const auth = vi.spyOn(cloudRuntime, 'getCloudAuthHint').mockReturnValue('guest');
