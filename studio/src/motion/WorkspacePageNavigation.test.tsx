@@ -2583,8 +2583,8 @@ it('returns a refreshed Agent image entry with the desktop rail collapsed', asyn
   await expectReturnToNewTask();
 });
 
-it('does not add the Agent creation close action to Game Studio', async () => {
-  history.replaceState(null, '', '/studios/game');
+it.each(['/studios/game', '/agent?mode=game'])('does not add the Agent creation close action to %s', async url => {
+  history.replaceState(null, '', url);
   await mount();
   await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game Studio');
   expect(returnToNewTask()).toBeNull();

@@ -9410,22 +9410,25 @@ it('uploads arbitrary non-media files via file input, drag-and-drop, and clipboa
   const inlineTitles = [...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim());
   expect(inlineTitles).toEqual(['spec.md', 'tokens.json', 'metrics.csv']);
 
-  // Select a local creation mode and clear it without losing the draft or uploads.
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
-  const audio = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
-    .find(item => item.textContent?.trim() === 'Create audio')!;
-  await act(async () => audio.click());
-  await flush();
+  // Both exit controls keep the same local draft and uploads.
   await typeInComposer(getComposerEditor(), 'Keep this draft');
-  const clearMode = container.querySelector<HTMLButtonElement>('button[aria-label="Clear mode"]')!;
-  expect(clearMode).toBeTruthy();
-  await act(async () => { clearMode.focus(); clearMode.click(); });
-  await flush();
-  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-  expect(container.querySelector('.om-sa-home')).not.toBeNull();
-  expect(getComposerEditor().textContent).toContain('Keep this draft');
-  expect([...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim())).toEqual(inlineTitles);
-  expect(document.activeElement).toBe(getComposerEditor());
+  for (const exit of ['button[aria-label="Clear mode"]', '.om-sa-mode-hero-close']) {
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+    const audio = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
+      .find(item => item.textContent?.trim() === 'Create audio')!;
+    await act(async () => audio.click());
+    await flush();
+    expect(getComposerEditor().textContent).toContain('Keep this draft');
+    const exitControl = container.querySelector<HTMLButtonElement>(exit)!;
+    expect(exitControl).toBeTruthy();
+    await act(async () => { exitControl.focus(); exitControl.click(); });
+    await flush();
+    await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    expect(container.querySelector('.om-sa-home')).not.toBeNull();
+    expect(getComposerEditor().textContent).toContain('Keep this draft');
+    expect([...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim())).toEqual(inlineTitles);
+    expect(document.activeElement).toBe(getComposerEditor());
+  }
 });
 
 it('keeps folder paths of a dropped folder, uploads the rest when one file fails and says which files were left out', async () => {

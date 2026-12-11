@@ -6537,6 +6537,7 @@
   max-width: 100%;
   height: auto;
   min-height: var(--motion-control);
+  padding-block: var(--motion-space-4);
   white-space: normal;
 }
 

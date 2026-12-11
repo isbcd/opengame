@@ -2560,7 +2560,7 @@ export function ModeResourceShowcase({
             onClick={onClose}
           >
             {t('Back to {studio}', { studio: t('New task') })}
-            <RemixIcon name="close-line" size={16} aria-hidden="true" />
+            <RemixIcon name="close-line" size={16} className="shrink-0" aria-hidden="true" />
           </Button>
         )}
         {mode.id === 'game' ? (
