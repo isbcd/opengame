@@ -43,4 +43,29 @@ describe('Studio UI layout regressions', () => {
     expect(superAgentCss).toContain('.om-sa-showcase-bar > :is(.om-sa-showcase-tabs, .om-sa-showcase-tabs-rail, .om-chip-rail)');
     expect(superAgentCss).toContain(':root .om-chip-rail-arrow');
   });
+
+  it('stacks and wraps the image dock composer inside narrow containers like the asset inspector pane', () => {
+    const assetsCss = readStudioCss('./assets.css');
+    const cardBlock = assetsCss.match(/\.om-image-dock-card\s*\{([\s\S]*?)\}/);
+    expect(cardBlock?.[1]).toContain('container: image-dock / inline-size;');
+
+    const inspectorDockBlock = assetsCss.match(
+      /:root\[data-motion-ui\]\[data-motion-studio\] \.om-asset-inspector-pane \.om-image-dock-composer\s*\{([\s\S]*?)\}/,
+    );
+    expect(inspectorDockBlock?.[1]).toContain('padding: var(--motion-space-12);');
+    expect(inspectorDockBlock?.[1]).toContain('overflow-y: auto;');
+
+    const controlsRowBlock = assetsCss.match(/\.om-dock-controls-row\s*\{([\s\S]*?)\}/);
+    expect(controlsRowBlock?.[1]).toContain('flex: 1 1 auto;');
+    expect(controlsRowBlock?.[1]).toContain('flex-wrap: wrap;');
+
+    const paramsBlock = assetsCss.match(/\.om-dock-params\s*\{([\s\S]*?)\}/);
+    expect(paramsBlock?.[1]).toContain('flex-wrap: wrap;');
+
+    const narrowDockBlock = assetsCss.match(/@container image-dock \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/);
+    expect(narrowDockBlock?.[1]).toContain('.om-dock-bottom-bar');
+    expect(narrowDockBlock?.[1]).toContain('flex-direction: column;');
+    expect(narrowDockBlock?.[1]).toContain('.om-dock-actions');
+    expect(narrowDockBlock?.[1]).toContain('width: 100%;');
+  });
 });

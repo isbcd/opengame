@@ -452,7 +452,9 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       expect(checkout.get('entry_id')).toBe(clicked.mock.calls[0]![0]);
       expect(checkout.get('template_id')).toBe('saved-motion-template');
       await flushTrackingV2();
-      expect(sent[0]?.properties).toMatchObject({
+      // The pill also reports its exposure (element_viewed) once the account is read; only clicks are checked here.
+      const clicks = () => sent.filter(event => event.event_name === 'element_clicked');
+      expect(clicks()[0]?.properties).toMatchObject({
         element: 'pricing_entry', entry_id: checkout.get('entry_id'), template_id: 'saved-motion-template',
       });
 
@@ -460,7 +462,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       act(() => link.click());
       expect(new URL(link.href).searchParams.has('template_id')).toBe(false);
       await flushTrackingV2();
-      expect(sent[1]?.properties).not.toHaveProperty('template_id');
+      expect(clicks()[1]?.properties).not.toHaveProperty('template_id');
     } finally {
       act(() => root.unmount());
       now.mockRestore();
@@ -563,7 +565,8 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     });
 
     await flushTrackingV2();
-    const events = batches.flatMap((b) => b.events);
+    // Other requests share the stubbed fetch (for example a v1 tracking flush left by an earlier exposure); keep v2 batches.
+    const events = batches.flatMap((b) => b.events ?? []);
     const loadEvt = events.find((e) => e.event_name === 'work_load_finished')!;
     expect(loadEvt.trace_id).toBe(loadId);
     const tplSearchEvt = events.find((e) => e.event_name === 'search_finished')!;

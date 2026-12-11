@@ -613,6 +613,7 @@ export function SuperAgentWorkspace({
   chatId,
   homeVisit,
   requestedMode = null,
+  requestedModeExplicit = false,
   requestedDesignModule = null,
   requestedGameId = null,
   onRequestedGameIdChange,
@@ -642,6 +643,7 @@ export function SuperAgentWorkspace({
   chatId: string | null;
   homeVisit?: number;
   requestedMode?: SuperAgentCreationModeId | null;
+  requestedModeExplicit?: boolean;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   requestedGameId?: string | null;
   onRequestedGameIdChange?: (gameId: string | null) => void;
@@ -3739,6 +3741,8 @@ export function SuperAgentWorkspace({
         text: payload.prompt,
         ...(payload.requestId ? { requestId: payload.requestId } : {}),
         ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
+        ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+        ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
         mode: payload.mode,
         ...(payload.designModule ? { designModule: payload.designModule } : {}),
       });
@@ -3843,6 +3847,7 @@ export function SuperAgentWorkspace({
           ...(payload.requestId ? { requestId: payload.requestId } : {}),
           ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
           ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+          ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
           mode: payload.mode,
           ...(payload.designModule ? { designModule: payload.designModule } : {}),
         });
@@ -4188,6 +4193,7 @@ export function SuperAgentWorkspace({
             conversations={conversations}
             activeArtifacts={viewerArtifacts}
             requestedMode={requestedMode}
+            requestedModeExplicit={requestedModeExplicit}
             requestedDesignModule={requestedDesignModule}
             browseGameTemplates={browseGameTemplates}
             browseGameNews={browseGameNews}

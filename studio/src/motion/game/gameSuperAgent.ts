@@ -90,16 +90,22 @@ export function toGameResourceAttachment(game: GameCard, displayTitle: string): 
 export function buildGameContextTags(
   game: { [K in 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer']?: GameCard[K] | null } & { playableAd?: boolean },
   t: (text: string) => string,
+  explicitOptionKeys: readonly string[] = [],
+  gameFormatLabel?: string,
 ): SuperAgentContextTag[] {
-  const tags: SuperAgentContextTag[] = [{ kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' }];
-  if (game.genre) tags.push({ kind: 'param', label: t(genreLabels[game.genre]) });
-  if (game.style) tags.push({ kind: 'param', label: t(styleLabels[game.style]) });
-  if (game.setting) tags.push({ kind: 'param', label: t(worldSettingLabels[game.setting]) });
-  tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });
-  tags.push({
-    kind: 'param',
-    label: game.playableAd ? t('Ad-revenue game') : game.multiplayer ? t('Multiplayer') : t('Single player'),
-  });
+  const source = (key: string): 'explicit' | 'default' => explicitOptionKeys.includes(key) ? 'explicit' : 'default';
+  const tags: SuperAgentContextTag[] = [{ kind: 'mode', optionKey: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent', source: source('mode') }];
+  const add = (optionKey: string, label: string) => tags.push({ kind: 'param', optionKey, label, source: source(optionKey) });
+  if (game.genre) add('gameGenre', t(genreLabels[game.genre]));
+  if (game.style) add('gameStyle', t(styleLabels[game.style]));
+  if (game.setting) add('gameSetting', t(worldSettingLabels[game.setting]));
+  if (game.orientation) add('gameOrientation', game.orientation === 'portrait' ? '9:16' : '16:9');
+  if (gameFormatLabel !== undefined) {
+    add('gamePlayableAd', gameFormatLabel);
+  } else if (game.playableAd || explicitOptionKeys.includes('gamePlayableAd')) {
+    add('gamePlayableAd', game.playableAd ? t('Playable ad') : `${t('Playable ad')}: ${t('Off')}`);
+  }
+  add('players', game.multiplayer ? t('Multiplayer') : t('Single player'));
   return tags;
 }
 

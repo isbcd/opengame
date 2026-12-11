@@ -356,6 +356,7 @@ export function migrateModelParameters(
   modality: Modality,
   hasInputImage = false,
   audioType?: 'music' | 'voiceover' | 'sfx',
+  onTransfer?: (from: string, to: string, value: unknown) => void,
 ): Record<string, unknown> {
   const entries = Object.entries(prevValues).filter(([, value]) => value !== undefined && value !== '');
   if (!entries.length) return {};
@@ -374,6 +375,7 @@ export function migrateModelParameters(
     const coerced = coerceValueForField(targetField, rawValue, prevField);
     if (coerced === undefined) continue;
     migrated[targetField.key] = coerced;
+    onTransfer?.(wireKey, targetField.key, coerced);
     const chosen = targetField.choices?.find(choice => choice.value === coerced);
     if (chosen?.requires) {
       Object.assign(migrated, chosen.requires);

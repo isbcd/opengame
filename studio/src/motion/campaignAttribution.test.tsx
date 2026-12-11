@@ -105,7 +105,8 @@ it('reports one banner impression per page load and joins each claim click to it
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   expect(tracked().filter(row => row.event === 'surface_view')).toEqual([
-    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026', hook_id: 'bf_banner' } },
+    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026', hook_id: 'bf_banner',
+      entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/), touchpoint_id: 'ye_03', plan_tier: 'unknown', plan_billing_cycle: 'unknown' } },
   ]);
 
   const cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
@@ -347,27 +348,13 @@ it('repeats a 12-hour countdown anchored at 2026-12-10 17:00 +08:00 and expires 
   expect(onExpire).toHaveBeenCalledOnce();
 });
 
-it('activates the Explore Black Friday hero from 2026-11-25 20:00 +08:00 until 2026-12-11 23:59:59 +08:00 with a 12h rolling countdown', async () => {
+it('keeps the legacy Explore Black Friday hero window retired', () => {
   expect(BLACK_FRIDAY_HERO_STARTS_AT).toBe(Date.parse('2026-11-25T20:00:00+08:00'));
   expect(BLACK_FRIDAY_HERO_ENDS_AT).toBe(Date.parse('2026-12-12T00:00:00+08:00'));
   expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT - 1)).toBe(false);
-  expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT)).toBe(true);
-  expect(blackFridayHeroActive(Date.parse('2026-12-11T23:59:59+08:00'))).toBe(true);
+  expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT)).toBe(false);
+  expect(blackFridayHeroActive(Date.parse('2026-12-11T23:59:59+08:00'))).toBe(false);
   expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_ENDS_AT)).toBe(false);
-
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(Date.parse('2026-12-11T23:59:58+08:00'));
-  const onExpire = vi.fn();
-  render(<ExploreBlackFridayHero onExpire={onExpire} />);
-  const timeEl = container.querySelector('time')!;
-  expect(timeEl.getAttribute('datetime')).toBe('PT00H00M01S');
-
-  await act(async () => { vi.advanceTimersByTime(1000); });
-  expect(timeEl.getAttribute('datetime')).toBe('PT00H00M00S');
-  expect(onExpire).not.toHaveBeenCalled();
-
-  await act(async () => { vi.advanceTimersByTime(1000); });
-  expect(onExpire).toHaveBeenCalledOnce();
 });
 
 it('localizes the Explore Black Friday hero across all 10 non-English locales with script-aware layout hooks', () => {
