@@ -12,6 +12,7 @@ import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { readGameRuntimeKit } from '../../shared/game-runtime-kit.ts';
+import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -964,6 +965,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
 
     case 'opendesign_project_write': {
       const action = String(input.action ?? '');
+      assertProjectWriteMetaFieldScope(input);
       const safeParams = assertNoNestedIdentityOrControls(params, {
         context: `opendesign_project_write(studio="motion", action="${action}")`,
       });

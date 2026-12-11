@@ -2,6 +2,7 @@ import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/des
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
+  assertProjectWriteMetaFieldScope,
   getKernelTool,
   inferGameTuneSubAction,
   normalizeGameKernelArgs,
@@ -164,7 +165,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create (requestId, prompt, title?, genre?, style?, orientation?), duplicate (requestId, projectId), update_meta (projectId, title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (projectId, status). Design: create (requestId, title, scenario, templateId, designSystemId); edit files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -172,6 +173,8 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'versionId',
       'status',
       'title',
+      'description',
+      'controls',
       'prompt',
       'genre',
       'style',
@@ -308,6 +311,7 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
     return undefined;
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  assertProjectWriteMetaFieldScope(input);
   validateInput(gameToolsByName.get(name)!.inputSchema, input);
   const { studio: _studio, projectId, action, requestId, params, status, ...fields } = input;
   if (typeof requestId !== 'string') throw new ToolInputError(`requestId is required to ${action} a game.`, 'requestId', 'missing');
@@ -373,6 +377,9 @@ export function pilotGameOperation(name: string, raw: Args) {
     throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}`, { status: 404, applied: false });
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  if (name === 'opendesign_project_write') {
+    assertProjectWriteMetaFieldScope(input);
+  }
   if (name === 'opendesign_verify' && typeof input.verifier === 'string' && Object.hasOwn(retiredVerifiers, input.verifier)) {
     throw new ToolInputError(`verifier="${input.verifier}" is not available in OpenGame cloud. ${retiredVerifiers[input.verifier]}`, 'verifier', 'invalid_enum');
   }

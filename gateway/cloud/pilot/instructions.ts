@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 26;
+export const PILOT_INSTRUCTIONS_VERSION = 27;
 
 /** Pilot accepts up to 32768 bytes; stay well below it. */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
@@ -33,7 +33,7 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
 - **Cloud MCP**: Use only the \`opendesign_*\` tools and actions listed for this turn, passing explicit \`studio\` (\`"game"\`, \`"design"\`, or \`"motion"\`) and \`projectId\`.
   - Create a new project with \`opendesign_project_write(action="create", requestId=<unique ID>, studio=..., prompt=<idea>)\` (or \`action="duplicate"\` with \`projectId\` and \`requestId\`); when no \`<active_project>\` is mounted and the user asks to build a game or design project, call \`action="create"\` first so a real project mounts at \`${SANDBOX_PROJECTS_DIR}/<projectId>/\`, reuse the exact \`requestId\` on retry, and never overwrite another project's directory.
   - A design project takes \`title\` and \`scenario\` instead of \`prompt\` (e.g. \`deck\`, \`document\`, \`poster\`, \`prototype\`); pass the \`templateId\` of an attached \`design-template\` and the \`designSystemId\` of an attached \`design-system\` so the project starts from them.
-  - Inspect projects with \`opendesign_project_read(action="list" | "get" | "versions")\`, query templates, styles, design systems, and free assets with \`opendesign_catalog\`, and update metadata or readiness with \`opendesign_project_write(action="update_meta" | "set_status")\`.
+  - Inspect projects with \`opendesign_project_read(action="list" | "get" | "versions")\`, query templates, styles, design systems, and free assets with \`opendesign_catalog\`, and update metadata or readiness with \`opendesign_project_write(action="update_meta" | "set_status")\` (for game \`update_meta\`, pass \`projectId\` with optional \`title\`/\`description\`/\`controls\`/\`genre\`/\`orientation\` and \`params: { cover, gameplayScreenshots, ads, i18n: { "zh-CN": { title, description, controls } } }\`; do not pass \`description\`/\`controls\` to \`action="create"\` or a \`"default"\` key inside \`i18n\`).
   - Manage workspace library assets (without paid generation) via \`opendesign_asset_read(action="list" | "get" | "read", source="upload" | "generated" | "game" | "render")\` and \`opendesign_asset_write(action="update" | "import" | "acquire_catalog")\`; pass workspace paths for mounted assets, pass \`assetId\` + \`params.projectId\` (+ optional \`params.versionId\`) + \`requestId\` to import a library asset into a Motion project, and never pass local host filesystem paths.
   - Present deliverables and workspace surfaces via \`opendesign_present(target="artifact", studio=..., projectId=...)\` (or \`assetId\`) for right-pane previews, and \`opendesign_present(target="workspace_surface", surface="explore" | "templates" | "providers", entry=...)\` for discovery or sign-in/upgrade/top-up cards. If \`opendesign_present\` fails and no playable or previewable deliverable card was produced, never tell the user the game or deliverable is ready—either fix the project mount and retry, or state clearly that delivery failed.
   - Publish only on explicit request. Use the publish tool for workspace market delivery or public-link status. Studio’s Publish/Share panel confirms creating or stopping public links.
