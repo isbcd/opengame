@@ -147,6 +147,8 @@ import {
   type SuperAgentCreationModeId,
 } from './ModeResourceShowcase';
 import {
+  applyModeOptionPatch,
+  canChoosePlayableAd,
   buildModeContextTags,
   buildModeHiddenDirective,
   DEFAULT_MODE_COMPOSER_OPTIONS,
@@ -163,6 +165,7 @@ import {
   type MediaPromptExtra,
   type ModeComposerOptions,
 } from './ModeComposerControls';
+import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { startAccountLogin } from '../motion/accountLogin';
@@ -178,6 +181,7 @@ type GuestSendDraft = {
   gameTemplate: GameCard | null;
   modeId?: SuperAgentCreationModeId | null;
   modeOptions?: ModeComposerOptions;
+  appliedMoneyDefaultPortrait?: boolean;
   returnTo?: string;
   savedAt?: number;
 };
@@ -208,6 +212,33 @@ export function selectPrimaryDeliverableArtifact(
     }
   }
   return undefined;
+}
+
+function mergeSeededOptionTags(
+  saved: SuperAgentContextTag[] | undefined,
+  current: SuperAgentContextTag[],
+  edited: ReadonlySet<string>,
+  editingQueue: boolean,
+): SuperAgentContextTag[] | undefined {
+  if (!saved?.length) return current.length ? current : undefined;
+  if (!edited.size && (editingQueue || !current.length)) return saved;
+  // A module/engine change can hide fields from the original turn. Its still-visible choices survive.
+  const keyOf = (tag: SuperAgentContextTag) => tag.optionKey ?? (tag.kind === 'mode' ? 'mode' : undefined);
+  const groupChanged = ['mode', 'designFormat', 'designScenario', 'motionEngine', 'mediaSubMode', 'audioType', 'imageModelId', 'videoModelId', 'audioModelId']
+    .some(key => edited.has(key));
+  const visible = new Set(current.map(keyOf));
+  const retained = saved.filter(tag => {
+    if (tag.kind === 'skill') return true;
+    const key = keyOf(tag);
+    if (key && edited.has(key)) return false;
+    return !groupChanged || (tag.kind !== 'mode' && visible.has(key));
+  });
+  const additions = current.filter(tag => {
+    const key = keyOf(tag);
+    if (editingQueue && !groupChanged && !(key && edited.has(key))) return false;
+    return !retained.some(savedTag => key && keyOf(savedTag) ? keyOf(savedTag) === key : savedTag.kind === tag.kind && savedTag.label === tag.label);
+  });
+  return [...retained, ...additions];
 }
 
 export function resolveCreationModeEntry(
@@ -405,6 +436,7 @@ export function ConversationStream({
   conversations = [],
   activeArtifacts = [],
   requestedMode = null,
+  requestedModeExplicit = false,
   requestedDesignModule = null,
   browseGameTemplates = false,
   browseGameNews = false,
@@ -497,6 +529,7 @@ export function ConversationStream({
   conversations?: SuperAgentChatSummary[];
   activeArtifacts?: SuperAgentArtifact[];
   requestedMode?: SuperAgentCreationModeId | null;
+  requestedModeExplicit?: boolean;
   homeVisit?: number;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   browseGameTemplates?: boolean;
@@ -527,10 +560,7 @@ export function ConversationStream({
     contextTags?: SuperAgentContextTag[];
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
-    motionOptions?: {
-      aspect?: ModeComposerOptions['motionAspect'];
-      duration?: ModeComposerOptions['motionDuration'];
-    };
+    motionOptions?: SuperAgentMotionHandoffOptions;
   } | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
@@ -718,10 +748,12 @@ export function ConversationStream({
   const initialResolvedMode = resolveCreationModeEntry(requestedMode, requestedDesignModule);
   const [activeModeId, setActiveModeId] = useState<SuperAgentCreationModeId | null>(() => initialResolvedMode.modeId);
   const previousRequestedMode = useRef(requestedMode);
+  const previousModeExplicit = useRef(requestedModeExplicit);
   const previousHomeVisit = useRef(homeVisit);
   const [modeOptions, setModeOptions] = useState<ModeComposerOptions>(() => ({
     ...DEFAULT_MODE_COMPOSER_OPTIONS,
     ...initialResolvedMode.optionsPatch,
+    explicitOptionKeys: requestedModeExplicit ? ['mode'] : [],
   }));
   const [scaffoldingGame, setScaffoldingGame] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState<{
@@ -809,7 +841,18 @@ export function ConversationStream({
     dismissRemixGlow();
   }, [dismissRemixGlow]);
   const [autoSendPromptTick, setAutoSendPromptTick] = useState(0);
-  const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>) => {
+  // A saved/queued turn retains the options it originally carried until a control is edited.
+  const editedOptionKeys = useRef(new Set<string>());
+  const replaceModeOptions = useCallback((options: ModeComposerOptions) => {
+    modeOptionsRef.current = options;
+    setModeOptions(options);
+  }, []);
+  const resetModeOptions = useCallback(() => {
+    editedOptionKeys.current.clear();
+    appliedMoneyDefaultPortraitRef.current = false;
+    replaceModeOptions(DEFAULT_MODE_COMPOSER_OPTIONS);
+  }, [replaceModeOptions]);
+  const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = [], editing = true) => {
     const current = modeOptionsRef.current;
     if ('gameOrientation' in patch) {
       appliedMoneyDefaultPortraitRef.current = false;
@@ -827,16 +870,17 @@ export function ConversationStream({
       }
       appliedMoneyDefaultPortraitRef.current = false;
     }
-    setModeOptions(prev => {
-      const next = { ...prev, ...patch };
-      modeOptionsRef.current = next;
-      return next;
-    });
-  }, []);
+    if (editing) {
+      for (const key of explicitKeys) editedOptionKeys.current.add(key);
+    }
+    replaceModeOptions(applyModeOptionPatch(current, patch, explicitKeys));
+  }, [replaceModeOptions]);
   const enterMode = useCallback((
     mode: SuperAgentCreationModeId | null,
     designModule?: SuperAgentDesignModuleId | null,
     extraOptions?: Partial<ModeComposerOptions>,
+    explicitKeys: readonly string[] = [],
+    editing = false,
   ) => {
     const resolved = resolveCreationModeEntry(mode, designModule);
     setActiveModeId(resolved.modeId);
@@ -845,8 +889,8 @@ export function ConversationStream({
       ...(resolved.optionsPatch ?? {}),
       ...(extraOptions ?? {}),
     };
-    if (Object.keys(mergedPatch).length > 0) {
-      updateModeOptions(mergedPatch);
+    if (Object.keys(mergedPatch).length > 0 || explicitKeys.length) {
+      updateModeOptions(mergedPatch, explicitKeys, editing);
     }
   }, [updateModeOptions]);
   const handleCatalogChange = useCallback((cat: {
@@ -914,19 +958,19 @@ export function ConversationStream({
     composerRef.current?.setPlainText(draftSeed.text);
     pendingHiddenInstructionsRef.current = draftSeed.hiddenInstructions?.trim() || undefined;
     pendingContextTagsRef.current = draftSeed.contextTags?.length ? draftSeed.contextTags : undefined;
-    setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
+    resetModeOptions();
     if (draftSeed.mode && !chat?.messages.length) {
       enterMode(draftSeed.mode, draftSeed.designModule, {
         ...(draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null }),
         ...(draftSeed.motionOptions?.aspect ? { motionAspect: draftSeed.motionOptions.aspect } : {}),
         ...(draftSeed.motionOptions?.duration ? { motionDuration: draftSeed.motionOptions.duration } : {}),
-      });
+      }, draftSeed.motionOptions ? draftSeed.contextTags?.flatMap(tag => tag.source === 'explicit' && tag.optionKey ? [tag.optionKey] : []) : []);
     } else if (!draftSeed.mode) {
       setActiveModeId(null);
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, triggerRemixAttention]);
+  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
 
   // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
   // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
@@ -997,7 +1041,7 @@ export function ConversationStream({
   ), [locale, t]);
   const setGameExampleDraft = useCallback((next: string) => {
     const draft = composerRef.current?.getSnapshot();
-    const current = draft?.text ?? text;
+    const current = draft?.text || text;
     if (draft?.mentions.length || (current.trim() && current !== gameExampleDraftRef.current) || current === next) return;
     gameExampleDraftRef.current = next || null;
     setText(next);
@@ -1152,7 +1196,7 @@ export function ConversationStream({
           gameTemplate: templateWithCover,
           gameGenre: matched.genre,
           gameOrientation: matched.orientation ?? 'portrait',
-        });
+        }, ['gameTemplate']);
         setGameExampleDraft(starter.prompt);
         triggerRemixAttention();
         requestAnimationFrame(focusModeComposer);
@@ -1238,9 +1282,9 @@ export function ConversationStream({
   const gameBrief = activeMode?.id === 'game'
     ? composeBrief({
         prompt: text,
-        genre: modeOptions.gameGenre,
-        style: modeOptions.gameStyle,
-        setting: modeOptions.gameSetting,
+        genre: modeOptions.explicitOptionKeys?.includes('gameGenre') ? modeOptions.gameGenre : null,
+        style: modeOptions.explicitOptionKeys?.includes('gameStyle') ? modeOptions.gameStyle : null,
+        setting: modeOptions.explicitOptionKeys?.includes('gameSetting') ? modeOptions.gameSetting : null,
         multiplayer: false,
       })
     : '';
@@ -1300,7 +1344,8 @@ export function ConversationStream({
       example: Boolean(text.trim()) && text === gameExampleDraftRef.current,
       gameTemplate: activeMode?.id === 'game' ? modeOptions.gameTemplate : null,
       modeId: activeMode?.id ?? null,
-      ...(mediaDraft ? { modeOptions } : {}),
+      ...(activeMode ? { modeOptions } : {}),
+      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
@@ -1451,17 +1496,27 @@ export function ConversationStream({
       if (!seededThisCommitRef.current) {
         pendingDraftRequestIdRef.current = null;
         pendingGameBrief.current = null;
+        pendingContextTagsRef.current = undefined;
+        resetModeOptions();
+        enterMode(requestedMode, requestedDesignModule, undefined, requestedModeExplicit ? ['mode'] : []);
       }
-      setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
-      enterMode(requestedMode, requestedDesignModule);
     } else if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
-      enterMode(requestedMode, requestedDesignModule);
+      const changedRouteMode = previousRequestedMode.current !== requestedMode
+        && activeModeId !== resolveCreationModeEntry(requestedMode, requestedDesignModule).modeId;
+      if (changedRouteMode || (previousModeExplicit.current && !requestedModeExplicit)) {
+        resetModeOptions();
+        pendingContextTagsRef.current = undefined;
+      }
+      enterMode(requestedMode, requestedDesignModule, undefined, requestedModeExplicit ? ['mode'] : []);
     } else if (!requestedMode && previousRequestedMode.current && !chat?.id && !draftSeed?.mode) {
       setActiveModeId(null);
+      pendingContextTagsRef.current = undefined;
+      resetModeOptions();
     }
     previousHomeVisit.current = homeVisit;
     previousRequestedMode.current = requestedMode;
-  }, [active, homeVisit, requestedMode, requestedDesignModule, chat?.id, chat?.messages.length, draftSeed?.mode, enterMode, invalidatePendingUploads]);
+    previousModeExplicit.current = requestedModeExplicit;
+  }, [active, homeVisit, requestedMode, requestedModeExplicit, requestedDesignModule, chat?.id, chat?.messages.length, draftSeed?.mode, enterMode, invalidatePendingUploads, resetModeOptions]);
 
   useEffect(() => {
     const prevId = prevChatIdRef.current;
@@ -1477,7 +1532,7 @@ export function ConversationStream({
       composerRef.current?.clear();
     }
     if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
-      enterMode(requestedMode, requestedDesignModule);
+      enterMode(requestedMode, requestedDesignModule, undefined, requestedModeExplicit ? ['mode'] : []);
     } else if (
       (Boolean(prevId) || Boolean(chat?.messages.length))
       && (!draftSeed || appliedDraftSeedRef.current !== draftSeed.id || !draftSeed.mode)
@@ -1485,7 +1540,7 @@ export function ConversationStream({
       setActiveModeId(null);
       pendingHiddenInstructionsRef.current = undefined;
       pendingContextTagsRef.current = undefined;
-      setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
+      resetModeOptions();
     }
     followRef.current = true;
   }, [chat?.id]);
@@ -1497,11 +1552,11 @@ export function ConversationStream({
     if (!latestRemixedGame || clearedForCopyRef.current === latestRemixedGame.id) return;
     clearedForCopyRef.current = latestRemixedGame.id;
     if (!modeOptionsRef.current.gameTemplate) return;
-    setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
+    updateModeOptions({ gameTemplate: null });
     // Its prefilled "make a game based on …" goes too, unless the player has written their own words.
     setGameExampleDraft('');
     dismissRemixGlow();
-  }, [dismissRemixGlow, latestRemixedGame, setGameExampleDraft]);
+  }, [dismissRemixGlow, latestRemixedGame, setGameExampleDraft, updateModeOptions]);
 
   const appliedGameTemplateSeedRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1510,7 +1565,7 @@ export function ConversationStream({
     const picked = gameTemplateSeed.game;
     if (picked.multiplayer) return;
     setActiveModeId('game');
-    updateModeOptions({ gameTemplate: picked });
+    updateModeOptions({ gameTemplate: picked }, ['gameTemplate']);
     if (!chat?.messages.length) {
       firstSendRef.current = null;
       selectedRemix.current = gameRemixIntent(picked);
@@ -1540,11 +1595,14 @@ export function ConversationStream({
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
-    if (saved.modeOptions) updateModeOptions(saved.modeOptions);
+    if (saved.modeOptions) {
+      replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
+      appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
+    }
     const picked = saved.gameTemplate && !saved.gameTemplate.multiplayer ? saved.gameTemplate : null;
     if (picked) {
       setActiveModeId('game');
-      updateModeOptions({ gameTemplate: picked });
+      updateModeOptions({ gameTemplate: picked }, ['gameTemplate']);
       firstSendRef.current = null;
       selectedRemix.current = gameRemixIntent(picked);
     } else if (saved.modeId) {
@@ -1709,10 +1767,11 @@ export function ConversationStream({
     autoSampleKeyRef.current = null;
     pendingSampleUploadRef.current = null;
     setActiveModeId(null);
-    updateModeOptions({ gameTemplate: null });
+    resetModeOptions();
+    pendingContextTagsRef.current = undefined;
     if (requestedMode) onChangeRequestedMode?.(null);
     focusComposerAfterModeChange();
-  }, [requestedMode, onChangeRequestedMode, updateModeOptions, focusComposerAfterModeChange]);
+  }, [requestedMode, onChangeRequestedMode, resetModeOptions, focusComposerAfterModeChange]);
 
   const applyPickedPromptMeta = useCallback((meta?: PickPromptMeta) => {
     const seq = ++sampleAttachSeqRef.current;
@@ -1815,6 +1874,11 @@ export function ConversationStream({
   const switchActiveMode = (value: string) => {
     const mode = findSuperAgentMode(value);
     if (!mode) return;
+    if (activeModeId !== mode.id) {
+      resetModeOptions();
+      pendingContextTagsRef.current = undefined;
+    }
+    updateModeOptions({}, ['mode']);
     setActiveModeId(mode.id);
     onChangeRequestedMode?.(mode.id);
     focusComposerAfterModeChange();
@@ -1833,6 +1897,7 @@ export function ConversationStream({
     setInlineMentions(matchedInline);
     prevInlineKeysRef.current = new Set(matchedInline.map(resourceKey));
     composerRef.current?.setStructuredContent(item.text, item.segments, itemAtts);
+    resetModeOptions();
     pendingHiddenInstructionsRef.current = item.hiddenInstructions;
     pendingContextTagsRef.current = item.contextTags;
     if (item.mode && findSuperAgentMode(item.mode)) {
@@ -1876,7 +1941,7 @@ export function ConversationStream({
     }
     if (options?.resetMode) {
       setActiveModeId(null);
-      updateModeOptions({ gameTemplate: null });
+      resetModeOptions();
     }
   };
 
@@ -1889,7 +1954,9 @@ export function ConversationStream({
     hiddenInstructions?: string;
     contextTags?: SuperAgentContextTag[];
     modeId: SuperAgentCreationModeId | null;
-    gameTemplate: ModeComposerOptions['gameTemplate'];
+    modeOptions: ModeComposerOptions;
+    appliedMoneyDefaultPortrait: boolean;
+    editedKeys: string[];
     editingQueuedId?: string | null;
   }) => {
     if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
@@ -1914,12 +1981,10 @@ export function ConversationStream({
     onAttachmentsChange(snapshot.attachments);
     pendingHiddenInstructionsRef.current = snapshot.hiddenInstructions;
     pendingContextTagsRef.current = snapshot.contextTags;
-    if (snapshot.modeId) {
-      setActiveModeId(snapshot.modeId);
-    }
-    if (snapshot.gameTemplate) {
-      updateModeOptions({ gameTemplate: snapshot.gameTemplate });
-    }
+    setActiveModeId(snapshot.modeId);
+    replaceModeOptions(snapshot.modeOptions);
+    appliedMoneyDefaultPortraitRef.current = snapshot.appliedMoneyDefaultPortrait;
+    editedOptionKeys.current = new Set(snapshot.editedKeys);
   };
 
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
@@ -1936,6 +2001,12 @@ export function ConversationStream({
         if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
       const activeModeOptions = modeOptionsRef.current;
+      const gameFormatLabel = canChoosePlayableAd(activeModeOptions)
+        ? t(activeModeOptions.gamePlayableAd ? 'Ad-revenue game' : 'Viral game')
+        : undefined;
+      const gameContextKeys = gameFormatLabel === undefined
+        ? activeModeOptions.explicitOptionKeys?.filter(key => key !== 'gamePlayableAd')
+        : activeModeOptions.explicitOptionKeys;
       const snap = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
       const snapText = snap.text || text;
       const snapHasMentions = snap.segments.some(seg => seg.type === 'mention');
@@ -1956,7 +2027,9 @@ export function ConversationStream({
         hiddenInstructions: pendingHiddenInstructionsRef.current,
         contextTags: pendingContextTagsRef.current,
         modeId: activeModeId,
-        gameTemplate: activeModeOptions.gameTemplate ?? null,
+        modeOptions: activeModeOptions,
+        appliedMoneyDefaultPortrait: appliedMoneyDefaultPortraitRef.current,
+        editedKeys: [...editedOptionKeys.current],
       };
 
       // A one-click remix copy is attached to the composer: the next prompt edits that playable copy in place
@@ -2055,7 +2128,7 @@ export function ConversationStream({
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          contextTags: buildGameContextTags(copyForInstructions, t),
+          contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, gameFormatLabel),
           mode: 'game',
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
@@ -2229,10 +2302,10 @@ export function ConversationStream({
           const contextTags: SuperAgentContextTag[] = [
             ...buildGameContextTags(
               { ...effectiveGameForInstructions, playableAd: isPlayableAd(activeModeOptions) || Boolean(effectiveGameForInstructions.playableAd) },
-              t,
+              t, gameContextKeys, gameFormatLabel,
             ),
             ...(selectedTemplate
-              ? [{ kind: 'param' as const, label: `${t('Remix', undefined, 'game')} · ${localizedGameTitle(selectedTemplate, locale)}` }]
+              ? [{ kind: 'param' as const, optionKey: 'gameTemplate', source: activeModeOptions.explicitOptionKeys?.includes('gameTemplate') ? 'explicit' as const : 'default' as const, label: `${t('Remix', undefined, 'game')} · ${localizedGameTitle(selectedTemplate, locale)}` }]
               : []),
           ];
           const nextAttachments = [...cappedAttachments, toGameResourceAttachment(effectiveGameForInstructions, displayTitle)];
@@ -2240,7 +2313,7 @@ export function ConversationStream({
           if (pendingGameText) {
             setPendingSubmission(current => current && { ...current, text: userVisiblePrompt, contextTags, preparingGame: false });
             setActiveModeId(null);
-            updateModeOptions({ gameTemplate: null });
+            resetModeOptions();
           } else {
             clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
           }
@@ -2332,7 +2405,8 @@ export function ConversationStream({
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
       const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
-        || annotationSummary || (activeMode?.id === 'game' ? gameBrief : '') || prefix;
+        || annotationSummary || (activeMode?.id === 'game' ? gameBrief : '')
+        || snap.mentions.map(item => `@${item.title}`).join(' ');
       const bodySegments = outgoingSegments && communityRemix
         ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${communityRemix}` }]
         : outgoingSegments;
@@ -2473,13 +2547,17 @@ export function ConversationStream({
 
       const hiddenInstructions = [
         scaffoldNote,
-        rawBody === prefix ? '' : prefix,
-        modeDirective,
+        (prefix || modeDirective) && [
+          'If this workflow matches the current user request, use its settings according to the structured option sources. An untouched setting is only a fallback.',
+          prefix,
+          modeDirective,
+        ].filter(Boolean).join('\n'),
         pendingHiddenInstructionsRef.current,
       ].filter(Boolean).join('\n\n') || undefined;
-      const contextTags = activeMode
+      const builtTags = activeMode
         ? buildModeContextTags(activeMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
-        : pendingContextTagsRef.current;
+        : [];
+      const contextTags = mergeSeededOptionTags(pendingContextTagsRef.current, builtTags, editedOptionKeys.current, Boolean(editingQueuedId));
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       if (editingQueuedId && onUpdateQueued) {
         const targetQueuedId = editingQueuedId;
@@ -2738,9 +2816,9 @@ export function ConversationStream({
   const hasStudioLandingWithoutHeader = (activeMode?.id === 'design' || activeMode?.id === 'motion') && hasModeLanding;
   const hideGameLandingHeader = (hasGameLanding && (playingGameId !== null || (sidebarOpen && !chat && !viewerOpen)))
     || (hasStudioLandingWithoutHeader && sidebarOpen && !chat && !viewerOpen && !onBack);
-  const changeLandingOptions = (patch: Partial<ModeComposerOptions>) => {
+  const changeLandingOptions = (patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = Object.keys(patch)) => {
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
-    updateModeOptions(patch);
+    updateModeOptions(patch, explicitKeys);
     if (patch.gameTemplate !== undefined) {
       firstSendRef.current = null;
       selectedRemix.current = patch.gameTemplate ? gameRemixIntent(patch.gameTemplate) : null;
@@ -3198,7 +3276,11 @@ export function ConversationStream({
             <CreationHome
               active={active}
               onEnterMode={(mode, designModule, options) => {
-                enterMode(mode, designModule, options);
+                resetModeOptions();
+                enterMode(mode, designModule, options, [
+                  'mode',
+                  ...(designModule ? [designModule === 'image' ? 'designFormat' : 'designScenario'] : []),
+                ], true);
                 if (mode === 'game' && onOpenGameStudio) {
                   onOpenGameStudio();
                   return;
@@ -3942,7 +4024,7 @@ export function ConversationStream({
                   modeId={activeMode.id}
                   options={modeOptions}
                   disabled={sending || hasPendingApproval}
-                  onChange={updateModeOptions}
+                  onChange={changeLandingOptions}
                 />
               )}
 
