@@ -148,7 +148,7 @@
   font-size: clamp(var(--motion-text-sm), 1.3cqw, var(--motion-text-body));
   overflow-wrap: anywhere;
 }
-.prompt strong { color: var(--motion-accent); font-weight: 600; }
+.prompt strong { color: light-dark(var(--motion-button-ink-strong), var(--motion-neutral-n0)); font-weight: 600; }
 .settings {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
