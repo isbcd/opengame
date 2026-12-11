@@ -934,6 +934,7 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
       item.kind === 'motion-template'
       || item.kind === 'brand-kit'
       || item.kind === 'skill'
+      || item.kind === 'design-skill'
       || (item.kind === 'asset' && item.modality === 'image')
     );
 
