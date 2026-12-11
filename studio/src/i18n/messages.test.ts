@@ -49,15 +49,17 @@ describe('editor language resources', () => {
     }
   });
 
-  it('names the same New task destination in the creation close action in every locale', () => {
+  it('localizes the New task destination and creation close action in every locale', () => {
+    expect(translate('en', 'New task')).toBe('New task');
+    expect(translate('en', 'Back to New task')).toBe('Back to New task');
     for (const { locale } of languages) {
-      const destination = translate(locale, 'New task');
-      const label = translate(locale, 'Back to {studio}', { studio: destination });
-      expect(label, locale).toContain(destination);
-      expect(label, locale).not.toBe(destination);
-      expect(label, locale).not.toContain('{studio}');
+      if (locale === 'en') continue;
+      expect(translate(locale, 'New task'), locale).toBe(studioNavigationUi[locale]['New task']);
+      expect(translate(locale, 'New task'), locale).not.toBe('New task');
+      expect(translate(locale, 'Back to New task'), locale).toBe(studioNavigationUi[locale]['Back to New task']);
+      expect(translate(locale, 'Back to New task'), locale).not.toBe('Back to New task');
     }
-    expect(translate('zh-CN', 'Back to {studio}', { studio: translate('zh-CN', 'New task') })).toBe('返回新任务');
+    expect(translate('zh-CN', 'Back to New task')).toBe('返回新任务');
   });
 
   it('uses the generation offer upgrade label only in locales that need different copy', () => {

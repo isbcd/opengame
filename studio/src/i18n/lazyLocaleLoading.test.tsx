@@ -159,6 +159,18 @@ describe('per-locale lazy i18n loading', () => {
     });
   });
 
+  it('localizes New task and its return action before any feature namespace is loaded', async () => {
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core']);
+      expect(isLocaleNamespaceLoaded(locale, 'assets')).toBe(false);
+      expect(isLocaleNamespaceLoaded(locale, 'super-agent')).toBe(false);
+      expect(translate(locale, 'New task'), locale).toBe(navigationCopy[locale]['New task']);
+      expect(translate(locale, 'New task'), locale).not.toBe('New task');
+      expect(translate(locale, 'Back to New task'), locale).toBe(navigationCopy[locale]['Back to New task']);
+      expect(translate(locale, 'Back to New task'), locale).not.toBe('Back to New task');
+    }
+  });
+
   it('loads only the requested namespaces on startup and merges feature namespaces incrementally', async () => {
     await ensureLocaleNamespaces('zh-CN', ['core']);
     expect(isLocaleNamespaceLoaded('zh-CN', 'core')).toBe(true);
