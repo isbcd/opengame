@@ -1,7 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
@@ -31,6 +31,7 @@ import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices
 import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../../../shared/video-features';
 import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
+import { SelectArrow } from '../components/ui/SelectArrow';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
@@ -50,8 +51,8 @@ import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraft { modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
-export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose, onResolvedModel, trackingEntryId }: {
-  active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
+export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCardRef, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onRetryJob, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose, onResolvedModel, trackingEntryId }: {
+  active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCardRef?: RefObject<HTMLDivElement | null>; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
   mode: AssetTaskMode; onMode: (mode: AssetTaskMode) => void; taskIds: { direct?: string; agent?: string };
   history: Omit<ComponentProps<typeof AssetTaskHistory>, 'trigger'>; selectingTask: boolean; onNew: () => void;
@@ -172,7 +173,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : 0;
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
-  const gridReferences = Boolean(mediaWorkspace && attachableReferences > 1);
+  const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
     if (draft.references.some(item => item.reference.role === 'first_frame' || item.reference.role === 'last_frame')) return 'frames';
     if (draft.references.some(item => item.reference.role === 'reference')) return 'reference';
@@ -664,19 +665,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
 
       if (!dockCollapsed) {
-        const floatingRails = composer.querySelectorAll<HTMLElement>('.om-image-dock-scenes, .om-dock-above-tray');
-        floatingRails.forEach((rail, idx) => {
-          if (typeof rail.animate !== 'function') return;
-          anims.push(rail.animate([
+        const tray = composer.querySelector<HTMLElement>('.om-dock-above-tray');
+        if (tray && typeof tray.animate === 'function') {
+          anims.push(tray.animate([
             { opacity: 0, transform: 'translateY(18px) scale(0.94)' },
             { opacity: 1, transform: 'translateY(0) scale(1)' },
           ], {
             duration: 320,
-            delay: 75 + idx * 25,
+            delay: 75,
             easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
             fill: 'backwards',
           }));
-        });
+        }
       }
       dockAnimsRef.current = anims;
     }
@@ -985,9 +985,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         return mediaWorkspace ? (gridReferences ? <div key={key} className="om-scene-source-file" data-layout="grid" title={item.name}>
           <img src={assetMediaUrl(assetId, versionId)} alt="" />
           {feature === 'image-blend' ? (
-            <span className="om-scene-source-index">{t('Image {index}', { index: index + 1 })}</span>
-          ) : isDock ? (
-            <span className="om-video-ref-index" aria-hidden="true">@{index + 1}</span>
+            <span className={isDock ? 'sr-only' : 'om-scene-source-index'}>{t('Image {index}', { index: index + 1 })}</span>
           ) : null}
           <span className="om-sr-only">{item.name}</span>
           <IconButton variant="plain" className="om-scene-source-remove" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
@@ -1003,6 +1001,32 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
 
   const renderReferenceSection = () => {
     if (!showReferenceSection || !scene) return null;
+    const blendHint = missingBlendReferences && (
+      <p className={cn('om-muted om-scene-source-status', isDock && draft.references.length > 0 && 'sr-only')} role="status">
+        <RemixIcon name="information-line" size={14} />
+        {t('Add at least {min} images to blend ({count}/{min}).', { min: minimumReferences, count: draft.references.length })}
+      </p>
+    );
+    if (isDock) {
+      return (
+        <section className="om-scene-source om-dock-source" aria-label={t('Reference media')}
+          data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
+          onDragEnter={handleReferenceDragEnter} onDragOver={handleReferenceDragOver} onDragLeave={handleReferenceDragLeave} onDrop={handleReferenceDrop}>
+          {renderReferenceThumbnails()}
+          {draft.references.length > 0 && attachableReferences > 1 && (
+            <div className="om-dock-ref-actions">
+              <span className="om-scene-source-count">{draft.references.length} / {attachableReferences}</span>
+              {draft.references.length > 1 && (
+                <Button variant="plain" className="om-video-card-reset" onClick={() => setDraft(current => ({ ...current, references: [] }))}>
+                  {t('Reset')}
+                </Button>
+              )}
+            </div>
+          )}
+          {blendHint}
+        </section>
+      );
+    }
     if (isVideoSidebar) {
       const clearReferences = () => setDraft(current => ({ ...current, references: [] }));
       const removeReference = (target: AssetDraft['references'][number]) => setDraft(current => ({
@@ -1214,20 +1238,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
 
     return (
-      <section className={isDock ? 'om-scene-source om-dock-source' : 'om-scene-source'} data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
+      <section className="om-scene-source" data-dragging={draggingFiles || undefined} data-drop-blocked={draggingFiles && dropBlocked ? 'true' : undefined}
         onDragEnter={handleReferenceDragEnter} onDragOver={handleReferenceDragOver} onDragLeave={handleReferenceDragLeave} onDrop={handleReferenceDrop}>
         <div className="om-scene-source-header">
           <h3 className="om-eyebrow">{t(imageWorkspace ? 'Reference media' : scene.modality === 'video' ? 'First frame' : needsImage(scene) ? 'Reference asset' : 'Reference image')}</h3>
           <div className="om-video-card-actions">
             {attachableReferences > 1 && <span className="om-eyebrow om-scene-source-count">{draft.references.length} / {attachableReferences}</span>}
-            {isDock && draft.references.length > 0 && (
-              <Button variant="plain" className="om-video-card-reset" onClick={() => setDraft(current => ({ ...current, references: [] }))}>
-                {t('Reset')}
-              </Button>
-            )}
           </div>
         </div>
-        <div className={isDock ? 'om-dock-source-row' : undefined}>
+        <div>
           {renderReferenceThumbnails()}
           {draft.references.length < attachableReferences && (
             <div className="om-source-actions" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
@@ -1243,27 +1262,42 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             </div>
           )}
         </div>
-        {missingBlendReferences && <p className="om-muted om-scene-source-status" role="status">
-          <RemixIcon name="information-line" size={14} />
-          {t('Add at least {min} images to blend ({count}/{min}).', { min: minimumReferences, count: draft.references.length })}
-        </p>}
+        {blendHint}
       </section>
     );
   };
 
+  const renderLightingFields = () => (capabilityControls.length ? capabilityControls : relightControls).map(control => {
+    const label = t(control.label);
+    const selectedChoice = control.choices.find(choice => choice.value === mergedCapabilityOptions[control.key])
+      ?? defaultCapabilityControlChoice(control);
+    const selectChoice = (value: string) => setDraft(current => ({
+      ...current,
+      relight: { ...current.relight, [control.key]: value },
+      capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
+    }));
+    if (isDock) {
+      return <div className="om-image-setting" key={control.key}>
+        <div className="om-image-setting-head"><strong>{label}</strong></div>
+        <div className="om-option-pills" role="group" aria-label={label}>
+          {control.choices.map(choice => (
+            <Button key={choice.value} variant="plain" className="om-option-pill"
+              aria-pressed={selectedChoice.value === choice.value} onClick={() => selectChoice(choice.value)}>
+              {t(choice.label)}
+            </Button>
+          ))}
+        </div>
+      </div>;
+    }
+    return <div className="om-relight-field" key={control.key}>
+      <span className="om-eyebrow">{label}</span>
+      <Select appearance="boxed" popupClassName={formPopupClass} label={label} value={selectedChoice.value}
+        options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))} onCommit={selectChoice} />
+    </div>;
+  });
+
   const renderCapabilityControls = () => <>
-    {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>
-      {(capabilityControls.length ? capabilityControls : relightControls).map(control => <div className="om-relight-field" key={control.key}>
-        <span className="om-eyebrow">{t(control.label)}</span>
-        <Select appearance="boxed" popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
-          options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({
-            ...current,
-            relight: { ...current.relight, [control.key]: value },
-            capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-          }))} />
-      </div>)}
-    </section>}
+    {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>{renderLightingFields()}</section>}
     {videoFeatureRule && <section className="om-relight-controls" aria-label={t(scene!.label)}>
       {(capabilityControls.length ? capabilityControls : videoFeatureRule.controls).map(control => <div className="om-relight-field" key={control.key}>
         <span className="om-eyebrow">{t(control.label)}</span>
@@ -1325,7 +1359,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
     const showDockReferenceStrip = Boolean(showReferenceSection && scene && (draft.references.length > 0 || feature === 'image-blend'));
     const showDockAddButton = Boolean(showReferenceSection && attachableReferences > 0);
-    const hasDockCapabilityControls = Boolean(feature === 'relight' || (!feature && !videoFeatureRule && capabilityControls.length > 0));
+    const hasDockCapabilityControls = !feature && !videoFeatureRule && capabilityControls.length > 0;
     const hasSetupContent = Boolean(
       unconfiguredPreferred
       || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
@@ -1333,42 +1367,40 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable),
     );
     const hasDockNotices = Boolean(hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
-    const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
       data-form-surface="subtle" aria-label={t('Create asset')}
       onDragOver={handleComposerDragOver} onDrop={handleComposerDrop}>
-      {(dockHeader || showCollapseHandle) && (
-        <div className="om-image-dock-scenes">
-          {dockHeader}
-          {showCollapseHandle && (
-            <Tooltip label={t('Collapse composer')} wrap>
-              <IconButton
-                variant="plain"
-                className="om-dock-collapse-btn"
-                aria-label={t('Collapse composer')}
-                icon={<RemixIcon name="arrow-down-s-line" size={16} />}
-                onClick={() => {
-                  captureDockSurfaceRect();
-                  onDockCollapsedChange?.(true);
-                }}
-              />
-            </Tooltip>
-          )}
-        </div>
-      )}
-      {hasDockAboveTray && (
+      {(hasDockNotices || hasDockCapabilityControls) && (
         <div className="om-dock-above-tray">
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
-          {showDockReferenceStrip && renderReferenceSection()}
           {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
           {(unknownReferences || cloudModelMissing) && modelNotice}
         </div>
       )}
-      <div className="om-image-dock-card" data-dragging={draggingFiles || undefined}>
+      <div ref={dockCardRef} className="om-image-dock-card" data-dragging={draggingFiles || undefined}>
         <div className="om-dock-body">
+          {(dockHeader || showCollapseHandle) && (
+            <div className="om-image-dock-scenes">
+              {dockHeader}
+              {showCollapseHandle && (
+                <Tooltip label={t('Collapse composer')} wrap>
+                  <IconButton
+                    variant="ghost"
+                    aria-label={t('Collapse composer')}
+                    icon={<RemixIcon name="arrow-down-s-line" size={16} />}
+                    onClick={() => {
+                      captureDockSurfaceRect();
+                      onDockCollapsedChange?.(true);
+                    }}
+                  />
+                </Tooltip>
+              )}
+            </div>
+          )}
           <div className="om-dock-prompt-row">
+            {showDockReferenceStrip && renderReferenceSection()}
             <label className="sr-only" htmlFor={promptId}>{t('Prompt')}</label>
             <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt om-dock-prompt-input" rows={2} />
             {mentionOpen && draft.references.length > 0 && (
@@ -1397,14 +1429,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {showDockAddButton && (
                 <Tooltip label={t('Choose an asset')} wrap>
                   <IconButton
-                    variant="plain"
+                    variant="ghost"
                     className="om-dock-add-btn"
-                    aria-label={t('Choose an asset')}
+                    aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
+                    aria-busy={uploadingReferences || undefined}
                     disabled={uploadingReferences || draft.references.length >= attachableReferences}
                     onClick={() => onReference()}
                     icon={<RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={17} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />}
                   />
                 </Tooltip>
+              )}
+              {feature === 'relight' && (
+                <Popover side="top" align="start" initialFocus={false} aria-label={t('Lighting settings')}
+                  className={cn('om-image-settings-popover om-relight-popover', formPopupClass)}
+                  trigger={<Button variant="plain" className="om-dock-pill om-relight-trigger">
+                    <RemixIcon name="sun-line" size={15} />{t('Lighting settings')}<SelectArrow />
+                  </Button>}>
+                  {renderLightingFields()}
+                </Popover>
               )}
               {modelPickerControl && <div className="om-creation-model om-dock-model-slot">{modelPickerControl}</div>}
               {generationSettings}

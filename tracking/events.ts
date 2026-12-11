@@ -39,7 +39,7 @@ import {
   toolFailureDimensions,
 } from './tool-field-enums.ts';
 import type { Entry, Registry } from './core.ts';
-import { pricingExperimentHooks, pricingExperimentId } from '../shared/pricing-experiment.ts';
+import { pricingExperimentHooks, pricingExperimentId, pricingSurfaces, pricingCampaignStates, pricingRolloutStates } from '../shared/pricing-experiment.ts';
 import { studioUsageEvents } from './studio-events.ts';
 import { templateEntries } from '../shared/template-attribution.ts';
 import { OPENDESIGN_KERNEL_ALL_TOOL_NAMES } from '../shared/opendesign-kernel-tool-names.ts';
@@ -404,6 +404,9 @@ export const omEvents = {
     experiment_id: [pricingExperimentId], experiment_phase: ['baseline', 'aa'],
     experiment_arm: ['control', 'treatment', 'unassigned'], hook_id: pricingExperimentHooks,
     entry_id: 'uuid', entry_occurred_at: 'timestamp',
+    pricing_surface: pricingSurfaces, pricing_campaign_state: pricingCampaignStates,
+    pricing_rollout_state: pricingRolloutStates, pricing_device_known: 'boolean',
+    pricing_rollout_generation: 'integer', pricing_rollout_revision: 'integer',
   }, required: ['experiment_id', 'experiment_phase', 'experiment_arm', 'hook_id', 'entry_id', 'entry_occurred_at'] },
   // Local OpenGame attempt creation, before connector preparation or authorization.
   account_sign_in_started: { producers: ['mcp'], fields: {

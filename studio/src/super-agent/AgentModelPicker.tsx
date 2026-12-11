@@ -200,6 +200,7 @@ export function AgentModelPicker({
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'game', modality: 'all' });
     markYearEndCheckoutReturn(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
         ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',

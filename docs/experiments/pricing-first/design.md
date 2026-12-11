@@ -1,9 +1,9 @@
 # Local visitor Pricing-first experiment (preparation only)
 
 **Status: NOT running.** This change records attribution and prepares an A/A
-assignment. It does not ship a Pricing-first route or activate a flag. Every
-visitor continues to use the existing route, even if the A/A flag is enabled
-in a future authorized release. Do not set the production flag, change
+assignment. It does not ship a Pricing-first route or activate enrollment.
+Every visitor continues to use the existing route, even during a future
+authorized A/A run. Do not publish an enabled configuration, change
 PostHog settings, or merge/deploy as part of preparing this experiment.
 
 ## Decision and scope
@@ -47,17 +47,16 @@ sticky random 50/50 browser-profile localStorage labels and joined
 payments through the claim's entry ID. #306 ended that trial;
 `magi2LaunchModalConfig.ts` now serves the winning arm with a QA preview
 URL override. Do not reuse a browser-profile assignment or preview URL
-for device-level pricing enrollment. The source checkout has opt-in environment switches (e.g.
-`shared/kernel-mode.ts`) and Studio build/runtime environment switches
-(`studio/src/components/editor/manualEditingAvailability.ts`), not an
-existing remote device-bucketing service. The landing site's experiment
-facilities do not configure local OpenGame. Use the existing opt-in
-server environment mechanism for this preparation:
-`OPENGAME_PRICING_AA_ENABLED=1` labels A/A assignments; unset, false
-or invalid means baseline, not enrolled. A/A activation needs an approved
-distribution/configuration mechanism for local installations; setting an
-environment variable on a cloud server won't reach them. Do not change
-production configuration here.
+for device-level pricing enrollment. Local OpenGame consumes a dedicated
+signed, short-lived configuration from the fixed first-party release
+origin (see [rollout and emergency-off contract](rollout.md)). A valid
+remote lease, approved running build, selected rollout bucket and
+permanent post-campaign entry are all required for A/A. Missing, invalid,
+expired or unavailable configuration means baseline. The former
+`OPENGAME_PRICING_AA_ENABLED=1` opt-in cannot bypass the remote lease;
+an explicit false or unrecognized value can only suppress enrollment.
+The landing site's flags and cloud environment do not control local
+installations. Do not publish an enabled configuration here.
 
 Randomization unit: the existing pseudonymous platform `device_id` from
 `tracking/device.ts`; not `distinct_id` (installation identity), IP, user
@@ -83,7 +82,30 @@ Fields:
 
 - `experiment_id=opengame_pricing_first_v1`, `experiment_phase=baseline|aa`,
   `experiment_arm=control|treatment|unassigned`. Baseline is always
-  control and is not experimental data; unknown device in A/A is unassigned.
+  control and is not experimental data; unknown device remains baseline.
+  The unassigned arm is retained for historical event compatibility.
+- Optional `pricing_surface=header|sidebar|other|unknown` and
+  `pricing_campaign_state=inactive|active|preview|unknown` distinguish
+  the two permanent callers of `header_pricing` without changing the
+  billing hook. Header refers to the PricingEntry component, including
+  its sidebar layout; sidebar refers to SidebarUpgradeCard, including
+  its collapsed layout. Other callers retain baseline measurement. The
+  authoritative local account read accepts only closed values; missing,
+  invalid or ambiguous parameters and historical events without surface
+  metadata are unknown, never inferred from hook or URL. Only explicit
+  header/sidebar entries with inactive campaign state and server time
+  on or after the main campaign end can receive A/A labels. Preview,
+  active and unknown campaign states remain baseline. Surface is a
+  descriptive slice, not a second randomization: enroll once per device,
+  stratify by first entry, include later qualifying entries from either
+  surface and report cross-surface exposure separately.
+- For explicit permanent surface opportunities, optional
+  `pricing_rollout_state`, `pricing_device_known`, and verified
+  `pricing_rollout_generation` / `pricing_rollout_revision` diagnose
+  availability, the exact version gate, and rollout selection. Include
+  unknown device and unavailable config opportunities in coverage, not
+  just assigned entries. A device ID or arm is never sent to the
+  configuration service. See [state contract](rollout.md#consumer-and-diagnostics).
 - `hook_id`, `entry_id` (raw UUID), `entry_occurred_at` (authoritative
   read time). The existing tracking sender adds product, environment,
   installation, hashed platform device, version and platform fields.
@@ -232,13 +254,17 @@ A short run can establish UX improvement, not business noninferiority.
    repeated clicks, browser/desktop/iframe, middle/keyboard click,
    telemetry off, identity unavailable, checkout and return. Check
    the actual receipt and local paid capability in the test environment.
-2. On the approved local version, enable the A/A flag only for the
-   approved population. Keep both routes control. Record UTC start,
-   enrollment end, version and rollout coverage. Run at least 7 full
-   enrollment days and at least 200 assigned devices (extend at least
-   to 14 days if needed; if still below 200, replan, not pass).
-   Hold the same flag/version through another 7 days plus 15 minutes
-   for matured D7 and a clock-skew sensitivity check.
+2. After the separate launch approval, publish the signed A/A
+   configuration only for approved installed builds and rollout population.
+   Keep both routes control. Record UTC start, enrollment end, observation
+   end, generation, revision, builds and rollout coverage. Run at least 7
+   full enrollment days and at least 200 assigned devices (extend at
+   least to 14 days if needed; if still below 200, replan, not pass).
+   Keep fresh leases for the same generation, frozen rollout and build
+   list through another 7 days plus 15 minutes for matured D7 and a
+   clock-skew sensitivity check. The primary cohort excludes devices
+   first labeled after enrollment end; labels through observation allow
+   repeat-entry joins. Emergency off invalidates the run.
    Examine the whole cohort, not just the devices that signed in.
 3. In [PostHog project 420348](https://us.posthog.com/project/420348),
    run the aggregate SQL below. Replace the historical example
@@ -302,8 +328,8 @@ authoritative guest branch in `studio/src/motion/upgradeRouting.ts`,
 use the same eligibility/hash and a distinct explicit A/B phase flag
 (default off), preserve the attributed Pricing URL and existing
 signed-in/feature-gate paths, and retain the same device assignment.
-Implement approved remote/configured kill switch or verified version
-rollback for local devices before launch; an environment flag alone
+Verify the signed remote off control and actual installed-version
+coverage before launch (and separately for any future A/B); an environment flag alone
 is not an instant fleet-wide rollback. Verify routing and payment
 attribution on the actual released version. Confirm final campaign
 end, flag rollout, A/A readiness, primary metric margin, target N,
@@ -335,9 +361,12 @@ before testing the primary and D30 before refund acceptance.
   effect uncertain"; retain control or end trial, not automatic
   all-device rollout. Do not interpret a reduced count of CLI attempts
   as a conversion improvement.
-- Rollback A/A: unset `OPENGAME_PRICING_AA_ENABLED` by the approved local
-  configuration/release mechanism; labels return to baseline while
-  routing is unchanged. Rollback future A/B: switch treatment routing
+- Rollback A/A: halt the enabling signer and publish signed off using the
+  [approved stop procedure](rollout.md#stop-procedure-and-launch-gates);
+  labels return to baseline while routing is unchanged. Explicit local
+  `OPENGAME_PRICING_AA_ENABLED=0` can also suppress enrollment on that
+  installation; unsetting it does not stop a valid remote lease.
+  Rollback future A/B: switch treatment routing
   off to current control using the approved kill switch or verified
   version rollback. Keep old cohort labels, timestamp stop, track
   in-flight payments for the full D7/D30; do not erase attribution.

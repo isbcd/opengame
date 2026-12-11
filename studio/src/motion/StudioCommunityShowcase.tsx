@@ -210,6 +210,7 @@ export function StudioCommunityShowcase({
     markBfPillCheckoutReturn(clickedId);
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId);
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       report: destination => reportHubClick(selectedHub.id, 'hub_header', 'claim_offer', {
         signedIn,
         hookId: 'model_hub_bf_pill',

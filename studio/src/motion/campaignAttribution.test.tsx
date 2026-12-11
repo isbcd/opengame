@@ -12,6 +12,9 @@ import campaignUi from '../i18n/campaign-ui.json';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, YEAR_END_CAMPAIGN_PREVIEW_KEY, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, resolveSettingsAttribution } from './entitlementAttribution';
 import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
+import { setMotionSignedIn } from './trackingContext';
+import { resetPendingUpgradeSignIn } from './upgradeRouting';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 
@@ -479,4 +482,79 @@ it('hides the Year-End top banner for Ultra subscribers', async () => {
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+});
+
+it('sends component-owned permanent surfaces on the real header and sidebar links without changing the billing tuple', async () => {
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/settings/account/login')) return Response.json({ state: 'signed-in' });
+    if (url.endsWith('/settings/account/subscription')) return Response.json({ opened: true });
+    return Response.json({ state: 'signed-out' });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  // The same PricingEntry component keeps the header meaning even in its narrow sidebar layout.
+  render(<>
+    <PricingEntry trackingPage="studio" layout="header" />
+    <PricingEntry trackingPage="studio" layout="sidebar" />
+    <SidebarUpgradeCard trackingPage="studio" />
+  </>);
+  const links = () => [
+    container.querySelector<HTMLAnchorElement>('a[data-layout="header"]')!,
+    container.querySelector<HTMLAnchorElement>('a[data-layout="sidebar"]')!,
+    container.querySelector<HTMLAnchorElement>('section a')!,
+  ];
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    for (const [index, surface, type, button, detail] of [
+      [0, 'header', 'click', 0, 0],
+      [1, 'header', 'auxclick', 1, 1],
+      [2, 'sidebar', 'click', 0, 0],
+      [2, 'sidebar', 'auxclick', 1, 1],
+    ] as const) {
+      const link = links()[index]!;
+      const original = params(link.href);
+      const id = stripProductPrefix(original.get('od_entry_id')!);
+      expect(original.get('od_entry_source')).toBe('header_pricing');
+      expect(original.get('od_placement_id')).toBe('gui__studio__header__all');
+      expect(original.has('pricing_surface')).toBe(false);
+      setMotionSignedIn(false);
+      fetcher.mockClear();
+      await act(async () => {
+        link.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button, detail }));
+        await new Promise(resolve => setTimeout(resolve, 10));
+      });
+      const query = fetcher.mock.calls.find(([url]) => url.includes('/settings/account?pricing_hook_id='))?.[0];
+      expect(query).toBeDefined();
+      expect(Object.fromEntries(new URLSearchParams(query!.split('?')[1]))).toEqual({
+        pricing_hook_id: 'header_pricing', pricing_entry_id: id, pricing_surface: surface, pricing_campaign_state: 'inactive',
+      });
+      for (const endpoint of ['/settings/account/login', '/settings/account/subscription']) {
+        const request = fetcher.mock.calls.find(([url]) => url.endsWith(endpoint));
+        expect(request).toBeDefined();
+        expect(JSON.parse(request![1]!.body as string)).toEqual({ hookId: 'header_pricing', entryId: id, studioId: 'header', modality: 'all' });
+      }
+      expect(params(links()[index]!.href).get('od_entry_id')).not.toBe(original.get('od_entry_id'));
+    }
+    // A collapsed sidebar card remains the sidebar surface, not the header.
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-sidebar-upgrade-control]')!.click(); });
+    expect(container.querySelector('section')?.getAttribute('data-collapsed')).toBe('true');
+    setMotionSignedIn(false);
+    fetcher.mockClear();
+    await act(async () => {
+      links()[2]!.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('pricing_surface=sidebar&pricing_campaign_state=inactive'))).toBe(true);
+    localStorage.setItem(YEAR_END_CAMPAIGN_PREVIEW_KEY, '1');
+    setMotionSignedIn(false);
+    fetcher.mockClear();
+    await act(async () => {
+      links()[0]!.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('pricing_surface=header&pricing_campaign_state=preview'))).toBe(true);
+  } finally {
+    resetPendingUpgradeSignIn();
+    setMotionSignedIn(undefined);
+  }
 });

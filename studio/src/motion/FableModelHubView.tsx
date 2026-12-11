@@ -315,6 +315,7 @@ export function FableModelHubView({
       modality: 'all',
     });
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'game', modality: 'all' },
       report: destination => trackHub('hub_header', 'claim_offer', {
         hookId: 'model_hub_bf_pill',
