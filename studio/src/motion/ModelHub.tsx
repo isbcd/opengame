@@ -171,6 +171,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       <NanoBananaModelHubView
         hub={hub}
         preferredModelId={preferredModelId}
+        headerPromo={hubSignInPill ? <ModelHubSignInPill hubId={hub.id} /> : undefined}
         onLaunchDraft={(destination, draft) => {
           track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
           if (onScene) onScene(destination, draft);
