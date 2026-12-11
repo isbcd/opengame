@@ -149,7 +149,10 @@
   overflow-wrap: anywhere;
 }
 .prompt strong {
-  color: var(--motion-creative-image);
+  color: light-dark(
+    color-mix(in srgb, var(--motion-accent) 90%, transparent),
+    color-mix(in srgb, var(--motion-accent) 80%, transparent)
+  );
   font-weight: 700;
 }
 .settings {
