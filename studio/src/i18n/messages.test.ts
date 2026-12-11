@@ -49,6 +49,17 @@ describe('editor language resources', () => {
     }
   });
 
+  it('names the same New task destination in the creation close action in every locale', () => {
+    for (const { locale } of languages) {
+      const destination = translate(locale, 'New task');
+      const label = translate(locale, 'Back to {studio}', { studio: destination });
+      expect(label, locale).toContain(destination);
+      expect(label, locale).not.toBe(destination);
+      expect(label, locale).not.toContain('{studio}');
+    }
+    expect(translate('zh-CN', 'Back to {studio}', { studio: translate('zh-CN', 'New task') })).toBe('返回新任务');
+  });
+
   it('uses the generation offer upgrade label only in locales that need different copy', () => {
     for (const { locale } of languages) {
       const upgrade = translate(locale, 'Upgrade');

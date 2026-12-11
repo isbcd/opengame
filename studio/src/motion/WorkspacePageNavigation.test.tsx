@@ -2558,6 +2558,21 @@ it.each([1280, 390])('returns an image mode opened inside creation home at %d px
   await expectReturnToNewTask();
 });
 
+it('returns a locally selected creation mode without adding a history entry', async () => {
+  history.replaceState(null, '', '/agent');
+  await mount();
+  const index = workspaceHistoryIndex();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  const audio = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
+    .find(item => item.textContent?.trim() === 'Create audio');
+  await waitForMount(audio, 'Create audio');
+  await act(async () => audio()!.click());
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('audio');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(workspaceHistoryIndex()).toBe(index);
+  await expectReturnToNewTask();
+});
+
 it('returns a refreshed Agent image entry with the desktop rail collapsed', async () => {
   history.replaceState(null, '', '/agent?mode=image');
   await mount();

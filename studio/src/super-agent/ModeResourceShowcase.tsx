@@ -2559,7 +2559,7 @@ export function ModeResourceShowcase({
             className="om-sa-mode-hero-close"
             onClick={onClose}
           >
-            {t('Back to New task')}
+            {t('Back to {studio}', { studio: t('New task') })}
             <RemixIcon name="close-line" size={16} aria-hidden="true" />
           </Button>
         )}
