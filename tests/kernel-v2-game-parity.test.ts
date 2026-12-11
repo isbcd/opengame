@@ -310,7 +310,7 @@ test('Anti-regression #1: Kernel v2 game forgiveness resolves common LLM flat/ne
   });
   assert.equal(cleaned.studio, 'game');
 
-  // Slip: update_meta with flat `description` & `controls` (legacy habit) + `id` alias.
+  // Slip: update_meta with flat `description` & `controls` (legacy habit) + `id` alias + stray `i18n.default` string.
   const meta: any = await phase1.callKernel('opendesign_project_write', {
     action: 'update_meta',
     studio: 'game',
@@ -318,10 +318,47 @@ test('Anti-regression #1: Kernel v2 game forgiveness resolves common LLM flat/ne
     title: 'Orbital Dash',
     description: 'High-speed orbital dodging arcade',
     controls: 'Arrow keys to dodge',
+    i18n: {
+      default: 'en',
+      'zh-CN': { title: '轨道冲刺', description: '高速轨道躲避', controls: '方向键躲避' },
+    },
   });
   assert.equal(meta.title, 'Orbital Dash');
   assert.equal(meta.description, 'High-speed orbital dodging arcade');
   assert.equal(meta.controls, 'Arrow keys to dodge');
+  assert.equal(meta.i18n?.['zh-CN']?.title, '轨道冲刺');
+  assert.equal(meta.i18n?.default, undefined);
+
+  // Reject object-valued `i18n.default` (must never persist "default" as a locale),
+  // conflicting top-level vs params description, and description on action="create".
+  await assert.rejects(
+    phase1.callKernel('opendesign_project_write', {
+      action: 'update_meta',
+      studio: 'game',
+      projectId: gameId,
+      params: { i18n: { default: { title: 'Invalid locale key' } } },
+    }),
+    /Invalid metadata locale or translation/i,
+  );
+  await assert.rejects(
+    phase1.callKernel('opendesign_project_write', {
+      action: 'update_meta',
+      studio: 'game',
+      projectId: gameId,
+      description: 'Top-level description',
+      params: { description: 'Conflicting nested description' },
+    }),
+    /Conflicting top-level and params values/i,
+  );
+  await assert.rejects(
+    phase1.callKernel('opendesign_project_write', {
+      action: 'create',
+      studio: 'game',
+      prompt: 'Another game',
+      description: 'Should not be passed on create',
+    }),
+    /action="update_meta"/i,
+  );
 
   // Slip: tune with empty params -> unambiguously infers `get` (read-only).
   assert.equal(inferGameTuneSubAction({}), 'get');

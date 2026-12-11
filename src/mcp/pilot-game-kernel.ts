@@ -164,7 +164,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create (requestId, prompt, title?, genre?, style?, orientation?), duplicate (requestId, projectId), update_meta (projectId, title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (projectId, status). Design: create (requestId, title, scenario, templateId, designSystemId); edit files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -172,6 +172,8 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'versionId',
       'status',
       'title',
+      'description',
+      'controls',
       'prompt',
       'genre',
       'style',
@@ -308,6 +310,14 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
     return undefined;
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  if (input.description !== undefined || input.controls !== undefined) {
+    const field = input.description !== undefined ? 'description' : 'controls';
+    throw new ToolInputError(
+      `description and controls are not used in action="${String(raw.action)}"; create the game with prompt/title first, then call action="update_meta" to set description, controls, or i18n.`,
+      field,
+      'invalid_combination',
+    );
+  }
   validateInput(gameToolsByName.get(name)!.inputSchema, input);
   const { studio: _studio, projectId, action, requestId, params, status, ...fields } = input;
   if (typeof requestId !== 'string') throw new ToolInputError(`requestId is required to ${action} a game.`, 'requestId', 'missing');

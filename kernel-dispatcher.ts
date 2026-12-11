@@ -696,6 +696,13 @@ export async function dispatchKernelTool(
 
       if (action === 'create') {
         const studio = requireExplicitStudio(args.studio, 'opendesign_project_write(action=create)');
+        if (args.description !== undefined || args.controls !== undefined) {
+          throw schemaRecoveryError(
+            'description and controls belong to action="update_meta"; pass create fields first, then call action="update_meta" to set description, controls, or i18n.',
+            'INVALID_CREATE_PARAMS',
+            { expectedSchema: getStudioSpec(studio)!.createConfigSchema },
+          );
+        }
         const spec = getStudioSpec(studio)!;
         const flatCreate: Record<string, unknown> = {};
         for (const key of FLAT_CREATE_FIELDS_BY_STUDIO[studio]) {
@@ -746,6 +753,12 @@ export async function dispatchKernelTool(
 
       if (!args.projectId) throw new ToolInputError(`projectId is required for action=${action}`, 'projectId', 'missing');
       const studio = requireExplicitStudio(args.studio, `opendesign_project_write(action=${action})`);
+      if (!(studio === 'game' && action === 'update_meta') && (args.description !== undefined || args.controls !== undefined)) {
+        throw schemaRecoveryError(
+          'description and controls are only supported on studio="game" action="update_meta".',
+          'INVALID_ARGUMENT',
+        );
+      }
 
       if (action === 'set_status') {
         if (studio !== 'game') throw schemaRecoveryError(`set_status is only supported for game studio (got "${studio}")`, 'INVALID_ARGUMENT');
@@ -777,6 +790,12 @@ export async function dispatchKernelTool(
 
       if (action === 'update_meta') {
         if (studio === 'game') {
+          if (args.description !== undefined || args.controls !== undefined) {
+            throw schemaRecoveryError(
+              'Conflicting top-level and params values for description/controls on opendesign_project_write(action=update_meta, studio=game).',
+              'INVALID_ARGUMENT',
+            );
+          }
           const safeParams = rejectControlParams(params, 'opendesign_project_write(action=update_meta, studio=game)');
           return phase1.runSerialized(() => dispatchGameTool('motion_game_update_meta', {
             ...safeParams,

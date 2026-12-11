@@ -205,4 +205,24 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /If `opendesign_present` fails and no playable or previewable deliverable card was produced, never tell the user the game or deliverable is ready/i);
     assert.match(gameSkillV2, /never write game files into a conversation outputs folder \(`_outputs`\)/i);
   });
+
+  it('aligns opendesign_project_write update_meta/i18n guidance and minimal single-file fast-path cover rules (OPEND-6887)', () => {
+    const l2 = buildCloudHostEnvironment();
+    const gameSkillV2 = readFileSync(
+      path.resolve(import.meta.dirname, '../skills-v2/game/SKILL.md'),
+      'utf8',
+    );
+    const gameFlowV2 = readFileSync(
+      path.resolve(import.meta.dirname, '../skills-v2/game/references/game-flow.md'),
+      'utf8',
+    );
+
+    assert.match(l2, /for game `update_meta`.*`description`\/`controls`.*i18n: \{ "zh-CN"/i);
+    assert.match(l2, /do not pass `description`\/`controls` to `action="create"` or a `"default"` key inside `i18n`/i);
+    assert.match(gameSkillV2, /tiny\/minimal\/single-file\/fast.*execute \*\*zero\*\* paid media discovery or generation calls/i);
+    assert.match(gameSkillV2, /Never run paid image generation solely to produce `assets\/cover\.png`/i);
+    assert.match(gameSkillV2, /BCP-47 locale objects.*zh-CN.*never a `"default"` string key/i);
+    assert.match(gameFlowV2, /never run paid image generation solely for the cover/i);
+    assert.match(gameFlowV2, /BCP-47 locale objects.*zh-CN.*never include a `"default"` string key/i);
+  });
 });

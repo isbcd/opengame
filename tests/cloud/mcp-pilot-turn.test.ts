@@ -1239,4 +1239,107 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(wechat.result.isError, true);
     assert.equal(wechat.result.structuredContent.error?.status, 400);
   });
+
+  it('exposes update_meta description/controls in Pilot schema, normalizes i18n.default hints, and gives actionable errors (OPEND-6887)', async () => {
+    const { app, token, bridgeCalls, creations, motionCalls } = setup();
+
+    // tools/list schema advertises top-level description/controls and documents i18n locale-map shape.
+    const listedRes = await rpc(app, { jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
+    assert.equal(listedRes.status, 200);
+    const listedBody = (await listedRes.json()) as { result: { tools: Array<Record<string, any>> } };
+    const projectWrite = listedBody.result.tools.find(t => t.name === 'opendesign_project_write')!;
+    assert.ok(projectWrite);
+    assert.ok(projectWrite.inputSchema.properties.description);
+    assert.ok(projectWrite.inputSchema.properties.controls);
+    assert.match(projectWrite.description, /i18n: \{"zh-CN"/);
+
+    // Flat description/controls + gameplayScreenshots + i18n with stray string `default` succeeds in one hop.
+    const metaWithDefault = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      description: 'Minimal neon circle tapper.',
+      controls: 'Click or tap glowing circles.',
+      gameplayScreenshots: ['assets/play.jpg'],
+      i18n: {
+        default: 'en',
+        'zh-CN': { title: '霓虹点点', description: '极简霓虹点圆小游戏。', controls: '点击发光圆圈。' },
+      },
+    }, null);
+    assert.notEqual(metaWithDefault.result.isError, true, JSON.stringify(metaWithDefault));
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].call.name, 'openmotion_game_update_meta');
+    assert.deepEqual(bridgeCalls[0].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Minimal neon circle tapper.',
+      controls: 'Click or tap glowing circles.',
+      gameplayScreenshots: ['assets/play.jpg'],
+      i18n: {
+        'zh-CN': { title: '霓虹点点', description: '极简霓虹点圆小游戏。', controls: '点击发光圆圈。' },
+      },
+    });
+
+    // i18n containing only a string `default` hint is stripped cleanly without failing the metadata write.
+    const metaDefaultOnly = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      params: { description: 'Tap circles fast.', i18n: { default: 'en' } },
+    }, null);
+    assert.notEqual(metaDefaultOnly.result.isError, true, JSON.stringify(metaDefaultOnly));
+    assert.equal(bridgeCalls.length, 2);
+    assert.deepEqual(bridgeCalls[1].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Tap circles fast.',
+    });
+
+    // Malformed i18n value still fails with an explicit BCP-47 locale-map example.
+    const badI18n = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      params: { i18n: { 'zh-CN': '霓虹点点' } },
+    }, null);
+    assert.equal(badI18n.result.isError, true);
+    assert.equal(badI18n.result.structuredContent.error?.status, 400);
+    assert.match(JSON.stringify(badI18n.result.structuredContent), /BCP-47 locale map/);
+
+    // Conflicting top-level and params description still fails strictly.
+    const conflict = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      description: 'Top description',
+      params: { description: 'Nested description' },
+    }, null);
+    assert.equal(conflict.result.isError, true);
+    assert.equal(conflict.result.structuredContent.error?.status, 400);
+
+    // Passing description/controls to create rejects with actionable guidance pointing to update_meta.
+    const createWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'game',
+      action: 'create',
+      requestId: 'req-create-desc',
+      prompt: 'Neon circle tapper',
+      description: 'Should be rejected on create',
+    }, null);
+    assert.equal(createWithDesc.result.isError, true);
+    assert.equal(createWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((createWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /action="update_meta"/);
+    assert.equal(creations.length, 0);
+
+    // Motion studio rejects game-only description/controls fields instead of silently dropping them.
+    const motionWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'motion',
+      action: 'create',
+      requestId: 'req-motion-desc',
+      projectType: 'natural_language',
+      title: 'Promo',
+      requirements: '10s teaser',
+      description: 'Not valid on motion',
+    }, null);
+    assert.equal(motionWithDesc.result.isError, true);
+    assert.equal(motionWithDesc.result.structuredContent.error?.status, 400);
+    assert.equal(motionCalls.length, 0);
+  });
 });

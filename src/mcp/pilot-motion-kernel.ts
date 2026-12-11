@@ -964,6 +964,14 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
 
     case 'opendesign_project_write': {
       const action = String(input.action ?? '');
+      if (input.description !== undefined || input.controls !== undefined) {
+        const field = input.description !== undefined ? 'description' : 'controls';
+        throw new ToolInputError(
+          'description and controls are only supported on studio="game" action="update_meta".',
+          field,
+          'invalid_combination',
+        );
+      }
       const safeParams = assertNoNestedIdentityOrControls(params, {
         context: `opendesign_project_write(studio="motion", action="${action}")`,
       });

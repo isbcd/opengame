@@ -272,7 +272,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Project mutations requiring explicit studio: create (pass flat hot fields directly—Game: prompt, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta, set_status (game), duplicate, archive (reversible trash), restore, and restore_version (which can replace current source files). Hard delete is prohibited.',
+      'Project mutations requiring explicit studio: create (flat fields—Game: prompt, title, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta (Game: title, description, controls, genre, orientation + params: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (game), duplicate, archive (reversible trash), restore, and restore_version. Hard delete is prohibited.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
@@ -284,6 +284,8 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         versionId: idStr,
         status: { enum: ['building', 'ready', 'failed'] },
         title: { type: 'string', minLength: 1, maxLength: 200 },
+        description: { type: 'string', minLength: 1, maxLength: 20000 },
+        controls: { type: 'string', minLength: 1, maxLength: 4000 },
         // Flat hot create fields across studios (no oneOf, no extra discover round-trip)
         prompt: { type: 'string', minLength: 1, maxLength: 20000 },
         genre: { enum: [...gameGenres] },
@@ -606,11 +608,31 @@ const GAME_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>>
   capture_cover: ['room', 'actions', 'delayMs', 'waitForReadyMs'],
 };
 
-const GAME_UPDATE_META_HOIST_KEYS = ['description', 'controls', 'cover', 'i18n'] as const;
+const GAME_UPDATE_META_HOIST_KEYS = ['description', 'controls', 'cover', 'gameplayScreenshots', 'ads', 'i18n'] as const;
 const GAME_FILE_WRITE_HOIST_KEYS = ['deletePaths', 'replaceAll'] as const;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function normalizeGameMetaI18nInParams(out: Record<string, unknown>): void {
+  if (!isPlainRecord(out.params) || !Object.hasOwn(out.params, 'i18n')) return;
+  const rawI18n = out.params.i18n;
+  if (!isPlainRecord(rawI18n) || !Object.hasOwn(rawI18n, 'default') || typeof rawI18n.default !== 'string') return;
+  // LLMs occasionally include a string default-locale marker (e.g. `{ default: "en", "zh-CN": {...} }`).
+  // Drop only the string `default` hint so valid locale entries succeed in one hop without hiding object/type errors.
+  const cleanedI18n: Record<string, unknown> = {};
+  for (const [locale, entry] of Object.entries(rawI18n)) {
+    if (locale === 'default') continue;
+    cleanedI18n[locale] = entry;
+  }
+  const nextParams: Record<string, unknown> = { ...out.params };
+  if (Object.keys(cleanedI18n).length > 0) {
+    nextParams.i18n = cleanedI18n;
+  } else {
+    delete nextParams.i18n;
+  }
+  out.params = nextParams;
 }
 
 function hoistTopLevelIntoParams(
@@ -720,6 +742,7 @@ export function normalizeGameKernelArgs(name: string, rawArgs: unknown): unknown
   } else if (name === 'opendesign_project_write' && isGameStudio) {
     if (action === 'update_meta') {
       hoistTopLevelIntoParams(out, GAME_UPDATE_META_HOIST_KEYS);
+      normalizeGameMetaI18nInParams(out);
     } else if (action === 'set_status' && isPlainRecord(out.params) && out.params.status !== undefined) {
       if (out.status === undefined) {
         out.status = out.params.status;
