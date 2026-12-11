@@ -722,6 +722,17 @@ export function resolveGameArtifactPreviewUrl(gameId: string, cover: unknown): s
   return trimmed.replace(/^\/api\//, '/motion-api/');
 }
 
+function withUrlVersionParam(rawUrl: string, version: string): string {
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    parsed.searchParams.set('v', version);
+    if (/^[a-z][a-z\d+.-]*:/i.test(rawUrl)) return parsed.toString();
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
 function isCodexBeforeGpt62(userAgent: unknown): boolean {
   if (typeof userAgent !== 'string') return false;
   const version = /^[^/]+\/(\d+)\.(\d+)\.\d+\b/.exec(userAgent);
@@ -7000,7 +7011,7 @@ export class SuperAgentConversations {
       // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
       // instead of the image the browser already loaded from the same URL (OPEND-6755).
       const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
-        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        ? withUrlVersionParam(filePreviewUrl, key)
         : filePreviewUrl;
 
       let artifactId: string | undefined;
@@ -8055,12 +8066,57 @@ export class SuperAgentConversations {
       await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    await this.refreshPilotMediaArtifacts(active, outcome);
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
     await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure });
     await this.indexPilotOutputs(active, outcome);
+  }
+
+  /**
+   * Pilot commits mounted project writes to Shelf only when the turn ends, whereas `syncPilotMediaJobs` updates
+   * the media card mid-turn as soon as the job finishes inside the sandbox (OPEND-6755). A browser that requested
+   * the card's mid-turn URL therefore read either the previous turn's bytes (on overwrite) or 404 (on a new file)
+   * and kept it under that `v` parameter. Once the turn settles and Shelf holds the committed bytes, advance `v`
+   * to a post-commit version so the thumbnail and lightbox re-fetch the newly committed file without a reload.
+   */
+  private async refreshPilotMediaArtifacts(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<void> {
+    const turnArtifacts = active.chat.artifacts.filter(artifact =>
+      artifact.id.startsWith('pilot-asset:')
+      && (active.turnArtifactIds?.has(artifact.id) || artifact.updatedAt >= active.turnStartedAt),
+    );
+    if (!turnArtifacts.length) return;
+
+    const revisions = outcome.state === 'idle' ? outcome.revisions : undefined;
+    const outputsProjectId = chatOutputsShelfProject(active.chat);
+    const outputsRevision = outputsProjectId ? revisions?.[outputsProjectId] : undefined;
+    const gameRevisions = new Map<string, string | undefined>();
+    const games = revisions ? gameProjectsFor(this.store.directory) : undefined;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    const now = Date.now();
+
+    for (const artifact of turnArtifacts) {
+      let committedRevision: string | undefined;
+      if (artifact.projectId) {
+        committedRevision = active.deliveredGameRevisions?.get(artifact.projectId);
+        if (!committedRevision && revisions && games) {
+          if (!gameRevisions.has(artifact.projectId)) {
+            const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
+            gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
+          }
+          committedRevision = gameRevisions.get(artifact.projectId);
+        }
+      } else {
+        committedRevision = outputsRevision;
+      }
+      const version = committedRevision ? `rev-${committedRevision}` : fallbackVersion;
+      if (artifact.url) artifact.url = withUrlVersionParam(artifact.url, version);
+      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
+      artifact.updatedAt = Math.max(now, artifact.updatedAt + 1);
+    }
   }
 
   /**
