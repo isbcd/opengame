@@ -316,11 +316,15 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const rawLabel = option?.label ?? String(v);
     return t(field.key === 'resolution' ? formatResolutionLabel(rawLabel) : rawLabel);
   };
-  const set = (field: GenerationOption, value: unknown, closePopover = false) => {
+  const set = (field: GenerationOption, value: unknown, closePopover = false, event?: { detail: number }) => {
     if (field.key === 'resolution' && typeof value === 'string' && isLockedResolution?.(value)) {
       const option = field.choices?.find(c => c.value === value);
       setOpenPopover(null);
-      onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
+      if (lockedResolutionSignIn) {
+        // Signed out, a locked option starts the same sign-in as the hint, under the entry the hint's exposure carries.
+        onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value), resolutionHintEntryId, event);
+        window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
+      } else onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
       return;
     }
     const values = { ...draft.values };
@@ -388,7 +392,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             className="om-option-tile"
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={value(field) === option.value}
-            onClick={() => set(field, option.value, closeOnPick)}
+            onClick={event => set(field, option.value, closeOnPick, event)}
           >
             {match ? <RatioGlyph label={option.label} size={18} /> : <RemixIcon name="ruler-line" size={18} />}
             <span>{t(option.label)}</span>
@@ -456,7 +460,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
                 aria-pressed={active}
                 data-locked={locked || undefined}
-                onClick={() => set(field, option.value, true)}
+                onClick={event => set(field, option.value, true, event)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
                 {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
@@ -488,7 +492,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
                 aria-pressed={!locked && value(field) === option.value}
                 data-locked={locked || undefined}
-                onClick={() => set(field, option.value, closeOnPick)}
+                onClick={event => set(field, option.value, closeOnPick, event)}
               >
                 {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
                 {locked && <RemixIcon name="lock-line" size={12} />}

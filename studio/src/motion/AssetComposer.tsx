@@ -923,9 +923,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     lockedResolutionSignIn={guestHighRes}
     onLockedResolutionClick={(value, labelText, entryId, event) => {
       if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
+      // The parameters' exposure suppresses the campaign in media workspaces; the click uses the same campaign state.
       if (guestHighRes) {
         signInFromTouchpoint(event ?? { detail: 1 }, { area: 'generation_params', modality: touchpointModality, studioId: effectiveStudioId },
-          ye08SignInFields(campaign), entryId ?? newCampaignEntryId(), () => (openAccountSettings ?? openModelSettings)());
+          ye08SignInFields(campaign && !mediaWorkspace), entryId ?? newCampaignEntryId(), () => (openAccountSettings ?? openModelSettings)());
         return;
       }
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });

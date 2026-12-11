@@ -474,6 +474,17 @@ it('signed out, the locked resolution hint states the sign-in perk and hands the
     // The composer's sign-in reports the click; the hint itself reports none.
     expect(sentEvents.some(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')).toBe(false);
     expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id, expect.objectContaining({ detail: expect.any(Number) }));
+
+    // A locked option carries the entry of the hint shown beside it.
+    onLocked.mockClear();
+    sentEvents.length = 0;
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const shown = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')?.[1];
+    // This model's resolution is a Select: the commit carries the hint's entry but no click event.
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent === '2K · Pro')!;
+    await act(async () => option.click());
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', shown!.entry_id, undefined);
   } finally {
     await act(async () => root.unmount());
     container.remove();
