@@ -240,7 +240,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     const props = {
       className: cn(
         'om-picker-trigger',
-        isVideoHero && (kind === 'model' ? 'om-hero-model-trigger' : 'om-hero-provider-trigger'),
+        isVideoHero && kind === 'provider' && 'om-hero-provider-trigger',
         isDock && (kind === 'model' ? 'om-dock-pill om-dock-model-pill' : 'om-dock-pill om-dock-provider-pill'),
       ),
       disabled,
@@ -421,7 +421,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   </Popover>;
 
   if (isVideoHero) {
-    const heroModelTrigger = <Button variant="plain" className="om-picker-trigger om-hero-model-trigger" disabled={disabled}
+    const heroModelTrigger = <Button variant="plain" className="om-picker-trigger" disabled={disabled}
       aria-label={t('Generation model')} aria-description={accountLabel}>
       {selected ? <>
         <ModelAvatar name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />

@@ -631,7 +631,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.includes('Wan 2.7'))!.click());
   await act(async () => settings().click());
   expect(panel().querySelector('[role="switch"]')).toBeNull();
-  expect(container.querySelector('.om-strip-pill-static[aria-label="Generate audio"]')?.getAttribute('data-active')).toBe('true');
+  expect(container.querySelector('span.om-strip-audio[aria-label="Generate audio"]')?.getAttribute('data-active')).toBe('true');
   expect([...panel().querySelectorAll('.om-duration-tick')].map(node => node.textContent?.trim())).toEqual(['2', '5', '10', '15']);
   expect([...panel().querySelectorAll('[aria-label="Resolution"] .om-option-pill')].map(node => node.textContent?.trim())).toEqual(['720p', '1080p']);
 
@@ -2786,7 +2786,7 @@ it('swaps first and end frames, shows unnumbered reference thumbnails, and filte
   expect(thumbnails.map(node => node.textContent)).toEqual(['Start', 'End']);
 
   // Model picker lists models cleanly without capability filter pills or secondary capability tags.
-  const modelTrigger = container.querySelector<HTMLButtonElement>('.om-hero-model-trigger')!;
+  const modelTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
   await act(async () => modelTrigger.click());
   expect(document.querySelectorAll('.om-picker-cap-filter')).toHaveLength(0);
   expect(document.querySelectorAll('.om-picker-cap-tag')).toHaveLength(0);

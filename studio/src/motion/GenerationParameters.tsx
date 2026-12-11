@@ -611,7 +611,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 role="switch"
                 aria-label={t('Generate audio')}
                 aria-checked={Boolean(value(audioField))}
-                className="om-strip-pill om-strip-audio"
+                className="om-strip-audio"
                 data-active={Boolean(value(audioField)) || undefined}
                 onClick={() => set(audioField, !value(audioField))}
               >
@@ -619,7 +619,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
               </Button>
             )}
             {alwaysOnAudio && (
-              <span className="om-strip-pill om-strip-audio om-strip-pill-static" aria-label={t('Generate audio')} data-active="true" title={t('Generate audio')}>
+              <span className="om-strip-audio" aria-label={t('Generate audio')} data-active="true" title={t('Generate audio')}>
                 <RemixIcon name="volume-up-line" size={14} />
               </span>
             )}
