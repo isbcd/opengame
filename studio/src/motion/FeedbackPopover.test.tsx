@@ -122,8 +122,9 @@ describe('FeedbackPopover modal', () => {
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
     const chips = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
-    const aiChip = chips.find(btn => btn.textContent === 'ChatGPT / AI');
-    expect(chips.some(btn => btn.textContent === 'GitHub')).toBe(true);
+    const aiChip = chips.find(btn => btn.textContent === 'Google / AI');
+    expect(chips.some(btn => btn.textContent === 'X / Twitter')).toBe(true);
+    expect(chips.some(btn => btn.textContent === 'TikTok')).toBe(true);
     expect(aiChip).not.toBeUndefined();
 
     const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;

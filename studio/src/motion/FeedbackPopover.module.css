@@ -14,15 +14,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--motion-space-24) var(--motion-space-16);
+  padding: var(--motion-space-32) var(--motion-space-20);
   background: var(--motion-overlay);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
 .dialog {
-  width: min(440px, 100%);
-  max-height: calc(100dvh - var(--motion-space-48));
+  width: min(520px, 100%);
+  max-height: calc(100dvh - var(--motion-space-64));
   display: flex;
   flex-direction: column;
   border-radius: var(--motion-radius-xl);
@@ -39,12 +39,12 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--motion-space-12);
-  padding: var(--motion-space-20) var(--motion-space-24) 0;
+  padding: var(--motion-space-24) var(--motion-space-28) 0;
 }
 
 .title {
   margin: 0;
-  font-size: var(--motion-text-heading);
+  font-size: var(--motion-text-title);
   font-weight: var(--motion-weight-semibold);
   line-height: var(--motion-leading-tight);
   color: var(--motion-strong);
@@ -53,15 +53,15 @@
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--motion-space-18);
-  padding: var(--motion-space-20) var(--motion-space-24);
+  gap: var(--motion-space-24);
+  padding: var(--motion-space-24) var(--motion-space-28);
   overflow-y: auto;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: var(--motion-space-8);
+  gap: var(--motion-space-10);
 }
 
 .labelRow {
@@ -75,7 +75,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--motion-space-4);
-  font-size: var(--motion-text-sm);
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-strong);
 }
@@ -104,21 +104,21 @@
   background: var(--motion-inset);
   color: var(--motion-strong);
   font-family: inherit;
-  font-size: var(--motion-text-md);
+  font-size: var(--motion-text-body);
   line-height: var(--motion-leading-body);
   transition: border-color var(--motion-duration-fast) var(--motion-ease-out),
     background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .textarea {
-  min-height: 112px;
-  padding: var(--motion-space-12);
+  min-height: 124px;
+  padding: var(--motion-space-14);
   resize: none;
 }
 
 .input {
-  height: var(--motion-space-40);
-  padding: 0 var(--motion-space-12);
+  height: var(--motion-space-44);
+  padding: 0 var(--motion-space-14);
 }
 
 .textarea::placeholder,
@@ -141,12 +141,12 @@
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--motion-space-6);
+  gap: var(--motion-space-10);
 }
 
 .chip {
   height: var(--motion-control);
-  padding: 0 var(--motion-space-10);
+  padding: 0 var(--motion-space-14);
   border-radius: var(--motion-radius-lg);
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
@@ -174,7 +174,7 @@
 }
 
 .otherInput {
-  margin-top: var(--motion-space-2);
+  margin-top: var(--motion-space-4);
 }
 
 .error {
@@ -187,8 +187,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--motion-space-8);
-  padding: 0 var(--motion-space-24) var(--motion-space-20);
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-4) var(--motion-space-28) var(--motion-space-24);
 }
 
 .cancelBtn {
@@ -230,8 +230,8 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: var(--motion-space-10);
-  padding: var(--motion-space-40) var(--motion-space-24) var(--motion-space-28);
+  gap: var(--motion-space-12);
+  padding: var(--motion-space-48) var(--motion-space-32) var(--motion-space-32);
 }
 
 .successIcon {
@@ -247,14 +247,14 @@
 
 .successTitle {
   margin: var(--motion-space-6) 0 0;
-  font-size: var(--motion-text-heading);
+  font-size: var(--motion-text-title);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-strong);
 }
 
 .successText {
   margin: 0;
-  font-size: var(--motion-text-md);
+  font-size: var(--motion-text-body);
   line-height: var(--motion-leading-body);
   color: var(--motion-muted);
 }
@@ -263,6 +263,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--motion-space-8);
+  gap: var(--motion-space-10);
   margin-top: var(--motion-space-16);
 }

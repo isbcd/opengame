@@ -11,12 +11,15 @@ import styles from './FeedbackPopover.module.css';
 const MAX_MESSAGE_LENGTH = 1000;
 
 export type FeedbackSourceId =
+  | 'x'
   | 'wechat_article'
-  | 'github'
   | 'xiaohongshu'
   | 'bilibili'
-  | 'x'
+  | 'douyin'
   | 'youtube'
+  | 'tiktok'
+  | 'instagram'
+  | 'github'
   | 'ai_assistant'
   | 'search'
   | 'friend'
@@ -77,9 +80,12 @@ const ZH_COPY: FeedbackCopy = {
   anotherLabel: '再说一条',
   doneLabel: '好的',
   sources: [
+    { id: 'x', label: 'X / Twitter' },
     { id: 'wechat_article', label: '公众号' },
     { id: 'xiaohongshu', label: '小红书' },
     { id: 'bilibili', label: 'B站' },
+    { id: 'douyin', label: '抖音' },
+    { id: 'youtube', label: 'YouTube' },
     { id: 'github', label: 'GitHub' },
     { id: 'friend', label: '朋友推荐' },
     { id: 'other', label: '其他' },
@@ -106,11 +112,13 @@ const EN_COPY: FeedbackCopy = {
   anotherLabel: 'Send another',
   doneLabel: 'Done',
   sources: [
-    { id: 'github', label: 'GitHub' },
     { id: 'x', label: 'X / Twitter' },
-    { id: 'ai_assistant', label: 'ChatGPT / AI' },
     { id: 'youtube', label: 'YouTube' },
-    { id: 'search', label: 'Google' },
+    { id: 'tiktok', label: 'TikTok' },
+    { id: 'instagram', label: 'Instagram' },
+    { id: 'github', label: 'GitHub' },
+    { id: 'ai_assistant', label: 'Google / AI' },
+    { id: 'friend', label: 'Friend' },
     { id: 'other', label: 'Other' },
   ],
 };
