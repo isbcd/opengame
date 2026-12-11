@@ -46,7 +46,17 @@ export function AssetSharePopover({
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<ShareNotice>(null);
 
-  const requestGenRef = useRef(0);
+  // Request bookkeeping is split per lifecycle so a status refresh and a mutation can never
+  // deadlock or clobber each other:
+  // - versionGen invalidates everything when the inspected asset/version changes.
+  // - refreshGen supersedes an in-flight status refresh (it owns the Refresh spinner).
+  // - mutationGen + mutationInFlight mark the mutation that owns `activeOp` and the share state.
+  // - stateGen decides which response may write the authoritative `share`/`error` state.
+  const versionGenRef = useRef(0);
+  const refreshGenRef = useRef(0);
+  const mutationGenRef = useRef(0);
+  const mutationInFlightRef = useRef(false);
+  const stateGenRef = useRef(0);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
@@ -55,7 +65,11 @@ export function AssetSharePopover({
 
   // Reset state whenever the inspected asset or pinned version changes so stale URLs never bleed across versions.
   useEffect(() => {
-    requestGenRef.current += 1;
+    versionGenRef.current += 1;
+    refreshGenRef.current += 1;
+    mutationGenRef.current += 1;
+    mutationInFlightRef.current = false;
+    stateGenRef.current += 1;
     setOpen(false);
     setLoading(false);
     setLoaded(false);
@@ -79,19 +93,29 @@ export function AssetSharePopover({
   );
 
   const refreshStatus = useCallback(async () => {
-    const gen = ++requestGenRef.current;
+    const versionGen = versionGenRef.current;
+    const refreshGen = ++refreshGenRef.current;
+    const stateGen = ++stateGenRef.current;
+    const isCurrentRefresh = () =>
+      versionGen === versionGenRef.current && refreshGen === refreshGenRef.current;
+    // A mutation that started while this refresh was in flight owns the authoritative share state,
+    // so a late status response must not overwrite the post-mutation share.
+    const canWriteShare = () =>
+      isCurrentRefresh() && stateGen === stateGenRef.current && !mutationInFlightRef.current;
     setLoading(true);
     setError(null);
     try {
       const response = await assetShareClient.getStatus(asset.id, version.id);
-      if (gen !== requestGenRef.current) return;
+      if (!canWriteShare()) return;
       setShare(response.share);
       setLoaded(true);
     } catch (err) {
-      if (gen !== requestGenRef.current) return;
+      if (!canWriteShare()) return;
       setError(err instanceof Error ? err.message : tRef.current('Could not check share status'));
     } finally {
-      if (gen === requestGenRef.current) setLoading(false);
+      // The spinner belongs to the refresh lifecycle only, so it is released even when a newer
+      // refresh or mutation has taken over the share state.
+      if (isCurrentRefresh()) setLoading(false);
     }
   }, [asset.id, version.id]);
 
@@ -132,8 +156,16 @@ export function AssetSharePopover({
   const runMutation = useCallback(
     async (op: Exclude<ActiveMutation, null>, copyOnSuccess = false) => {
       if (readOnly || activeOp) return;
-      const gen = ++requestGenRef.current;
-      // Clear any superseded refresh spinner so the Refresh button never remains stuck loading.
+      const versionGen = versionGenRef.current;
+      const mutationGen = ++mutationGenRef.current;
+      mutationInFlightRef.current = true;
+      const isCurrentMutation = () =>
+        versionGen === versionGenRef.current && mutationGen === mutationGenRef.current;
+      // Supersede any in-flight status refresh so its stale response cannot overwrite the share
+      // state this mutation is about to publish, and clear its spinner so the Refresh button never
+      // remains stuck loading.
+      refreshGenRef.current += 1;
+      stateGenRef.current += 1;
       setLoading(false);
       setActiveOp(op);
       setError(null);
@@ -143,7 +175,7 @@ export function AssetSharePopover({
           op === 'stop'
             ? await assetShareClient.stop(asset.id, version.id)
             : await assetShareClient.mutate(asset.id, version.id, op);
-        if (gen !== requestGenRef.current) return;
+        if (!isCurrentMutation()) return;
         setShare(result.share);
         setLoaded(true);
 
@@ -159,7 +191,7 @@ export function AssetSharePopover({
         }
 
         const copiedLink = Boolean(copyOnSuccess && result.share.url) && (await copyShareUrl(result.share.url!, false));
-        if (gen !== requestGenRef.current) return;
+        if (!isCurrentMutation()) return;
 
         if (op === 'rotate') {
           if (copiedLink) {
@@ -180,12 +212,20 @@ export function AssetSharePopover({
           onNotifyRef.current?.(t('Share link ready — click Copy share link'), 'info');
         }
       } catch (err) {
-        if (gen !== requestGenRef.current) return;
+        if (!isCurrentMutation()) return;
         const message = err instanceof Error ? err.message : t('Could not update share link');
         setError(message);
         onNotifyRef.current?.(message, 'error');
       } finally {
-        if (gen === requestGenRef.current) setActiveOp(null);
+        // Always settle this mutation, even when a status refresh ran while it was in flight
+        // (closing and reopening the popover triggers one): otherwise `activeOp` would stay set and
+        // every control in the popover would remain disabled.
+        if (isCurrentMutation()) {
+          // Publish the post-mutation share state as authoritative for any older in-flight refresh.
+          stateGenRef.current += 1;
+          mutationInFlightRef.current = false;
+          setActiveOp(null);
+        }
       }
     },
     [activeOp, asset.id, copyShareUrl, readOnly, t, version.id],

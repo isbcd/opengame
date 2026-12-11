@@ -343,6 +343,95 @@ describe('AssetSharePopover', () => {
     expect(document.body.textContent).toContain(rotatedV1.url!);
   });
 
+  it('settles an in-flight mutation when the popover is closed and reopened mid-flight', async () => {
+    const shareV1 = makeShare();
+    const rotatedV1 = makeShare({
+      slug: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      url: 'https://share.example.test/share/asset/cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      mediaUrl: 'https://share.example.test/share/asset/cccccccc-cccc-4ccc-8ccc-cccccccccccc/media',
+      rotationVersion: 2,
+    });
+    let resolveRotate!: (response: Response) => void;
+    const rotatePending = new Promise<Response>((resolve) => {
+      resolveRotate = resolve;
+    });
+    let resolveReopenRefresh!: (response: Response) => void;
+    const reopenRefreshPending = new Promise<Response>((resolve) => {
+      resolveReopenRefresh = resolve;
+    });
+
+    fetchMock
+      // 1. Initial GET on open
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ assetId: asset.id, versionId: v1.id, trashed: false, share: shareV1 }), {
+          status: 200,
+        }),
+      )
+      // 2. POST rotate, deliberately left in flight
+      .mockReturnValueOnce(rotatePending)
+      // 3. GET triggered by reopening the popover while the mutation is still in flight
+      .mockReturnValueOnce(reopenRefreshPending);
+
+    await renderPopover(v1, 1);
+    await act(async () => triggerButton().click());
+    await flush();
+    expect(document.body.textContent).toContain(shareV1.url!);
+
+    const refreshBtn = () => document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!;
+    const toggle = () => document.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+
+    // Rotate stays in flight
+    await act(async () => findButton('Rotate link')!.click());
+    expect(refreshBtn().disabled).toBe(true);
+    expect(toggle().disabled).toBe(true);
+
+    // Close and reopen while the rotate request is still pending
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click(),
+    );
+    expect(triggerButton().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => triggerButton().click());
+    await flush();
+    expect(triggerButton().getAttribute('aria-expanded')).toBe('true');
+    expect(findButton('Rotating link…')).toBeTruthy();
+
+    // The mutation settles after the superseding refresh started: every control must re-enable
+    await act(async () => {
+      resolveRotate(
+        new Response(JSON.stringify({ assetId: asset.id, versionId: v1.id, share: rotatedV1, rotated: true }), {
+          status: 200,
+        }),
+      );
+    });
+    await flush();
+
+    expect(document.body.textContent).toContain(rotatedV1.url!);
+    expect(document.body.textContent).toContain('Link #2');
+    // `mutating` must be false again, so every mutation-gated control re-enables. The Refresh
+    // button still spins because the reopened popover's own status refresh is genuinely in flight.
+    expect(toggle().disabled).toBe(false);
+    expect(findButton('Rotate link')!.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('.om-asset-share-btn--primary')!.disabled).toBe(false);
+    expect(findButton('Disable link')!.disabled).toBe(false);
+
+    // That superseded refresh settling must not overwrite the authoritative post-mutation share
+    await act(async () => {
+      resolveReopenRefresh(
+        new Response(JSON.stringify({ assetId: asset.id, versionId: v1.id, trashed: false, share: shareV1 }), {
+          status: 200,
+        }),
+      );
+    });
+    await flush();
+
+    expect(document.body.textContent).toContain(rotatedV1.url!);
+    expect(document.body.textContent).not.toContain(shareV1.url!);
+    expect(document.body.textContent).toContain('Link #2');
+    expect(refreshBtn().disabled).toBe(false);
+    expect(toggle().disabled).toBe(false);
+    expect(findButton('Rotate link')!.disabled).toBe(false);
+  });
+
   it('allows workspace viewers in readOnly mode to copy active links while disabling share mutations', async () => {
     const shareV1 = makeShare();
     fetchMock.mockResolvedValueOnce(
