@@ -1868,3 +1868,89 @@ test('compactModelParameterSummary preserves choice requires constraints (e.g. S
   const ratio = summary.fields.find(f => f.key === 'ratio');
   assert.equal(ratio?.requires, undefined, 'Fields without choice requires constraints should omit requires');
 });
+
+test('Seedream 5.5 exposes published transparent background across multi-ratio and legacy sizes catalogs, accepts auto/opaque API values, rejects transparent+jpeg, and excludes edit-only models', () => {
+  const seedreamMultiRatio: Model = {
+    id: 'opendesign:seedream-5.5',
+    provider: 'opendesign',
+    modelId: 'seedream-5.5',
+    label: 'Seedream 5.5',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    supportsImageReference: true,
+    maxInputImages: 10,
+    nativeOptions: {
+      profiles: {
+        generations: {
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '16:9', resolution: '2K' },
+          ],
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+        },
+        edits: {
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '16:9', resolution: '2K' },
+          ],
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+        },
+      },
+      parameters: {
+        background: { values: ['auto', 'opaque', 'transparent'], operations: ['image_generations', 'image_edits'] },
+        output_format: { values: ['png', 'jpeg'] },
+      },
+    },
+  };
+  const genFields = generationOptions(seedreamMultiRatio, false)?.fields ?? [];
+  const editFields = generationOptions(seedreamMultiRatio, true)?.fields ?? [];
+  assert.deepEqual(genFields.map(f => f.key), ['aspect_ratio', 'resolution', 'background']);
+  assert.deepEqual(editFields.map(f => f.key), ['aspect_ratio', 'resolution', 'background']);
+  assert.deepEqual(genFields.find(f => f.key === 'background')?.choices?.map(c => c.value), ['transparent']);
+
+  // API/MCP callers may still pass AMR-valid auto/opaque values alongside transparent.
+  assert.doesNotThrow(() => validateGenerationOptions(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'transparent' }, false));
+  assert.doesNotThrow(() => validateGenerationOptions(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'auto' }, false));
+  assert.doesNotThrow(() => validateGenerationOptions(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'opaque' }, true));
+  assert.throws(() => validateGenerationOptions(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'green' }, false), /Invalid Background: background \(allowed: auto, opaque, transparent\)/);
+  assert.throws(() => validateGenerationOptions(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'transparent', output_format: 'jpeg' }, false), /JPEG/i);
+  assert.throws(() => resolveGenerationParameters(seedreamMultiRatio, { aspect_ratio: '1:1', resolution: '1K', background: 'transparent', output_format: 'jpg' }, true), /JPEG/i);
+
+  // Legacy/degraded fixed-shape sizes catalog (without multi-ratio profiles) also honors published background.
+  const seedreamLegacySizes: Model = {
+    id: 'opendesign:seedream-5.5',
+    provider: 'opendesign',
+    modelId: 'seedream-5.5',
+    label: 'Seedream 5.5',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    nativeOptions: {
+      sizes: { values: ['1K', '2K'], default: '1K' },
+      parameters: {
+        background: { values: ['auto', 'opaque', 'transparent'], operations: ['image_generations', 'image_edits'] },
+      },
+    },
+  };
+  assert.deepEqual(generationOptions(seedreamLegacySizes, false)?.fields.map(f => f.key), ['size', 'background']);
+  assert.doesNotThrow(() => resolveGenerationParameters(seedreamLegacySizes, { size: '1K', background: 'transparent' }, false));
+  assert.doesNotThrow(() => validateGenerationOptions(seedreamLegacySizes, { size: '1K', background: 'opaque' }, false));
+  assert.throws(() => resolveGenerationParameters(seedreamLegacySizes, { size: '1K', background: 'transparent', output_format: 'jpeg' }, false), /JPEG/i);
+
+  // Edit-only alpha-preserving models (seedream-5.0-flash/pro) must NOT expose a general background toggle.
+  const seedreamEditOnly: Model = {
+    ...seedreamMultiRatio,
+    id: 'opendesign:seedream-5.0-flash',
+    modelId: 'seedream-5.0-flash',
+    label: 'Seedream 5.0 Flash',
+    nativeOptions: {
+      ...seedreamMultiRatio.nativeOptions,
+      parameters: {
+        background: { values: ['opaque', 'transparent'], operations: ['image_edits'] },
+      },
+    },
+  };
+  assert.deepEqual(generationOptions(seedreamEditOnly, false)?.fields.map(f => f.key), ['aspect_ratio', 'resolution']);
+  assert.deepEqual(generationOptions(seedreamEditOnly, true)?.fields.map(f => f.key), ['aspect_ratio', 'resolution']);
+});
