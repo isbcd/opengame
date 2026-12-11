@@ -198,6 +198,8 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
 }
 
 export type WorkspacePagePatch = Partial<WorkspacePage> & {
+  /** Set by a Studio entry click. Inferred and restored routes do not imply a choice. */
+  selectedAgentMode?: SuperAgentRouteMode;
   entryFrom?: ProviderSetupEntry | null;
 };
 

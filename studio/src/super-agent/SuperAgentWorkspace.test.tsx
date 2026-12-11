@@ -4181,14 +4181,17 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(turnBody?.hiddenInstructions).toContain('Layout: Landscape (16:9)');
     expect(turnBody?.hiddenInstructions).not.toContain('Portrait (9:16)');
     expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
-    expect(turnBody?.hiddenInstructions).toContain('goal=publishable mini-game with monetization potential');
+    expect(turnBody?.hiddenInstructions).toContain('Game type: Ad-revenue game (user selection)');
+    expect(turnBody?.contextTags).toContainEqual(expect.objectContaining({
+      optionKey: 'gameOrientation', label: '16:9', source: 'explicit',
+    }));
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([
       'Game',
       'Shooter',
       'Pixel art',
       'Cyberpunk city',
       '16:9',
-      'Single player',
+      'Ad-revenue game',
     ]);
   } finally {
     await act(async () => root.unmount());
