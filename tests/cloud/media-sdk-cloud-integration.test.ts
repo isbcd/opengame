@@ -9,6 +9,7 @@ import { GatewayError, normalizeGatewayErrorMessage } from '../../src/services/m
 import { createMediaSdkRoutes } from '../../src/routes/media-sdk.ts';
 import type { AuthEnv } from '../../src/auth/middleware.ts';
 import { OpenDesignModelGateway, type ModelCatalogCache } from '../../src/services/opendesign-adapter.ts';
+import { classifyMediaGenerationFailure } from '../../src/workers/media-generate.ts';
 
 function createMemoryCache(): ModelCatalogCache & { store: Map<string, string>; deleted: string[] } {
   const store = new Map<string, string>();
@@ -298,6 +299,30 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
     // 2. Policy error message uses safety-policy message via code or SDK category fallback (not generic provider_error)
     assert.match(normalizeGatewayErrorMessage('content_policy_violation'), /safety policy/i);
     assert.match(normalizeGatewayErrorMessage('novel_nsfw_vendor_code', 400, 'policy_blocked'), /safety policy/i);
+
+    // 2b. #947 Tracking v2 parity: bare HTTP_429 / generic rate_limited MUST stay failureCategory='upstream'
+    // even when SDK classifies status=429 as category='tenant_concurrency'; explicit tenant concurrency stays 'user';
+    // novel unlisted codes still benefit from SDK category fallback.
+    assert.deepEqual(
+      classifyMediaGenerationFailure('rate_limited', 'upstream', false, {
+        upstreamCode: 'http_429',
+        category: 'tenant_concurrency',
+      }),
+      { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'upstream' },
+    );
+    assert.deepEqual(
+      classifyMediaGenerationFailure('tier_limit_exceeded', 'upstream', false, {
+        upstreamCode: 'tier_limit_exceeded',
+        category: 'tenant_concurrency',
+      }),
+      { failureStage: 'upstream', failureCode: 'rate_limited', failureCategory: 'user' },
+    );
+    assert.deepEqual(
+      classifyMediaGenerationFailure('novel_vendor_moderation_xyz', 'upstream', false, {
+        category: 'policy_blocked',
+      }),
+      { failureStage: 'upstream', failureCode: 'policy_blocked', failureCategory: 'policy' },
+    );
 
     const gateway = new OpenDesignModelGateway({
       apiUrl: 'https://amr.example.test',

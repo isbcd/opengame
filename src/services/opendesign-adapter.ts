@@ -522,7 +522,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const method = (init.method ?? 'GET').toUpperCase();
       if (method === 'PUT') {
-        return this.rawFetcher(url, init);
+        try {
+          if (new URL(url).origin !== this.apiOrigin) {
+            return await this.rawFetcher(url, init);
+          }
+        } catch {
+          // Fall through to default fetcher on malformed URL.
+        }
       }
       if (method === 'GET') {
         try {

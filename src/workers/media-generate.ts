@@ -435,43 +435,6 @@ export function classifyMediaGenerationFailure(
               : null;
   const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
 
-  if (category === 'policy_blocked') {
-    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
-  }
-  if (category === 'tenant_concurrency') {
-    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
-  }
-  if (category === 'provider_capacity') {
-    if (
-      code.includes('CONCURRENCY') ||
-      code.includes('RATE_LIMIT') ||
-      code.includes('TOO_MANY') ||
-      upstreamUpper === 'HTTP_429'
-    ) {
-      return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'upstream' };
-    }
-    return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'upstream' };
-  }
-  if (category === 'delivery_failed') {
-    return {
-      failureStage: mappedStage === 'save' ? 'save' : 'download',
-      failureCode: mappedStage === 'save' ? 'storage_failed' : 'download_failed',
-      failureCategory: 'infra',
-    };
-  }
-  if (category === 'auth_or_billing') {
-    if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('API_KEY') || code === 'UNAUTHORIZED' || code === 'UNAUTHENTICATED') {
-      return { failureStage: mappedStage, failureCode: 'internal_error', failureCategory: 'infra' };
-    }
-    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-  }
-  if (category === 'user_input') {
-    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
-  }
-
   if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
     return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
   }
@@ -529,6 +492,29 @@ export function classifyMediaGenerationFailure(
     return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
   }
   if (code.includes('INVALID') || code === 'UNSUPPORTED_MEDIA_TYPE' || code === 'ASSET_TOO_LARGE') {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
+  }
+  // Structured SDK category fallback for novel/unlisted upstream codes (never overrides explicit #947 rules above).
+  if (category === 'policy_blocked') {
+    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  }
+  if (category === 'tenant_concurrency') {
+    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
+  }
+  if (category === 'provider_capacity') {
+    return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'upstream' };
+  }
+  if (category === 'delivery_failed') {
+    return {
+      failureStage: 'download',
+      failureCode: 'download_failed',
+      failureCategory: 'infra',
+    };
+  }
+  if (category === 'auth_or_billing') {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (category === 'user_input') {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
   return {
