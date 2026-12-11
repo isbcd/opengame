@@ -40,6 +40,7 @@ export interface FeedbackSubmissionPayload {
 
 interface FeedbackCopy {
   triggerLabel: string;
+  pillLabel: string;
   title: string;
   closeLabel: string;
   messageLabel: string;
@@ -62,6 +63,7 @@ interface FeedbackCopy {
 
 const ZH_COPY: FeedbackCopy = {
   triggerLabel: '反馈与建议',
+  pillLabel: '反馈',
   title: '反馈与建议',
   closeLabel: '关闭',
   messageLabel: '想和我们说点什么？',
@@ -94,6 +96,7 @@ const ZH_COPY: FeedbackCopy = {
 
 const EN_COPY: FeedbackCopy = {
   triggerLabel: 'Share feedback',
+  pillLabel: 'Feedback',
   title: 'Share feedback',
   closeLabel: 'Close',
   messageLabel: "What's on your mind?",
@@ -130,12 +133,15 @@ export interface FeedbackPopoverProps {
   defaultContact?: string;
   /** Tooltip placement for top-bar vs. bottom-docked triggers. */
   tooltipSide?: 'top' | 'bottom';
+  /** Visual density: labeled pill for top bars, compact icon for tight sidebars. */
+  triggerVariant?: 'pill' | 'icon';
 }
 
 export function FeedbackPopover({
   onSubmitFeedback,
   defaultContact = '',
   tooltipSide = 'bottom',
+  triggerVariant = 'pill',
 }: FeedbackPopoverProps = {}) {
   const { locale } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -396,16 +402,31 @@ export function FeedbackPopover({
   return (
     <>
       <Tooltip label={copy.triggerLabel} side={tooltipSide}>
-        <IconButton
-          variant="ghost"
-          type="button"
-          className={`motion-icon-button motion-feedback-trigger ${styles.trigger}`}
-          aria-label={copy.triggerLabel}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpen(true)}
-          icon={<RemixIcon name="chat-1-line" size={16} />}
-        />
+        {triggerVariant === 'pill' ? (
+          <Button
+            variant="plain"
+            type="button"
+            className={`motion-feedback-trigger ${styles.pillTrigger}`}
+            aria-label={copy.triggerLabel}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+          >
+            <RemixIcon name="chat-1-line" size={14} />
+            <span>{copy.pillLabel}</span>
+          </Button>
+        ) : (
+          <IconButton
+            variant="ghost"
+            type="button"
+            className={`motion-icon-button motion-feedback-trigger ${styles.trigger}`}
+            aria-label={copy.triggerLabel}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+            icon={<RemixIcon name="chat-1-line" size={16} />}
+          />
+        )}
       </Tooltip>
       {modal && typeof document !== 'undefined' ? createPortal(modal, document.body) : null}
     </>
