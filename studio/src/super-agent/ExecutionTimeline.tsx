@@ -15,6 +15,7 @@ import {
   type SuperAgentApproval,
   type SuperAgentArtifact,
   type SuperAgentChat,
+  type SuperAgentPilotFailure,
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentFileOperation,
@@ -41,6 +42,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -2612,6 +2614,9 @@ export function ExecutionTimeline({
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
   const lastTurnActionCards = lastTurn?.actionCards ?? [];
+  const pilotFailure = chat.state === 'failed' && chat.pilotFailure?.canContinue === false
+    ? chat.pilotFailure
+    : undefined;
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3129,7 +3134,9 @@ export function ExecutionTimeline({
         />
       )}
 
-      {chat.error && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
+      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} />}
+
+      {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">
@@ -3192,6 +3199,47 @@ export function ExecutionTimeline({
       ))}
     </div>
     </PreviewLinkContext.Provider>
+  );
+}
+
+function PilotFailureCard({ failure, message }: { failure: SuperAgentPilotFailure; message?: string }) {
+  const { t } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const topUp = failure.guidance === 'top_up';
+  const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
+  return (
+    <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
+      <div className="om-sa-action-card-head">
+        <div className="om-sa-action-card-title">
+          <span className="om-sa-action-card-icon" aria-hidden="true">
+            <RemixIcon name={topUp ? 'error-warning-line' : 'flashlight-line'} size={15} />
+          </span>
+          <strong>{title}</strong>
+        </div>
+      </div>
+      {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
+      <div className="om-sa-action-card-foot">
+        <div className="om-sa-action-card-actions">
+          {topUp && chrome?.openSubscriptionSettings && (
+            <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={chrome.openSubscriptionSettings}>
+              {t('Subscription & usage')}
+            </Button>
+          )}
+          <Button
+            variant="plain"
+            type="button"
+            className="om-sa-deliverable-btn om-sa-action-card-btn"
+            data-primary
+            onClick={() => openBalanceGate({
+              reason: topUp ? 'insufficient_balance' : 'plan_not_included',
+              hookId: topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade',
+            })}
+          >
+            {topUp ? t('Top up credits') : t('Upgrade plan')}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

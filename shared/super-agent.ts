@@ -577,6 +577,11 @@ export type SuperAgentTurnActivity = {
   liveMediaJobs?: SuperAgentLiveMediaJob[];
 };
 
+/** A Pilot turn blocked until the user addresses a billing or model access issue. */
+export type SuperAgentPilotFailure =
+  | { code: 'quota_exceeded'; canContinue: false; guidance: 'top_up' }
+  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' };
+
 export type SuperAgentActionCardKind =
   | 'sign_in'
   | 'upgrade_free'
@@ -1066,6 +1071,8 @@ export type SuperAgentChat = {
   error?: string;
   /** Closed failure category of the last failed turn (same values as `super_agent_turn_result.error_code`). */
   errorCode?: SuperAgentErrorCode;
+  /** Recovery guidance for the latest failed Pilot turn. */
+  pilotFailure?: SuperAgentPilotFailure;
   /** True when the last turn was stopped by the hard per-turn limit. */
   turnLimitReached?: boolean;
   /** The limit that stopped the last turn, set with `turnLimitReached`. */

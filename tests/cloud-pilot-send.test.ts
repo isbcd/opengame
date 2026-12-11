@@ -957,15 +957,16 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
 }
 
 test('pilot turn: a session or game failure fails the turn before anything is recorded or sent', async () => {
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['model_unavailable', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['skills_unavailable', PILOT_MESSAGES.temporarilyUnavailable],
   ] as const) {
     const sessionFailure = setup({ ensureError: Object.assign(new Error('x'), { code }) });
     assert.deepEqual(
       await runPilotTurn(sessionFailure.turn, turnInput, sessionFailure.deps),
-      { state: 'failed', error: message },
+      { state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }) },
       code,
     );
     assert.equal(sessionFailure.pilot.sends.length, 0, code);
@@ -992,17 +993,19 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(rejected.record.remote?.activeInput, undefined);
 
   // Codes Pilot answers a send with; the SDK passes each of them through.
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['unsupported_attachment', PILOT_MESSAGES.attachmentUnsupported],
-    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['workspace_forbidden', PILOT_MESSAGES.noWorkspaceAccess],
     ['authorization_unavailable', PILOT_MESSAGES.unavailable],
     ['unknown_model', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
-    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
 
@@ -1138,7 +1141,11 @@ test('pilot turn: a failed or cancelled input fails the turn and clears the send
     requestId: '', state: 'failed', finalCursor: null, reason: 'quota_exceeded',
     error: { code: 'quota_exceeded', message: '余额或订阅额度不足，请充值后重试。', retryable: false },
   };
-  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), {
+    state: 'failed',
+    error: PILOT_MESSAGES.quotaExceeded,
+    pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+  });
 
   const notRetryable = setup();
   notRetryable.pilot.final = {
@@ -1261,9 +1268,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
   assert.equal(switched.pilot.sends[1].model, undefined);
 
   // If Pilot rejects a switched model with unknown_model or model_not_entitled, the session record stays on the previous model.
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['unknown_model', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const rejected = setup({
       chat: chat({
@@ -1280,7 +1287,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
       }),
     });
     rejected.pilot.steps = [code];
-    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
     assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
     assert.equal(rejected.record.remote?.session?.modelId, 'claude-haiku-5.5');
