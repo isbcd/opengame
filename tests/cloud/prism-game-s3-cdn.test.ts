@@ -24,6 +24,7 @@ import {
   parseSyncPrismGameS3Args,
   syncPrismGameTemplatesToS3,
 } from '../../scripts/sync-prism-game-templates-s3.ts';
+import { GameProjects } from '../../game-projects.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import {
@@ -459,7 +460,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     assert.equal(restoredPinA.status, 200);
     assert.equal(await restoredPinA.text(), 'console.log("sort-stack A");');
 
-    // 10. Stateless Remix reads all files from S3 CAS + synthesizes game.json & cover in memory (zero disk!).
+    // 10. Stateless Remix & direct GameProjects template inspection (detail/files/read/export) all run off S3 with zero disk!
     const remixSource = await readCloudPrismRemixSource('dev', 'sort-stack', pubAId);
     assert.ok(remixSource);
     assert.equal(remixSource.game.title, 'Sort Stack A');
@@ -468,6 +469,19 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     const remixGameJson = JSON.parse(remixSource.files.get('game.json')!.toString('utf8'));
     assert.equal(remixGameJson.title, 'Sort Stack A');
     assert.ok(remixSource.files.has(remixGameJson.cover), 'materialized cover bytes included for independent Shelf remix');
+
+    const workspaceDir = path.join(tempRoot, 'agent-ws');
+    const gameProjects = new GameProjects(workspaceDir);
+    const listedFiles = await gameProjects.files('sort-stack');
+    assert.ok(listedFiles.some(f => f.path === 'game.js'));
+    assert.ok(listedFiles.some(f => f.path === 'index.html'));
+    const readSource = await gameProjects.read('sort-stack', 'game.js');
+    assert.equal(readSource.content, 'console.log("sort-stack B");');
+    const templateDetail = await gameProjects.detail('sort-stack', { foldFiles: false, includeAssetManifest: true });
+    assert.equal(templateDetail.id, 'sort-stack');
+    assert.ok(templateDetail.files.some((f: { path: string }) => f.path === 'engine.js'));
+    const exportedZip = await gameProjects.exportZip('sort-stack');
+    assert.ok(exportedZip.data.byteLength > 0);
 
     // 11. Withdrawal enforcement: rotate to Pub C (hiding sort-stack) -> old pins A & B IMMEDIATELY return 404!
     activePubId = pubCId;

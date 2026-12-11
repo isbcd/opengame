@@ -877,6 +877,19 @@ export async function readCloudPrismGameMetadata(
   };
 }
 
+export async function listCloudPrismGameFiles(
+  environment: string,
+  id: string,
+  publicationId?: string,
+): Promise<Array<{ path: string; bytes: number }> | undefined> {
+  const resolved = await resolveListedCloudGame(environment, id, publicationId);
+  if (!resolved) return undefined;
+  const manifest = await loadOrUnpackBundleManifest(environment, id, resolved.rows);
+  return Object.entries(manifest.files)
+    .map(([filePath, entry]) => ({ path: filePath, bytes: entry.size }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
 export async function readCloudPrismGameFile(
   environment: string,
   id: string,
