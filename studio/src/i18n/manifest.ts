@@ -105,6 +105,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/scenario-ui.json', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'shared/scenario-media-titles.json', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/sign-in-bonus-ui.json', namespace: 'core' },
 ];
 
 /**

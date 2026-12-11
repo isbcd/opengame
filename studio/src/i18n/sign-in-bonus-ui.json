@@ -1,0 +1,82 @@
+{
+  "zh-CN": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频",
+    "Sign in to generate {images} Nano images free": "登录免费生成 {images} 张 Nano 图片",
+    "Sign in to generate {videos} HappyWan videos free": "登录免费生成 {videos} 条 HappyWan 视频",
+    "{images} free images": "免费 {images} 张",
+    "Go to sign in": "去登录",
+    "Pick one after you sign in": "登录后二选一"
+  },
+  "ja": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "ログインで Nano 画像 {images} 枚または HappyWan 動画 {videos} 本を無料生成",
+    "Sign in to generate {images} Nano images free": "ログインで Nano 画像 {images} 枚を無料生成",
+    "Sign in to generate {videos} HappyWan videos free": "ログインで HappyWan 動画 {videos} 本を無料生成",
+    "{images} free images": "無料 {images} 枚",
+    "Go to sign in": "ログイン",
+    "Pick one after you sign in": "ログイン後にどちらか 1 つを選べます"
+  },
+  "ko": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "로그인하고 Nano 이미지 {images}장 또는 HappyWan 동영상 {videos}개 무료 생성",
+    "Sign in to generate {images} Nano images free": "로그인하고 Nano 이미지 {images}장 무료 생성",
+    "Sign in to generate {videos} HappyWan videos free": "로그인하고 HappyWan 동영상 {videos}개 무료 생성",
+    "{images} free images": "무료 {images}장",
+    "Go to sign in": "로그인",
+    "Pick one after you sign in": "로그인 후 하나를 선택하세요"
+  },
+  "de": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Anmelden und {images} Nano-Bilder oder {videos} HappyWan-Videos kostenlos erstellen",
+    "Sign in to generate {images} Nano images free": "Anmelden und {images} Nano-Bilder kostenlos erstellen",
+    "Sign in to generate {videos} HappyWan videos free": "Anmelden und {videos} HappyWan-Videos kostenlos erstellen",
+    "{images} free images": "{images} Bilder gratis",
+    "Go to sign in": "Anmelden",
+    "Pick one after you sign in": "Nach der Anmeldung eins auswählen"
+  },
+  "fr": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Connectez-vous pour générer {images} images Nano ou {videos} vidéos HappyWan gratuitement",
+    "Sign in to generate {images} Nano images free": "Connectez-vous pour générer {images} images Nano gratuitement",
+    "Sign in to generate {videos} HappyWan videos free": "Connectez-vous pour générer {videos} vidéos HappyWan gratuitement",
+    "{images} free images": "{images} images gratuites",
+    "Go to sign in": "Connexion",
+    "Pick one after you sign in": "Choisissez-en un après la connexion"
+  },
+  "ru": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Войдите и создайте {images} изображений Nano или {videos} видео HappyWan бесплатно",
+    "Sign in to generate {images} Nano images free": "Войдите и создайте {images} изображений Nano бесплатно",
+    "Sign in to generate {videos} HappyWan videos free": "Войдите и создайте {videos} видео HappyWan бесплатно",
+    "{images} free images": "{images} изображений бесплатно",
+    "Go to sign in": "Войти",
+    "Pick one after you sign in": "После входа выберите одно"
+  },
+  "es": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Inicia sesión y genera {images} imágenes Nano o {videos} vídeos HappyWan gratis",
+    "Sign in to generate {images} Nano images free": "Inicia sesión y genera {images} imágenes Nano gratis",
+    "Sign in to generate {videos} HappyWan videos free": "Inicia sesión y genera {videos} vídeos HappyWan gratis",
+    "{images} free images": "{images} imágenes gratis",
+    "Go to sign in": "Iniciar sesión",
+    "Pick one after you sign in": "Elige uno al iniciar sesión"
+  },
+  "pt-BR": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Entre e gere {images} imagens Nano ou {videos} vídeos HappyWan grátis",
+    "Sign in to generate {images} Nano images free": "Entre e gere {images} imagens Nano grátis",
+    "Sign in to generate {videos} HappyWan videos free": "Entre e gere {videos} vídeos HappyWan grátis",
+    "{images} free images": "{images} imagens grátis",
+    "Go to sign in": "Entrar",
+    "Pick one after you sign in": "Escolha um ao entrar"
+  },
+  "it": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Accedi e genera {images} immagini Nano o {videos} video HappyWan gratis",
+    "Sign in to generate {images} Nano images free": "Accedi e genera {images} immagini Nano gratis",
+    "Sign in to generate {videos} HappyWan videos free": "Accedi e genera {videos} video HappyWan gratis",
+    "{images} free images": "{images} immagini gratis",
+    "Go to sign in": "Accedi",
+    "Pick one after you sign in": "Scegline uno dopo l’accesso"
+  },
+  "tr": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur",
+    "Sign in to generate {images} Nano images free": "Giriş yap, {images} Nano görseli ücretsiz oluştur",
+    "Sign in to generate {videos} HappyWan videos free": "Giriş yap, {videos} HappyWan videosu ücretsiz oluştur",
+    "{images} free images": "{images} ücretsiz görsel",
+    "Go to sign in": "Giriş yap",
+    "Pick one after you sign in": "Giriş yaptıktan sonra birini seçin"
+  }
+}
