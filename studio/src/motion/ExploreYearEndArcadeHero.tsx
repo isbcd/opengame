@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { createPortal } from 'react-dom';
 import {
   memo,
   Fragment,
@@ -13,8 +14,8 @@ import {
 } from 'react';
 import { currentProductId, type ProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
+import { RemixIcon } from '../icons/RemixIcons';
 import styles from './ExploreYearEndArcadeHero.module.css';
-import modernArcadeShellPlate from './scene-art/yearend-arcade-pov-violet.jpg';
 import arcadeCleanPlate from './scene-art/yearend-arcade-clean-plate.jpg';
 import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.png';
 import arcadeRightHand from './scene-art/yearend-arcade-right-hand.png';
@@ -41,6 +42,7 @@ import {
   reportYearEndEasterEggExit,
   reportYearEndEasterEggRemix,
   reportYearEndEasterEggStart,
+  reportYearEndFloatingPromptDismiss,
   reportYearEndOpenGameStudio,
   reportYearEndPromptSubmit,
   reportYearEndStarterIdea,
@@ -48,10 +50,63 @@ import {
   reportYearEndSurpriseIdea,
 } from './yearEndHeroTracking';
 
+const FLOATING_PROMPT_DISMISSED_KEY = 'opengame.explore.floating-prompt.dismissed';
+
+function readFloatingPromptDismissed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage?.getItem(FLOATING_PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeFloatingPromptDismissed(): void {
+  try {
+    window.sessionStorage?.setItem(FLOATING_PROMPT_DISMISSED_KEY, '1');
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
 const WIPE_DELAY_MS = 1420;
 const UI_REVEAL_DELAY_MS = 1540;
 const PARALLAX_READY_DELAY_MS = 1980;
 const WIPE_BEAM_DURATION_MS = 440;
+const HAND_CONTACT_DELAY_MS = 155;
+
+type ArcadeButtonTone = 'red' | 'purple';
+
+type ArcadeButtonSpec = {
+  id: string;
+  tone: ArcadeButtonTone;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  handTx: number;
+  handTy: number;
+  handRot: number;
+};
+
+/** Pixel-measured cap ellipses on the 1376x768 control deck paired with subtle, grounded wrist-press arcs (cqi). */
+const ARCADE_DECK_BUTTONS: readonly ArcadeButtonSpec[] = [
+  { id: 'top-left-red', tone: 'red', cx: 59.16, cy: 83.25, w: 4.9, h: 2.35, handTx: -0.95, handTy: 1.05, handRot: -2.8 },
+  { id: 'top-mid-purple', tone: 'purple', cx: 69.25, cy: 83.25, w: 4.95, h: 2.35, handTx: -0.25, handTy: 0.78, handRot: -1.85 },
+  { id: 'top-right-red', tone: 'red', cx: 79.05, cy: 83.3, w: 5.05, h: 2.4, handTx: 0.75, handTy: 0.72, handRot: -1.4 },
+  { id: 'bot-left-purple', tone: 'purple', cx: 66.06, cy: 86.25, w: 5.75, h: 2.75, handTx: -0.35, handTy: 1.38, handRot: -2.55 },
+  { id: 'bot-mid-red', tone: 'red', cx: 76.15, cy: 86.28, w: 5.8, h: 2.8, handTx: 0.45, handTy: 1.18, handRot: -1.95 },
+  { id: 'bot-right-purple', tone: 'purple', cx: 84.25, cy: 86.28, w: 5.8, h: 2.8, handTx: 1.05, handTy: 1.15, handRot: -1.35 },
+] as const;
+
+/** Only the 3 ergonomic buttons directly under the resting index/middle/ring fingers are used for automatic presses. */
+const CHANNEL_TRIGGER_BUTTONS: readonly number[] = [4, 3, 1, 4];
+
+type RightHandMotionState = {
+  /** 'idle' -> resting hover; 'press' -> smooth wrist travel downward; 'contact' -> switch illuminated & held */
+  phase: 'idle' | 'press' | 'contact';
+  buttonIdx: number | null;
+  seq: number;
+};
 
 const COSMOS_STARS: readonly { x: number; y: number; r: number; o: number; c: string; layer: 0 | 1 }[] = [
   // Left deep-space flank (organic astrophotography distribution: faint dust pinpoints + sparse crisp stars)
@@ -413,18 +468,86 @@ export function ExploreYearEndArcadeHero({
   const [promptValue, setPromptValue] = useState('');
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [emptyNudge, setEmptyNudge] = useState(false);
+  const [heroPromptScrolledOut, setHeroPromptScrolledOut] = useState(false);
+  const [dockDismissed, setDockDismissed] = useState(() => readFloatingPromptDismissed());
+  const [dockIdeasOpen, setDockIdeasOpen] = useState(false);
+  const [dockEmptyNudge, setDockEmptyNudge] = useState(false);
+  const [dockPortalHost, setDockPortalHost] = useState<HTMLElement | null>(null);
+  const [rightHandMotion, setRightHandMotion] = useState<RightHandMotionState>({
+    phase: 'idle',
+    buttonIdx: null,
+    seq: 0,
+  });
+  const [hoveredButtonIdx, setHoveredButtonIdx] = useState<number | null>(null);
 
   const heroRef = useRef<HTMLElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
   const promptWrapRef = useRef<HTMLDivElement>(null);
   const promptInputRef = useRef<HTMLInputElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const dockScrimRef = useRef<HTMLDivElement>(null);
+  const dockWrapRef = useRef<HTMLDivElement>(null);
+  const dockInputRef = useRef<HTMLInputElement>(null);
+  const dockInputFocusedRef = useRef(false);
+  const dockProgressRef = useRef(0);
+  const dockTargetRef = useRef(0);
+  const dockAnimRafRef = useRef(0);
+  const dockLastFrameRef = useRef(0);
+  const dockSettleTimerRef = useRef<number | null>(null);
   const lastSurpriseIdxRef = useRef<number>(-1);
   const nudgeTimerRef = useRef<number | null>(null);
   const nudgeRafRef = useRef<number>(0);
+  const dockNudgeTimerRef = useRef<number | null>(null);
+  const dockNudgeRafRef = useRef<number>(0);
   const parallaxReadyRef = useRef(startedInstant && !isMagi2ModalOpen());
   const introTimersRef = useRef<number[]>([]);
   const sweepTimerRef = useRef<number | null>(null);
   const wipeRafRef = useRef<number>(0);
+  const rightHandTimersRef = useRef<number[]>([]);
+  const idleLoopTimerRef = useRef<number | null>(null);
+  const idleButtonCursorRef = useRef<number>(0);
+  const pulseSeqRef = useRef<number>(0);
+
+  const clearRightHandTimers = useCallback(() => {
+    for (const id of rightHandTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    rightHandTimersRef.current = [];
+  }, []);
+
+  /** One calm, deliberate wrist press: smooth travel down -> neon contact bloom & hold -> unhurried lift back. */
+  const triggerCalmButtonPress = useCallback((buttonIdx: number, options: { delayMs?: number; holdMs?: number } = {}) => {
+    clearRightHandTimers();
+    const delayMs = Math.max(0, options.delayMs ?? 0);
+    const holdMs = options.holdMs ?? 240;
+
+    const tPress = window.setTimeout(() => {
+      setRightHandMotion(prev => ({
+        phase: 'press',
+        buttonIdx,
+        seq: prev.seq,
+      }));
+    }, delayMs);
+
+    const tContact = window.setTimeout(() => {
+      const pulseId = ++pulseSeqRef.current;
+      setRightHandMotion({
+        phase: 'contact',
+        buttonIdx,
+        seq: pulseId,
+      });
+    }, delayMs + HAND_CONTACT_DELAY_MS);
+
+    const tRelease = window.setTimeout(() => {
+      setRightHandMotion(prev => ({
+        phase: 'idle',
+        buttonIdx: null,
+        seq: prev.seq,
+      }));
+    }, delayMs + HAND_CONTACT_DELAY_MS + holdMs);
+
+    rightHandTimersRef.current = [tPress, tContact, tRelease];
+  }, [clearRightHandTimers]);
 
   const clearIntroTimers = useCallback(() => {
     for (const id of introTimersRef.current) {
@@ -456,7 +579,9 @@ export function ExploreYearEndArcadeHero({
   useEffect(() => () => {
     if (wipeRafRef.current) window.cancelAnimationFrame(wipeRafRef.current);
     if (sweepTimerRef.current !== null) window.clearTimeout(sweepTimerRef.current);
-  }, []);
+    clearRightHandTimers();
+    if (idleLoopTimerRef.current !== null) window.clearTimeout(idleLoopTimerRef.current);
+  }, [clearRightHandTimers]);
 
   // Sync with the MAGI-2 launch modal: immediately settle into revealed state and pause motion while open.
   useEffect(() => {
@@ -464,6 +589,8 @@ export function ExploreYearEndArcadeHero({
       setMagi2ModalOpen(open);
       if (open) {
         clearIntroTimers();
+        clearRightHandTimers();
+        setRightHandMotion(prev => ({ phase: 'idle', buttonIdx: null, seq: prev.seq }));
         setCollapsed(true);
         setWiped(true);
         setUiVisible(true);
@@ -478,7 +605,7 @@ export function ExploreYearEndArcadeHero({
     };
     window.addEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
     return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
-  }, [clearIntroTimers]);
+  }, [clearIntroTimers, clearRightHandTimers]);
 
   useEffect(() => {
     if (!active || introActivatedRef.current) return;
@@ -486,7 +613,7 @@ export function ExploreYearEndArcadeHero({
     setIntroActivated(true);
   }, [active]);
 
-  // Mode A one-breath entrance choreography: pull-back -> 1280ms CRT wipe -> 1420ms UI reveal -> 2000ms parallax ready
+  // Mode A one-breath entrance choreography: pull-back -> cyber hand trigger combo -> 1420ms CRT wipe -> UI reveal
   useEffect(() => {
     if (!introActivated || startedInstant || magi2ModalOpen) return;
     clearIntroTimers();
@@ -494,6 +621,9 @@ export function ExploreYearEndArcadeHero({
     if (sceneRef.current) {
       sceneRef.current.style.transform = 'translate3d(0,0,0) rotateX(0deg) rotateY(0deg)';
     }
+
+    // One deliberate, cinematic red-button press as the camera settles, landing cleanly into the 1420ms CRT wipe
+    triggerCalmButtonPress(4, { delayMs: 980, holdMs: 360 });
 
     const tWipe = window.setTimeout(() => {
       setWipeSweeping(true);
@@ -515,12 +645,13 @@ export function ExploreYearEndArcadeHero({
     introTimersRef.current = [tWipe, tUi, tParallax];
     return () => {
       clearIntroTimers();
+      clearRightHandTimers();
       if (sweepTimerRef.current !== null) {
         window.clearTimeout(sweepTimerRef.current);
         sweepTimerRef.current = null;
       }
     };
-  }, [clearIntroTimers, introActivated, magi2ModalOpen, startedInstant]);
+  }, [clearIntroTimers, clearRightHandTimers, introActivated, magi2ModalOpen, startedInstant, triggerCalmButtonPress]);
 
   const [visible, setVisible] = useState(() => !document.hidden);
   useEffect(() => {
@@ -560,21 +691,27 @@ export function ExploreYearEndArcadeHero({
     triggerWipeBeam();
   }, [clearIntroTimers, triggerWipeBeam, wiped]);
 
-  const handleCrtActivate = useCallback((method: 'pointer' | 'keyboard' = 'pointer') => {
+  const handleCrtActivate = useCallback((method: 'pointer' | 'keyboard' = 'pointer', skipHandTrigger = false) => {
     // While Neon Chomp owns the screen, Enter / Space restart the game; they must not switch the hidden channel.
     if (easterEggActiveRef.current) return;
     if (!wiped) {
       clearIntroTimers();
+      if (!skipHandTrigger) {
+        triggerCalmButtonPress(4, { holdMs: 220 });
+      }
       triggerWipeBeam();
       setWiped(true);
       setUiVisible(true);
       parallaxReadyRef.current = true;
     } else {
       const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
+      if (!skipHandTrigger) {
+        triggerCalmButtonPress(CHANNEL_TRIGGER_BUTTONS[nextIdx] ?? 4, { holdMs: 220 });
+      }
       selectChannel(nextIdx);
       reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx + 1, entryId, method);
     }
-  }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerWipeBeam, wiped]);
+  }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerCalmButtonPress, triggerWipeBeam, wiped]);
 
   const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     // Enter / Space on a control inside the screen (the easter egg's Play again or Build my own) belongs to that control.
@@ -587,7 +724,7 @@ export function ExploreYearEndArcadeHero({
 
 
   // Auto-rotate Year-End perk channels inside the CRT + lower benefit headline once revealed.
-  // Pauses cleanly during Neon Chomp easter egg, CRT hover, prompt typing, open idea picker, or reduced-motion.
+  // Each channel transition is paced with one calm, deliberate right-hand press so screen and hardware feel linked.
   useEffect(() => {
     if (!playing || !wiped || easterEggActive || crtHovered || promptFocused || ideasOpen) return;
     const prefersReduced =
@@ -597,12 +734,60 @@ export function ExploreYearEndArcadeHero({
     if (prefersReduced) return;
 
     const timer = window.setInterval(() => {
-      setChannelIdx(prev => (prev + 1) % ARCADE_CHANNELS.length);
+      const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
+      const triggerButton = CHANNEL_TRIGGER_BUTTONS[nextIdx] ?? 4;
+      triggerCalmButtonPress(triggerButton, { holdMs: 240 });
+      setChannelIdx(nextIdx);
       setHasSwitchedChannel(true);
       triggerWipeBeam();
     }, 4200);
     return () => window.clearInterval(timer);
-  }, [channelIdx, crtHovered, easterEggActive, ideasOpen, playing, promptFocused, triggerWipeBeam, wiped]);
+  }, [channelIdx, crtHovered, easterEggActive, ideasOpen, playing, promptFocused, triggerCalmButtonPress, triggerWipeBeam, wiped]);
+
+  // When auto-rotate is paused (e.g. hovering the CRT or focusing the prompt), keep an unhurried occasional tap every ~6.5s.
+  useEffect(() => {
+    const autoRotateRunning = playing && wiped && !easterEggActive && !crtHovered && !promptFocused && !ideasOpen;
+    if (!playing || !wiped || easterEggActive || magi2ModalOpen || autoRotateRunning) {
+      if (idleLoopTimerRef.current !== null) {
+        window.clearTimeout(idleLoopTimerRef.current);
+        idleLoopTimerRef.current = null;
+      }
+      return;
+    }
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    let cancelled = false;
+    const scheduleNextTap = (delayMs: number) => {
+      if (cancelled) return;
+      idleLoopTimerRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        const idx = idleButtonCursorRef.current % CHANNEL_TRIGGER_BUTTONS.length;
+        idleButtonCursorRef.current = idx + 1;
+        triggerCalmButtonPress(CHANNEL_TRIGGER_BUTTONS[idx] ?? 3, { holdMs: 240 });
+        scheduleNextTap(6200 + Math.floor(Math.random() * 2200));
+      }, delayMs);
+    };
+
+    scheduleNextTap(5400);
+    return () => {
+      cancelled = true;
+      if (idleLoopTimerRef.current !== null) {
+        window.clearTimeout(idleLoopTimerRef.current);
+        idleLoopTimerRef.current = null;
+      }
+    };
+  }, [crtHovered, easterEggActive, ideasOpen, magi2ModalOpen, playing, promptFocused, triggerCalmButtonPress, wiped]);
+
+  const handleArcadeButtonPress = useCallback((buttonIdx: number) => {
+    triggerCalmButtonPress(buttonIdx, { holdMs: 230 });
+    if (!easterEggActiveRef.current) {
+      handleCrtActivate('pointer', true);
+    }
+  }, [handleCrtActivate, triggerCalmButtonPress]);
 
   // Gentle 3D parallax on pointer move after entrance completes (paused while playing CRT easter egg)
   const handlePointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
@@ -654,6 +839,7 @@ export function ExploreYearEndArcadeHero({
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, YEAR_END_PRICING);
     routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       report: destination => void trackMotion('ui_click', {
         page_name: 'explore',
         area: 'campaign_banner',
@@ -894,13 +1080,205 @@ export function ExploreYearEndArcadeHero({
     onStartGame?.(prompt);
   }, [entryId, onStartGame, t]);
 
+  const applyDockProgressStyles = useCallback((progress: number) => {
+    const clamped = Math.max(0, Math.min(1, progress));
+    const scrimProgress = Math.max(0, Math.min(1, clamped * 1.25));
+    const closeProgress = Math.max(0, Math.min(1, (clamped - 0.45) / 0.55));
+    if (dockRef.current) {
+      dockRef.current.style.setProperty('--dock-p', clamped.toFixed(4));
+      dockRef.current.style.setProperty('--dock-close-p', closeProgress.toFixed(4));
+    }
+    if (dockScrimRef.current) {
+      dockScrimRef.current.style.setProperty('--dock-p', scrimProgress.toFixed(4));
+    }
+  }, []);
+
+  const animateDockToTarget = useCallback((nextTarget: number) => {
+    const clampedTarget = Math.max(0, Math.min(1, nextTarget));
+    dockTargetRef.current = clampedTarget;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      if (dockAnimRafRef.current) {
+        window.cancelAnimationFrame(dockAnimRafRef.current);
+        dockAnimRafRef.current = 0;
+      }
+      dockProgressRef.current = clampedTarget;
+      applyDockProgressStyles(clampedTarget);
+      return;
+    }
+    if (dockAnimRafRef.current) return;
+    dockLastFrameRef.current = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.064, Math.max(0.004, (now - dockLastFrameRef.current) / 1000));
+      dockLastFrameRef.current = now;
+      const target = dockTargetRef.current;
+      const current = dockProgressRef.current;
+      // Silk-smooth damped deceleration (~520ms entrance settle, ~280ms calm exit)
+      const rate = target < current ? 11.5 : 6.2;
+      const factor = 1 - Math.exp(-dt * rate);
+      const next = current + (target - current) * factor;
+      if (Math.abs(target - next) < 0.002) {
+        dockProgressRef.current = target;
+        applyDockProgressStyles(target);
+        dockAnimRafRef.current = 0;
+        return;
+      }
+      dockProgressRef.current = next;
+      applyDockProgressStyles(next);
+      dockAnimRafRef.current = window.requestAnimationFrame(step);
+    };
+    dockAnimRafRef.current = window.requestAnimationFrame(step);
+  }, [applyDockProgressStyles]);
+
   useEffect(() => {
-    if (!active) setIdeasOpen(false);
-  }, [active]);
+    setDockPortalHost(heroRef.current?.closest<HTMLElement>('.om-explore-host') ?? null);
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      setIdeasOpen(false);
+      setDockIdeasOpen(false);
+      setHeroPromptScrolledOut(false);
+      if (promptWrapRef.current) promptWrapRef.current.style.removeProperty('opacity');
+      animateDockToTarget(0);
+    }
+  }, [active, animateDockToTarget]);
+
+  useEffect(() => {
+    const clearSettleTimer = () => {
+      if (dockSettleTimerRef.current !== null) {
+        window.clearTimeout(dockSettleTimerRef.current);
+        dockSettleTimerRef.current = null;
+      }
+    };
+    if (!active || dockDismissed || !uiVisible || magi2ModalOpen) {
+      clearSettleTimer();
+      setHeroPromptScrolledOut(false);
+      setDockIdeasOpen(false);
+      if (promptWrapRef.current) promptWrapRef.current.style.removeProperty('opacity');
+      animateDockToTarget(0);
+      return;
+    }
+    const target = promptWrapRef.current;
+    if (!target) return;
+    const scrollRoot = heroRef.current?.closest<HTMLElement>('.om-explore') ?? null;
+
+    const syncFromGeometry = (rectBottom: number, rootTop: number, rootHeight: number, intersecting?: boolean) => {
+      clearSettleTimer();
+      if (rootHeight <= 0) {
+        target.style.removeProperty('opacity');
+        setHeroPromptScrolledOut(false);
+        setDockIdeasOpen(false);
+        animateDockToTarget(0);
+        return;
+      }
+      const distPastTop = rootTop - rectBottom;
+      // Subtle visual handoff: softly ease hero prompt opacity as it glides into the top edge
+      if (distPastTop > -56 && distPastTop < 8) {
+        const fadeOut = Math.max(0, Math.min(1, (distPastTop + 56) / 64));
+        target.style.opacity = (1 - fadeOut * 0.65).toFixed(3);
+      } else if (distPastTop <= -56) {
+        target.style.removeProperty('opacity');
+      } else {
+        target.style.opacity = '0.35';
+      }
+
+      if (intersecting === true || distPastTop < 0) {
+        setHeroPromptScrolledOut(false);
+        setDockIdeasOpen(false);
+        animateDockToTarget(0);
+        return;
+      }
+
+      // Smooth scroll-coupled rise across 120px travel, then auto-settle to 1 if scrolling pauses mid-way
+      const raw = Math.max(0, Math.min(1, distPastTop / 120));
+      const eased = raw * raw * (3 - 2 * raw);
+      const visible = distPastTop >= 6;
+      setHeroPromptScrolledOut(visible);
+      if (visible) setIdeasOpen(false);
+      else setDockIdeasOpen(false);
+      animateDockToTarget(Math.max(eased, visible ? 0.14 : 0));
+
+      if (visible && eased < 0.99) {
+        dockSettleTimerRef.current = window.setTimeout(() => {
+          dockSettleTimerRef.current = null;
+          animateDockToTarget(1);
+        }, 140);
+      }
+    };
+
+    const handleScroll = () => {
+      const rect = target.getBoundingClientRect();
+      const rootRect = scrollRoot ? scrollRoot.getBoundingClientRect() : null;
+      const rootTop = rootRect ? rootRect.top : 0;
+      const rootHeight = rootRect ? rootRect.height : window.innerHeight;
+      syncFromGeometry(rect.bottom, rootTop, rootHeight);
+    };
+
+    const scrollTarget: HTMLElement | Window = scrollRoot ?? window;
+    scrollTarget.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(
+        entries => {
+          const entry = entries[0];
+          if (!entry) return;
+          const rootTop = entry.rootBounds ? entry.rootBounds.top : 0;
+          const rootHeight = entry.rootBounds ? entry.rootBounds.height : window.innerHeight;
+          if (rootHeight <= 0) {
+            target.style.removeProperty('opacity');
+            setHeroPromptScrolledOut(false);
+            setDockIdeasOpen(false);
+            animateDockToTarget(0);
+            return;
+          }
+          const scrolledPastTop = !entry.isIntersecting && entry.boundingClientRect.bottom <= rootTop + 12;
+          if (!scrolledPastTop) {
+            clearSettleTimer();
+            target.style.removeProperty('opacity');
+            setHeroPromptScrolledOut(false);
+            setDockIdeasOpen(false);
+            animateDockToTarget(0);
+          } else {
+            const distPastTop = Math.max(0, rootTop - entry.boundingClientRect.bottom);
+            const raw = Math.max(0, Math.min(1, distPastTop / 120));
+            const eased = raw * raw * (3 - 2 * raw);
+            setHeroPromptScrolledOut(true);
+            setIdeasOpen(false);
+            animateDockToTarget(Math.max(eased, 0.2));
+            clearSettleTimer();
+            dockSettleTimerRef.current = window.setTimeout(() => {
+              dockSettleTimerRef.current = null;
+              animateDockToTarget(1);
+            }, 140);
+          }
+        },
+        { root: scrollRoot, threshold: [0, 0.25, 0.5, 1] },
+      );
+      observer.observe(target);
+    }
+
+    return () => {
+      clearSettleTimer();
+      target.style.removeProperty('opacity');
+      scrollTarget.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+      observer?.disconnect();
+    };
+  }, [active, animateDockToTarget, dockDismissed, magi2ModalOpen, uiVisible]);
 
   useEffect(() => () => {
     if (nudgeTimerRef.current !== null) window.clearTimeout(nudgeTimerRef.current);
     if (nudgeRafRef.current) window.cancelAnimationFrame(nudgeRafRef.current);
+    if (dockNudgeTimerRef.current !== null) window.clearTimeout(dockNudgeTimerRef.current);
+    if (dockNudgeRafRef.current) window.cancelAnimationFrame(dockNudgeRafRef.current);
+    if (dockAnimRafRef.current) window.cancelAnimationFrame(dockAnimRafRef.current);
+    if (dockSettleTimerRef.current !== null) window.clearTimeout(dockSettleTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -925,6 +1303,28 @@ export function ExploreYearEndArcadeHero({
     };
   }, [ideasOpen]);
 
+  useEffect(() => {
+    if (!dockIdeasOpen) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && dockWrapRef.current?.contains(target)) return;
+      setDockIdeasOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDockIdeasOpen(false);
+        dockInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [dockIdeasOpen]);
+
   const triggerEmptyPromptNudge = useCallback(() => {
     if (nudgeTimerRef.current !== null) {
       window.clearTimeout(nudgeTimerRef.current);
@@ -945,9 +1345,31 @@ export function ExploreYearEndArcadeHero({
     });
   }, []);
 
+  const triggerDockEmptyPromptNudge = useCallback(() => {
+    if (dockNudgeTimerRef.current !== null) {
+      window.clearTimeout(dockNudgeTimerRef.current);
+      dockNudgeTimerRef.current = null;
+    }
+    if (dockNudgeRafRef.current) {
+      window.cancelAnimationFrame(dockNudgeRafRef.current);
+      dockNudgeRafRef.current = 0;
+    }
+    setDockEmptyNudge(false);
+    dockNudgeRafRef.current = window.requestAnimationFrame(() => {
+      dockNudgeRafRef.current = 0;
+      setDockEmptyNudge(true);
+      dockNudgeTimerRef.current = window.setTimeout(() => {
+        setDockEmptyNudge(false);
+        dockNudgeTimerRef.current = null;
+      }, 780);
+    });
+  }, []);
+
   const handleSelectStarterIdea = useCallback((prompt: string) => {
     setIdeasOpen(false);
     setEmptyNudge(false);
+    setDockIdeasOpen(false);
+    setDockEmptyNudge(false);
     setPromptValue('');
     onStartGame?.(prompt);
   }, [onStartGame]);
@@ -968,6 +1390,8 @@ export function ExploreYearEndArcadeHero({
     reportYearEndOpenGameStudio(entryId);
     setIdeasOpen(false);
     setEmptyNudge(false);
+    setDockIdeasOpen(false);
+    setDockEmptyNudge(false);
     if (onOpenGameStudio) {
       onOpenGameStudio();
     } else {
@@ -989,15 +1413,202 @@ export function ExploreYearEndArcadeHero({
     reportYearEndPromptSubmit(entryId);
     setIdeasOpen(false);
     setEmptyNudge(false);
+    setDockIdeasOpen(false);
+    setDockEmptyNudge(false);
     setPromptValue('');
     onStartGame?.(trimmed);
   };
 
+  const handleDockPromptSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = promptValue.trim();
+    if (!trimmed) {
+      if (promptValue) setPromptValue('');
+      dockInputRef.current?.focus();
+      if (!dockIdeasOpen) reportYearEndStarterIdeasView(entryId);
+      setDockIdeasOpen(true);
+      triggerDockEmptyPromptNudge();
+      return;
+    }
+    reportYearEndPromptSubmit(entryId);
+    setIdeasOpen(false);
+    setEmptyNudge(false);
+    setDockIdeasOpen(false);
+    setDockEmptyNudge(false);
+    setPromptValue('');
+    onStartGame?.(trimmed);
+  };
+
+  const handleDismissFloatingDock = useCallback(() => {
+    dockInputFocusedRef.current = false;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl instanceof HTMLElement && dockRef.current?.contains(activeEl)) {
+      activeEl.blur();
+    }
+    setDockIdeasOpen(false);
+    setDockEmptyNudge(false);
+    setDockDismissed(true);
+    animateDockToTarget(0);
+    writeFloatingPromptDismissed();
+    reportYearEndFloatingPromptDismiss(entryId);
+  }, [animateDockToTarget, entryId]);
+
   const copy = resolveYearEndArcadeHeroCopy(t);
   const activeChannel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
   const instantMode = startedInstant || magi2ModalOpen;
+  const floatingDockVisible = active && uiVisible && heroPromptScrolledOut && !dockDismissed && !magi2ModalOpen;
+
+  useEffect(() => {
+    if (floatingDockVisible) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const dockContainsActive = activeEl instanceof HTMLElement && Boolean(dockRef.current?.contains(activeEl));
+    const restoreToHero =
+      (dockInputFocusedRef.current || activeEl === dockInputRef.current) &&
+      active &&
+      !dockDismissed &&
+      uiVisible &&
+      !magi2ModalOpen;
+    dockInputFocusedRef.current = false;
+    if (restoreToHero) {
+      promptInputRef.current?.focus({ preventScroll: true });
+    } else if (dockContainsActive && activeEl instanceof HTMLElement) {
+      activeEl.blur();
+    }
+  }, [active, dockDismissed, floatingDockVisible, magi2ModalOpen, uiVisible]);
+
+  const floatingDockNode = (
+    <>
+      <div
+        ref={dockScrimRef}
+        className={styles.floatingPromptScrim}
+        data-visible={floatingDockVisible ? 'true' : 'false'}
+        aria-hidden="true"
+      />
+
+      <div
+        ref={dockRef}
+        className={styles.floatingPromptDock}
+        data-explore-floating-prompt="true"
+        data-visible={floatingDockVisible ? 'true' : 'false'}
+        role="region"
+        aria-label={t('Floating game prompt')}
+        aria-hidden={!floatingDockVisible}
+        inert={!floatingDockVisible}
+      >
+        <div className={styles.floatingPromptRow}>
+          <div className={styles.floatingPromptWrap} ref={dockWrapRef}>
+            {dockIdeasOpen && floatingDockVisible && (
+              <div
+                className={styles.floatingIdeasStrip}
+                data-floating-ideas-popover="true"
+                role="region"
+                aria-label={t('Game starter ideas')}
+              >
+                <div className={styles.arcadeIdeasChips}>
+                  {HERO_STARTER_IDEAS.map((idea, ideaIdx) => (
+                    <Button
+                      key={idea.id}
+                      variant="plain"
+                      type="button"
+                      className={styles.arcadeIdeaChip}
+                      data-floating-idea={idea.id}
+                      onClick={() => {
+                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
+                        handleSelectStarterIdea(t(idea.promptKey));
+                      }}
+                    >
+                      {t(idea.labelKey)}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={`${styles.arcadeIdeaChip} ${styles.arcadeIdeaChipSurprise}`}
+                    data-floating-idea="surprise"
+                    onClick={handleSurpriseIdea}
+                  >
+                    <span aria-hidden="true">✦</span>
+                    <span>{t('Random idea')}</span>
+                  </Button>
+                </div>
+                {onOpenGameStudio && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={styles.arcadeIdeasStudioLink}
+                    data-floating-ideas-studio="true"
+                    onClick={handleBrowseStudio}
+                  >
+                    <span>{t('Game Studio')}</span>
+                    <span aria-hidden="true">→</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <form
+              className={styles.floatingPromptForm}
+              data-empty-nudge={dockEmptyNudge ? 'true' : undefined}
+              data-ideas-open={dockIdeasOpen ? 'true' : undefined}
+              onSubmit={handleDockPromptSubmit}
+            >
+              <input
+                ref={dockInputRef}
+                className={styles.arcadePromptInput}
+                type="text"
+                tabIndex={floatingDockVisible ? 0 : -1}
+                value={promptValue}
+                onFocus={() => { dockInputFocusedRef.current = true; }}
+                onBlur={() => {
+                  if (!dockRef.current?.hasAttribute('inert')) {
+                    dockInputFocusedRef.current = false;
+                  }
+                }}
+                onChange={event => {
+                  const next = event.target.value;
+                  setPromptValue(next);
+                  if (next.trim() && dockIdeasOpen) setDockIdeasOpen(false);
+                }}
+                placeholder={copy.promptPlaceholder}
+                aria-label={copy.promptPlaceholder}
+              />
+              <Button
+                className={styles.floatingPromptGo}
+                variant="plain"
+                type="submit"
+                tabIndex={floatingDockVisible ? 0 : -1}
+              >
+                {copy.promptSubmit}
+              </Button>
+            </form>
+          </div>
+
+          <Button
+            variant="plain"
+            type="button"
+            className={styles.floatingPromptClose}
+            data-floating-prompt-dismiss="true"
+            tabIndex={floatingDockVisible ? 0 : -1}
+            title={t('Dismiss floating game prompt')}
+            aria-label={t('Dismiss floating game prompt')}
+            onClick={handleDismissFloatingDock}
+          >
+            <RemixIcon name="close-line" size={14} />
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+
+  const activeButtonSpec = rightHandMotion.buttonIdx !== null
+    ? ARCADE_DECK_BUTTONS[rightHandMotion.buttonIdx] ?? null
+    : null;
+  const rightHandTransform = !activeButtonSpec || rightHandMotion.phase === 'idle'
+    ? 'translate3d(0, 0, 0) rotate(0deg)'
+    : `translate3d(${activeButtonSpec.handTx.toFixed(2)}cqi, ${activeButtonSpec.handTy.toFixed(2)}cqi, 0) rotate(${activeButtonSpec.handRot.toFixed(2)}deg)`;
 
   return (
+    <>
     <section
       ref={heroRef}
       className={styles.hero}
@@ -1095,7 +1706,7 @@ export function ExploreYearEndArcadeHero({
           <div ref={sceneRef} className={styles.arcadeScene}>
             <img
               className={styles.arcadePlate}
-              src={easterEggActive || joystickHoverHint ? arcadeCleanPlate : modernArcadeShellPlate}
+              src={arcadeCleanPlate}
               alt=""
               draggable={false}
               decoding="async"
@@ -1194,53 +1805,105 @@ export function ExploreYearEndArcadeHero({
               />
             </div>
 
-            {/* Foreground hands & crimson joystick rendered ABOVE the CRT screen.
-                During Neon Chomp (or subtle hover invite), left hand + crimson joystick articulates in real time. */}
-            {easterEggActive || joystickHoverHint ? (
-              <>
-                <img
-                  className={styles.arcadeLeftRigLayer}
-                  data-dragging={joystickState.dragging ? 'true' : undefined}
-                  src={arcadeLeftRig}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  decoding="async"
-                  style={{
-                    transform: (() => {
-                      if (!easterEggActive && joystickNudge) {
-                        return 'translate3d(2px, 0px, 0) rotate(2.8deg)';
-                      }
-                      const nx = Math.max(-1, Math.min(1, joystickState.vx / 20));
-                      const ny = Math.max(-1, Math.min(1, joystickState.vy / 20));
-                      const rot = (nx * 10.5).toFixed(2);
-                      const tx = (nx * 6).toFixed(1);
-                      const ty = (ny * 8.5).toFixed(1);
-                      const sx = (1 + ny * 0.024).toFixed(4);
-                      const sy = (1 + ny * 0.056).toFixed(4);
-                      return `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${sx}, ${sy})`;
-                    })(),
-                  }}
-                />
-                <img
-                  className={styles.arcadeRightHandLayer}
-                  src={arcadeRightHand}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  decoding="async"
-                />
-              </>
-            ) : (
+            {/* Volumetric backlit hardware lighting over the 6 physical arcade buttons (below foreground hands) */}
+            <div className={styles.arcadeButtonsFxLayer} aria-hidden="true">
+              {ARCADE_DECK_BUTTONS.map((btn, idx) => {
+                const isPressed = rightHandMotion.phase === 'contact' && rightHandMotion.buttonIdx === idx;
+                return (
+                  <div
+                    key={btn.id}
+                    className={styles.arcadeButtonFxNode}
+                    data-tone={btn.tone}
+                    data-pressed={isPressed ? 'true' : 'false'}
+                    data-hovered={hoveredButtonIdx === idx ? 'true' : 'false'}
+                    style={{
+                      left: `${btn.cx}%`,
+                      top: `${btn.cy}%`,
+                      width: `${btn.w}%`,
+                      height: `${btn.h}%`,
+                    }}
+                  >
+                    <span className={styles.arcadeButtonDeckSpill} />
+                    <span className={styles.arcadeButtonSeamLeak} />
+                    <span className={styles.arcadeButtonCapBacklight} />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Foreground hands & crimson joystick rendered ABOVE the CRT screen and button FX.
+                Left hand + crimson joystick articulates on hover/play; right hand performs calm cyberpunk button presses. */}
+            <img
+              className={styles.arcadeLeftRigLayer}
+              data-dragging={joystickState.dragging ? 'true' : undefined}
+              src={arcadeLeftRig}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              decoding="async"
+              style={{
+                transform: (() => {
+                  if (!easterEggActive && joystickNudge) {
+                    return 'translate3d(2px, 0px, 0) rotate(2.8deg)';
+                  }
+                  const nx = Math.max(-1, Math.min(1, joystickState.vx / 20));
+                  const ny = Math.max(-1, Math.min(1, joystickState.vy / 20));
+                  const rot = (nx * 10.5).toFixed(2);
+                  const tx = (nx * 6).toFixed(1);
+                  const ty = (ny * 8.5).toFixed(1);
+                  const sx = (1 + ny * 0.024).toFixed(4);
+                  const sy = (1 + ny * 0.056).toFixed(4);
+                  return `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${sx}, ${sy})`;
+                })(),
+              }}
+            />
+            <div
+              className={styles.arcadeRightHandWrap}
+              data-idle-float={playing && !instantMode ? 'true' : 'false'}
+              data-active-strike={rightHandMotion.phase !== 'idle' ? 'true' : 'false'}
+              aria-hidden="true"
+            >
               <img
-                className={styles.arcadeHandsFront}
-                src={modernArcadeShellPlate}
+                className={styles.arcadeRightHandLayer}
+                data-phase={rightHandMotion.phase}
+                data-pressing={rightHandMotion.phase === 'contact' ? 'true' : 'false'}
+                data-strike-tone={activeButtonSpec?.tone}
+                src={arcadeRightHand}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
                 decoding="async"
+                style={{ transform: rightHandTransform }}
               />
-            )}
+            </div>
+
+            {/* Interactive transparent hotspots over the 6 right-side arcade buttons */}
+            <div className={styles.arcadeButtonsHotspots}>
+              {ARCADE_DECK_BUTTONS.map((btn, idx) => (
+                <Button
+                  key={btn.id}
+                  variant="plain"
+                  type="button"
+                  tabIndex={-1}
+                  className={styles.arcadeButtonHotspot}
+                  data-arcade-hero-control="true"
+                  data-arcade-deck-button={btn.id}
+                  aria-label={copy.switchChannelAria}
+                  style={{
+                    left: `${btn.cx}%`,
+                    top: `${btn.cy}%`,
+                    width: `${btn.w + 1.4}%`,
+                    height: `${btn.h + 2.2}%`,
+                  }}
+                  onPointerEnter={() => setHoveredButtonIdx(idx)}
+                  onPointerLeave={() => setHoveredButtonIdx(prev => (prev === idx ? null : prev))}
+                  onClick={event => {
+                    event.stopPropagation();
+                    handleArcadeButtonPress(idx);
+                  }}
+                />
+              ))}
+            </div>
 
             {/* Pure transparent joystick hotspot directly over the crimson joystick (joystick-only control) */}
             <Button
@@ -1383,5 +2046,8 @@ export function ExploreYearEndArcadeHero({
         </div>
       </div>
     </section>
+
+    {dockPortalHost ? createPortal(floatingDockNode, dockPortalHost) : floatingDockNode}
+    </>
   );
 }

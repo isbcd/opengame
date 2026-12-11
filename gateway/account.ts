@@ -51,7 +51,7 @@ import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailab
 const execute = promisify(execFile);
 const DEFAULT_PROFILE_READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
 /** Bump whenever parsed media model fields change so upgraded installs refresh stale snapshots once automatically. */
-const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 6;
+const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 7;
 const DEFAULT_ACCOUNT_MEDIA_CATALOG_TTL_MS = 15 * 60_000;
 const ACCOUNT_MEDIA_CATALOG_FAILURE_COOLDOWN_MS = 60_000;
 
@@ -157,6 +157,7 @@ async function openSystemBrowser(url: string) {
   await execute(command, args, { timeout: 10_000, windowsHide: true });
 }
 const consoleUrl = registeredProvider('account')!.website!;
+export type SignInStartRecord = EventFields<typeof omEvents['account_sign_in_started']>;
 export type SignInRecord = EventFields<typeof omEvents['account_sign_in_result']>;
 export type AccountAttribution = {
   hookId?: unknown;
@@ -241,6 +242,8 @@ type AccountOptions = {
   download?: typeof import('./network.ts').streamMedia;
   /** Override account media catalog TTL in ms (default 15 minutes). */
   mediaCatalogTtlMs?: number;
+  /** Receives one record per newly created local OpenGame sign-in attempt. */
+  trackStart?: (record: SignInStartRecord, host?: HostContext) => void;
   /** Receives one record per finished sign-in attempt. */
   track?: (record: SignInRecord, host?: HostContext) => void;
 };
@@ -451,9 +454,9 @@ function failureCode(attempt: AccountAttempt, cancelled: boolean): AccountErrorC
 
 /** The account media catalogue does not list these audio models yet, though `/api/v1/media/audio/speech` and `/audio/music` accept them. */
 const builtinAccountAudioModels: readonly DirectoryModel[] = [
-  { id: 'account:elevenlabs-v3', provider: 'account', modelId: 'elevenlabs-v3', label: 'ElevenLabs Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
-  { id: 'account:byteplus-tts-2', provider: 'account', modelId: 'byteplus-tts-2', label: 'BytePlus Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
-  { id: 'account:elevenlabs-music-v2', provider: 'account', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-audio', audioKind: 'music' },
+  { id: 'account:elevenlabs-v3', provider: 'account', modelId: 'elevenlabs-v3', label: 'ElevenLabs V3', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
+  { id: 'account:byteplus-tts-2', provider: 'account', modelId: 'byteplus-tts-2', label: 'BytePlus Seed Speech', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
+  { id: 'account:elevenlabs-music-v2', provider: 'account', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music V2', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-audio', audioKind: 'music' },
 ];
 const withBuiltinAudio = (models: DirectoryModel[]): DirectoryModel[] => {
   const existing = new Set(models.map(model => model.id));
@@ -532,6 +535,7 @@ export class OpenDesignAccount {
     modality?: MonetizationModality;
     entryFrom?: ProviderSetupEntry;
     hostContext?: HostContext;
+    doNotTrack: boolean;
     prepared?: number;
     link?: number;
     approved?: number;
@@ -676,6 +680,27 @@ export class OpenDesignAccount {
       }
     });
   }
+  private createAttempt(predecessor?: AccountAttempt): AccountAttempt {
+    const attempt: AccountAttempt = { id: randomUUID(), stages: [], persisted: false };
+    this.attempt = attempt;
+    const clock = this.clock;
+    if (clock && !clock.doNotTrack && this.options.trackStart && currentProductId() === 'opengame') {
+      try {
+        this.options.trackStart({
+          attempt_id: attempt.id,
+          ...(predecessor ? { predecessor_attempt_id: predecessor.id } : {}),
+          source_product: 'opengame',
+          source_detail: clock.hookId ?? 'opengame_editor_login',
+          ...(clock.hookId ? { hook_id: clock.hookId } : {}),
+          entry_id: clock.entryId, entry_occurred_at: clock.occurredAt,
+          ...(clock.entryFrom ? { entry_from: clock.entryFrom } : {}),
+          ...(clock.studioId ? { studio_id: clock.studioId } : {}),
+          ...(clock.modality ? { modality: clock.modality } : {}),
+        }, clock.hostContext);
+      } catch { /* Telemetry never affects sign-in. */ }
+    }
+    return attempt;
+  }
   /** Support logs omit identities; only successful telemetry may carry the confirmed account ID. */
   private finish(attempt: AccountAttempt, outcome: SignInRecord['outcome'], errorCode?: AccountErrorCode, amrUserId?: string, connector?: ConnectorUnavailable, cancelSource?: SignInRecord['cancel_source']) {
     if (this.reported.has(attempt)) return;
@@ -704,7 +729,7 @@ export class OpenDesignAccount {
     }
     // The connector detail (npm output or start error) stays in the local log for support; telemetry gets only the problem.
     if (errorCode)(this.options.log ?? console.error)('OpenDesign sign-in failed ' + JSON.stringify({ errorCode, ...attempt, ...(connector ? { connectorProblem: connector.problem, connectorDetail: connector.detail } : {}) }));
-    if (!this.options.track || !this.clock) return;
+    if (!this.options.track || !this.clock || this.clock.doNotTrack) return;
     const { start, prepared, link, approved } = this.clock, since = (mark?: number) => mark === undefined ? undefined : Math.round(mark - start);
     const [lastStage, lastResult] = attempt.stages.at(-1)?.split(':') ?? [];
     // Whether the browser opened is its own field; the error kind belongs to the stage that stopped the attempt.
@@ -1104,7 +1129,7 @@ export class OpenDesignAccount {
       if (isCurrent()) this.quota = value ? { value, keyId: profile.controlKeyId } : undefined;
     }
   }
-  async login(attribution?: AccountAttribution) {
+  async login(attribution?: AccountAttribution, doNotTrack = false) {
     const current = await this.summary();
     if (this.signingOut) throw new Error('Wait for sign-out to finish before connecting an account');
     if (this.connecting || current.state === 'signed-in') return this.summary();
@@ -1116,7 +1141,6 @@ export class OpenDesignAccount {
     this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.mediaCatalogRefresh = undefined; this.mediaCatalogFailedUntil = 0; this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
     this.authorizationUrl = undefined; this.userCode = undefined; this.syncing = false;
     const generation = ++this.generation;
-    this.attempt = { id: randomUUID(), stages: [], persisted: false };
     const entryFrom = validEntryFrom(attribution?.entryFrom);
     const derivedStudioId = entryFrom === 'agent_game_publish_signed_out'
       ? 'game'
@@ -1125,6 +1149,7 @@ export class OpenDesignAccount {
         : undefined;
     this.clock = {
       start: performance.now(),
+      doNotTrack,
       entryId: validEntryId(attribution?.entryId) ?? randomUUID(),
       occurredAt: new Date().toISOString(),
       hookId: validHookId(attribution?.hookId),
@@ -1133,6 +1158,7 @@ export class OpenDesignAccount {
       entryFrom,
       hostContext: validHostContext(attribution?.hostContext) ? attribution.hostContext : undefined,
     };
+    this.createAttempt();
     void this.authorize(generation).catch(error => {
       if (this.generation !== generation) return;
       this.connecting = false; this.syncing = false; this.child = undefined; this.authorizationUrl = undefined; this.userCode = undefined;
@@ -1225,7 +1251,7 @@ export class OpenDesignAccount {
       if (rolledBack) {
         // The service no longer accepts the interrupted attempt and the connector rolled it back: authorize again.
         this.finish(attempt, 'replaced', failureCode(attempt, result.cancelled));
-        attempt = this.attempt = { id: randomUUID(), stages: [], persisted: false };
+        attempt = this.createAttempt(attempt);
         result = await this.connect(binary, generation, attempt);
         if (generation !== this.generation) return;
         if (result.cancelled) return finishDeclined();
@@ -1937,6 +1963,7 @@ export class OpenDesignAccount {
       }, signal, {
         enabled: access.baseUrl === productionApi,
         onRetry: () => progress('reconnecting'),
+        ...this.retryBackoffOption(),
       });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -2055,6 +2082,9 @@ export class OpenDesignAccount {
     if (kind === 'video') return [await this.videoTaskResult(job, taskId, signal, progress, onResult)];
     return [await this.audioTaskResult(job, taskId, directory, signal, progress, onResult)];
   }
+  private retryBackoffOption(): { baseDelayMs: number } | undefined {
+    return this.options.pollMs !== undefined ? { baseDelayMs: Math.min(this.options.pollMs, 2000) } : undefined;
+  }
   private async videoTaskResult(
     job: GenerationJob,
     taskId: string,
@@ -2069,7 +2099,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2122,7 +2152,7 @@ export class OpenDesignAccount {
           throw new ProviderError('Video content failed', response.status, upstreamCode, 'api');
         }
         return readCappedBytes(response, MAX_MEDIA_BYTES);
-      }, signal, 3);
+      }, signal, 3, undefined, undefined, this.retryBackoffOption());
       if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
       if (!bytes.length) throw new Error(jobMessages.resultUnreadable);
       return bytes;
@@ -2160,7 +2190,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2222,7 +2252,7 @@ export class OpenDesignAccount {
       const res = await transport(initialAsset.url, { signal });
       if (!res.ok) throw new ProviderError('Audio download failed', res.status, undefined, 'download');
       return res;
-    }, signal, 3);
+    }, signal, 3, undefined, undefined, this.retryBackoffOption());
     const bytes = await readCappedBytes(response, MAX_MEDIA_BYTES);
     if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
     return bytes;
@@ -2242,7 +2272,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;

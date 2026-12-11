@@ -1,0 +1,27 @@
+name: Verify Pricing config signing (no publication)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'nexu-io/opengame' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+      - name: Verify an inert off fixture against the pinned public key
+        env:
+          OPENGAME_PRICING_CONFIG_ED25519_PRIVATE_KEY: ${{ secrets.OPENGAME_PRICING_CONFIG_ED25519_PRIVATE_KEY }}
+        run: node .github/scripts/verify-pricing-config-signing.mjs

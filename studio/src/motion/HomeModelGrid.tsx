@@ -7,7 +7,7 @@ import { useI18n, type Translate } from '../i18n/I18n';
 import { ModelAvatar } from './settingsPrimitives';
 import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
-import { providerReady } from './imageMenuModels';
+import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   YEAR_END_CAMPAIGN,
@@ -31,7 +31,7 @@ const GRID_MODELS: { modelId: string; medium: 'image' | 'video'; label?: string;
   { modelId: 'gpt-image-2.6-sunburst', medium: 'image', note: 'High-fidelity images, up to 16 references' },
   { modelId: 'doubao-seedance-2-5-flash-261115', medium: 'video', note: 'Fast, budget-friendly 720p video' },
   { modelId: 'seedream-5.5', medium: 'image', note: 'Latest Seedream, low-cost 1K/2K images' },
-  // Not in the official label table yet; the catalogue only carries the raw ID as its label.
+  // Offline fallback label used only before the live catalogue loads.
   { modelId: 'nano-banana-2', medium: 'image', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
 ];
 
@@ -81,7 +81,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
     markCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, pricingContext);
-    routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { report: destination => void trackMotion('ui_click', {
+    routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { pricingSurface: 'other', campaignActive: true, report: destination => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
       campaign_id: YEAR_END_CAMPAIGN, entry_id: clickedId, destination, interaction_method: interactionMethod,
     }) });
@@ -142,25 +142,29 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireC
       aria-label={t('Generate with a model')}>
       {showYearEndCard && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       <div className="om-home-model-grid-tiles">
-        {GRID_MODELS.map((entry, index) => (
-          <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
-            onClick={() => open(entry, index + 1)}>
-            <span className="om-home-model-tile-head">
-              <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: 'account', custom: false }} />
-              {entry.badge && (
-                <em className="om-home-model-tile-badge" data-tone={entry.badge.tone}>
-                  {entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}
-                </em>
-              )}
-            </span>
-            <span className="om-home-model-tile-body">
-              <span className="om-home-model-tile-name">
-                <strong>{officialLabel(entry)}</strong>
+        {GRID_MODELS.map((entry, index) => {
+          const live = cloudModel(catalog?.models, entry.modelId);
+          const label = live ? modelFamilyLabel(live) : officialLabel(entry);
+          return (
+            <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
+              onClick={() => open(entry, index + 1)}>
+              <span className="om-home-model-tile-head">
+                <ModelAvatar name={label} modelId={entry.modelId} provider={{ id: 'account', custom: false }} />
+                {entry.badge && (
+                  <em className="om-home-model-tile-badge" data-tone={entry.badge.tone}>
+                    {entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}
+                  </em>
+                )}
               </span>
-              <span className="om-home-model-tile-note" title={t(entry.note)}>{t(entry.note)}</span>
-            </span>
-          </Button>
-        ))}
+              <span className="om-home-model-tile-body">
+                <span className="om-home-model-tile-name">
+                  <strong>{label}</strong>
+                </span>
+                <span className="om-home-model-tile-note" title={t(entry.note)}>{t(entry.note)}</span>
+              </span>
+            </Button>
+          );
+        })}
       </div>
     </section>
   );

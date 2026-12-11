@@ -186,7 +186,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     }
     markBfPillCheckoutReturn(clickedId);
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId);
-    routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, { report: destination => track('hub_header', 'claim_offer', {
+    routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, { pricingSurface: 'other', campaignActive: true, report: destination => track('hub_header', 'claim_offer', {
       hookId: 'model_hub_bf_pill',
       entryId: clickedId,
       yearEnd: yearEndFields('ye_07', { account: account.account, campaign: true }),

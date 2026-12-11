@@ -21,6 +21,7 @@ import {
   buildBusinessInstructions,
   buildLocalHostEnvironment,
 } from '../gateway/super-agent.ts';
+import { readSkillV2Document } from '../gateway/super-agent-instructions.ts';
 import { renderStandaloneBridgeScript } from '../gateway/agent-bridge-script.ts';
 import { evaluateCodexAutoApproval } from '../gateway/super-agent-codex.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -115,11 +116,19 @@ test('OpenDesign 2.0 L1-L3 architecture keeps L1 tool-agnostic, isolates local h
     assert.ok(prompt.endsWith('\n</available_skills>'));
   }
 
+  // Loading a relevant creative skill must not pull the game verification workflow into it.
+  for (const id of ['game', 'video', 'media', 'poster'] as const) {
+    const entry = await readSkillV2Document(id);
+    if (id === 'game') assert.match(entry.content, /window\.__omGame\.runSelfTests/);
+    else assert.doesNotMatch(entry.content, /runSelfTests|hasLogicModule/);
+  }
+
   // Remote/bridge runtime instructions must omit control-plane-absolute pluginRoot skill paths
   for (const remotePrompt of [REMOTE_SUPER_AGENT_INSTRUCTIONS, REMOTE_CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
     assert.ok(remotePrompt.startsWith('<business_instructions>\n'));
     assert.ok(remotePrompt.includes('\n\n<host_environment>\n'));
     assert.ok(remotePrompt.endsWith('\n</available_skills>'));
+    assert.doesNotMatch(remotePrompt, /runSelfTests|compiled-bundle|hasLogicModule/);
     assert.equal(remotePrompt.includes(pluginRoot), false, 'Remote/bridge instructions must not leak control-plane pluginRoot');
     assert.doesNotMatch(remotePrompt, /<skill name="[^"]+" path=/);
     assert.match(remotePrompt, /opendesign_catalog\(kind="skills", action="get"/);

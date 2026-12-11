@@ -89,7 +89,7 @@ import { flushCodexSessionTracking, syncActiveCodexThreads } from './shared/code
 import { flushHostSessionTracking, syncActiveHostSessions } from './shared/host-session-tracking.ts';
 import { flushSuperAgentSessionTracking } from './shared/super-agent-session-tracking.ts';
 import { studioEvents } from './tracking/events.ts';
-import { trackPricingEntry } from './shared/pricing-experiment-tracking.ts';
+import { primePricingRollout, stopPricingRollout, trackPricingEntry } from './shared/pricing-experiment-tracking.ts';
 import {
   clearNativeRuntimeProbeCache,
   configureNativeEnvironment,
@@ -635,6 +635,14 @@ function requestOriginMatches(
   } catch {
     return false;
   }
+}
+
+function bindAccountTracking(gateway: ReturnType<typeof gatewayFor>, context: Service) {
+  gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+  gateway.account.options.trackStart = (record, host) => {
+    if (deploymentMode() !== 'local' || ['cloud', 'hybrid'].includes(process.env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() ?? '')) return;
+    context.tracking?.track('account_sign_in_started', record, record.attempt_id, 'mcp', host);
+  };
 }
 
 export async function handler(req: IncomingMessage, res: ServerResponse, store = sharedStore, context = service) {
@@ -1758,7 +1766,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/settings/')) {
       const gateway = gatewayFor(store, context.tracking);
       if (!gateway.account.options.track && context.tracking) {
-        gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+        bindAccountTracking(gateway, context);
       }
       const agents = localAgentsFor(store.directory);
       if (url.pathname === '/api/settings/agents' && req.method === 'GET') return json(res, 200, await agents.list());
@@ -1811,7 +1819,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const summary = await gateway.account.summary(url.searchParams.get('refresh') === 'true');
         // The click's authoritative account read precedes the existing CLI route, regardless of its result.
         if (url.searchParams.has('pricing_entry_id')) {
-          void trackPricingEntry(context.tracking, summary.state, url.searchParams, req.headers.dnt === '1', deploymentMode()).catch(() => {});
+          void trackPricingEntry(context.tracking, summary.state, url.searchParams, req.headers.dnt === '1', deploymentMode(), store.directory).catch(() => {});
         }
         return json(res, 200, summary);
       }
@@ -1822,7 +1830,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           ?? url.searchParams.get('tracking_context')
           ?? url.searchParams.get('context')
           ?? attribution.trackingContext;
-        const hostContext = context.tracking?.enabled() ? resolveTrackingHost(context, trackingToken) : undefined;
+        const doNotTrack = req.headers.dnt === '1' || context.tracking?.enabled() === false;
+        const hostContext = !doNotTrack && context.tracking ? resolveTrackingHost(context, trackingToken) : undefined;
         return json(res, 200, await gateway.account.login({
           hookId: attribution.hookId,
           entryId: attribution.entryId,
@@ -1832,7 +1841,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           gameId: attribution.gameId,
           templateId: attribution.templateId,
           ...(hostContext ? { hostContext } : {}),
-        }));
+        }, doNotTrack));
       }
       if (url.pathname === '/api/settings/account/cancel' && req.method === 'POST') return json(res, 200, await gateway.account.cancel());
       if (url.pathname === '/api/settings/account/logout' && req.method === 'POST') return json(res, 200, await gateway.account.logout());
@@ -2301,6 +2310,8 @@ export async function startServer(store = sharedStore, port = Number(process.env
     }
   } catch (error) { context.tracking?.close(); await context.studio?.close(); throw error; }
   const portInUse = (server.address() as { port: number }).port;
+  server.once('close', () => stopPricingRollout(context.tracking, store.directory));
+  primePricingRollout(context.tracking, store.directory, deploymentMode());
   const origin = `http://127.0.0.1:${portInUse}`;
   const localGamePreview = host === '127.0.0.1'
     ? await startLocalGamePreview((store.workspaceStore ?? store).directory, runtimeRoot).catch(error => {
@@ -2313,7 +2324,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
     server.once('close', localGamePreview.close);
   }
   const gateway = gatewayFor(store, context.tracking);
-  gateway.account.options.track = (record, host) => context.tracking?.track('account_sign_in_result', record, undefined, undefined, host);
+  bindAccountTracking(gateway, context);
   // `node --test` runs use synthetic connectors; skip the real installation there. Closing the service stops an unfinished one.
   if (!process.env.NODE_TEST_CONTEXT) gateway.account.prefetch();
   let warmupTimer: ReturnType<typeof setTimeout> | undefined;

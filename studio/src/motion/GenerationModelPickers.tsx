@@ -144,7 +144,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const popoverSide = isVideoHero ? 'right' : isDock ? 'top' : 'bottom';
   const SearchInput = boxed ? FieldInput : 'input';
   const popupClass = cn('om-picker-popover', !boxed && 'om-selection-panel', popupClassName);
-  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" /> : undefined;
+  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" className={isDock ? 'hf-od-floating-surface' : undefined} /> : undefined;
   const [open, setOpen] = useState<'model' | 'provider' | null>(null);
   const [query, setQuery] = useState('');
   const providerIds = useMemo(() => {
@@ -247,7 +247,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       disabled,
       'aria-label': label,
       'aria-description': description,
-      'data-form-control': boxed ? 'boxed' : undefined,
+      'data-form-control': boxed && !isDock ? 'boxed' : undefined,
     };
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>
@@ -327,6 +327,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'model_picker', modality: pickerModality });
     markYearEndCheckoutReturn(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'model_picker', modality: pickerModality },
       report: destination => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
         ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, modality: pickerModality,
