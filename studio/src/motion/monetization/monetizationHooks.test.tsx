@@ -542,6 +542,8 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.textContent).toContain('Ultra plan');
     expect(dialog.textContent).toContain('0%');
     expect(dialog.textContent).not.toContain('Upgrade plan');
+    expect(dialog.textContent).not.toContain('Current balance');
+    expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('Close');
     expect(action.textContent?.trim()).toBe('Subscription & usage');
     expect(new URL(action.href).pathname).toBe('/settings/subscription');
     await act(async () => action.click());

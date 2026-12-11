@@ -598,7 +598,7 @@ export function MonetizationGateModal() {
   } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
     kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
   } else if (isBalance) {
-    if (balanceText !== null) {
+    if (balanceText !== null && !isMediaQuota) {
       kvRows.push({
         label: t('Current balance'),
         value: balanceText,
@@ -739,7 +739,7 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {isUltraTopUpOnly ? t('Close') : t('Not now')}
+              {isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
             </Button>
             {isPastDue && gate.onRecovered && !recovered && (
               <Button
