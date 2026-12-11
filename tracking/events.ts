@@ -225,11 +225,10 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
 // Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
-// Image generation page touchpoints: sign-in perks shown to visitors (ig_02 picker badge, ig_03 Generate, ig_04 page strip,
-// ig_07 header) and the annual offer on the same strip once signed in, on the same exposure → click → outcome funnel as
-// Year-End; they report `campaign_id` only inside the campaign window. Retired ids (ig_01, ig_05, ig_06, ig_08–ig_10) stay
-// unused so their numbers are not reassigned.
-export const imageTouchpointIds = ['ig_02', 'ig_03', 'ig_04', 'ig_07'] as const;
+// Image generation page touchpoints: sign-in perks shown to visitors (ig_03 Generate, ig_07 header), on the same
+// exposure → click → outcome funnel as Year-End; they report `campaign_id` only inside the campaign window. Retired ids
+// (ig_01, ig_02, ig_04–ig_06, ig_08–ig_10) stay unused so their numbers are not reassigned.
+export const imageTouchpointIds = ['ig_03', 'ig_07'] as const;
 export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12', ...imageTouchpointIds] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],

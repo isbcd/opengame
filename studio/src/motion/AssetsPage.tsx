@@ -34,7 +34,6 @@ import { AssetDetailWorkspace } from './AssetDetailWorkspace';
 import { ResizablePane } from './ResizablePane';
 import type { StudioCreation } from './CreativeWorkspace';
 import { sceneLayout } from './sceneShowcase';
-import { ImagePerksLine } from './imageTouchpoints';
 import { StudioIdeas } from './StudioIdeas';
 import { AudioStudioLanding } from './AudioStudioLanding';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
@@ -980,8 +979,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   }, [canCollapseDock]);
   const studioGuide = studio && <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
-    modelName={(isImageDockStudio || !guide) && studioModels?.selected ? modelFamilyLabel(studioModels.selected) : undefined}
-    notice={isImageDockStudio && studio?.destination.scene.modality === 'image' ? <ImagePerksLine studioId={studio.destination.studio.id} /> : undefined} />;
+    modelName={(isImageDockStudio || !guide) && studioModels?.selected ? modelFamilyLabel(studioModels.selected) : undefined} />;
   const studioEmpty = layout === 'canvas' || isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
   const history = { tasks, selectedKey, loading: historyLoading, error: historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;

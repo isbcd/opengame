@@ -79,12 +79,16 @@ export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize
     : modelFamilyLabel(model),
 );
 
-/** Preset OpenDesign image models highlighted as free-available after sign-in (the live entries of `signInPerks`). */
+/** Preset OpenDesign image models highlighted as free-available after sign-in. */
 export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
-  return model.modality === 'image' && isFreeAfterSignInModel(model);
+  if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return false;
+  const id = normalize(model.modelId);
+  if (id === 'gpt-image-2.6-flare' || id === 'seedream-5.0-flash') return true;
+  const label = modelFamilyLabel(model as Model);
+  return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label);
 }
 
-/** Any OpenDesign model, image or video, that a live `signInPerks` entry makes free after sign-in. */
+/** Any OpenDesign model, image or video, that a live `signInPerks` entry makes free after sign-in (the Generate button's perk, ig_03). */
 export function isFreeAfterSignInModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
   if (!isOpenDesignProvider(model.provider)) return false;
   return isLiveSignInFreeLabel(modelFamilyLabel(model as Model), model.modality) || isLiveSignInFreeLabel(model.modelId, model.modality);

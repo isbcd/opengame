@@ -245,11 +245,10 @@ function AmbientStepVideo({ poster, clip, active, onSecond }: {
   </div>;
 }
 
-function ImageGuideHeading({ title, description, titleId, notice }: { title: ReactNode; description: string; titleId?: string; notice?: ReactNode }) {
+function ImageGuideHeading({ title, description, titleId }: { title: ReactNode; description: string; titleId?: string }) {
   return <header className="om-canvas-head">
     <h2 id={titleId} className="om-title">{title}</h2>
     <p className="om-muted">{description}</p>
-    {notice}
   </header>;
 }
 
@@ -359,10 +358,8 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
   </div>;
 }
 
-export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample, notice }: {
+export function StudioIdeas({ destination, onPrompt, active = true, modelName, featuredExample }: {
   destination: StudioDestination;
-  /** A short line under the hero subtitle, such as the image page's sign-in perk (touchpoint ig_04). */
-  notice?: ReactNode;
   onPrompt: (prompt: string) => void;
   active?: boolean;
   modelName?: string;
@@ -568,7 +565,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
   return canvas ? <section className={curatedDeck ? 'om-canvas-ideas om-image-guide' : 'om-canvas-ideas'} data-curated={curatedDeck || undefined}>
     {curatedDeck && (
       <ImageGuideHeading title={modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}
-        description={t('Describe a scene, subject, mood, or style and bring it to life')} notice={notice} />
+        description={t('Describe a scene, subject, mood, or style and bring it to life')} />
     )}
     <div className="om-canvas-deck" data-curated={curatedDeck || undefined} role="group" aria-label={t('Try an idea')}>{options.map((item, index) => {
       if (curatedDeck) {
@@ -599,7 +596,6 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
     {!curatedDeck && <>
       <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
       <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
-      {notice}
       <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
         <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
