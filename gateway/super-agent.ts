@@ -129,7 +129,6 @@ import {
   countUnifiedDiffStats,
   describeSuperAgentApproval,
   designScenarioToSuperAgentIntent,
-  detectIntentFromPrompt,
   extractSuperAgentChoiceCardFromText,
   findChoiceCardOriginTurn,
   formatSuperAgentToolLabel,
@@ -154,6 +153,7 @@ import {
   resolveProjectMutationIntentFromTool,
   resolveSuperAgentTurnTrack,
   resolveTurnChatIntent,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
@@ -5935,6 +5935,7 @@ export class SuperAgentConversations {
         mode: effectiveInput.mode,
         promptText: effectiveInput.text,
       });
+      const turnClarification = resolveTurnContextClarification(resolvedTrack);
 
       // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
       // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
@@ -5984,6 +5985,7 @@ export class SuperAgentConversations {
         limitMs: resolvedRuntimeId === PILOT_RUNTIME_ID ? pilotTurnLimitMs() : SUPER_AGENT_TURN_TIMEOUT_MS,
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
+        ...(turnClarification ? { clarification: turnClarification } : {}),
       });
       this.active.set(id, active);
       holding = false;
@@ -6144,6 +6146,7 @@ export class SuperAgentConversations {
         ...(effectiveInput.mode && SUPER_AGENT_MODE_IDS.includes(effectiveInput.mode) ? { mode: effectiveInput.mode } : {}),
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
+        ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
       await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
@@ -7868,7 +7871,9 @@ export class SuperAgentConversations {
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
     await this.endPilotTurn(active, await runPilotTurn(active, {
-      ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+      ...input,
+      ...(input.failFastOnApproval === true || active.failFastOnApproval === true ? { failFastOnApproval: true } : {}),
+      mediaPolicy: await this.resolvePilotMediaPolicy(active),
     }, {
       ...this.pilotTurnDeps(active, runtime),
       resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
