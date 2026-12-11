@@ -224,6 +224,19 @@ describe('per-locale lazy i18n loading', () => {
     expect(host.querySelector('.om-sa-chat-status-badge[data-state="waiting"]')?.textContent).toBe('等待确认');
   });
 
+  it('localizes shared actions and the model label on a cold Chinese route', async () => {
+    await ensureLocaleNamespaces('zh-CN', ['core']);
+    for (const [key, label] of Object.entries({
+      'Run in Super Agent': '立即使用',
+      'Surprise me': '随机推荐',
+      'Generate with Open Design MCP': '使用 Open Design MCP 创作',
+      Transcription: '语音转写',
+    })) {
+      expect(translate('zh-CN', key)).toBe(label);
+      expect(translate('en', key)).toBe(key);
+    }
+  });
+
   it('localizes the shared footer links with only the core namespace loaded', async () => {
     for (const locale of NON_ENGLISH_LOCALES) {
       await ensureLocaleNamespaces(locale, ['core']);
