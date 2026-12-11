@@ -342,7 +342,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_write',
     title: 'OpenDesign · Asset Write',
     description:
-      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D or CC0 textures (outside Studio chat, pass params.conversationId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
+      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D/CC0 textures (outside Studio chat, pass params.conversationId) or to apply a design system to an existing Design project (catalogId="design-system:<id>", params.projectId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
     inputSchema: obj(
       {
         action: { enum: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
