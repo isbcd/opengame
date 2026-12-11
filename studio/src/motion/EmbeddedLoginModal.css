@@ -6,7 +6,7 @@
   width: min(1080px, calc(100vw - var(--motion-space-32)));
   max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-32));
   padding: var(--motion-space-16);
-  border-radius: var(--motion-space-20);
+  border-radius: var(--motion-radius-step-20);
   border: 1px solid var(--motion-border-subtle);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -44,14 +44,19 @@
   background: transparent;
   border: none;
   color: var(--motion-dim);
-  transition: color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  transition: none;
 }
 .om-embedded-auth-close:hover {
   background: var(--motion-hover);
   color: var(--motion-strong);
 }
-.om-embedded-auth-close:active {
-  transform: scale(0.95);
+@media (prefers-reduced-motion: no-preference) {
+  .om-embedded-auth-close {
+    transition: color var(--motion-duration-fast) var(--motion-ease-out), background-color var(--motion-duration-fast) var(--motion-ease-out), transform var(--motion-duration-fast) var(--motion-ease-out);
+  }
+  .om-embedded-auth-close:active {
+    transform: scale(0.95);
+  }
 }
 
 /* The package owns the form appearance; keep flex item sizing stable. */
