@@ -219,7 +219,8 @@
 }
 
 .primaryBtn:disabled {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-text) 12%, transparent);
   color: var(--motion-placeholder);
   opacity: 1;
 }

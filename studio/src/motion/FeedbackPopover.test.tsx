@@ -40,7 +40,7 @@ describe('FeedbackPopover modal', () => {
 
     const trigger = document.querySelector<HTMLButtonElement>('.motion-feedback-trigger');
     expect(trigger).not.toBeNull();
-    expect(trigger?.getAttribute('aria-label')).toBe('意见反馈');
+    expect(trigger?.getAttribute('aria-label')).toBe('反馈与建议');
 
     act(() => {
       trigger!.click();
@@ -92,10 +92,10 @@ describe('FeedbackPopover modal', () => {
       context: { locale: 'zh-CN', regionProfile: 'cn' },
     });
 
-    expect(dialog!.textContent).toContain('已收到反馈');
+    expect(dialog!.textContent).toContain('收到啦！');
 
     const doneBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button')).find(
-      btn => btn.textContent === '完成',
+      btn => btn.textContent === '好的',
     );
     act(() => {
       doneBtn!.click();
@@ -143,6 +143,6 @@ describe('FeedbackPopover modal', () => {
       source: 'ai_assistant',
       context: { locale: 'en', regionProfile: 'global' },
     });
-    expect(dialog.textContent).toContain('Feedback received');
+    expect(dialog.textContent).toContain('Got it, thank you!');
   });
 });
