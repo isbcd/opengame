@@ -225,7 +225,7 @@ export const entitlementHookIds = [
   // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
   'bf_modal_image', 'bf_modal_discount',
   // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): the model hub line (hw_02) and the parameter
-  // popovers (hw_07). The video model picker row (hw_06) signs in through studio_generate or opens plans like ye_*.
+  // popovers (hw_07). hw_02's guest chip on the Nano Banana 3 hub uses model_hub_signin.
   'happywan_hub', 'happywan_params',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
@@ -235,9 +235,9 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
 // Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
-// hw_02, hw_06, hw_07: the HappyWan video touchpoints, reported on the same funnel (studio/src/motion/HappyWanOffer.tsx).
+// hw_02, hw_07: the HappyWan touchpoints (hw_02 also the Nano Banana 3 hub's guest sign-in chip), reported on the same funnel (studio/src/motion/HappyWanOffer.tsx).
 export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12',
-  'hw_02', 'hw_06', 'hw_07'] as const;
+  'hw_02', 'hw_07'] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
   plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],

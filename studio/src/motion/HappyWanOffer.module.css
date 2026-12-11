@@ -1,4 +1,4 @@
-/* HappyWan offer line (hw_02, hw_07): a borderless tonal strip with one link. Shares the Year-End studio bar's
+/* HappyWan offer line and title chip (hw_02, hw_07): a borderless tonal strip with one link. Shares the Year-End studio bar's
    tokens (StudioFreeGateCard) so the two read as one family. */
 .offer {
   display: flex;
@@ -106,6 +106,62 @@
 .offer[data-campaign="year-end"] .cta:focus-visible {
   background: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 12%, var(--motion-yearend-arcade-white));
   color: var(--motion-yearend-arcade-ink-deep);
+}
+
+/* hw_02 for guests: a chip beside the HappyWan title, sized like the hub's Year-End chip (.om-hub-promo-pill).
+   It wraps inside the heading row on narrow screens instead of overflowing. */
+.offer[data-layout="pill"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-4) var(--motion-space-6);
+  max-width: 100%;
+  padding: var(--motion-space-4) var(--motion-space-8);
+  border-radius: var(--motion-radius-md);
+  line-height: 1.25;
+}
+
+.offer[data-layout="pill"][data-campaign="year-end"] {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent),
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent)
+  );
+  color: var(--motion-yearend-arcade-badge-fg);
+}
+
+:global([data-theme="paper"]) .offer[data-layout="pill"][data-campaign="year-end"] {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent),
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent)
+  );
+  color: var(--motion-yearend-arcade-extrude-1);
+}
+
+.offer[data-layout="pill"] .copy {
+  flex: 0 1 auto;
+  font-weight: var(--motion-weight-semibold);
+  color: inherit;
+}
+
+.offer[data-layout="pill"] .cta,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta {
+  height: auto;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: var(--motion-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.offer[data-layout="pill"] .cta:hover,
+.offer[data-layout="pill"] .cta:focus-visible,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta:hover,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta:focus-visible {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
 }
 
 /* hw_02: HappyWan's capabilities as quiet chips above the offer line. */

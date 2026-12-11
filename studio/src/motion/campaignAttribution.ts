@@ -219,6 +219,7 @@ export type CampaignEntrySource =
   | 'opengame_explore_bf_hero'
   | 'opengame_explore_bf_grid'
   | 'opengame_happywan_hub'
+  | 'opengame_model_hub_signin'
   | 'opengame_happywan_params';
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
@@ -236,6 +237,7 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_explore_bf_hero: 'explore_bf_hero',
   opengame_explore_bf_grid: 'explore_bf_grid',
   opengame_happywan_hub: 'happywan_hub',
+  opengame_model_hub_signin: 'model_hub_signin',
   opengame_happywan_params: 'happywan_params',
 };
 
@@ -254,6 +256,7 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_explore_bf_hero: 'explore',
   opengame_explore_bf_grid: 'explore',
   opengame_happywan_hub: 'model_hub',
+  opengame_model_hub_signin: 'model_hub',
   opengame_happywan_params: 'cinema',
 };
 

@@ -16,7 +16,8 @@ import { interactionMethod, useYearEndExposure, yearEndExposureKey, yearEndField
 import styles from './HappyWanOffer.module.css';
 
 /**
- * HappyWan video touchpoints (hw_02 on Model Hub, hw_06 in the video model picker, hw_07 in the parameter popovers).
+ * HappyWan touchpoints (hw_02 on Model Hub, hw_07 in the parameter popovers). hw_02's guest sign-in chip also runs on
+ * the Nano Banana 3 hub, with that hub's perk and the generic `model_hub_signin` hook.
  * Each one tells the viewer what HappyWan can do on a paid plan and, where the
  * viewer can act on it, opens the console plans dialog the same way the Year-End touchpoints do (`routeUpgradeClick`:
  * a guest signs in first; public Pricing is the fallback). Tracking follows the Year-End three steps: `surface_view`
@@ -96,7 +97,7 @@ const TARGET: Record<HappyWanVariant, { tier?: YearEndTargetTier; interval?: 'mo
 
 type OfferPage = 'explore' | 'model_hub' | 'creative_studio';
 
-export function happyWanOfferFields(touchpoint: 'hw_06' | HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
+export function happyWanOfferFields(touchpoint: HappyWanTouchpoint, variant: HappyWanVariant, account: AccountSummary | null | undefined, campaign: boolean): YearEndFields {
   const target = TARGET[variant];
   return {
     ...yearEndFields(touchpoint, { account, campaign, ...(target.tier ? { targetTier: target.tier } : {}), ...(target.interval ? { targetInterval: target.interval } : {}) }),
@@ -148,7 +149,10 @@ export function useHappyWanCheckoutReturn(touchpoint: 'hw_07', studioId: string)
  * One HappyWan offer line: an icon, the copy and an upgrade link. Mount it only when it should show; it reports one
  * exposure per mount (or per changed offer) and rotates its `entry_id` after each click.
  */
-export function HappyWanOffer({ touchpoint, variant, page, account, campaign, studioId, copy, cta, layout = 'line', testId, onUpgrade, checkoutReturn }: {
+/** Where an offer sits when it is not HappyWan's own (hw_02's sign-in chip on another model hub). */
+export interface OfferHub { id: string; hookId: 'happywan_hub' | 'model_hub_signin'; source: CampaignEntrySource; modality: 'image' | 'video' }
+
+export function HappyWanOffer({ touchpoint, variant, page, account, campaign, studioId, copy, cta, layout = 'line', testId, onUpgrade, checkoutReturn, hub }: {
   touchpoint: HappyWanTouchpoint;
   variant: HappyWanVariant;
   page: OfferPage;
@@ -157,22 +161,25 @@ export function HappyWanOffer({ touchpoint, variant, page, account, campaign, st
   studioId: string;
   copy: ReactNode;
   cta: string;
-  /** `line`: inline beside other controls; `bar`: a full-width strip. */
-  layout?: 'line' | 'bar';
+  /** `line`: inline beside other controls; `bar`: a full-width strip; `pill`: a small chip beside a title. */
+  layout?: 'line' | 'bar' | 'pill';
   testId?: string;
   onUpgrade?: () => void;
   /** A follower from `useHappyWanCheckoutReturn` that outlives this line; without it the line follows its own checkout. */
   checkoutReturn?: (entryId: string) => void;
+  /** Another hub's attribution (hub id, hook, Pricing source, modality); HappyWan's when omitted. */
+  hub?: OfferHub;
 }) {
   const { locale } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const hookId = HOOK[touchpoint];
-  const source = SOURCE[touchpoint];
-  const context = { studioId, modality: 'video' as const };
+  const hookId = hub?.hookId ?? HOOK[touchpoint];
+  const source = hub?.source ?? SOURCE[touchpoint];
+  const modality = hub?.modality ?? 'video';
+  const context = { studioId, modality };
   const ownCheckoutReturn = useCheckoutReturnRefresh(page, hookId, context, { enabled: !checkoutReturn });
   const markCheckoutReturn = checkoutReturn ?? ownCheckoutReturn;
   const fields = happyWanOfferFields(touchpoint, variant, account, campaign);
-  const common = { hook_id: hookId, studio_id: studioId, modality: 'video' as const, hub_id: 'happywan' };
+  const common = { hook_id: hookId, studio_id: studioId, modality, hub_id: hub?.id ?? 'happywan' };
   useYearEndExposure(true, yearEndExposureKey(fields, `${variant}|${entryId}`), () =>
     send('surface_view', { page_name: page, area: 'model_offer', element: 'upgrade', ...fields, ...common, entry_id: entryId }));
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -237,22 +244,44 @@ export function HappyWanParamsOffer({ studioId, checkoutReturn }: { studioId: st
 /** hw_02 · Model Hub: HappyWan's capabilities, then what this viewer's plan needs to use them. */
 export function HappyWanHubOffer() {
   const { t } = useI18n();
-  const perk = useHappyWanSignInPerk();
   const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const viewer = happyWanAudience(account);
   const { audience } = viewer;
-  const offer = audience === 'guest'
-    ? { variant: 'sign_in_first' as const, copy: perk.videos, cta: t('Sign in now') }
-    : audience === 'needs_plus'
-      ? { variant: 'needs_plus' as const, copy: campaign ? t('HappyWan needs Plus or above · Year-End annual up to 60% off') : t('HappyWan needs Plus or above'), cta: t('Upgrade') }
-      : campaign && canSwitchToAnnual(viewer)
-        ? { variant: 'go_annual' as const, copy: t('Switch to annual: HappyWan up to 365 days unlimited'), cta: t('Switch to annual') }
-        : null;
+  // Guests get the sign-in perk as the title chip instead (`ModelHubSignInPill`).
+  const offer = audience === 'needs_plus'
+    ? { variant: 'needs_plus' as const, copy: campaign ? t('HappyWan needs Plus or above · Year-End annual up to 60% off') : t('HappyWan needs Plus or above'), cta: t('Upgrade') }
+    : campaign && canSwitchToAnnual(viewer)
+      ? { variant: 'go_annual' as const, copy: t('Switch to annual: HappyWan up to 365 days unlimited'), cta: t('Switch to annual') }
+      : null;
   return <div className={styles.hub} data-testid="happywan-hub-offer">
     <ul className={styles.caps} aria-label={t('HappyWan capabilities')}>
       {[t('Up to 1080p'), t('Up to 30s per clip'), t('7 aspect ratios'), t('Up to 5 reference images')].map(label => <li key={label} className={styles.cap}>{label}</li>)}
     </ul>
     {offer && <HappyWanOffer touchpoint="hw_02" page="model_hub" studioId="model-hub" layout="bar" account={account} campaign={campaign} {...offer} />}
   </div>;
+}
+
+/** Model hubs whose title chip shows a guest the hub's own sign-in perk (hw_02) in place of the Year-End chip. */
+const HUB_SIGN_IN: Record<string, OfferHub | undefined> = {
+  happywan: { id: 'happywan', hookId: 'happywan_hub', source: 'opengame_happywan_hub', modality: 'video' },
+  'nano-banana-3': { id: 'nano-banana-3', hookId: 'model_hub_signin', source: 'opengame_model_hub_signin', modality: 'image' },
+};
+
+/** Whether this hub shows a guest the sign-in chip beside its title (in place of the Year-End chip). */
+export function showsHubSignInPill(hubId: string | undefined, account: AccountSummary | null | undefined) {
+  return Boolean(hubId && HUB_SIGN_IN[hubId]) && happyWanAudience(account).audience === 'guest';
+}
+
+/** hw_02 for guests: the hub's sign-in perk as a small chip beside its title. HappyWan names videos, Nano names images. */
+export function ModelHubSignInPill({ hubId }: { hubId: string }) {
+  const { t } = useI18n();
+  const perk = useHappyWanSignInPerk();
+  const { account } = useAccountSummary();
+  const campaign = useBlackFridayActive();
+  const hub = HUB_SIGN_IN[hubId];
+  if (!hub) return null;
+  const copy = hub.modality === 'image' ? t('Sign in to generate {images} Nano images free', signInFreeQuotaParams()) : perk.videos;
+  return <HappyWanOffer touchpoint="hw_02" page="model_hub" studioId="model-hub" layout="pill" testId="model-hub-signin" hub={hub}
+    account={account} campaign={campaign} variant="sign_in_first" copy={copy} cta={t('Sign in now')} />;
 }

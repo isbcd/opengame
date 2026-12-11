@@ -8,12 +8,12 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import {
-  HappyWanHubOffer, HappyWanParamsOffer, happyWanBeyondLite,
+  HappyWanHubOffer, ModelHubSignInPill, HappyWanParamsOffer, showsHubSignInPill, happyWanBeyondLite,
   canSwitchToAnnual, happyWanAudience, isHappyWanModel,
   startHappyWanSignIn,
 } from './HappyWanOffer';
 import { gatewayRequest } from './gatewayClient';
-import { SIGN_IN_FREE_QUOTA } from './signInFreeQuota';
+import { SIGN_IN_HAPPYWAN_VIDEOS, SIGN_IN_NANO_IMAGES } from './signInFreeQuota';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 
@@ -108,12 +108,12 @@ it('hw_02: the hub shows capabilities and a plan offer per account, with exposur
   expect(vi.mocked(routeUpgradeClick).mock.calls[0][1]).toBe('opengame_happywan_hub');
 });
 
-it('hw_02: guests get the sign-in perk, monthly Plus is asked to switch to annual, and annual Pro sees capabilities only', async () => {
+it('hw_02: guests see capabilities only under the title, monthly Plus is asked to switch to annual, and annual Pro sees capabilities only', async () => {
   account(GUEST);
   await render(<HappyWanHubOffer key="guest" />);
-  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos free`);
-  expect(container.textContent).not.toContain('60%');
-  expect(container.querySelector('[data-variant="sign_in_first"]')).toBeTruthy();
+  expect(container.textContent).toContain('Up to 1080p');
+  expect(container.textContent).not.toContain('Sign in to generate');
+  expect(container.querySelector('[role="note"]')).toBeNull();
 
   account(PLUS_MONTHLY);
   await render(<HappyWanHubOffer key="plus" />);
@@ -123,6 +123,46 @@ it('hw_02: guests get the sign-in perk, monthly Plus is asked to switch to annua
   await render(<HappyWanHubOffer key="pro" />);
   expect(container.textContent).toContain('Up to 1080p');
   expect(container.querySelector('[role="note"]')).toBeNull();
+});
+
+it('hw_02: a guest gets the sign-in perk as the title chip, and its click signs in with the hub entry', async () => {
+  expect(showsHubSignInPill('happywan', { state: 'signed-out' } as never)).toBe(true);
+  expect(showsHubSignInPill('nano-banana-3', { state: 'signed-out' } as never)).toBe(true);
+  expect(showsHubSignInPill('seedance-2', { state: 'signed-out' } as never)).toBe(false);
+  expect(showsHubSignInPill('happywan', { state: 'signed-in', plan: 'free' } as never)).toBe(false);
+  expect(showsHubSignInPill('happywan', null)).toBe(false);
+  account(GUEST);
+  vi.mocked(trackMotion).mockClear();
+  vi.mocked(routeUpgradeClick).mockClear();
+  await render(<ModelHubSignInPill hubId="happywan" />);
+  const pill = container.querySelector('[data-testid="model-hub-signin"]')!;
+  expect(pill.getAttribute('data-layout')).toBe('pill');
+  expect(pill.textContent).toContain(`Sign in to generate ${SIGN_IN_HAPPYWAN_VIDEOS} HappyWan videos free`);
+  expect(pill.textContent).toContain('Sign in now');
+  await clickCta();
+  expect(routeUpgradeClick).not.toHaveBeenCalled();
+  const view = calls().find(([name]) => name === 'surface_view')?.[1];
+  const click = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(view).toMatchObject({ page_name: 'model_hub', touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'happywan_hub' });
+  expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', touchpoint_id: 'hw_02', entry_id: view?.entry_id });
+  expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'happywan_hub', entryId: view?.entry_id }));
+  expectValid();
+});
+
+it('hw_02: on the Nano Banana 3 hub a guest chip names the Nano images and signs in through model_hub_signin', async () => {
+  account(GUEST);
+  vi.mocked(trackMotion).mockClear();
+  await render(<ModelHubSignInPill hubId="nano-banana-3" />);
+  const pill = container.querySelector('[data-testid="model-hub-signin"]')!;
+  expect(pill.textContent).toContain(`Sign in to generate ${SIGN_IN_NANO_IMAGES} Nano images free`);
+  expect(pill.textContent).not.toContain('HappyWan');
+  await clickCta();
+  const view = calls().find(([name]) => name === 'surface_view')?.[1];
+  const click = calls().find(([name]) => name === 'ui_click')?.[1];
+  expect(view).toMatchObject({ touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'model_hub_signin', hub_id: 'nano-banana-3', modality: 'image' });
+  expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', hub_id: 'nano-banana-3', entry_id: view?.entry_id });
+  expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'model_hub_signin', entryId: view?.entry_id }));
+  expectValid();
 });
 
 it('hw_02: outside Year-End a monthly plan sees no annual offer and Free sees no discount', async () => {
@@ -165,7 +205,7 @@ it('hw_07: the parameter line speaks to guests and plans without video, and its 
   vi.mocked(trackMotion).mockClear();
   vi.mocked(routeUpgradeClick).mockClear();
   await render(<HappyWanParamsOffer key="guest" studioId="cinema" />);
-  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_FREE_QUOTA.happyWanVideos} HappyWan videos free`);
+  expect(container.textContent).toContain(`Sign in to generate ${SIGN_IN_HAPPYWAN_VIDEOS} HappyWan videos free`);
   await clickCta();
   // A guest's click signs in with the touchpoint's entry; it never opens the plans dialog.
   expect(routeUpgradeClick).not.toHaveBeenCalled();

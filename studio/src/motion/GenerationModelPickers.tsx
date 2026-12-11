@@ -22,8 +22,6 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
-import { isHappyWanModel } from './happyWanModel';
-import { openHappyWanFallback, startHappyWanSignIn, useHappyWanSignInPerk } from './HappyWanOffer';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
@@ -306,15 +304,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   </Popover>;
 
   const label = (model: Model) => modelFamilyLabel(model);
-  // hw_06: a HappyWan row the account cannot run says what to do next: a guest gets the sign-in perk, a plan without video
-  // what Plus gives. It shares the locked rows' entry. Lite is left without a note: whether it opens to Free is not decided.
-  const happyWanGuest = accountPrompt === 'sign-in';
-  const happyWanFields = happyWanGuest
-    ? { ...yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign }), offer_variant: 'sign_in_first' as const }
-    : { ...yearEndFields('hw_06', { account, fallbackPlan: accountProviderPlan, campaign, targetTier: 'plus' }), offer_variant: 'needs_plus' as const };
-  const happyWanPerk = useHappyWanSignInPerk();
-  const happyWanNote = (model: Model, state: TierBadgeState) => model.modality === 'video' && (state.locked || Boolean(accountPrompt))
-    && isHappyWanModel(model.id, model.modelId, label(model)) && !/lite/i.test(`${model.modelId} ${label(model)}`);
   const pickerModality = selected?.modality === 'image' || selected?.modality === 'video' || selected?.modality === 'audio' ? selected.modality : 'all';
   const yearEndPricingHref = campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'model_picker', modality: pickerModality });
   // Touchpoint 05 (media pickers): the Year-End footer and the locked Plus / Pro tier badges.
@@ -379,7 +368,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
           const tierState = modelTierState(model);
           const rowBadge = renderTierBadge(tierState, 'picker-option');
           return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
-            onClick={event => {
+            onClick={() => {
               close();
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
                 const entryId = tierEntryId;
@@ -387,9 +376,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
                 const targetTier = tierState.kind;
                 // Reported once the destination is known, like the other upgrade clicks.
-                const tierFields = happyWanNote(model, tierState) ? happyWanFields : yearEnd;
                 const reportTierClick = (destination: 'amr_plans' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
-                  ...tierFields, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
+                  ...yearEnd, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
                   ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
                 });
                 const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
@@ -403,30 +391,11 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 });
                 return;
               }
-              // hw_06 on a row the plan cannot run yet: choosing it is the touchpoint's click. A guest, offered the sign-in
-              // perk, also starts the sign-in under the same entry, reported once it settles; when the sign-in cannot start,
-              // Pricing opens instead, as for the locked rows.
-              if (happyWanNote(model, tierState)) {
-                const entryId = tierEntryId;
-                const method = interactionMethod(event);
-                const report = (destination?: 'sign_in' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', happyWanGuest ? 'sign_in' : 'select_model', {
-                  ...happyWanFields, hook_id: 'studio_generate', entry_id: entryId, modality: 'video', interaction_method: method,
-                  ...(destination ? { destination } : {}),
-                });
-                if (happyWanGuest) {
-                  const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: 'video' });
-                  void startHappyWanSignIn({ hookId: 'studio_generate', entryId, modality: 'video' }).then(
-                    () => report('sign_in'),
-                    () => { report('landing_pricing'); openHappyWanFallback(fallbackUrl); },
-                  );
-                } else report();
-              }
               if (!chosen) onChoose(model.id);
             }}>
             <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span className="om-picker-option-copy">
               <strong>{label(model)}</strong>
-              {happyWanNote(model, tierState) && <small data-testid="happywan-picker-note">{happyWanGuest ? happyWanPerk.videos : t('Up to 1080p and 30s · Plus and above')}</small>}
             </span>
             {rowBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
             {chosen && <RemixIcon name="check-line" size={15} />}
@@ -436,8 +405,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       {open && visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `tier_badge|${tierEntryId}`)} report={() =>
         reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', entry_id: tierEntryId, modality: pickerModality })} />}
       {yearEndFooter}
-      {open && visibleModels.some(model => happyWanNote(model, modelTierState(model))) && <YearEndExposure exposureKey={yearEndExposureKey(happyWanFields, `happywan_note|${tierEntryId}`)} report={() =>
-        reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...happyWanFields, hook_id: 'studio_generate', entry_id: tierEntryId, modality: 'video' })} />}
     </>
   );
 

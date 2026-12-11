@@ -12,7 +12,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
-import { HappyWanHubOffer } from './HappyWanOffer';
+import { HappyWanHubOffer, ModelHubSignInPill, showsHubSignInPill } from './HappyWanOffer';
 import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
 import type { GameCard } from '../../../shared/game-contract';
@@ -63,7 +63,9 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  // HappyWan and Nano Banana 3 show a guest their sign-in chip (hw_02) in the Year-End chip's place.
+  const hubSignInPill = showsHubSignInPill(hub?.id, account.account);
+  const showBfPill = Boolean(hub && bfActive && !isUltra && !hubSignInPill && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -231,7 +233,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
         <span>{primaryCtaText}</span>
       </Button>
     ) : undefined;
-    const headerPromo = bfActive && !isUltra && promoBadgeText ? (
+    const headerPromo = hubSignInPill ? <ModelHubSignInPill hubId={hub.id} /> : bfActive && !isUltra && promoBadgeText ? (
       <a
         className="om-hub-promo-pill"
         href={pricingHref}
