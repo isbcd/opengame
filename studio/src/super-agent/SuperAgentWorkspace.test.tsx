@@ -9409,6 +9409,23 @@ it('uploads arbitrary non-media files via file input, drag-and-drop, and clipboa
   expect(uploadCalls.map(u => u.name)).toEqual(['spec.md', 'tokens.json', 'metrics.csv']);
   const inlineTitles = [...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim());
   expect(inlineTitles).toEqual(['spec.md', 'tokens.json', 'metrics.csv']);
+
+  // Select a local creation mode and clear it without losing the draft or uploads.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  const audio = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
+    .find(item => item.textContent?.trim() === 'Create audio')!;
+  await act(async () => audio.click());
+  await flush();
+  await typeInComposer(getComposerEditor(), 'Keep this draft');
+  const clearMode = container.querySelector<HTMLButtonElement>('button[aria-label="Clear mode"]')!;
+  expect(clearMode).toBeTruthy();
+  await act(async () => { clearMode.focus(); clearMode.click(); });
+  await flush();
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(getComposerEditor().textContent).toContain('Keep this draft');
+  expect([...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim())).toEqual(inlineTitles);
+  expect(document.activeElement).toBe(getComposerEditor());
 });
 
 it('keeps folder paths of a dropped folder, uploads the rest when one file fails and says which files were left out', async () => {
@@ -10068,8 +10085,8 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(videoTabsText).not.toContain('TOP 100 brands');
   expect(videoTabsText).not.toContain('Motion graphics');
 
-  // 4) Motion Studio hides the standalone hero close button; clearing the active mode returns home
-  expect(container.querySelector('.om-sa-mode-hero-close')).toBeNull();
+  // 4) The hero explains where the close action returns; the composer can still clear the active mode.
+  expect(container.querySelector('.om-sa-mode-hero-close')?.textContent?.trim()).toBe('Back to New task');
   const clearModeBtn = container.querySelector('button[aria-label="Clear mode"]') as HTMLButtonElement;
   await act(async () => clearModeBtn.click());
   await flush();

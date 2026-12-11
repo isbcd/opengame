@@ -2552,16 +2552,16 @@ export function ModeResourceShowcase({
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && mode.id !== 'motion' && mode.id !== 'design' && (
-          <div className="om-sa-mode-hero-close">
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button"
-              aria-label={t('Close')}
-              onClick={onClose}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
-          </div>
+        {mode.id !== 'game' && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="om-sa-mode-hero-close"
+            onClick={onClose}
+          >
+            {t('Back to New task')}
+            <RemixIcon name="close-line" size={16} aria-hidden="true" />
+          </Button>
         )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>

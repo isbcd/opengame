@@ -16,7 +16,7 @@ import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { apiUrl } from '../../../shared/api-paths';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { resetBannerDismissal } from './campaignAttribution';
 import { CAMPAIGN_BANNER_HEIGHT_VAR, resetBlackFridayImpression } from './BlackFridayTopBanner';
@@ -2502,6 +2502,79 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
+const returnToNewTask = () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero-close');
+
+async function expectReturnToNewTask() {
+  await waitForMount(returnToNewTask, 'Back to New task');
+  const control = returnToNewTask()!;
+  expect(control.textContent?.trim()).toBe('Back to New task');
+  expect(control.type).toBe('button');
+  expect(control.querySelector('svg')).not.toBeNull();
+  const historyIndex = workspaceHistoryIndex();
+  await act(async () => control.click());
+  await waitForMount(() => container.querySelector('.om-sa-home'), 'neutral creation home');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
+  expect(returnToNewTask()).toBeNull();
+  expect(workspaceHistoryIndex()).toBe(historyIndex);
+}
+
+it.each(['/motion', '/explore', '/assets'])('replaces the Agent mode entry from %s without changing browser Back', async source => {
+  history.replaceState(null, '', source);
+  await mount();
+  // The unified workspace rail no longer has the old New task features menu.
+  // Exercise its URL/history contract through the same workspace router.
+  const sourceIndex = workspaceHistoryIndex()!;
+  await act(async () => navigateWorkspaceHistory('/agent?mode=image'));
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
+  expect(workspaceHistoryIndex()).toBe(sourceIndex + 1);
+  await expectReturnToNewTask();
+  await traverse(-1);
+  expect(location.pathname + location.search).toBe(source);
+  await traverse(1);
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+});
+
+it.each([
+  'design', 'image', 'website', 'deck', 'document', 'motion', 'media',
+  'audio', 'coding', 'research', 'visualization',
+])('returns directly opened Agent mode %s to neutral home', async mode => {
+  history.replaceState(null, '', `/agent?mode=${mode}`);
+  await mount();
+  await expectReturnToNewTask();
+});
+
+it.each([1280, 390])('returns an image mode opened inside creation home at %d px', async width => {
+  vi.stubGlobal('innerWidth', width);
+  history.replaceState(null, '', '/agent');
+  await mount();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  const image = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
+    .find(item => item.textContent?.trim() === 'Generate image');
+  await waitForMount(image, 'Generate image');
+  await act(async () => image()!.click());
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
+  await expectReturnToNewTask();
+});
+
+it('returns a refreshed Agent image entry with the desktop rail collapsed', async () => {
+  history.replaceState(null, '', '/agent?mode=image');
+  await mount();
+  await click('Collapse sidebar');
+  await mount(1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
+  expect(container.querySelector('.om-app-sidebar-slot')?.getAttribute('data-collapsed')).toBe('true');
+  await expectReturnToNewTask();
+});
+
+it('does not add the Agent creation close action to Game Studio', async () => {
+  history.replaceState(null, '', '/studios/game');
+  await mount();
+  await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game Studio');
+  expect(returnToNewTask()).toBeNull();
+});
+
 it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
@@ -2590,6 +2663,7 @@ it('returns to the originating Super Agent conversation from Assets back action 
   await mount();
   // `ConversationStream` lazy-loads `ExecutionTimeline`, so wait for the rendered card instead of a fixed delay.
   await waitForMount(() => container.querySelector('button[aria-label="Open in Assets"]'), 'Open in Assets');
+  expect(returnToNewTask()).toBeNull();
 
   // Open an asset directly from the supporting assets card in the Super Agent conversation.
   const openInAssetsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open in Assets"]');
