@@ -2188,3 +2188,29 @@ it('keeps Go Lite access, rejects its flagship, and permits live models during a
   assert.equal(isModelRunnableOnProvider(flagship, publicStatus), false);
   assert.equal(isModelRunnableOnProvider(lite, publicStatus), false);
 });
+
+it('prefers AMR display_name over raw model slug when mapping Cloud media catalog models', async () => {
+  const longName = `Custom Model ${'X'.repeat(160)}`;
+  const gw = new OpenDesignModelGateway({
+    apiUrl: 'https://amr.test',
+    linkUrl: 'https://link.test',
+    fetcher: async () =>
+      new Response(
+        JSON.stringify({
+          models: [
+            { model: 'custom-image-v9', display_name: 'Custom Image V9', label: 'Legacy Label', kind: 'image', capabilities: {} },
+            { model: 'custom-video-v2', display_name: `  ${longName}  `, kind: 'video', capabilities: {} },
+            { model: 'custom-tts-v1', label: 'Fallback Label', kind: 'audio_speech', capabilities: {} },
+            { model: 'custom-raw-v1', kind: 'image', capabilities: {} },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const models = await gw.listMediaModels({ workspaceId: randomUUID() });
+  const byId = new Map(models.map(m => [m.modelId, m.label]));
+  assert.equal(byId.get('custom-image-v9'), 'Custom Image V9');
+  assert.equal(byId.get('custom-video-v2'), longName.slice(0, 120));
+  assert.equal(byId.get('custom-tts-v1'), 'Fallback Label');
+  assert.equal(byId.get('custom-raw-v1'), 'custom-raw-v1');
+});
