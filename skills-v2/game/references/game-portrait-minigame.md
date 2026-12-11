@@ -2,7 +2,7 @@
 
 # Portrait Mini-Games — 9:16 Casual & IAA Standalone Recipe
 
-**Scope:** Load whenever the user wants a **portrait 9:16 casual, one-hand, or IAA standalone mini-game** (including WeChat/Douyin mini-games or general portrait arcade/merge/puzzle/casual briefs from any Studio entry tab — with progression, saves, replay loops, or optional rewarded-video hooks). Do **not** apply to landscape/desktop indie games (stay on `start` alone) or 30–60 s buy-side playable ad creatives (which disallow storage and end in an App Store CTA). If a pre-created draft has `playableAd: true` from UI defaults, clear it via game metadata update(playableAd=false, orientation="portrait")` before writing code. Self-contained: never bulk-read unrelated references.
+**Scope:** Load whenever the user wants a **portrait 9:16 casual, one-hand, or IAA standalone mini-game** (including WeChat/Douyin mini-games or general portrait arcade/merge/puzzle/casual briefs from any Studio entry tab — with progression, saves, replay loops, or optional rewarded-video hooks). Do **not** apply to landscape/desktop indie games (stay on `SKILL.md` defaults) or 30–60 s buy-side playable ad creatives (which disallow storage and end in an App Store CTA). If a pre-created draft has `playableAd: true` from UI defaults, clear it via the game metadata update action with `playableAd: false` and `orientation: "portrait"` before writing code. Self-contained: never bulk-read unrelated references.
 
 ## 1. Portrait Ergonomics & Platform Safe Zones
 
@@ -28,6 +28,6 @@ Design around instant mobile pickup and long-session replayability:
 
 ## 4. Single-Pass Verification & Channel Delivery
 
-1. **static validation:** Confirm zero external URLs, valid local ESM graph, and zero cloud-publish portability hazards.
-2. **Consolidated headless browser playtest:** Pass portrait-appropriate touch/mouse/key scripts, `audioAudit: true`, and `personaAudit: true` (plus `movementThreshold: 0` on stationary grid/merge/sort games). Confirm `mobileHorizontalOverflow` passes at `390×844`, `SafeAudioKit` stays silent before first gesture and clip-free during action, and all 4 synthetic personas (`idle`, `masher`, `edge_sweeper`, `hesitant`) complete with zero console errors or `NaN` states.
-3. **Deliver & optional export:** Capture a native `720×1280` cover (cover capture), set concise `title`/`description`/`controls` + `zh-CN` `i18n`, mark `ready`, and present the game. Only when the user asks to package or publish, use studio action or the dedicated platform publishing flow.
+1. **Static validation (`validate` verifier):** Confirm zero external URLs, valid local ESM graph, and zero cloud-publish portability hazards.
+2. **Consolidated sandbox headless Chromium verification:** Drive portrait-appropriate touch/mouse/key inputs, confirm zero horizontal overflow at `390×844` under peak HUD density, verify `SafeAudioKit` stays silent before first gesture and clip-free during action, exercise hostile input edge cases (idle, rapid mash, edge sweeps, hesitant pauses), and await `window.__omGame.runSelfTests()` (submitting results to `validate` via `params.selfTestReport`) with zero console errors or `NaN` states (keeping diagnostic captures to at most 3 JPEGs `<= 800 px` wide).
+3. **Deliver & optional publish:** Capture a native `720×1280` cover to `assets/cover.png` and register it with `capture_cover`, set concise `title`/`description`/`controls` + `zh-CN` `i18n`, set project status to `"ready"`, and present the game. Only when the user explicitly asks to package or publish, use workspace publish, route external platform ports through the `publish` skill, or direct them to Studio's Publish panel.
