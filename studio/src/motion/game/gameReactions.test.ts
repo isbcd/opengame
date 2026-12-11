@@ -38,9 +38,11 @@ describe('gameReactions account-scoped isolation', () => {
     expect(toggleGameReaction('community-voxel-musou', 'dislike')).toBe('dislike');
     expect(readStoredGameReaction('community-voxel-musou')).toBe('dislike');
 
-    // Switching back to Account A restores A's own state cleanly
+    // Switching back cannot restore the old account's persisted reaction cache.
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'ws-a' });
-    expect(readStoredGameReaction('community-voxel-musou')).toBe('like');
+    expect(readStoredGameReaction('community-voxel-musou')).toBeNull();
+    expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
+    expect(localStorage.getItem('om.game-feed.reactions.v2:user-b:ws-b')).toBeNull();
 
     // Clearing all scoped reactions never touches local device audio preference
     clearStoredGameReactions({ allScopes: true });

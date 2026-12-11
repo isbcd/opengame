@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearAllSwrCache,
+  dispatchPrivateAccountChanged,
+  getPrivateStorageEpoch,
+  isCurrentPrivateStorageEpoch,
+  subscribePrivateStorageInvalidation,
   clearPrivateSwrCache,
   readSwrCache,
   getPrivateSwrIdentity,
@@ -64,6 +68,76 @@ describe('swrCache', () => {
       items: [{ id: 't1' }],
       catalogVersion: 'v1',
     });
+  });
+
+  const privateKeys = [
+    'motion.super-agent.read-result.chat-a',
+    'motion.super-agent.read-result.chat-b',
+    'motion.conversation.draft.v1:session-a',
+    'opendesign.artifact-browser.v1:session-a',
+    'hf-studio-hidden-renders:project-a',
+    'hf-studio-ui-preferences:project-a',
+    'motion.mvp.dock.v1:project-a',
+    'om:multipart:v1:project-a:asset',
+    'om-studio-agent-task:run-a',
+    'opengame.build-wait.v1:user-a:workspace-a',
+    'opengame.first-export-upsell.dismissed.v1:user-a',
+    'om.game-feed.reactions.v2:user-a:workspace-a',
+    'og.remix-flow.copies.v2:cloud:user-a:workspace-a',
+    'og.remix-flow.ai-themes.v1:cloud:user-a:workspace-a',
+    'opengame.share-guide.seen.v1',
+    'opengame.build-wait.v1',
+    'om-game-instructions',
+    'motion.home.draft.v1',
+  ];
+  const retainedKeys = [
+    'motion.studio.locale', 'hf-studio-ui-preferences', 'motion.mvp.dock.v1',
+    'om.game-feed.audio.v1', 'om.superAgent.favoriteModels.v1',
+    'om_od_silent_signin_opt_out', 'om_onetap_logout_sync', 'om:swr:v1:public:templates',
+    'og.remix-flow.copies.v2:cloud:guest', 'og.remix-flow.ai-themes.v1:cloud:guest',
+    'unrelated-key',
+  ];
+
+  it.each(['switch', 'sign-out', 'clear'] as const)('purges every private key on %s but retains device and public state', change => {
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    for (const key of [...privateKeys, ...retainedKeys]) localStorage.setItem(key, 'fixture');
+    window.dispatchEvent(new Event('motion:account-changed')); // Same-account plan/balance refresh.
+    expect(privateKeys.every(key => localStorage.getItem(key) === 'fixture')).toBe(true);
+    const epoch = getPrivateStorageEpoch();
+    if (change === 'switch') setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    else if (change === 'sign-out') {
+      setPrivateSwrIdentity(null);
+      dispatchPrivateAccountChanged(true);
+    } else clearPrivateSwrCache();
+    expect(privateKeys.filter(key => localStorage.getItem(key) !== null)).toEqual([]);
+    expect(retainedKeys.filter(key => localStorage.getItem(key) !== 'fixture')).toEqual([]);
+    expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+  });
+
+  it('clears legacy read markers on confirmed sign-out even without a known scope', () => {
+    setPrivateSwrIdentity(null);
+    localStorage.setItem(privateKeys[0]!, 'fixture');
+    dispatchPrivateAccountChanged(true);
+    expect(localStorage.getItem(privateKeys[0]!)).toBeNull();
+  });
+
+  it('invalidates the receiving tab without deleting the new account’s shared storage', () => {
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    const listener = vi.fn();
+    const unsubscribe = subscribePrivateStorageInvalidation(listener);
+    try {
+      const epoch = getPrivateStorageEpoch();
+      localStorage.setItem('om:swr:v1:private-scope', 'user-b:workspace-b');
+      localStorage.setItem('motion.super-agent.read-result.new-chat', 'new-read-result');
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'om:swr:v1:private-scope', storageArea: localStorage }));
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(getPrivateSwrIdentity()).toBe('user-b:workspace-b');
+      expect(localStorage.getItem('motion.super-agent.read-result.new-chat')).toBe('new-read-result');
+    } finally {
+      unsubscribe();
+      clearPrivateSwrCache();
+    }
   });
 
   it('expires stale snapshots once TTL elapses and recovers from corrupt storage entries', () => {

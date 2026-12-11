@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('buildWaitStore', () => {
-  it('scopes a hosted build notice to the signed-in workspace', () => {
+  it('purges a hosted build notice when the signed-in workspace changes', () => {
     setCachedCloudDisklessMode(true);
     try {
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
@@ -21,7 +21,8 @@ describe('buildWaitStore', () => {
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'second' });
       expect(readBuildWait()).toBeNull();
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
-      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      expect(readBuildWait()).toBeNull();
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
       setPrivateSwrIdentity(null);
       expect(readBuildWait()).toBeNull();
     } finally {

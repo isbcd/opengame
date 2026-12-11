@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioBriefField, ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
@@ -1172,6 +1173,7 @@ export function ScenarioStudioView({
 
   const makeKit = async (overrideIdea?: string) => {
     if (making || agentWorking) return;
+    const storageEpoch = getPrivateStorageEpoch();
     const freshValues: Record<string, string> = {
       ...latest.current,
       ...(overrideIdea !== undefined ? { idea: overrideIdea } : {}),
@@ -1244,7 +1246,7 @@ export function ScenarioStudioView({
       const effectiveIdea = [freshValues.idea?.trim(), gameDeliverableSpec, packSpec].filter(Boolean).join('\n');
       if (onRunInSuperAgent) {
         const started = await onRunInSuperAgent(effectiveIdea);
-        if (started) {
+        if (started && isCurrentPrivateStorageEpoch(storageEpoch)) {
           reportAdsClick('ads_workbench', 'create_asset', { sceneId: scenario.id });
           const task: AgentTask = { chatId: started.chatId, runId: started.runId, state: 'running' };
           writeAgentTask(task.runId, task);

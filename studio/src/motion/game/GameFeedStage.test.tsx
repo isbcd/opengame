@@ -1290,10 +1290,8 @@ describe('GameFeedStage', () => {
       });
       expect(container.querySelector('button[aria-label="Liked"]')).toBeNull();
       expect(container.querySelector('button[aria-label="Like"]')?.getAttribute('aria-pressed')).toBe('false');
-      // The former account keeps its own scoped entry; it is simply never read again without that identity.
-      expect(JSON.parse(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a') ?? '{}')).toEqual({
-        'feed-game-1': 'like',
-      });
+      // Confirmed account boundaries retire the former account's persisted cache as well.
+      expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
     } finally {
       setCachedCloudDisklessMode(null);
       setPrivateSwrIdentity(null);
