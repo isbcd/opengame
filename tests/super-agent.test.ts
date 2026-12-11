@@ -8541,3 +8541,112 @@ test('SuperAgentConversations keeps neutral turns regex-free, persists unified c
     await service.close();
   }
 }));
+
+test('SuperAgentConversations forwards runtimeKits on Kernel v2 draft reuse and bypasses acquireModel for game-kit acquire_catalog', () => fixture(async store => {
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+  });
+  const games = gameProjectsFor(store.directory);
+  const scaffolded = await games.create({
+    prompt: 'Blank portrait draft',
+    genre: 'casual',
+    style: null,
+    setting: null,
+    multiplayer: false,
+    orientation: 'portrait',
+  });
+  const draftId = scaffolded.game.id;
+  const toolReplies: Record<number, any> = {};
+
+  class RuntimeKitCodexRpc {
+    private onMessage: (m: any) => void;
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    async send(payload: any) {
+      toolReplies[payload?.id] = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+      if (payload?.id === 981) {
+        this.onMessage({
+          id: 982,
+          method: 'item/tool/call',
+          params: {
+            callId: 'rk-acquire',
+            tool: 'opendesign_asset_write',
+            arguments: {
+              action: 'acquire_catalog',
+              catalogId: 'game-kit:one-hand-input',
+              params: { projectId: draftId },
+            },
+          },
+        });
+      } else if (payload?.id === 982) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a-rk', type: 'agentMessage', text: 'Installed kits.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-rk', status: 'completed' } } });
+      }
+    }
+    async request(method: string) {
+      if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'rk-codex-thread' }, model: 'gpt-5.3-codex' };
+      if (method === 'turn/start') {
+        setTimeout(() => {
+          this.onMessage({
+            id: 981,
+            method: 'item/tool/call',
+            params: {
+              callId: 'rk-create',
+              tool: 'opendesign_project_write',
+              arguments: {
+                studio: 'game',
+                action: 'create',
+                prompt: 'Portrait runner with audio and thumb controls',
+                orientation: 'portrait',
+                runtimeKits: ['safe-audio'],
+              },
+            },
+          });
+        }, 5);
+        return { turn: { id: 't-rk' } };
+      }
+      return {};
+    }
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => `/usr/local/bin/${bin}`,
+    rpc: RuntimeKitCodexRpc as unknown as typeof AssetAgentRpc,
+  });
+
+  try {
+    const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      chat.id,
+      {
+        requestId: 'rk-1',
+        mode: 'game',
+        text: 'Build a portrait runner with thumb controls and audio',
+        attachments: [{ kind: 'game-project', id: draftId, title: 'Blank portrait draft' }],
+      },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    assert.equal(toolReplies[981]?.reusedExistingDraft, true);
+    assert.equal(toolReplies[981]?.game?.id, draftId);
+    assert.equal(toolReplies[982]?.catalogId, 'game-kit:one-hand-input');
+    assert.equal(toolReplies[982]?.projectId, draftId);
+    assert.deepEqual(toolReplies[982]?.files, ['kits/OneHandInput.js']);
+    assert.doesNotMatch(JSON.stringify(toolReplies[982]), /createOneHandInput|export function/);
+
+    const files = (await games.detail(draftId)).files.map(f => f.path);
+    assert.ok(files.includes('kits/SafeAudioKit.js'), 'reuseDraft must install runtimeKits from Kernel v2 create');
+    assert.ok(files.includes('kits/OneHandInput.js'), 'acquire_catalog must install game-kit directly onto the project');
+  } finally {
+    await service.close();
+  }
+}));

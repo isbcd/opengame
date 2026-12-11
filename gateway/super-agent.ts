@@ -1,4 +1,5 @@
 import { hasOriginalRemakeIntent } from '../shared/game-contract.ts';
+import { isGameRuntimeKitCatalogId, resolveAcquireGameKitRequest } from '../shared/game-runtime-kit.ts';
 import {
   describeExternalMcpOrigin,
   sanitizeExternalHandoff,
@@ -10409,7 +10410,11 @@ export class SuperAgentConversations {
         }
       }
     }
-    if (normalizedTool === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action))) {
+    if (
+      normalizedTool === 'openmotion_asset_manage'
+      && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action))
+      && !(args.action === 'acquire_model' && isGameRuntimeKitCatalogId(args.id))
+    ) {
       if (args.conversationId !== undefined && args.conversationId !== active.chat.id) throw new Error('Presentation must target the current conversation');
       args.conversationId = active.chat.id;
       validateInput(toolDef.inputSchema, args);
@@ -10821,6 +10826,7 @@ export class SuperAgentConversations {
                 ...(createRec.orientation !== undefined ? { orientation: createRec.orientation } : {}),
                 ...(createRec.playableAd !== undefined ? { playableAd: createRec.playableAd } : {}),
                 ...(createRec.multiplayer !== undefined ? { multiplayer: createRec.multiplayer } : {}),
+                ...(createRec.runtimeKits !== undefined ? { runtimeKits: createRec.runtimeKits } : {}),
               };
           const games = gameProjectsFor(this.store.directory);
           const draftCandidates = collectChatGameAttachments(active.chat);
@@ -10840,11 +10846,15 @@ export class SuperAgentConversations {
         if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
           // A free catalog import from chat always lands in the current conversation (the kernel route needs a
           // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          // Project-targeted runtime kit installs (`game-kit:*`) bypass this intercept and route to `callKernel`.
           const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
           validateInput(toolDef.inputSchema, catalogArgs);
           const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
-          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
-          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+          const rawCatalogId = catalogArgs.catalogId ?? params.catalogId ?? params.id;
+          if (!resolveAcquireGameKitRequest(rawCatalogId, params)) {
+            if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+            result = await this.acquireModel(active.chat.id, rawCatalogId);
+          }
         }
         if (result === undefined) {
           if (isKernelTool) {

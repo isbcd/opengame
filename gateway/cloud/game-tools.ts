@@ -33,6 +33,7 @@ import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import type { GameSelfTestReport } from '../../shared/game-contract.ts';
+import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { remixStateCustomization } from '../../shared/game-remix-inject.ts';
 import type { WorkspaceStore } from '../../workspace.ts';
 import { superAgentConversations } from '../super-agent.ts';
@@ -45,6 +46,7 @@ export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_get',
   'openmotion_game_search_game_props',
   'openmotion_game_import_game_prop',
+  'openmotion_game_install_runtime_kit',
   'openmotion_game_tune',
   'openmotion_game_customize',
   'openmotion_game_validate',
@@ -73,7 +75,16 @@ export type CloudGameCreateCall = {
   /** The game to copy; `duplicate` only. */
   sourceGameId?: string;
   /** The brief of a new game; `create` only. */
-  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string };
+  fields?: {
+    prompt?: string;
+    title?: string;
+    genre?: string;
+    style?: string;
+    setting?: string;
+    orientation?: string;
+    playableAd?: boolean;
+    runtimeKits?: GameRuntimeKitId[];
+  };
 };
 
 export type CloudGameCreated = {
@@ -641,6 +652,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await searchGameProps(call.args.query), revision };
       }
       if (tool === 'import_game_prop') return games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
+      if (tool === 'install_runtime_kit') return games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
       if (tool === 'customize') {
         if (call.args.subAction === 'get') {
           const card = await games.getRemixState(gameId);
