@@ -1079,8 +1079,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
-    onLockedResolutionClick={(_val, labelText) => {
-      openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+    onLockedResolutionClick={(_val, labelText, entryId) => {
+      openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
