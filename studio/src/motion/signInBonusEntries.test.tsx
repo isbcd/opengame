@@ -30,8 +30,8 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-const model = (modelId: string, label: string): Model => ({
-  id: 'opendesign:' + modelId, provider: 'opendesign', modelId, label, modality: 'image', mode: 'text-to-image', source: 'live', maxInputImages: 1,
+const model = (modelId: string, label: string, provider = 'opendesign'): Model => ({
+  id: provider + ':' + modelId, provider, modelId, label, modality: 'image', mode: 'text-to-image', source: 'live', maxInputImages: 1,
 });
 const catalog = {
   models: [model('gpt-image-2.6-flare', 'GPT Image 2.6 Flare'), model('nano-banana-3-lite', 'Nano Banana 3 Lite')],
@@ -100,4 +100,20 @@ it('shows no sign-in perk in the image flyout when signed in or while the accoun
     expect(banner()).toBeNull();
     expect(freeBadges()).toEqual([]);
   }
+});
+
+it('pins the OpenDesign Nano route, not a ready API key route, from the image flyout strip', async () => {
+  vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });
+  const { ImageMegaMenu } = await import('./ImageMegaMenu');
+  const navigate = vi.fn();
+  const byokCatalog = {
+    models: [model('nano-banana-3-lite', 'Nano Banana 3 Lite', 'fal'), model('nano-banana-3-lite', 'Nano Banana 3 Lite')],
+    status: { routes: {}, providers: [
+      { id: 'fal', label: 'fal.ai', available: true },
+      { id: 'opendesign', label: 'OpenDesign Cloud', available: false },
+    ] },
+  };
+  await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><ImageMegaMenu catalog={byokCatalog} destination={null} onNavigate={navigate} trackingPage="explore" openAccount={vi.fn()} /></I18nProvider>));
+  await act(async () => banner()!.querySelector('button')!.click());
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ model: 'opendesign:nano-banana-3-lite' }));
 });

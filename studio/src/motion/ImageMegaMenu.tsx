@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
 import type { Model } from '../../../shared/gateway';
@@ -10,7 +10,7 @@ import { capabilityScene, sceneDestination, studioScenes, supportsScene, type St
 import type { CreativePage } from './exploreTracking';
 import { gatewayRequest } from './gatewayClient';
 import { MEGA_MENU_DEMO_POSTERS } from './routingMeta';
-import { editImageScene, generationMenuModels, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
+import { editImageScene, generationMenuModels, imageModelBadge, imageScene, isOpenDesignProvider, type ModelFamily } from './imageMenuModels';
 import { newTrackingId } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
 import { SIGN_IN_NANO_IMAGES, hasLiveSignInPerk, isSignInNanoLabel, signInPerkText } from './signInPerks';
@@ -136,7 +136,7 @@ export function ImageMegaMenu({ catalog, destination, onNavigate, trackingPage =
   const openScene = (scene: StudioScene) => onNavigate(sceneDestination(scene, destination, pinned && supportsScene(pinned, scene) ? pinned.id : null));
   const openFeature = (scene: StudioScene) => onNavigate(sceneDestination(scene, destination, null));
 
-  async function startPerkSignIn() {
+  async function startPerkSignIn(event: MouseEvent) {
     if (account?.state === 'authorizing') {
       if (account.authorizationUrl && !account.syncing) window.open(account.authorizationUrl, '_blank', 'noopener,noreferrer');
       else openAccount?.();
@@ -149,11 +149,14 @@ export function ImageMegaMenu({ catalog, destination, onNavigate, trackingPage =
       element: 'start_sign_in',
       hook_id: 'header_signin',
       entry_id: entryId,
-      interaction_method: 'pointer',
+      interaction_method: event.detail === 0 ? 'keyboard' : 'pointer',
     });
     setSigningIn(true);
     // Continue on the image page with the Nano model selected, so the visitor can generate right after signing in.
-    onNavigate(sceneDestination(imageScene, destination, nanoFamily?.representative.id ?? null));
+    // Pin the OpenDesign account route: the perk is granted to the account, not to a user's own API key route.
+    const nanoRoute = nanoFamily && (nanoFamily.variants.find(model => model.provider === 'account')
+      ?? nanoFamily.variants.find(model => isOpenDesignProvider(model.provider)));
+    onNavigate(sceneDestination(imageScene, destination, nanoRoute?.id ?? null));
     try {
       const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', { hookId: 'header_signin', entryId });
       notifyProvidersChanged();
@@ -237,7 +240,7 @@ export function ImageMegaMenu({ catalog, destination, onNavigate, trackingPage =
           type="button"
           className="om-image-mega-bonus-cta"
           disabled={signingIn || (account?.state === 'authorizing' && account.syncing)}
-          onClick={() => void startPerkSignIn()}
+          onClick={event => void startPerkSignIn(event)}
         >
           <span>{t('Go to sign in')}</span>
           <RemixIcon name="arrow-right-line" size={13} className="om-image-mega-bonus-arrow" />
