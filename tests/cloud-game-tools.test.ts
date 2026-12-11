@@ -428,10 +428,61 @@ describe('cloud game tools', () => {
   });
 
   test('acts only on games the conversation mounts, and writes only the writable ones (OPEND-6489)', async () => {
-    await assert.rejects(tools.callGameTool(claims(), gameCall('not-mounted', 'openmotion_game_get', {}, r2)),
-      status(403, 'project_not_mounted'));
-    await assert.rejects(tools.callGameTool(claims({ chatId: 'chat-without-projects' }), call('openmotion_game_get', {}, r2)),
-      status(403, 'project_not_mounted'));
+    await assert.rejects(
+      tools.callGameTool(claims(), gameCall('not-mounted', 'openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /opendesign_project_read\(action="list", studio="game"\)/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: 'chat-without-projects' }), call('openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /0 game projects are currently mounted/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: 'chat-without-projects' }), gameCall('_outputs', 'openmotion_game_validate', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.getDesign(claims({ chatId: 'chat-without-projects' }), '_outputs'),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="design"/);
+        return true;
+      },
+    );
+    const { superAgentConversations } = await import('../gateway/super-agent.ts');
+    const convs = superAgentConversations(await storeFor(OWNER));
+    const outputsChat = await convs.create({ title: 'Generic Entry' });
+    await convs.update(outputsChat.id, { title: 'Generic Entry' });
+    const rawChat = await convs.get(outputsChat.id);
+    rawChat.remote = { outputsShelfProjectId: 'shelf-outputs-proj-99' };
+    await writeFile(
+      path.join((await storeFor(OWNER)).directory, 'super-agent', 'chats', `${outputsChat.id}.json`),
+      JSON.stringify(rawChat, null, 2),
+      'utf8',
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: outputsChat.id }), gameCall('shelf-outputs-proj-99', 'openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
     const refChat = 'chat-with-reference';
     await projects.forOwner(OWNER).add(refChat, { studio: 'game', projectId: gameId, shelfProjectId: projectId, access: 'ro' });
     const read = await tools.callGameTool(claims({ chatId: refChat }), call('openmotion_game_get', {}, r2)) as any;

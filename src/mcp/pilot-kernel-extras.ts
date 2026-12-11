@@ -853,7 +853,12 @@ export async function handlePilotPublishCloudWeb(
       entry => isPlainRecord(entry) && (entry.projectId === projectId || entry.id === projectId),
     );
     if (!isMounted) {
-      throw new CloudError('FORBIDDEN', `Game ${projectId} is not mounted in this conversation.`, {
+      const hint = projectId === '_outputs'
+        ? 'It refers to the conversation outputs folder (_outputs), not a game project. Call opendesign_project_write(action="create", studio="game", requestId=..., prompt=...) first.'
+        : mountedGames.length === 0
+          ? '0 game projects are currently mounted. Call opendesign_project_write(action="create", studio="game", requestId=..., prompt=...) first.'
+          : 'Call opendesign_project_read(action="list", studio="game") to see mounted game project IDs.';
+      throw new CloudError('FORBIDDEN', `Game ${projectId} is not mounted in this conversation. ${hint}`, {
         status: 403,
         applied: false,
         details: { legacyCode: 'project_not_mounted' },
