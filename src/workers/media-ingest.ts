@@ -449,6 +449,8 @@ export interface MediaIngestDeps {
   /** Library files in Shelf (OPEND-6234); required for library uploads, thumbnails of them and `shelf_index`. */
   readonly library?: LibraryFileStore | null;
   readonly allowDohFakeIpFallback?: boolean;
+  /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
+  readonly isFinalAttempt?: boolean;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -2110,20 +2112,34 @@ export async function handleExportArchiveJob(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Saving the export to the library failed';
     const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
+    const isPermanent = errorCode === 'ASSET_TOO_LARGE' || errorCode === 'EXPORT_NOT_FOUND' || errorCode === 'NOT_FOUND';
+    const willRetry = !isPermanent && deps.isFinalAttempt === false;
     const now = new Date();
     try {
       await deps.db
         .update(jobs)
         .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            failureStage: 'export_archive',
-            errorCode,
-            errorMessage: message,
-            terminalAt: now,
-            updatedAt: now,
-          }),
+          asUpdate(
+            jobs,
+            willRetry
+              ? {
+                  // Keep the job queued while BullMQ backs off so Studio keeps showing "Saving to Assets…" and polling.
+                  state: 'queued',
+                  stage: 'export_archive',
+                  errorCode,
+                  errorMessage: message,
+                  updatedAt: now,
+                }
+              : {
+                  state: 'failed',
+                  stage: 'failed',
+                  failureStage: 'export_archive',
+                  errorCode,
+                  errorMessage: message,
+                  terminalAt: now,
+                  updatedAt: now,
+                },
+          ),
         )
         .where(
           and(
@@ -2136,7 +2152,7 @@ export async function handleExportArchiveJob(
       // Keep the original error; the queue retry or a later save request records the failure again.
     }
     // Permanent failures cannot succeed on retry; stop BullMQ from burning the ~1h retry window.
-    if (errorCode === 'ASSET_TOO_LARGE' || errorCode === 'EXPORT_NOT_FOUND' || errorCode === 'NOT_FOUND') {
+    if (isPermanent) {
       throw Object.assign(new UnrecoverableError(message), {
         code: errorCode,
         ...(isCloudError(error) ? { status: error.status } : {}),

@@ -657,9 +657,13 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
           return true;
         }
         if (isTerminalState(latestJob.state)) {
+          const latestArchives =
+            latestJob.state === 'completed'
+              ? await loadExportArchives(deps.db, auth.workspaceId, [latestJob.id])
+              : undefined;
           await stream.writeSSE({
             event: 'progress',
-            data: JSON.stringify(formatRenderAttempt(latestJob, null)),
+            data: JSON.stringify(formatRenderAttempt(latestJob, null, latestArchives)),
           });
           finishStream();
           return true;

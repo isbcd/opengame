@@ -1774,8 +1774,8 @@
     "Untitled project": "Projeto sem título",
     "{project} · project V{version}": "{project} · projeto V{version}",
     "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} não está disponível no momento para este workspace. Usando {fallback} no lugar.",
-    "Rendered export": "Rendered export",
-    "Rendered GIF": "Rendered GIF"
+    "Rendered export": "Exportação renderizada",
+    "Rendered GIF": "GIF renderizado"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",

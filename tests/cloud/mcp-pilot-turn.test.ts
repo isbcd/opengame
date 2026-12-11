@@ -1132,6 +1132,17 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.notEqual(indexed.result.isError, true, JSON.stringify(indexed));
     assert.deepEqual(indexCalls.at(-1)?.call.paths, ['assets/hero.png']);
 
+    const missingReqId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', assetId: SAMPLE_ASSET_ID, params: { projectId: GAME_ID },
+    }, null);
+    assert.equal(missingReqId.result.isError, true);
+
+    const removedSaveAction = await callTool(app, token, 'opendesign_studio_action', {
+      studio: 'motion', action: 'export', projectId: GAME_ID, requestId: 'req-save-removed',
+      params: { subAction: 'save_to_library', jobId: '11111111-1111-4111-8111-111111111111' },
+    }, null);
+    assert.equal(removedSaveAction.result.isError, true);
+
     const urlImported = await callTool(app, token, 'opendesign_asset_write', {
       action: 'import', requestId: 'req-url-1', name: 'Cloud Sprite', params: { url: 'https://assets.example.test/sprite.png' },
     }, null);

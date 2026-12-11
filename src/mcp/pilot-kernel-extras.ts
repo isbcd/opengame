@@ -588,7 +588,7 @@ export async function handlePilotAssetWrite(
         { compatAlias: false, entrySurface: 'studio' },
       );
       const asset = isPlainRecord(detail.asset) ? detail.asset : undefined;
-      if (!asset || asset.trashed === true) {
+      if (!asset || asset.trashed === true || typeof asset.trashedAt === 'number') {
         throw new CloudError('NOT_FOUND', `Asset '${assetId}' is not available for import.`, { status: 404, applied: false });
       }
       if (!versionId) {
@@ -690,7 +690,7 @@ export async function handlePilotAssetWrite(
     }
 
     throw new ToolInputError(
-      'Cloud asset import requires params.projectId (with optional params.path/paths under assets/) or params.url (public HTTPS URL + requestId).',
+      'Cloud asset import requires assetId + params.projectId + requestId (import a library asset into a Motion project), params.projectId (with optional params.path/paths under assets/ to register mounted game assets), or params.url (public HTTPS URL + requestId).',
       'params',
       'missing',
     );

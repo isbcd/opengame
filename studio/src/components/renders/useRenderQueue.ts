@@ -156,6 +156,7 @@ export function useRenderQueue(
   const startingRef = useRef<string | null>(null);
   const [startingProject, setStartingProject] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [archivePollEpoch, setArchivePollEpoch] = useState(0);
   const historyRequest = useRef(0);
   const rechecking = useRef(false);
   // History fetch failure — distinguished from "no renders yet" so the panel
@@ -222,10 +223,11 @@ export function useRenderQueue(
     blobUrlsRef.current.clear();
   }, []);
 
-  const loadRenders = useCallback(async () => {
+  const loadRenders = useCallback(async (opts?: { silent?: boolean }) => {
     if (!projectId) return;
+    const silent = opts?.silent === true;
     const request = ++historyRequest.current;
-    setChecking(true);
+    if (!silent) setChecking(true);
     try {
       const res = await studioApiFetch(buildProjectApiPath(projectId, `/renders`));
       if (currentProject.current !== projectId || request !== historyRequest.current) return;
@@ -240,22 +242,24 @@ export function useRenderQueue(
         if (settings) sessionJobs.current.set(job.id, settings);
       }
       setJobs(previous => mergeRenderJobs(previous, incoming));
-      setLoadError(null);
-      setActionError(null);
+      if (!silent) {
+        setLoadError(null);
+        setActionError(null);
+      }
       return incoming;
     } catch (error) {
-      if (currentProject.current === projectId && request === historyRequest.current) {
+      if (!silent && currentProject.current === projectId && request === historyRequest.current) {
         setLoadError(error instanceof Error ? error.message : "Couldn't load render history. Is the studio server running?");
       }
     } finally {
-      if (currentProject.current === projectId && request === historyRequest.current) setChecking(false);
+      if (!silent && currentProject.current === projectId && request === historyRequest.current) setChecking(false);
     }
   }, [projectId, setJobs]);
 
   useEffect(() => { void loadRenders(); }, [loadRenders]);
 
   // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
-  // and activates the single list-level merged refresh timer below.
+  // and restarts the single list-level merged refresh timer below (even if an earlier poll hit its limit).
   useEffect(() => {
     if (!parallelServerExports || !projectId || typeof window === "undefined") return;
     const onArchiveUpdated = (event: Event) => {
@@ -264,19 +268,26 @@ export function useRenderQueue(
       setJobs(previous => previous.map(job =>
         (job.nativeJobId === detail.jobId || job.id === detail.jobId) ? { ...job, archive: detail.archive } : job
       ));
+      setArchivePollEpoch(epoch => epoch + 1);
     };
     window.addEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
     return () => window.removeEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
   }, [parallelServerExports, projectId, setJobs]);
 
   // Single merged refresh timer for all completed cloud exports with pending archive saves, replacing per-row polling.
-  const hasPendingArchive = parallelServerExports && jobs.some(job =>
-    !job.browserLocal
-    && job.status === "complete"
-    && (job.archive === undefined || job.archive?.state === "queued" || job.archive?.state === "running")
-  );
+  const pendingArchiveKey = parallelServerExports
+    ? jobs
+        .filter(job =>
+          !job.browserLocal
+          && job.status === "complete"
+          && (job.archive === undefined || job.archive?.state === "queued" || job.archive?.state === "running")
+        )
+        .map(job => job.id)
+        .sort()
+        .join(",")
+    : "";
   useEffect(() => {
-    if (!hasPendingArchive || !projectId) return;
+    if (!pendingArchiveKey || !projectId) return;
     let cancelled = false;
     let attempts = 0;
     const ARCHIVE_POLL_MS = 4_000;
@@ -286,14 +297,14 @@ export function useRenderQueue(
       if (cancelled) return;
       if (typeof document === "undefined" || !document.hidden) {
         attempts += 1;
-        await loadRenders();
+        await loadRenders({ silent: true });
       }
       if (!cancelled && attempts < ARCHIVE_POLL_LIMIT) {
         timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
       }
     };
     const onVisibility = () => {
-      if (!cancelled && typeof document !== "undefined" && !document.hidden) void loadRenders();
+      if (!cancelled && typeof document !== "undefined" && !document.hidden) void loadRenders({ silent: true });
     };
     timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
@@ -302,7 +313,7 @@ export function useRenderQueue(
       if (timer) clearTimeout(timer);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [hasPendingArchive, projectId, loadRenders]);
+  }, [pendingArchiveKey, archivePollEpoch, projectId, loadRenders]);
 
   const recheckRender = useCallback(async (jobId?: string) => {
     if (!projectId || rechecking.current) return;
