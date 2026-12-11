@@ -6,12 +6,15 @@ import { I18nProvider } from '../i18n/I18n';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
-import { BlackFridayTopBanner, HAPPYWAN_BANNER_STARTS_AT, resetBlackFridayImpression } from './BlackFridayTopBanner';
+import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { ExploreBlackFridayHero, resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import campaignUi from '../i18n/campaign-ui.json';
-import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, YEAR_END_CAMPAIGN_PREVIEW_KEY, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, resolveSettingsAttribution } from './entitlementAttribution';
 import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
+import { setMotionSignedIn } from './trackingContext';
+import { resetPendingUpgradeSignIn } from './upgradeRouting';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 
@@ -24,7 +27,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   // Inside the campaign window unless a test moves the clock.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   // Keep account status reads local to the test; individual cases override this response as needed.
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
@@ -41,15 +44,15 @@ const stripProductPrefix = (value: string) => currentProductId() === 'opengame' 
 const entryIdPattern = () => currentProductId() === 'opengame' ? /^opengame-[0-9a-f-]{36}$/ : /^[0-9a-f-]{36}$/;
 
 it('builds a Pricing link that carries the 4D od_* attribution without utm_* params', () => {
-  const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-11-22T00:00:00Z')));
+  const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z')));
   expect(url.origin + url.pathname).toBe('https://open-design.ai/zh/pricing/');
   expect(Object.fromEntries(url.searchParams)).toEqual({
     od_origin: currentProductId(),
     od_entry_source: 'bf_banner',
     od_entry_id: attributedEntryId('7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11'),
-    od_entry_at: '2026-11-22T00:00:00.000Z',
+    od_entry_at: '2026-12-15T00:00:00.000Z',
     od_placement_id: 'gui__studio__header__all',
-    od_campaign_id: 'black_friday_2026',
+    od_campaign_id: 'year_end_2026',
   });
   expect(url.searchParams.has('utm_source')).toBe(false);
   expect(url.searchParams.has('utm_medium')).toBe(false);
@@ -71,7 +74,8 @@ it('reports one banner impression per page load and joins each claim click to it
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
   expect(tracked().filter(row => row.event === 'surface_view')).toEqual([
-    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026', hook_id: 'bf_banner' } },
+    { event: 'surface_view', properties: { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026', hook_id: 'bf_banner',
+      entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/), touchpoint_id: 'ye_03', plan_tier: 'unknown', plan_billing_cycle: 'unknown' } },
   ]);
 
   const cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
@@ -81,11 +85,11 @@ it('reports one banner impression per page load and joins each claim click to it
   expect(params(cta.href).get('od_origin')).toBe(currentProductId());
   expect(params(cta.href).get('od_entry_source')).toBe('bf_banner');
   expect(params(cta.href).get('od_placement_id')).toBe('gui__studio__header__all');
-  expect(params(cta.href).get('od_campaign_id')).toBe('black_friday_2026');
+  expect(params(cta.href).get('od_campaign_id')).toBe('year_end_2026');
   expect(params(cta.href).has('utm_source')).toBe(false);
   await act(async () => { cta.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   const click = tracked().find(row => row.event === 'ui_click')!.properties;
-  expect(click).toMatchObject({ page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(firstEntry!) });
+  expect(click).toMatchObject({ page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'year_end_2026', entry_id: stripProductPrefix(firstEntry!) });
   expect(params(cta.href).get('od_entry_id')).not.toBe(firstEntry);
 
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="关闭活动 Banner"]')!.click());
@@ -104,29 +108,53 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   expect(params(link.href).get('od_placement_id')).toBe('gui__studio__header__all');
   expect(params(link.href).has('utm_source')).toBe(false);
   await act(async () => { link.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
-  expect(tracked()).toEqual([{ event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(entry!) }) }]);
+  // Touchpoint 02: one click and one exposure; the exposure waits for the account read, which here lands after the click.
+  expect(tracked()).toEqual(expect.arrayContaining([
+    { event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'year_end_2026', entry_id: stripProductPrefix(entry!), touchpoint_id: 'ye_02' }) },
+    // Same entry as the click, though the exposure reports after the click rotated the link's id.
+    { event: 'surface_view', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'pricing_entry', campaign_id: 'year_end_2026', touchpoint_id: 'ye_02', plan_tier: 'guest', entry_id: stripProductPrefix(entry!) }) },
+  ]));
+  expect(tracked()).toHaveLength(2);
 });
 
 it('registers every reported campaign event in the closed schema', () => {
   const id = '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11';
   for (const [event, properties] of [
-    ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'black_friday_2026' }],
-    ['ui_click', { page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'black_friday_2026', entry_id: id, interaction_method: 'pointer' }],
-    ['ui_click', { page_name: 'studio', area: 'campaign_banner', element: 'close_banner', campaign_id: 'black_friday_2026', interaction_method: 'keyboard' }],
-    ['ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: id, interaction_method: 'pointer' }],
+    ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', campaign_id: 'year_end_2026' }],
+    ['ui_click', { page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', campaign_id: 'year_end_2026', entry_id: id, interaction_method: 'pointer' }],
+    ['ui_click', { page_name: 'studio', area: 'campaign_banner', element: 'close_banner', campaign_id: 'year_end_2026', interaction_method: 'keyboard' }],
+    ['ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'year_end_2026', entry_id: id, interaction_method: 'pointer' }],
   ] as const) expect(validProperties(studioEvents, event, properties)).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'cyber_monday' })).toBe(false);
 });
 
+it('sends an entry-owned campaign id on the Pricing link regardless of the campaign window', () => {
+  const yearEnd = { campaignId: 'year_end_2026', at: new Date(BLACK_FRIDAY_ENDS_AT + 86_400_000) };
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', yearEnd)).get('od_campaign_id')).toBe('year_end_2026');
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', { ...yearEnd, at: new Date(BLACK_FRIDAY_STARTS_AT) })).get('od_campaign_id')).toBe('year_end_2026');
+  // Without an entry-owned id, links in the Year-End window (`blackFridayActive`) carry the Year-End campaign.
+  expect(params(campaignPricingUrl('en', 'opengame_explore_bf_hero', 'x', new Date(BLACK_FRIDAY_STARTS_AT))).get('od_campaign_id')).toBe('year_end_2026');
+});
+
 it('shows the campaign only inside its window and drops campaign fields afterwards', async () => {
-  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-11-21T18:00:00+08:00'));
+  expect(BLACK_FRIDAY_STARTS_AT).toBe(Date.parse('2026-12-10T17:00:00+08:00'));
+  expect(BLACK_FRIDAY_ENDS_AT).toBe(Date.parse('2027-01-02T00:00:00+08:00'));
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);
   expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT)).toBe(true);
-  expect(blackFridayActive(Date.parse('2026-11-25T12:00:00+08:00'))).toBe(true);
+  expect(blackFridayActive(Date.parse('2026-12-25T12:00:00+08:00'))).toBe(true);
+  expect(blackFridayActive(Date.parse('2027-01-01T23:59:59+08:00'))).toBe(true);
   expect(blackFridayActive(BLACK_FRIDAY_ENDS_AT - 1)).toBe(true);
   expect(blackFridayActive(BLACK_FRIDAY_ENDS_AT)).toBe(false);
   expect(params(campaignPricingUrl('en', 'openmotion_header_pricing', 'x', new Date(BLACK_FRIDAY_ENDS_AT))).has('od_campaign_id')).toBe(false);
   expect(params(campaignPricingUrl('en', 'openmotion_header_pricing', 'x', new Date(BLACK_FRIDAY_ENDS_AT))).has('utm_campaign')).toBe(false);
+
+  // Early preview flag enables live campaign preview before scheduled launch without affecting explicit timestamps.
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
+  expect(blackFridayActive()).toBe(false);
+  localStorage.setItem(YEAR_END_CAMPAIGN_PREVIEW_KEY, '1');
+  expect(blackFridayActive()).toBe(true);
+  expect(blackFridayActive(BLACK_FRIDAY_STARTS_AT - 1)).toBe(false);
+  localStorage.removeItem(YEAR_END_CAMPAIGN_PREVIEW_KEY);
 
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
@@ -153,13 +181,14 @@ it('localizes the banner and the Pricing label in every supported language', () 
   for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
     const messages = campaignUi[locale];
     act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /><PricingEntry trackingPage="studio" /></I18nProvider>));
-    expect(container.textContent).toContain(messages['Claim offer']);
-    expect(container.textContent).toContain(messages['Unlimited Magi-2, Seedream 5.5, DeepSeek v4.1 Flash & more']);
-    expect(container.querySelector('aside')!.getAttribute('aria-label')).toBe(messages['Black Friday campaign banner']);
+    expect(container.textContent).toContain(messages['Claim now']);
+    expect(container.textContent).toContain(messages['Year-End Sale up to 60% off! ']);
+    expect(container.textContent).toContain(messages['10 flagships incl. Nano3, Magi-2 & HappyWan — up to 365d unlimited']);
+    expect(container.querySelector('aside')!.getAttribute('aria-label')).toBe(messages['Year-End campaign banner']);
     // Signed out (the account request fails here): the entry is the localized Pricing label.
     const pricing = [...container.querySelectorAll('a[href*="pricing"]')].at(-1)!;
     expect(pricing.textContent).toContain(messages.Pricing);
-    expect(pricing.getAttribute('aria-label')).toBe(messages['Pricing · Black Friday up to 50% off'].replace(/^Pricing/, messages.Pricing));
+    expect(pricing.getAttribute('aria-label')).toBe(messages['{label} · Year-End up to 60% off'].replace('{label}', messages.Pricing));
   }
 });
 
@@ -167,9 +196,9 @@ it('drops the Pricing badge and campaign fields when the campaign ends while the
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT - 30_000);
   render(<PricingEntry trackingPage="studio" />);
-  expect(container.textContent).toContain('50% OFF');
+  expect(container.textContent).toContain('-60%');
   await act(async () => { vi.advanceTimersByTime(60_000); });
-  expect(container.textContent).not.toContain('50% OFF');
+  expect(container.textContent).not.toContain('-60%');
   const link = container.querySelector<HTMLAnchorElement>('a')!;
   link.addEventListener('click', event => event.preventDefault());
   await act(async () => { link.click(); });
@@ -185,46 +214,44 @@ it('keeps a dismissal for the day in the page when storage is unavailable', () =
   setItem.mockRestore();
 });
 
-it('keeps the Pricing entry with localized Free credits badge before the campaign starts', () => {
+it('keeps the Pricing entry plain without promo or Free credits badge before the campaign starts', () => {
   vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
   render(<PricingEntry trackingPage="studio" />);
   expect(container.textContent).not.toContain('50% OFF');
-  expect(container.textContent).toContain(campaignUi['zh-CN']['Free credits']);
+  expect(container.textContent).not.toContain('-60%');
+  expect(container.textContent).not.toContain(campaignUi['zh-CN']['Free credits']);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('od_campaign_id')).toBe(false);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('utm_campaign')).toBe(false);
   act(() => root.render(<I18nProvider key="en" initialLocale="en"><PricingEntry trackingPage="studio" /></I18nProvider>));
-  expect(container.textContent).toContain('Free credits');
-  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
-    act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><PricingEntry trackingPage="studio" /></I18nProvider>));
-    expect(container.textContent).toContain(campaignUi[locale]['Free credits']);
-  }
+  expect(container.textContent).not.toContain('Free credits');
+  expect(container.textContent).toContain('Pricing');
 });
 
-it('repeats a 12-hour countdown anchored at 2026-11-21 18:00 +08:00 and expires after 2026-12-11 23:59:59 +08:00', async () => {
-  expect(readBlackFridayCountdown(Date.parse('2026-11-21T18:00:00+08:00'))).toEqual({
+it('repeats a 12-hour countdown anchored at 2026-12-10 17:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T17:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T00:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T23:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T05:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T04:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T06:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T05:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-11-22T18:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T17:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T18:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2027-01-01T18:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T23:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2027-01-01T23:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
 
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(Date.parse('2026-12-11T23:59:58+08:00'));
+  vi.setSystemTime(Date.parse('2027-01-01T23:59:58+08:00'));
   const onExpire = vi.fn();
   render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} onExpire={onExpire} />);
   const timeEl = container.querySelector('time')!;
@@ -239,27 +266,13 @@ it('repeats a 12-hour countdown anchored at 2026-11-21 18:00 +08:00 and expires 
   expect(onExpire).toHaveBeenCalledOnce();
 });
 
-it('activates the Explore Black Friday hero from 2026-11-25 20:00 +08:00 until 2026-12-11 23:59:59 +08:00 with a 12h rolling countdown', async () => {
+it('keeps the legacy Explore Black Friday hero window retired', () => {
   expect(BLACK_FRIDAY_HERO_STARTS_AT).toBe(Date.parse('2026-11-25T20:00:00+08:00'));
   expect(BLACK_FRIDAY_HERO_ENDS_AT).toBe(Date.parse('2026-12-12T00:00:00+08:00'));
   expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT - 1)).toBe(false);
-  expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT)).toBe(true);
-  expect(blackFridayHeroActive(Date.parse('2026-12-11T23:59:59+08:00'))).toBe(true);
+  expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_STARTS_AT)).toBe(false);
+  expect(blackFridayHeroActive(Date.parse('2026-12-11T23:59:59+08:00'))).toBe(false);
   expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_ENDS_AT)).toBe(false);
-
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(Date.parse('2026-12-11T23:59:58+08:00'));
-  const onExpire = vi.fn();
-  render(<ExploreBlackFridayHero onExpire={onExpire} />);
-  const timeEl = container.querySelector('time')!;
-  expect(timeEl.getAttribute('datetime')).toBe('PT00H00M01S');
-
-  await act(async () => { vi.advanceTimersByTime(1000); });
-  expect(timeEl.getAttribute('datetime')).toBe('PT00H00M00S');
-  expect(onExpire).not.toHaveBeenCalled();
-
-  await act(async () => { vi.advanceTimersByTime(1000); });
-  expect(onExpire).toHaveBeenCalledOnce();
 });
 
 it('localizes the Explore Black Friday hero across all 10 non-English locales with script-aware layout hooks', () => {
@@ -371,14 +384,38 @@ it('arms the checkout-return refresh again when the plans dialog opens after a g
   }
 });
 
-it('reads Upgrade once the visitor is signed in, on any plan', async () => {
+it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-End entry for Ultra', async () => {
   for (const plan of ['free', 'plus']) {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan, user: { email: 'ada@example.com' } })));
     await act(async () => { root.render(<I18nProvider key={plan} initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const link = container.querySelector('a')!;
     expect(link.textContent).toContain('升级');
-    expect(link.getAttribute('aria-label')).toBe('升级 · 黑五特惠年付低至 5 折');
+    expect(link.getAttribute('aria-label')).toBe('升级 · 年终特惠低至 4 折');
+    vi.unstubAllGlobals();
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ada@example.com' } })));
+  await act(async () => { root.render(<I18nProvider key="ultra" initialLocale="en"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const ultraLink = container.querySelector('a')!;
+  expect(ultraLink.getAttribute('data-campaign')).toBe('standard');
+  expect(ultraLink.getAttribute('aria-label')).toBe('Pricing');
+  expect(ultraLink.textContent).toBe('Pricing');
+  expect(ultraLink.textContent).not.toContain('-60%');
+  vi.unstubAllGlobals();
+});
+
+it('falls back to neutral Pricing for signed-in Free–Max accounts outside the campaign window', async () => {
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'plus', user: { email: 'ada@example.com' } })));
+  try {
+    await act(async () => { root.render(<I18nProvider key="off-season" initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const link = container.querySelector('a')!;
+    expect(link.getAttribute('data-campaign')).toBe('standard');
+    expect(link.textContent).toBe('定价');
+    expect(link.getAttribute('aria-label')).toBe('定价');
+  } finally {
     vi.unstubAllGlobals();
   }
 });
@@ -427,17 +464,97 @@ it('carries remembered game_id or template_id into Pricing URL, plans attributio
   }
 });
 
-it('adds the Happywan launch line to the banner from 2026-12-08 00:10 Beijing time', () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+it('renders the Year-End top banner copy and dismisses via close button', async () => {
+  const onClose = vi.fn();
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={onClose} />);
+  expect(container.textContent).toContain('年终狂欢低至 4 折！');
+  expect(container.textContent).toContain('10 款旗舰最高 365 天无限用（Nano3、Magi-2、HappyWan 等）');
+  expect(container.textContent).toContain('立即领取');
+  const close = container.querySelector<HTMLButtonElement>('button[aria-label]')!;
+  await act(async () => { close.click(); });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('hides the Year-End top banner for Ultra subscribers', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ultra@example.com' } })));
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+});
+
+it('sends component-owned permanent surfaces on the real header and sidebar links without changing the billing tuple', async () => {
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/settings/account/login')) return Response.json({ state: 'signed-in' });
+    if (url.endsWith('/settings/account/subscription')) return Response.json({ opened: true });
+    return Response.json({ state: 'signed-out' });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  // The same PricingEntry component keeps the header meaning even in its narrow sidebar layout.
+  render(<>
+    <PricingEntry trackingPage="studio" layout="header" />
+    <PricingEntry trackingPage="studio" layout="sidebar" />
+    <SidebarUpgradeCard trackingPage="studio" />
+  </>);
+  const links = () => [
+    container.querySelector<HTMLAnchorElement>('a[data-layout="header"]')!,
+    container.querySelector<HTMLAnchorElement>('a[data-layout="sidebar"]')!,
+    container.querySelector<HTMLAnchorElement>('section a')!,
+  ];
   try {
-    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT - 1_000);
-    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
-    expect(container.textContent).not.toContain('上新 Happywan');
-    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT);
-    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
-    expect(container.textContent).toContain(' · 上新 Happywan · 会员低至5折');
-    expect([...container.querySelectorAll('b')].map(node => node.textContent)).toContain('Happywan');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    for (const [index, surface, type, button, detail] of [
+      [0, 'header', 'click', 0, 0],
+      [1, 'header', 'auxclick', 1, 1],
+      [2, 'sidebar', 'click', 0, 0],
+      [2, 'sidebar', 'auxclick', 1, 1],
+    ] as const) {
+      const link = links()[index]!;
+      const original = params(link.href);
+      const id = stripProductPrefix(original.get('od_entry_id')!);
+      expect(original.get('od_entry_source')).toBe('header_pricing');
+      expect(original.get('od_placement_id')).toBe('gui__studio__header__all');
+      expect(original.has('pricing_surface')).toBe(false);
+      setMotionSignedIn(false);
+      fetcher.mockClear();
+      await act(async () => {
+        link.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button, detail }));
+        await new Promise(resolve => setTimeout(resolve, 10));
+      });
+      const query = fetcher.mock.calls.find(([url]) => url.includes('/settings/account?pricing_hook_id='))?.[0];
+      expect(query).toBeDefined();
+      expect(Object.fromEntries(new URLSearchParams(query!.split('?')[1]))).toEqual({
+        pricing_hook_id: 'header_pricing', pricing_entry_id: id, pricing_surface: surface, pricing_campaign_state: 'inactive',
+      });
+      for (const endpoint of ['/settings/account/login', '/settings/account/subscription']) {
+        const request = fetcher.mock.calls.find(([url]) => url.endsWith(endpoint));
+        expect(request).toBeDefined();
+        expect(JSON.parse(request![1]!.body as string)).toEqual({ hookId: 'header_pricing', entryId: id, studioId: 'header', modality: 'all' });
+      }
+      expect(params(links()[index]!.href).get('od_entry_id')).not.toBe(original.get('od_entry_id'));
+    }
+    // A collapsed sidebar card remains the sidebar surface, not the header.
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-sidebar-upgrade-control]')!.click(); });
+    expect(container.querySelector('section')?.getAttribute('data-collapsed')).toBe('true');
+    setMotionSignedIn(false);
+    fetcher.mockClear();
+    await act(async () => {
+      links()[2]!.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('pricing_surface=sidebar&pricing_campaign_state=inactive'))).toBe(true);
+    localStorage.setItem(YEAR_END_CAMPAIGN_PREVIEW_KEY, '1');
+    setMotionSignedIn(false);
+    fetcher.mockClear();
+    await act(async () => {
+      links()[0]!.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('pricing_surface=header&pricing_campaign_state=preview'))).toBe(true);
   } finally {
-    vi.useRealTimers();
+    resetPendingUpgradeSignIn();
+    setMotionSignedIn(undefined);
   }
 });

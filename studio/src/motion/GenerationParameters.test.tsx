@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters } from './GenerationParameters';
@@ -9,7 +9,10 @@ import type { Model } from '../../../shared/gateway';
 import { toastErrorMessage } from '../components/ui/toastErrorMessage';
 import { languages, translate } from '../i18n/messages';
 import { ResizablePane, readPaneWidth } from './ResizablePane';
+import { BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+const sentEvents = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>);
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sentEvents.push([event, properties]); return 'queued'; }) }));
 it('merges advanced JSON and explicit typed controls, preserving native booleans and numbers', () => {
   expect(requestParameters({ advanced: '{"duration":8,"generate_audio":false,"seed":42}', values: { duration: 5 } })).toEqual({ duration: 5, generate_audio: false, seed: 42 });
   expect(() => requestParameters({ advanced: '[]', values: {} })).toThrow();
@@ -230,6 +233,43 @@ const gptImage2ProfiledModel: Model = (() => {
   return { ...base, generationOptions: generationOptions(base) };
 })();
 
+it('edits ratio, compatible resolution and count in the same image settings panel', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  function Harness() {
+    const [draft, setDraft] = useState(emptyParameters);
+    const [count, setCount] = useState(1);
+    return <GenerationParameters layout="image-dock" model={gptImage2ProfiledModel} draft={draft} onChange={setDraft}
+      batchCount={count} onBatchCountChange={setCount} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger')!;
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 16:9, 2K, x1');
+    await act(async () => trigger.click());
+    const panel = document.querySelector('.om-image-settings-popover')!;
+    const options = (name: string) => [...panel.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button`)];
+    const pick = async (name: string, text: string) =>
+      act(async () => options(name).find(button => button.textContent === text)!.click());
+    for (const name of ['Aspect ratio', 'Resolution', 'Output count']) {
+      const section = panel.querySelector(`[role="group"][aria-label="${name}"]`)!.closest('.om-image-setting')!;
+      expect(section.querySelector('.om-image-setting-head')?.textContent).toBe(name);
+    }
+    expect(options('Resolution').map(button => button.textContent)).toEqual(['2K']);
+    await pick('Aspect ratio', '1:1');
+    await pick('Resolution', '1K');
+    await pick('Output count', '3');
+    expect(document.querySelector('.om-image-settings-popover')).toBe(panel);
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 1:1, 1K, x3');
+    await pick('Aspect ratio', '16:9');
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 16:9, 2K, x3');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
 const seedanceQuickPickerModel: Model = (() => {
   const base: Model = {
     id: 'account:doubao-seedance-2-5-260628',
@@ -379,5 +419,35 @@ it('clears stale popover state when a quick picker field disappears and later re
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it('passes the Year-End resolution hint entry from its exposure through its click to the resolution gate', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  sentEvents.length = 0;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  try {
+    await act(async () => root.render(
+      <GenerationParameters model={gptImage2ProfiledModel} draft={emptyParameters} appearance="boxed"
+        isLockedResolution={value => value === '2k'} onLockedResolutionClick={onLocked} onChange={vi.fn()} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
+    expect(hint).not.toBeNull();
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')?.[1];
+    expect(view).toMatchObject({ area: 'generation_params', element: 'upgrade', hook_id: 'studio_res_gate', entry_id: expect.any(String) });
+    await act(async () => hint!.click());
+    const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')?.[1];
+    expect(click).toMatchObject({ element: 'open_upgrade', entry_id: view!.entry_id });
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
   }
 });

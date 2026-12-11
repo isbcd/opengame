@@ -185,11 +185,9 @@ test('hasOriginalRemakeIntent routes commercial/IP/de-templating requests away f
     assert.equal(hasOriginalRemakeIntent(negative, { isTemplateContext: true }), false, `Expected false for: ${negative}`);
   }
 
-  // Global System Prompts must stay slim (thin 1-sentence pointer, not bloated multi-stage instructions)
   for (const prompt of [SUPER_AGENT_INSTRUCTIONS, CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
-    assert.match(prompt, /(?:opendesign|openmotion):\/\/workflow\/game\/remake/);
-    assert.match(prompt, /never edit copied template files in place/i);
-    assert.doesNotMatch(prompt, /scripts\/audit-original-remake\.mjs/);
+    assert.match(prompt, /<skill name="game"/);
+    assert.doesNotMatch(prompt, /workflow\/game\/remake|scripts\/audit-original-remake\.mjs/);
   }
 
   const workspace = await mkdtemp(path.join(tmpdir(), 'om-remake-route-'));
@@ -594,6 +592,41 @@ export function runBadRuntime() {
   const safeCommentReport = await auditOriginalRemake({ targetDir: commentOnlyDir, includeTemplates: false });
   assert.equal(safeCommentReport.passed, true, JSON.stringify(safeCommentReport.checks.filter(c => !c.passed), null, 2));
   assert.equal(safeCommentReport.checks.find(c => c.id === 'platform-review-readiness')?.passed, true);
+
+  // 8e. Strictly non-entity HUD toggle icons (mute, lock, replay, check/cross) must not false-positive raw-emoji-sprite-slop,
+  // while trophy/medal emojis used as board tiles/sprites MUST still fail.
+  const uiGlyphOnlyDir = path.join(sandbox, 'ui-glyph-controls-only');
+  await createCleanProject(uiGlyphOnlyDir);
+  await writeFile(
+    path.join(uiGlyphOnlyDir, 'src/hud.js'),
+    'export const CONTROLS = { mute: "🔇", sound: "🔊", lock: "🔒", retry: "🔁", ok: "✅", close: "❌" };\n',
+    'utf8',
+  );
+  const uiGlyphReport = await auditOriginalRemake({
+    targetDir: uiGlyphOnlyDir,
+    includeTemplates: false,
+    triage: true,
+    disableImageDHash: true,
+  });
+  const uiGlyphPlatform = uiGlyphReport.checks.find(c => c.id === 'platform-review-readiness');
+  assert.equal(uiGlyphPlatform?.passed, true, 'Standard HUD toggle symbols should not trip raw-emoji-sprite-slop');
+
+  const medalTileDir = path.join(sandbox, 'medal-emoji-tiles');
+  await createCleanProject(medalTileDir);
+  await writeFile(
+    path.join(medalTileDir, 'src/board.js'),
+    'export const TILES = ["🏆", "🥇", "🥈", "🥉"];\nexport function draw(ctx) { TILES.forEach((t, i) => ctx.fillText(t, i * 32, 32)); }\n',
+    'utf8',
+  );
+  const medalTileReport = await auditOriginalRemake({
+    targetDir: medalTileDir,
+    includeTemplates: false,
+    triage: true,
+    disableImageDHash: true,
+  });
+  const medalTilePlatform = medalTileReport.checks.find(c => c.id === 'platform-review-readiness');
+  assert.equal(medalTilePlatform?.passed, false, 'Trophy/medal emojis used as tiles must still trigger raw-emoji-sprite-slop');
+  assert.ok(medalTilePlatform?.findings.some(f => f.rule === 'raw-emoji-sprite-slop'));
 
   // Verify --refresh-hashes updates declared entry sha256 cleanly and does NOT approve undeclared files
   await writeFile(path.join(commentOnlyDir, 'src/main.js'), safeCommentJs + 'export const v = 2;\n', 'utf8');
@@ -1106,6 +1139,31 @@ test('GameProjects.complianceAudit & MCP motion_game_compliance_audit scope Chin
   assert.equal(chinaEnglishAudit.status, 'needs-compliance');
   assert.equal(chinaEnglishAudit.passed, false);
   assert.ok(chinaEnglishAudit.reasons.includes('missing-health-game-notice'));
+
+  // 1b. Multiple platform technical findings must NOT truncate out China store findings
+  const mixedGame = await service.create({
+    prompt: 'Mixed issues game',
+    genre: 'casual',
+    style: null,
+    setting: null,
+    multiplayer: false,
+    orientation: 'landscape',
+  });
+  await service.write(mixedGame.game.id, [
+    {
+      path: 'index.html',
+      content: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mixed</title></head><body><button id="s">Coming soon</button><canvas id="game"></canvas><script type="module" src="./src/main.js"></script></body></html>',
+    },
+    {
+      path: 'src/main.js',
+      content: 'export function run(x) { eval(x); new Function("return 1")(); document.write("hi"); alert("yo"); return ["🍎","🍊","🍋","🍇"]; }\n',
+    },
+  ]);
+  const mixedChinaAudit = await service.complianceAudit(mixedGame.game.id, { chinaStore: true });
+  assert.equal(mixedChinaAudit.status, 'needs-compliance');
+  assert.ok(mixedChinaAudit.reasons.includes('raw-emoji-sprite-slop'));
+  assert.ok(mixedChinaAudit.reasons.includes('missing-health-game-notice'), 'China findings must not be truncated by 4+ technical findings');
+  assert.ok(mixedChinaAudit.reasons.includes('missing-cadpa-age-rating'));
 
   // 2. Clean scratch game WITH China store compliance passes BOTH default and chinaStore: true
   const chinaCleanGame = await service.create({

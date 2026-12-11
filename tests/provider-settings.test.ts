@@ -13,16 +13,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fixture } from './fixtures.ts';
 import { gatewayFor, ModelGateway } from '../gateway/service.ts';
 import { ProviderConnections, connectionBaseUrl } from '../gateway/connections.ts';
-import { AccountRequestError, OpenDesignAccount, startIpv4ConnectProxy, systemBrowserCommand, type SignInRecord } from '../gateway/account.ts';
+import { AccountRequestError, OpenDesignAccount, startIpv4ConnectProxy, systemBrowserCommand, type SignInRecord, type SignInStartRecord } from '../gateway/account.ts';
 import { productionApi } from '../gateway/opendesign.ts';
 import { accountDirectory, sharedAccountDirectory } from '../gateway/account-directory.ts';
 import { connectorAdvice, connectorPackage, ConnectorUnavailable, connectorVersion, findNpmCli, installConnector, manualInstallCommand, npmCliCandidates } from '../gateway/account-connector.ts';
-import { createTracker, validProperties } from '../tracking/core.ts';
+import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
 import { createPosthogSender } from '../tracking/node.ts';
 import { omEvents } from '../tracking/events.ts';
 import { providerDirectory, setDefaultModel } from '../gateway/settings.ts';
 import { mediaUse } from '../gateway/media-use.ts';
-import { preflightAssetCapabilityGenerate } from '../gateway/capability-center.ts';
+import { capabilityRun, preflightAssetCapabilityGenerate } from '../gateway/capability-center.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { Phase1Service } from '../phase1.ts';
 import { handler as serverHandler } from '../server.ts';
@@ -33,6 +33,24 @@ import { attributedEntryId, currentProductId, PRODUCT_ID } from '../shared/produ
 import { providerAdapters } from '../gateway/providers.ts';
 import { transport } from './http.ts';
 import { callTool } from '../mcp.ts';
+import {
+  ACCOUNT_NOT_ENTITLED_MESSAGE,
+  accountNotEntitledMessage,
+  classifyMonetizationGateError,
+  hasReadyOpenDesignMediaProvider,
+  isAccountMediaPlanBlocked,
+  isAccountPlanNotIncluded,
+  isOpenDesignMonetizationProvider,
+  isStructuredGateErrorCode,
+  isUnifiedCloudGateway,
+  needsUnifiedCloudMediaUpgrade,
+  resolveAccountMediaPrompt,
+} from '../shared/monetization-gate.ts';
+import {
+  SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE,
+  SUPER_AGENT_LOW_BALANCE_ERROR_RE,
+  SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE,
+} from '../shared/super-agent.ts';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=', 'base64');
 const binary = fileURLToPath(new URL('./fixtures/account-cli.mjs', import.meta.url));
@@ -87,7 +105,7 @@ function mediaTransport(directory: string) {
       }
       assert.ok(url.startsWith(`${productionApi}/api/v1/media/`), `unexpected URL: ${url}`);
       const apiPath = url.slice(`${productionApi}/api/v1/media`.length);
-      if (method === 'GET' && apiPath === '/models?include_audio=true&expand=schema') {
+      if (method === 'GET' && apiPath === '/models?include_audio=true') {
         const scenario = await readMode();
         if (['billing-free', 'billing-topup', 'billing-malformed', 'billing-go', 'billing-missing'].includes(scenario)) {
           return Response.json({ models: [] });
@@ -176,6 +194,11 @@ function mediaTransport(directory: string) {
   };
 }
 
+function setTestEnv(t: import('node:test').TestContext, name: string, value: string) {
+  const previous = process.env[name];
+  process.env[name] = value;
+  t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+}
 async function until(check: () => Promise<boolean>) { for (let n = 0; n < 500; n++) { if (await check()) return; await delay(20); } throw new Error('Fixture timed out'); }
 async function finish(store: any, id: string) { const g = gatewayFor(store); await g.tick(); await Promise.all([...g.active.values()].map(task => task.done)); return g.getJob(id); }
 async function signIn(account: OpenDesignAccount, apiUrl?: string) {
@@ -488,7 +511,7 @@ test('signed-in accounts expose built-in audio fallbacks when omitted by the rem
   // A live catalogue entry with enabled=false must suppress the built-in fallback.
   const disabled = new OpenDesignAccount(store.directory, {
     fetcher: (async (input: any) => {
-      assert.equal(String(input), `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`);
+      assert.equal(String(input), `${productionApi}/api/v1/media/models?include_audio=true`);
       return Response.json({ models: [{ model: 'elevenlabs-music-v2', kind: 'audio_music', enabled: false }] });
     }) as Fetcher,
     run: async args => {
@@ -809,6 +832,156 @@ test('cancelling account authorization cannot register a provider from a late co
   assert.equal(cancelled.state, 'signed-out'); assert.equal(cancelled.errorCode, undefined); assert.equal(await account.identity(), undefined); account.close();
 }));
 
+test('sign-in setup write failure preserves existing credentials, stays local during cooldown, and never starts the connector', {
+  // Replacing a directory with a file reports different error codes on Windows.
+  skip: process.platform === 'win32',
+}, t => fixture(async store => {
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [], logs: string[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, rapidFailureThresholdMs: 60_000, rapidFailureCooldownMs: 60_000,
+    log: line => logs.push(line), track: record => records.push(record), trackStart: record => starts.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.home, { recursive: true });
+  const config = path.join(account.home, 'config.json');
+  const existing = JSON.stringify({ profiles: { prod: { pendingLogin: { marker: 'private-fixture' } } } });
+  await writeFile(config, existing);
+  // A directory at the session file path makes the atomic rename fail, even when tests run as root.
+  await mkdir(path.join(account.root, 'session.json'));
+  for (let n = 0; n < 2; n++) {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+  }
+  const failed = await account.summary();
+  assert.equal(failed.errorCode, 'local_storage_unavailable');
+  assert.equal(failed.attempt?.storageFailureReason, 'local_storage_invalid_path');
+  assert.match(failed.error!, /account path is unavailable or invalid/);
+  assert.equal((await account.login()).error, failed.error);
+  assert.equal(await readFile(config, 'utf8'), existing);
+  await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  assert.equal(records.length, 2);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
+  for (const record of records) {
+    assert.equal(record.error_code, 'local_storage_unavailable');
+    assert.equal(record.failure_reason, 'local_storage_invalid_path');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify({ records, logs }), /private-fixture|session\.json/);
+}));
+
+test('sign-in reports a permission failure when it cannot create the credentials directory', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, log: () => {}, track: record => records.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.root, { mode: 0o500 });
+  try {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.match(failed.error!, /folder is writable/);
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    await assert.rejects(stat(account.home), { code: 'ENOENT' });
+    await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('sign-in reports local storage failure if the session marker cannot be saved after credential persistence', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  // The connector can still write credentials in its own subdirectory, but not the session marker in the parent.
+  await chmod(account.root, 0o500);
+  try {
+    await writeFile(path.join(account.home, 'authorize'), 'yes');
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.state, 'signed-out');
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.equal(failed.attempt?.receipt, 'accepted');
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    assert.equal(await account.identity(), undefined);
+    assert((await stat(path.join(account.home, 'config.json'))).isFile(), 'persisted credentials remain on disk');
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('connector credential persistence failure reports the storage cause instead of a network failure', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-persist-failure-full');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.match((await account.summary()).error!, /storage is full/);
+  assert.equal(records[0]?.failure_reason, 'local_storage_disk_full');
+  assert.equal(records[0]?.error_kind, 'credential_persist_error');
+  assert(validProperties(omEvents, 'account_sign_in_result', records[0]));
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
+test('final connector commit failure wins over accepted receipt and pending-login resume', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-complete-persist-failure');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const pending = await readFile(path.join(account.home, 'config.json'), 'utf8');
+  assert(JSON.parse(pending).profiles.prod.pendingLogin);
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.equal((await account.summary()).attempt?.receipt, 'accepted');
+  assert.equal((await account.summary()).attempt?.persisted, true);
+
+  // The next attempt resumes the still-pending credentials, without reopening the browser.
+  await account.login();
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const resumed = await account.summary();
+  assert.equal(resumed.errorCode, 'local_storage_unavailable');
+  assert.equal(resumed.attempt?.resumed, true);
+  assert.equal(resumed.attempt?.receipt, 'accepted');
+  assert.equal(resumed.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(resumed.authorizationUrl, undefined);
+  assert.equal(await readFile(path.join(account.home, 'config.json'), 'utf8'), pending);
+  assert.deepEqual(records.map(record => [record.outcome, record.error_code, record.failure_reason]), [
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+  ]);
+  for (const record of records) {
+    assert.equal(record.error_kind, 'credential_persist_error');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
 test('sign-in failures are classified by the stage reached and logged without account data', t => fixture(async store => {
   await chmod(binary, 0o755);
   const logs: string[] = [];
@@ -845,12 +1018,12 @@ test('sign-in failures are classified by the stage reached and logged without ac
   assert.equal(unconfirmed.attempt?.stages.at(-1), 'credential_persist_result:success');
   const approved = await attempt('login-missing-key-id');
   assert.equal(approved.errorCode, 'credentials_rejected'); assert.equal(approved.attempt?.stages.at(-1), 'device_authorization_result:success');
-  // Nothing was accepted or stored, so a transient exchange or local write failure stays retryable.
+  // Nothing was accepted or stored, so both failures stay retryable but have distinct causes.
   const exchange = await attempt('login-exchange-failure');
   assert.equal(exchange.errorCode, 'setup_failed'); assert.equal(exchange.attempt?.stages.at(-1), 'token_exchange_result:failed:network_error');
   assert.equal(exchange.attempt?.persisted, false);
   const persisted = await attempt('login-persist-failure');
-  assert.equal(persisted.errorCode, 'setup_failed'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(persisted.errorCode, 'local_storage_unavailable'); assert.equal(persisted.attempt?.storageFailureReason, 'local_storage_unknown'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
   assert.equal(persisted.attempt?.persisted, false);
   assert.equal(logs.length, 9);
   // The local log keeps why the connector was unavailable for support.
@@ -860,8 +1033,9 @@ test('sign-in failures are classified by the stage reached and logged without ac
 
 test('a transient authorization creation failure recovers with one login result', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, track: record => records.push(record) });
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, track: record => records.push(record), trackStart: record => starts.push(record) });
   t.after(() => account.close());
   await mkdir(account.home, { recursive: true });
   await writeFile(path.join(account.home, 'fixture-mode'), 'login-create-fails-once');
@@ -871,6 +1045,7 @@ test('a transient authorization creation failure recovers with one login result'
   await until(async () => (await account.summary()).state === 'signed-in');
   assert.deepEqual(records.map(record => record.outcome), ['success']);
   assert.equal(records[0].http_status, undefined);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
 }));
 
 test('a rejected authorization start runs the connector once', t => fixture(async store => {
@@ -936,6 +1111,7 @@ test('persistent TLS timeout surfaces clear network guidance and rapid failures 
   assert.equal(first.error, 'Connection to OpenDesign timed out. Check your network or proxy, then try again.');
   assert.equal(first.attempt?.networkReason, 'timeout');
   assert.equal(records.length, 1);
+  assert.equal(records[0]?.failure_reason, 'network_error');
 
   // Second immediate rapid failure triggers the cooldown circuit breaker.
   await account.login();
@@ -961,8 +1137,9 @@ test('persistent TLS timeout surfaces clear network guidance and rapid failures 
 
 test('closing the account service during an active sign-in records shutdown cancellation instead of failure', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record), trackStart: record => starts.push(record) });
   t.after(() => account.close());
   await account.login();
   await until(async () => Boolean((await account.summary()).authorizationUrl));
@@ -973,6 +1150,7 @@ test('closing the account service during an active sign-in records shutdown canc
   assert.equal(records.length, 1);
   assert.equal(records[0].outcome, 'cancelled');
   assert.equal(records[0].cancel_source, 'shutdown');
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
   assert.equal(records[0].error_code, undefined);
   assert.equal(records[0].interruption, undefined);
   assert(validProperties(omEvents, 'account_sign_in_result', records[0]), JSON.stringify(records[0]));
@@ -1014,8 +1192,9 @@ test('rapid 0s pre-link interrupted (exit 130) failures also trigger backoff coo
 
 test('an interrupted sign-in is confirmed by the next attempt, or replaced by a new authorization once the service refuses it', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const logs: string[] = [], records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, log: line => logs.push(line), track: record => records.push(record) }); t.after(() => account.close());
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const logs: string[] = [], records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: line => logs.push(line), track: record => records.push(record), trackStart: record => starts.push(record) }); t.after(() => account.close());
   const config = path.join(account.home, 'config.json');
   const mode = async (scenario: string) => {
     await mkdir(account.home, { recursive: true });
@@ -1060,24 +1239,166 @@ test('an interrupted sign-in is confirmed by the next attempt, or replaced by a 
   assert.equal(records[3].entry_id, records[4].entry_id);
   assert.equal(records[3].entry_occurred_at, records[4].entry_occurred_at);
   assert.notEqual(records[2].entry_id, records[3].entry_id);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
+  assert.equal(starts[4].predecessor_attempt_id, starts[3].attempt_id);
+  assert.equal(starts[4].entry_id, starts[3].entry_id);
+  assert.equal(starts[4].entry_occurred_at, starts[3].entry_occurred_at);
+  for (const record of starts) assert(validProperties(omEvents, 'account_sign_in_started', record));
+}));
+
+test('local account HTTP starts count attempts, not requests, and respect product, deployment and consent boundaries', t => fixture(async store => {
+  await chmod(binary, 0o755);
+  for (const [name, value] of Object.entries({
+    OPENMOTION_PRODUCT: 'opengame', MOTION_DEPLOYMENT_MODE: 'local', OPENMOTION_DEPLOYMENT_MODE: 'local',
+  })) setTestEnv(t, name, value);
+  const events: PendingEvent[] = [];
+  const tracking = createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true, flushIntervalMs: 0,
+    send: async batch => { events.push(...batch); return 'accepted'; } });
+  const gateway = gatewayFor(store, tracking);
+  gateway.account = new OpenDesignAccount(store.directory, { binary, log: () => {} });
+  const account = gateway.account;
+  const http = transport(store, { tracking });
+  const entryId = randomUUID();
+  const login = async (hookId = 'header_pricing', dnt = false) => {
+    const response = await http('/motion-api/settings/account/login', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(dnt ? { DNT: '1' } : {}) },
+      body: JSON.stringify({ hookId, entryId }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const starts = () => events.filter(event => event.event === 'account_sign_in_started');
+  const results = () => events.filter(event => event.event === 'account_sign_in_result');
+  try {
+    const pending = await login();
+    await until(async () => Boolean((await account.summary()).authorizationUrl));
+    const reused = await login('studio_generate');
+    assert.equal(reused.attempt.id, pending.attempt.id);
+    await tracking.flush();
+    assert.equal(starts().length, 1);
+    assert.equal(results().length, 0, 'An observed start without a terminal is not an expiry');
+    const start = starts()[0];
+    assert.equal(start.event_id, pending.attempt.id);
+    assert.equal(start.properties.attempt_id, pending.attempt.id);
+    assert.equal(start.properties.entry_id, entryId);
+    assert.equal(start.properties.hook_id, 'header_pricing');
+    assert(validProperties(omEvents, 'account_sign_in_started', start.properties));
+    assert(!validProperties(omEvents, 'account_sign_in_started', { ...start.properties, amr_user_id: 'private-account' }));
+    await http('/motion-api/settings/account/cancel', { method: 'POST' });
+    await tracking.flush();
+    assert.equal(results().length, 1);
+    assert.equal(results()[0].properties.attempt_id, start.properties.attempt_id);
+    assert.equal(results()[0].properties.outcome, 'cancelled');
+
+    // A later explicit feature-gate request may reuse the same entry but creates another attempt.
+    await login('studio_generate');
+    await until(async () => Boolean((await account.summary()).authorizationUrl));
+    account.options.authorizationMs = 300;
+    await http('/motion-api/settings/account/cancel', { method: 'POST' });
+    await login('studio_generate');
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    await tracking.flush();
+    assert.equal(starts().length, 3);
+    assert.equal(new Set(starts().map(event => event.properties.attempt_id)).size, 3);
+    assert(starts().every(event => event.properties.entry_id === entryId));
+    assert.equal(starts()[1].properties.hook_id, 'studio_generate');
+    assert.equal(results()[2].properties.error_code, 'authorization_expired');
+    assert.deepEqual(starts().map(event => event.properties.attempt_id), results().map(event => event.properties.attempt_id));
+
+    account.options.binary = path.join(store.directory, 'missing-connector');
+    await login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    await tracking.flush();
+    assert.equal(starts().length, 4);
+    assert.equal(results()[3].properties.error_code, 'connector_unavailable');
+    assert.equal(results()[3].properties.attempt_id, starts()[3].properties.attempt_id);
+
+    // A real new attempt can be observed without telemetry when requested or when opted out.
+    account.options.binary = binary;
+    account.options.authorizationMs = 10_000;
+    for (const [mode, alternateMode, product, dnt, enabled] of [
+      ['local', 'local', 'opengame', true, true],
+      ['local', 'local', 'opengame', false, false],
+      ['cloud', 'local', 'opengame', false, true],
+      ['hybrid', 'local', 'opengame', false, true],
+      ['local', 'cloud', 'opengame', false, true],
+      ['local', 'hybrid', 'opengame', false, true],
+      ['local', 'local', 'openmotion', false, true],
+    ] as const) {
+      process.env.MOTION_DEPLOYMENT_MODE = mode;
+      process.env.OPENMOTION_DEPLOYMENT_MODE = alternateMode;
+      process.env.OPENMOTION_PRODUCT = product;
+      tracking.setEnabled(enabled);
+      const count = results().length;
+      const response = await login('header_pricing', dnt);
+      assert.equal(response.state, 'authorizing');
+      if (!enabled) tracking.setEnabled(true); // Re-enabling must not backfill an excluded attempt.
+      await http('/motion-api/settings/account/cancel', { method: 'POST' });
+      await tracking.flush();
+      assert.equal(starts().length, 4, JSON.stringify({ mode, alternateMode, product, dnt, enabled }));
+      // Preserve the pre-existing terminal producer outside local OG, but not for DNT or opt-out.
+      assert.equal(results().length, count + (dnt || !enabled ? 0 : 1));
+    }
+  } finally {
+    await gateway.close();
+    tracking.close();
+  }
+}));
+
+test('a process lost after an observed start leaves the attempt unclosed, not expired', { skip: process.platform === 'win32' }, () => fixture(async store => {
+  const accountModule = new URL('../gateway/account.ts', import.meta.url).href;
+  const script = String.raw`
+    import { writeSync } from 'node:fs';
+    import { OpenDesignAccount } from ${JSON.stringify(accountModule)};
+    const account = new OpenDesignAccount(process.argv[1], {
+      binary: process.argv[2],
+      trackStart(record) {
+        writeSync(1, JSON.stringify({ event: 'account_sign_in_started', record }) + '\n');
+        process.kill(process.pid, 'SIGKILL');
+      },
+      track(record) {
+        writeSync(1, JSON.stringify({ event: 'account_sign_in_result', record }) + '\n');
+      },
+    });
+    await account.login({ hookId: 'header_pricing' });
+  `;
+  const { signal, stdout } = await new Promise<{ signal?: string; stdout: string }>((resolve, reject) => {
+    execFile(process.execPath, ['--input-type=module', '-e', script, store.directory, path.join(store.directory, 'missing-connector')],
+      { env: { ...process.env, OPENMOTION_PRODUCT: 'opengame', MOTION_ACCOUNT_DIR: path.join(store.directory, 'isolated-account') }, timeout: 10_000 },
+      (error, stdout) => error?.signal ? resolve({ signal: error.signal, stdout }) : reject(error ?? new Error('Expected abrupt process loss')));
+  });
+  assert.equal(signal, 'SIGKILL');
+  const observations = stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0].event, 'account_sign_in_started');
+  assert(validProperties(omEvents, 'account_sign_in_started', observations[0].record));
 }));
 
 test('completed sign-in delivers its source through the shared sender and respects opt-out', t => fixture(async store => {
   await chmod(binary, 0o755);
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
   const batches: any[] = [], installationId = randomUUID();
   let enabled = true;
   const tracking = createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true, isEnabled: () => enabled, flushIntervalMs: 0,
     send: createPosthogSender({ identity: { installation_id: installationId, utm_source: 'creator', created_at: new Date().toISOString() },
       appVersion: '0.0.1', env: 'test', host: 'https://collector.example', token: 'phc_test',
+      device: async () => ({ device_id: 'omd_' + 'a'.repeat(64), device_id_source: 'platform' }),
       fetch: async (_url, init) => { batches.push(JSON.parse(String(init?.body))); return Response.json({ status: 1 }); } }) });
   t.after(() => tracking.close());
-  const account = new OpenDesignAccount(store.directory, { binary, track: record => { tracking.track('account_sign_in_result', record); } });
+  const account = new OpenDesignAccount(store.directory, { binary, track: record => { tracking.track('account_sign_in_result', record); },
+    trackStart: record => { tracking.track('account_sign_in_started', record, record.attempt_id); } });
   t.after(() => account.close());
   await signIn(account);
   assert.equal(await tracking.flush(), 'accepted');
   const batch = batches[0].batch;
-  assert.equal(batch.length, 1); assert.equal(batch[0].event, 'account_sign_in_result');
-  const fields = batch[0].properties;
+  assert.equal(batch.length, 2);
+  assert.equal(batch[0].event, 'account_sign_in_started'); assert.equal(batch[1].event, 'account_sign_in_result');
+  const start = batch[0].properties, fields = batch[1].properties;
+  for (const key of ['device_id', 'device_id_source', 'installation_id', 'app_version', 'attempt_id', 'entry_id']) {
+    assert.equal(start[key], fields[key], key);
+    assert.notEqual(start[key], undefined, key);
+  }
+  assert.equal(start.amr_user_id, undefined);
   const product = currentProductId();
   assert.equal(fields.outcome, 'success'); assert.equal(fields.product, product);
   assert.equal(fields.source_product, product); assert.equal(fields.source_detail, `${product}_editor_login`);
@@ -1516,7 +1837,7 @@ test('concurrent billing reads keep the latest plan and sync newly entitled acco
       if (billingReads === 2) return stale401.promise;
       return Response.json({ membershipTier: 'Plus', balanceUsd: '4.00' });
     }
-    assert.equal(url, `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`);
+    assert.equal(url, `${productionApi}/api/v1/media/models?include_audio=true`);
     if (++catalogReads === 1) return staleCatalog.promise;
     return Response.json({ models: [{ model: 'new-plus-image', kind: 'image' }] });
   }) as Fetcher;
@@ -1673,7 +1994,7 @@ test('media inspection refreshes advisory billing without disabling account mode
   const jobsBeforeOfflineReject = (await gateway.listJobs(store.projectId)).length;
   await assert.rejects(
     gateway.submit({ projectId: store.projectId, model: 'account:fixture-image', modality: 'image', prompt: 'cup', idempotencyKey: 'free-advisory' }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /Selected model is unavailable/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
   assert.equal((await gateway.listJobs(store.projectId)).length, jobsBeforeOfflineReject, 'offline Free downgrade must not queue a new job');
   failMediaCatalog = false;
@@ -2055,7 +2376,7 @@ test('production account media discovery fetches /api/v1/media/models directly v
     fetcher: (async (input: any, init: any = {}) => {
       const url = String(input), method = (init.method ?? 'GET').toUpperCase();
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer prod-control-key');
-      if (method === 'GET' && url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true&expand=schema') {
+      if (method === 'GET' && url === 'https://amr-api.open-design.ai/api/v1/media/models?include_audio=true') {
         return Response.json({
           models: [
             { model: 'future-video-v2', kind: 'video', enabled: true, capabilities: { durations: [4, 6], ratios: ['16:9'] } },
@@ -2431,7 +2752,7 @@ test('Go account unlocks live AMR-entitled models like magi-2 while keeping un-e
         balanceUsd: tier === 'plus' || tier === 'pro' ? '12.50' : '0.00',
       });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       catalogFetches++;
       if (catalogFails) return new Response('upstream error', { status: 500 });
       if (tier === 'free') return Response.json({ models: [] });
@@ -2526,7 +2847,7 @@ test('Go account unlocks live AMR-entitled models like magi-2 while keeping un-e
   // Omitted-model image generation stays rejected on Go.
   await assert.rejects(
     gateway.submit({ projectId: store.projectId, modality: 'image', prompt: 'Cup' }),
-    /Selected model is unavailable/,
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
 
   // 2. Restart persistence: a fresh OpenDesignAccount reuses verified catalogPlan='go' without redundant catalog fetches.
@@ -2640,7 +2961,7 @@ test('failed post-login billing read never binds a later downgraded plan to the 
       if (failBilling) return new Response('unavailable', { status: 500 });
       return Response.json({ membershipTier: tier, balanceUsd: tier === 'pro' ? '10.00' : '0.00' });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       return Response.json({
         models: tier === 'pro'
           ? [{ model: 'magi-2', kind: 'video', enabled: true }, { model: 'gpt-image-2.6-flare', kind: 'image', enabled: true }]
@@ -2680,7 +3001,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       if (billingStatus === 401) return Response.json({ error: 'invalid_api_key' }, { status: 401 });
       return Response.json({ membershipTier: tier === 'free' ? null : tier, balanceUsd: tier === 'plus' ? '10.00' : '0.00' });
     }
-    if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
       if (tier === 'free') return Response.json({ models: [] });
       if (tier === 'go') {
         return Response.json({
@@ -2762,7 +3083,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       prompt: 'Free mcp cap blocked',
       requestId: 'entitle-mcp-cap-1',
     }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /Selected model is unavailable/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
 
   await assert.rejects(
@@ -2846,8 +3167,36 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       prompt: 'Free bare audio model',
       requestId: 'entitle-named-bare-1',
     }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /^CAPABILITY_UNAVAILABLE:/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /^CAPABILITY_UNAVAILABLE:.*OpenDesign Plus/i.test(err?.message ?? ''),
   );
+  // Signed-in Free user on a non-Codex host with Codex installed receives upgrade guidance (never "Sign in").
+  const prevDetect = gateway.options.detect;
+  gateway.options.detect = async () => [{
+    id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'Ready',
+  }];
+  await gateway.status(true);
+  try {
+    await assert.rejects(
+      capabilityRun(
+        store,
+        {
+          action: 'run',
+          capabilityId: 'text-to-image',
+          prompt: 'Free cross-host codex hint',
+          requestId: 'entitle-cross-host-codex-1',
+        },
+        undefined,
+        'mcp',
+        { host_agent: 'claude', host_agent_source: 'client_info' },
+      ),
+      (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED'
+        && /^CAPABILITY_UNAVAILABLE:.*upgrade your plan.*codex:image-generation/i.test(err?.message ?? '')
+        && !/sign in/i.test(err?.message ?? ''),
+    );
+  } finally {
+    gateway.options.detect = prevDetect;
+    await gateway.status(true);
+  }
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'text-to-image',
@@ -3189,3 +3538,222 @@ rl.once('line', line => {
   assert.equal(recorded.proxies[0], '', 'first attempt must remain direct');
   assert.match(recorded.proxies[1], /^http:\/\/127\.0\.0\.1:\d+$/, 'retry must use loopback IPv4 proxy');
 }));
+
+test('classifyMonetizationGateError classifies all backend and AMR plan entitlement codes as kind=plan', () => {
+  for (const code of [
+    'ACCOUNT_NOT_ENTITLED',
+    'PLAN_NOT_ENTITLED',
+    'tier_model_not_entitled',
+    'tier_request_kind_not_entitled',
+    'model_access_denied',
+    'PLAN_REQUIRED',
+    'upgrade_required',
+    'media_not_included',
+    'entitlement_required',
+    'plus_required',
+  ]) {
+    assert.deepEqual(
+      classifyMonetizationGateError({ status: 400, code, message: 'Selected model is unavailable' }),
+      { kind: 'plan', reason: 'plan_not_included' },
+      `expected kind=plan for ${code}`,
+    );
+  }
+
+  // Canonical preflight message also matches Super Agent entitlement detection and message fallback.
+  assert.match(ACCOUNT_NOT_ENTITLED_MESSAGE, SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE);
+  assert.deepEqual(
+    classifyMonetizationGateError(new Error(ACCOUNT_NOT_ENTITLED_MESSAGE)),
+    { kind: 'plan', reason: 'plan_not_included' },
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError({ status: 403, message: 'Feature requires entitlement upgrade' }),
+    { kind: 'plan', reason: 'plan_not_included' },
+  );
+});
+
+test('classifyMonetizationGateError keeps balance, concurrency, and plan orthogonal and gives structured codes precedence', () => {
+  // Structured plan code beats incidental balance/quota words in message.
+  assert.deepEqual(
+    classifyMonetizationGateError({ code: 'ACCOUNT_NOT_ENTITLED', message: 'Not enough credits; quota depleted' }),
+    { kind: 'plan', reason: 'plan_not_included' },
+  );
+
+  // Structured balance code beats incidental "upgrade to Plus" text in message.
+  assert.deepEqual(
+    classifyMonetizationGateError({ status: 402, code: 'BALANCE_LOW', message: 'Balance low; upgrade to Plus or top up' }),
+    { kind: 'balance', reason: 'insufficient_balance' },
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError({ code: 'quota_exceeded' }),
+    { kind: 'balance', reason: 'quota_exceeded' },
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError({ code: 'billing_past_due' }),
+    { kind: 'balance', reason: 'billing_past_due' },
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError({ code: 'subscription_past_due' }),
+    { kind: 'balance', reason: 'billing_past_due' },
+  );
+
+  // Structured concurrency codes outrank HTTP 402 and incidental upgrade text.
+  assert.deepEqual(
+    classifyMonetizationGateError({ status: 402, code: 'tier_limit_exceeded', message: 'Concurrency cap' }),
+    { kind: 'concurrency', reason: 'concurrency_limit' },
+  );
+  for (const code of ['concurrency_limit', 'concurrency_limit_exceeded', 'video_concurrency_limit_exceeded', 'tier_limit_exceeded']) {
+    assert.deepEqual(
+      classifyMonetizationGateError({ status: 429, code, message: 'Upgrade to Plus for more parallel runs' }),
+      { kind: 'concurrency', reason: 'concurrency_limit' },
+      `expected kind=concurrency for ${code}`,
+    );
+  }
+  // Saved async jobs normalize tier/video concurrency errors to RATE_LIMITED with canonical concurrency text.
+  assert.deepEqual(
+    classifyMonetizationGateError(
+      { code: 'RATE_LIMITED', message: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.' },
+      { provider: 'account' },
+    ),
+    { kind: 'concurrency', reason: 'concurrency_limit' },
+  );
+  // Plain RATE_LIMITED 429 without concurrency wording stays a regular error (not a paywall).
+  assert.equal(
+    classifyMonetizationGateError({ status: 429, code: 'RATE_LIMITED', message: 'Too many requests, try again shortly.' }, { provider: 'account' }),
+    null,
+  );
+  // RATE_LIMITED never leaks into plan/balance via incidental text or BYOK routes.
+  assert.equal(
+    classifyMonetizationGateError({ status: 429, code: 'RATE_LIMITED', message: 'Quota exceeded; upgrade your plan' }, { provider: 'account' }),
+    null,
+  );
+  assert.equal(
+    classifyMonetizationGateError(
+      { code: 'RATE_LIMITED', message: 'OpenDesign media rate or concurrency limit reached.' },
+      { provider: 'fal' },
+    ),
+    null,
+  );
+
+  // Message fallback precedence: balance & concurrency beat generic "upgrade to plus" suffix.
+  assert.deepEqual(
+    classifyMonetizationGateError(new Error('Your balance is too low. Top up or upgrade to Plus.')),
+    { kind: 'balance', reason: 'insufficient_balance' },
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError(new Error('Your current plan reached its concurrent task limit. Upgrade to Plus.')),
+    { kind: 'concurrency', reason: 'concurrency_limit' },
+  );
+});
+
+test('classifyMonetizationGateError enforces hard guards against 5xx outages, 401 auth, and non-monetization codes', () => {
+  assert.equal(classifyMonetizationGateError({ status: 500, code: 'ACCOUNT_NOT_ENTITLED', message: ACCOUNT_NOT_ENTITLED_MESSAGE }), null);
+  assert.equal(classifyMonetizationGateError({ status: 502, code: 'BALANCE_LOW', message: 'Insufficient credits' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 503, message: 'insufficient balance' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 401, message: 'Sign in to OpenDesign Plus' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 400, code: 'ACCOUNT_SIGNED_OUT', message: 'Requires OpenDesign Plus sign-in' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 403, code: 'KEY_REJECTED', message: 'API key rejected' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 400, code: 'OPTIONS_INVALID', message: 'prompt mentions upgrade to plus' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 400, code: 'PAID_GENERATION_FORBIDDEN', message: 'Disabled; upgrade your plan settings' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 400, code: 'CONTENT_BLOCKED', message: 'policy violation' }), null);
+  // HTTP 403 does not match bare "plus" substrings like "surplus" or model names like "kling-v2-plus".
+  assert.equal(classifyMonetizationGateError({ status: 403, message: 'surplus tokens rejected' }), null);
+  assert.equal(classifyMonetizationGateError({ status: 403, message: 'Model kling-v2-plus is not permitted' }), null);
+  // Non-OpenDesign BYOK provider scope suppresses OpenDesign paywalls.
+  assert.equal(isOpenDesignMonetizationProvider('account'), true);
+  assert.equal(isOpenDesignMonetizationProvider('opendesign'), true);
+  assert.equal(isOpenDesignMonetizationProvider('fal'), false);
+  assert.equal(
+    classifyMonetizationGateError({ code: 'PLAN_NOT_ENTITLED', message: 'ElevenLabs: please upgrade your plan' }, { provider: 'fal' }),
+    null,
+  );
+  assert.equal(
+    classifyMonetizationGateError({ status: 402, code: 'BALANCE_LOW', message: 'Insufficient balance' }, { provider: 'wavespeed' }),
+    null,
+  );
+  assert.deepEqual(
+    classifyMonetizationGateError({ code: 'PLAN_NOT_ENTITLED', message: 'Plan does not include audio' }, { provider: 'account' }),
+    { kind: 'plan', reason: 'plan_not_included' },
+  );
+  // Super Agent regexes stay derived from the same SSOT code sets and messages.
+  assert.match('PLAN_REQUIRED', SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE);
+  assert.match('ACCOUNT_NOT_ENTITLED', SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE);
+  assert.match('BALANCE_LOW', SUPER_AGENT_LOW_BALANCE_ERROR_RE);
+  assert.match('tier_limit_exceeded', SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE);
+  assert.match(accountNotEntitledMessage({ codexHint: true }), /upgrade your plan.*codex:image-generation/i);
+  assert.doesNotMatch(accountNotEntitledMessage({ codexHint: true }), /sign in/i);
+  assert.equal(classifyMonetizationGateError(null), null);
+  assert.equal(classifyMonetizationGateError(undefined), null);
+});
+
+test('isStructuredGateErrorCode allowlists gate and auth codes for HTTP passthrough', () => {
+  for (const code of ['ACCOUNT_NOT_ENTITLED', 'ACCOUNT_SIGNED_OUT', 'PLAN_NOT_ENTITLED', 'BALANCE_LOW', 'tier_request_kind_not_entitled', 'tier_limit_exceeded']) {
+    assert.equal(isStructuredGateErrorCode(code), true, `expected ${code} to be preserved`);
+  }
+  for (const code of ['TOOL_FAILED', 'ENOENT', 'INTERNAL_ERROR', '']) {
+    assert.equal(isStructuredGateErrorCode(code), false, `expected ${code} not to be a gate code`);
+  }
+});
+
+test('preflight account media entitlement helpers honor per-model entitledModelIds and unified cloud mode', () => {
+  const goProviders = [
+    {
+      id: 'account',
+      available: true,
+      configured: true,
+      credentialSource: 'account' as const,
+      mediaEntitlement: 'not-included' as const,
+      plan: 'go',
+      entitledModelIds: ['account:magi-2'],
+    },
+    { id: 'opendesign', available: false, configured: false, credentialSource: 'none' as const },
+  ];
+
+  // Entitled live model on Go stays runnable.
+  assert.equal(
+    isAccountMediaPlanBlocked({
+      providers: goProviders,
+      activeModel: { id: 'account:magi-2', provider: 'account' },
+      hasAvailableModel: true,
+    }),
+    false,
+  );
+  // Locked account model on Go is blocked even when another model is available.
+  assert.equal(
+    isAccountMediaPlanBlocked({
+      providers: goProviders,
+      activeModel: { id: 'account:wan-2.7', provider: 'account' },
+      hasAvailableModel: true,
+    }),
+    true,
+  );
+  // Non-account active model is not blocked when an available model exists, and blocked when none exist.
+  assert.equal(
+    isAccountMediaPlanBlocked({
+      providers: goProviders,
+      activeModel: { id: 'fal:flux', provider: 'fal' },
+      hasAvailableModel: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isAccountMediaPlanBlocked({
+      providers: goProviders,
+      activeModel: undefined,
+      hasAvailableModel: false,
+    }),
+    true,
+  );
+
+  // Unified cloud gateway upgrade check & shared account/OpenDesign helpers.
+  assert.equal(isAccountPlanNotIncluded(goProviders), true);
+  assert.equal(hasReadyOpenDesignMediaProvider(goProviders), false);
+  assert.equal(hasReadyOpenDesignMediaProvider([{ id: 'account', available: true, mediaEntitlement: 'included' }]), true);
+  const cloudLocked = [{ id: 'opendesign', available: false, credentialSource: 'environment' as const, mediaEntitlement: 'not-included' as const }];
+  assert.equal(isUnifiedCloudGateway(cloudLocked), true);
+  assert.equal(needsUnifiedCloudMediaUpgrade(cloudLocked), true);
+  assert.equal(resolveAccountMediaPrompt(goProviders), 'upgrade');
+  assert.equal(resolveAccountMediaPrompt([
+    { id: 'account', available: false, configured: false },
+    { id: 'opendesign', available: false, configured: false },
+  ]), 'sign-in');
+});

@@ -15,7 +15,7 @@ import type { McpEntry } from '../motion/pageTracking';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
-import { reportBlackFridayEntry } from '../motion/templateLibraryTracking';
+import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -35,6 +35,7 @@ import {
   LazyModelHub,
   LazyModelOverview,
   LazyMotionStudioPage,
+  LazyPluginsPage,
   LazyScenarioHub,
   LazyScenarioWorkspace,
   LazySettingsCenter,
@@ -77,6 +78,7 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
+  communityHubArrival: number;
   agentHomeVisit: number;
   studioDrafts: RefObject<Map<string, AssetDraft>>;
   skillBriefs: RefObject<Map<string, SkillParameters>>;
@@ -123,6 +125,7 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
+  communityHubArrival,
   agentHomeVisit,
   studioDrafts,
   skillBriefs,
@@ -219,6 +222,16 @@ export function RouteViewport({
       onRouteChange={navigatePage}
       inSettings={page.mcpInSettings}
       breadcrumb={page.mcpInSettings && source && <WorkspaceBreadcrumb source={source} destination="MCP" />}
+      footerNav={{
+        onNavigate: openStudioFromPage,
+        onChooseStudio: studio => chooseStudio(studio, undefined, true),
+        onModelHub: openModelHub,
+        onOpenAgent: () => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false }),
+        onBrandKit: () => openSettings('brand-kit'),
+        onMcp: () => openMcp(undefined, undefined, true),
+        onStartScenario: id => openScenario(id, undefined, true),
+        onOpenScenarioHub: () => openScenarioHub(true),
+      }}
     />
   );
 
@@ -245,8 +258,7 @@ export function RouteViewport({
             onOpenMotionEditor={() => void openMotionEditor('last')}
             motionEditorDisabled={motionEditorDisabled}
             onOpenBlackFriday={trigger => {
-              reportBlackFridayEntry();
-              openLibrary(trigger, undefined, 'black-friday');
+              openLibrary(trigger);
             }}
             onCreators={trigger => {
               libraryTrigger.current = trigger;
@@ -266,7 +278,16 @@ export function RouteViewport({
             onOpenAgent={() => {
               navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
             }}
-            onBuildGameInSuperAgent={() => {
+            onBuildGameInSuperAgent={prompt => {
+              const trimmed = prompt?.trim();
+              if (trimmed) {
+                queueSuperAgentHandoff({
+                  prompt: trimmed,
+                  mode: 'game',
+                  newChat: true,
+                  autoSend: true,
+                });
+              }
               navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
             }}
             filters={lastExplore}
@@ -346,8 +367,7 @@ export function RouteViewport({
               onOpenMotionProject={id => openMotionProject(id)}
               onOpenModelHub={openModelHub}
               onOpenBlackFriday={trigger => {
-                reportBlackFridayEntry();
-                openLibrary(trigger, undefined, 'black-friday');
+                openLibrary(trigger);
               }}
               onOpenTemplateLibrary={trigger => openLibrary(trigger)}
               onOpenStudioScene={(target, prompt) => openStudioFromPage(target, prompt)}
@@ -495,11 +515,17 @@ export function RouteViewport({
               drafts={studioDrafts}
               active={!connectionsOpen}
               destination={page.studio}
+              studioTab={page.studioTab ?? null}
+              communityHub={page.communityHub ?? null}
+              communityHubArrival={communityHubArrival}
+              onSelectStudioTab={(studioTab, communityHub = null, replace = true) =>
+                navigatePage({ studioTab, communityHub }, replace, 'keep')
+              }
               visit={studioVisit}
               hasProject={Boolean(projectId)}
               cinemaTemplateId={page.cinemaTemplate}
-              onOpenStudio={studio => navigatePage({ studio, templates: false }, false, 'from-page')}
-              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null) =>
+              onOpenStudio={studio => navigatePage({ studio, studioTab: null, communityHub: null, templates: false }, false, 'from-page')}
+              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null, replace = false) =>
                 navigatePage(
                   {
                     studio,
@@ -510,7 +536,7 @@ export function RouteViewport({
                         ? page.cinemaTemplate
                         : null,
                   },
-                  false,
+                  replace,
                   'keep',
                 )
               }
@@ -662,6 +688,21 @@ export function RouteViewport({
             </RouteSurface>
           </div>
         )}
+
+      {page.plugins && !settings && !templatesPage && (
+        <div className="om-skills-host om-route-surface">
+          <RouteSurface>
+            <LazyPluginsPage
+              previewsEnabled={!connectionsOpen}
+              skillId={page.skill}
+              onSkillChange={skill => navigatePage({ skill })}
+              onOpenMcp={client => openMcp(client, undefined, true)}
+              onOpenAllSkills={() => navigatePage({ skills: true, skill: null, skillCategory: null, templates: false }, false, 'from-page')}
+              hasProject={Boolean(projectId)}
+            />
+          </RouteSurface>
+        </div>
+      )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 

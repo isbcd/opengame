@@ -5,6 +5,7 @@ import { cleanupMounted, mountHost } from '../components/ui/mountHost.testHelper
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
 import { SOURCE_UPDATE_COMMAND, SourceUpdateNotice } from './SourceUpdateNotice';
 import { gatewayRequest } from './gatewayClient';
@@ -15,6 +16,11 @@ vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: accou
 vi.mock('./ModelSwitcher', () => ({ ModelSwitcher: () => null }));
 vi.mock('./GitHubLink', () => ({ GitHubLink: () => null }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ version: 'test' })) }));
+const checkoutMock = vi.hoisted(() => ({ mark: vi.fn(), hook: vi.fn() }));
+vi.mock('./entitlementAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('./entitlementAttribution')>()),
+  useCheckoutReturnRefresh: (...args: unknown[]) => { checkoutMock.hook(...args); return checkoutMock.mark; },
+}));
 
 beforeEach(() => {
   localStorage.clear();
@@ -306,6 +312,49 @@ it('shows Restart to apply when background update already updated disk HEAD, and
   expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('idle');
 });
 
+it('keeps a dismissed Restart to apply notice hidden after reload until a newer commit lands', async () => {
+  let liveHead = '2222222bbbb';
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+    if (path === 'update/status?automatic=1') {
+      return {
+        status: 'up_to_date',
+        checked: false,
+        updateAvailable: false,
+        restartRequired: true,
+        runningCommit: '1111111aaaa',
+        currentCommit: liveHead,
+      };
+    }
+    return { version: 'test' };
+  });
+  const mount = async () => {
+    cleanupMounted();
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <SourceUpdateNotice />
+      </I18nProvider>,
+    );
+    await settle();
+    return document.querySelector<HTMLElement>('.om-header-update-notice');
+  };
+
+  const notice = await mount();
+  expect(notice?.getAttribute('data-phase')).toBe('applied');
+  // The update is already on disk, so copying `npm run update` is no longer offered.
+  expect(notice?.querySelector('button[aria-label="Copy update command"]')).toBeNull();
+  await click(notice!.querySelector('button[aria-label="Dismiss"]'));
+  expect(document.querySelector('.om-header-update-notice')).toBeNull();
+
+  // Reload in the same tab and in a fresh tab (new sessionStorage): still hidden.
+  expect(await mount()).toBeNull();
+  sessionStorage.clear();
+  expect(await mount()).toBeNull();
+
+  // A newer commit on disk shows the notice again.
+  liveHead = '3333333cccc';
+  expect((await mount())?.getAttribute('data-phase')).toBe('applied');
+});
+
 it('polls while a background source update is applying and transitions to restartRequired', async () => {
   vi.useFakeTimers();
   try {
@@ -457,17 +506,86 @@ it.each([
   ['go_max', 'Go_max plan', false],
   ['go max', 'Go max plan', false],
   ['go_plus', 'Go_plus plan', true],
-])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan', async (plan, label, upgrade) => {
-  accountMock.account = { state: 'signed-in', plan, user: { name: 'hui' } };
-  const openSettings = vi.fn();
-  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
-  await settle();
-  expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
-  await click(document.querySelector('[aria-label="Account menu"]'));
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
-  const item = document.querySelector('.om-account-upgrade');
-  expect(item !== null).toBe(upgrade);
-  if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan outside campaign', async (plan, label, upgrade) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
+  try {
+    accountMock.account = { state: 'signed-in', plan, user: { name: 'hui' } };
+    const openSettings = vi.fn();
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
+    await settle();
+    expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
+    const item = document.querySelector('.om-account-upgrade');
+    expect(item !== null).toBe(upgrade);
+    if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('renders the Year-End campaign row in the account menu during campaign, upgrades low-quota copy, and suppresses for Ultra', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    accountMock.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const menu = document.querySelector('[role="menu"]')!;
+    const normalRow = menu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(normalRow).not.toBeNull();
+    expect(normalRow!.textContent).toContain('Year-End · Up to 60% Off');
+    expect(normalRow!.getAttribute('data-low-quota')).toBeNull();
+    expect(menu.querySelector('.om-account-upgrade')).toBeNull();
+
+    cleanupMounted();
+    accountMock.account = { state: 'signed-in', plan: 'plus', balance: '3.00', quota: { remainingPercent: 15 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const lowMenu = document.querySelector('[role="menu"]')!;
+    const lowRow = lowMenu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(lowRow).not.toBeNull();
+    expect(lowRow!.getAttribute('data-low-quota')).toBe('true');
+    expect(lowRow!.textContent).toContain('Quota running low · Up to 60% off');
+    expect(lowMenu.querySelector('[data-low="true"]')).not.toBeNull();
+
+    cleanupMounted();
+    accountMock.account = { state: 'signed-in', plan: 'ultra', balance: '500.00', quota: { remainingPercent: 100 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const ultraMenu = document.querySelector('[role="menu"]')!;
+    expect(ultraMenu.querySelector('a[href*="pricing"]')).toBeNull();
+    expect(ultraMenu.querySelector('.om-account-upgrade')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('arms the checkout return for the Year-End account row in the chrome, with the clicked entry', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    accountMock.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: true });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    // The row swaps in a fresh entry after each click, so read the one the click carried first.
+    const entryId = new URL(row.href).searchParams.get('entry_id') ?? new URL(row.href).searchParams.get('od_entry_id');
+    await click(row);
+    expect(checkoutMock.mark).toHaveBeenCalledTimes(1);
+    expect(entryId).toContain(checkoutMock.mark.mock.calls[0]![0]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('offers no upgrade while billing is unavailable', async () => {
@@ -476,4 +594,5 @@ it('offers no upgrade while billing is unavailable', async () => {
   await settle();
   await click(document.querySelector('[aria-label="Account menu"]'));
   expect(document.querySelector('.om-account-upgrade')).toBeNull();
+  expect(document.querySelector('[role="menu"] a[href*="pricing"]')).toBeNull();
 });

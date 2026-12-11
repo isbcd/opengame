@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { OmTracking } from '../shared/tracking.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { accountResumableMedia, isModelRunnableOnProvider, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
+import { accountNotEntitledMessage, isAccountPlanNotIncluded } from '../shared/monetization-gate.ts';
 import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, validModelId } from './catalog.ts';
 import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
@@ -173,7 +174,7 @@ const CODEX_PRECHECK_NEGATIVE_COOLDOWN_MS = 2_000;
 const DEFAULT_AGENT_PROBE_GRACE_MS = 120_000;
 const DEFAULT_CLOUD_CATALOG_TTL_MS = 5 * 60_000;
 /** Bump whenever parsed Cloud media model fields change so upgraded installs refresh stale caches once automatically. */
-const CLOUD_CATALOG_SCHEMA_VERSION = 2;
+const CLOUD_CATALOG_SCHEMA_VERSION = 4;
 const CLOUD_MISS_RECHECK_COOLDOWN_MS = 30_000;
 const DEFAULT_CODEX_CIRCUIT_COOLDOWN_MS = 10 * 60_000;
 const CODEX_CIRCUIT_IMMEDIATE_TRIP_CODES = new Set<string>([
@@ -981,7 +982,6 @@ export class ModelGateway {
           maxInputImages: live.maxInputImages,
           nativeOptions: live.nativeOptions,
           ...(live.limits ? { limits: live.limits } : {}),
-          ...(live.schemaVoices?.length ? { schemaVoices: live.schemaVoices } : {}),
           ...(live.description ? { description: live.description } : {}),
           ...(live.recommendedCapabilities?.length ? { recommendedCapabilities: live.recommendedCapabilities } : {}),
         } : {}),
@@ -1571,11 +1571,11 @@ export class ModelGateway {
             : 'Selected model is unavailable; configure an available provider or choose a different model';
           const targetedAccount = model?.provider === 'account' || explicitAccountModel || (input.model === undefined && !model);
           if (targetedAccount && accountProvider) {
-            if (accountProvider.mediaEntitlement === 'not-included') {
+            if (isAccountPlanNotIncluded(status.providers)) {
               failSubmit(
                 'ACCOUNT_NOT_ENTITLED',
                 'commercial_gate',
-                unavailableMessage,
+                accountNotEntitledMessage({ codexHint: skippedCrossHostCodex }),
                 'ACCOUNT_NOT_ENTITLED',
               );
             }
@@ -1646,6 +1646,17 @@ export class ModelGateway {
           failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', message);
         }
         if (referenceCount > referenceLimit) failSubmit('REFERENCE_LIMIT_EXCEEDED', 'reference_invalid', `This model accepts at most ${referenceLimit} input image${referenceLimit === 1 ? '' : 's'}`);
+        if (input.modality === 'video' && input.library?.references?.length) {
+          const videoRefs = input.library.references;
+          const firstFrames = videoRefs.filter(item => item.role === 'first_frame').length;
+          const lastFrames = videoRefs.filter(item => item.role === 'last_frame').length;
+          const referenceImages = videoRefs.filter(item => item.role !== 'first_frame' && item.role !== 'last_frame').length;
+          if (firstFrames > 1) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'At most one first_frame image is allowed.');
+          if (lastFrames > 1) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'At most one last_frame image is allowed.');
+          if (lastFrames > 0 && firstFrames === 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'An end frame requires a first frame.');
+          if ((firstFrames > 0 || lastFrames > 0) && referenceImages > 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'First and end frames cannot be combined with reference images.');
+          if (lastFrames > 0 && referenceLimit < 2) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'This video model supports only a first frame and does not accept an end frame.');
+        }
         if (referenceCount && input.referenceAsset && input.library) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'Choose library references or a project referenceAsset');
         if (model.provider === 'opendesign' && referenceCount && resolvedParameters.images !== undefined) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'Choose pinned references or parameters.images for Cloud input');
         if (input.library) {
@@ -1680,7 +1691,7 @@ export class ModelGateway {
           ...(validHost ? { trackingHost: validHost } : {}) };
         const work = path.join(this.root, 'work', job.id);
         try {
-          const sources: { asset?: { assetId: string; versionId: string }; projectPath?: string }[] = input.referenceAsset ? [{ projectPath: input.referenceAsset }]
+          const sources: { asset?: { assetId: string; versionId: string; role?: 'first_frame' | 'last_frame' | 'reference' }; projectPath?: string }[] = input.referenceAsset ? [{ projectPath: input.referenceAsset }]
             : (input.library?.references ?? []).map(asset => ({ asset }));
           const openDesignUpload = ['account', 'opendesign'].includes(model.provider);
           const maxReferenceBytes = openDesignUpload ? OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES : LOCAL_ADAPTER_MAX_REFERENCE_BYTES;
@@ -1704,7 +1715,13 @@ export class ModelGateway {
             if (bytes.length > maxReferenceBytes) failSubmit('REFERENCE_TOO_LARGE', 'reference_invalid', openDesignUpload ? OPEN_DESIGN_SOURCE_LIMIT_MESSAGE : 'Reference image exceeds 20 MB');
             if (!['png', 'jpg', 'webp'].includes(media.extension)) failSubmit('REFERENCE_INVALID_FORMAT', 'reference_invalid', 'Use a PNG, JPEG or WebP reference image');
             if (reference && hash(bytes) !== reference.version.sha256) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Reference asset bytes have changed');
-            const snapshot = { path: item.projectPath ?? `asset:${item.asset!.assetId}/${item.asset!.versionId}`, sha256: hash(bytes), mimeType: media.mimeType, bytes: bytes.length };
+            const snapshot = {
+              path: item.projectPath ?? `asset:${item.asset!.assetId}/${item.asset!.versionId}`,
+              sha256: hash(bytes),
+              mimeType: media.mimeType,
+              bytes: bytes.length,
+              ...(item.asset?.role ? { role: item.asset.role } : {}),
+            };
             (job.references ??= []).push(snapshot); job.reference ??= snapshot;
             await mkdir(work, { recursive: true, mode: 0o700 });
             await writeFile(path.join(work, referenceFile(index, media.mimeType)), bytes, { flag: 'wx', mode: 0o600 });
@@ -2327,7 +2344,12 @@ export class ModelGateway {
         if (dispatch.cloudIdentity !== undefined) jobCloudIdentity = dispatch.cloudIdentity;
         if (job.model.provider === 'codex') codexDispatchGeneration = this.codexCircuitGeneration;
         let buffers: Buffer[];
-        const inputs = (job.references ?? (job.reference ? [job.reference] : [])).map((item, index) => ({ file: path.join(dir, referenceFile(index, item.mimeType)), mimeType: item.mimeType, bytes: item.bytes }));
+        const inputs = (job.references ?? (job.reference ? [job.reference] : [])).map((item, index) => ({
+          file: path.join(dir, referenceFile(index, item.mimeType)),
+          mimeType: item.mimeType,
+          bytes: item.bytes,
+          ...(item.role ? { role: item.role } : {}),
+        }));
         const reference = inputs[0]?.file;
         const willUploadReferences = !job.remoteId && inputs.length > 0 && job.modality !== 'audio'
           && (job.model.provider === 'opendesign' || job.model.provider === 'account');

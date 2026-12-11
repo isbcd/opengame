@@ -27,7 +27,33 @@ export type CommunityText = {
   summary: (item: CommunityFeedItem) => string;
   keyPoints: (item: CommunityFeedItem) => string[];
   topic: (topicId: string) => string;
+  sourceName: (item: CommunityFeedItem) => string;
 };
+
+const CJK_OR_FULLWIDTH = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+/**
+ * Normalize legacy Chinese editorial suffixes on English-language sources
+ * (for example from a hosted remote feed snapshot) when rendering in non-Chinese locales.
+ */
+export function formatCommunitySourceName(sourceName: string, locale: string, lang?: string): string {
+  if (locale === 'zh-CN' || (lang && lang !== 'en') || !CJK_OR_FULLWIDTH.test(sourceName)) {
+    return sourceName;
+  }
+  return sourceName
+    .replace(/（/g, ' (')
+    .replace(/）/g, ')')
+    .replace(/^Steam\s*公告(?=\s*·)/, 'Steam')
+    .replace(/\s*·?\s*开发团队公告/g, ' Dev Team')
+    .replace(/\s*·?\s*官方公告/g, '')
+    .replace(/\s*官方博客/g, ' Blog')
+    .replace(/\s*官方文档/g, ' Docs')
+    .replace(/\s*官方新闻/g, ' News')
+    .replace(/\s*更新日志/g, ' Changelog')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+\)/g, ')')
+    .trim();
+}
 
 /** Text lookups for one locale and its loaded pack (null while it loads, or for English and Chinese). */
 export function communityText(locale: string, pack: CommunityLocalePack | null): CommunityText {
@@ -38,6 +64,7 @@ export function communityText(locale: string, pack: CommunityLocalePack | null):
       summary: item => item.summary['zh-CN'],
       keyPoints: item => item.keyPoints?.['zh-CN'] ?? [],
       topic: id => communityTopics[id]?.['zh-CN'] ?? id,
+      sourceName: item => item.sourceName,
     };
   }
   const local = (item: CommunityFeedItem) => pack?.items[item.id];
@@ -51,6 +78,7 @@ export function communityText(locale: string, pack: CommunityLocalePack | null):
       return translated && translated.length === english.length ? translated : english;
     },
     topic: id => pack?.topics[id] || communityTopics[id]?.en || id,
+    sourceName: item => formatCommunitySourceName(item.sourceName, locale, item.lang),
   };
 }
 

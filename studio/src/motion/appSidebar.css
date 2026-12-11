@@ -3,6 +3,7 @@
 
 .om-app-shell {
   display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -10,10 +11,6 @@
   height: 100%;
   overflow: hidden;
   background: var(--motion-bg);
-}
-
-.om-app-shell[data-unified-nav='true'] {
-  flex-direction: column;
 }
 
 .om-app-shell-body {
@@ -88,11 +85,13 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-head .om-app-brand {
+  gap: var(--motion-space-6);
   height: var(--motion-control-sm);
   min-height: var(--motion-control-sm);
   padding: 0 var(--motion-space-6);
   margin-inline-start: calc(-1 * var(--motion-space-6));
   border-radius: var(--motion-radius-md);
+  white-space: nowrap;
 }
 
 .om-app-sidebar-head .om-app-brand .motion-brand-lockup {
@@ -126,7 +125,30 @@
 }
 
 .om-app-sidebar-head-workspace {
-  padding: 0 var(--motion-space-8) 0 var(--motion-space-14);
+  padding: 0 var(--motion-space-8) 0 var(--motion-space-8);
+}
+
+.om-app-sidebar-workspace-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore {
+  width: var(--motion-control-sm);
+  height: var(--motion-control-sm);
+  min-width: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--motion-radius-md);
+  color: var(--motion-muted);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore:hover {
+  color: var(--motion-strong);
 }
 
 .om-app-sidebar-drawer-title {
@@ -142,10 +164,6 @@
 
 .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-primary {
   padding-top: var(--motion-space-4);
-}
-
-.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-upgrade {
-  padding-bottom: var(--motion-space-12);
 }
 
 /* Scrollable nav + tasks body */
@@ -355,12 +373,12 @@
   padding-top: var(--motion-space-2);
 }
 
-/* Sidebar footer: Account/Login + Community/GitHub on one centered row */
+/* Sidebar monetization safe-zone pinned above the account footer */
 .om-app-sidebar-upgrade {
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  padding: var(--motion-space-4) var(--motion-space-8) 0;
+  flex-direction: column;
+  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
   background: var(--motion-panel);
 }
 
@@ -663,8 +681,10 @@
 }
 
 .om-app-collapsed-bar .om-app-brand {
+  gap: var(--motion-space-6);
   height: var(--motion-control-sm);
-  padding-inline: var(--motion-space-4);
+  padding-inline: var(--motion-space-6);
+  white-space: nowrap;
 }
 
 /* Non-overlapping desktop titlebar strip for custom window controls or Windows caption-button inset when sidebar is expanded */
@@ -681,7 +701,7 @@
 }
 
 /* Desktop titlebar drag regions & macOS traffic-light inset alignment */
-[data-desktop='true'] .om-app-sidebar-head:not(.om-app-sidebar-head-workspace) {
+[data-desktop='true'] .om-app-sidebar-head {
   -webkit-app-region: drag;
   user-select: none;
   padding-inline-start: calc(var(--motion-space-12) + var(--om-desktop-inset-left, 0px));

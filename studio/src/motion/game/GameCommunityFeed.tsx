@@ -341,8 +341,8 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               {shown.map((item, index) => (
                 <li key={item.id} className="om-game-community-card" data-community-item={item.id} data-type={item.type}>
                   <div className="om-game-community-byline">
-                    <SourceAvatar item={item} />
-                    <span className="om-game-community-author">{item.sourceName}</span>
+                    <SourceAvatar item={item} sourceName={text.sourceName(item)} />
+                    <span className="om-game-community-author">{text.sourceName(item)}</span>
                     <time className="om-game-community-date" dateTime={item.publishedAt}>{formatCommunityDate(item.publishedAt, locale)}</time>
                   </div>
                   <div className="om-game-community-body" data-has-picture={item.images?.length ? true : undefined}>
@@ -419,7 +419,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                       onClick={() => reportCommunitySourceClick(item, index + 1)}
                     >
                       <RemixIcon name="external-link-line" size={12} />
-                      <span>{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: item.sourceName })}</span>
+                      <span>{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: text.sourceName(item) })}</span>
                     </a>
                     <span className="om-game-community-card-reacts">
                       <GameCommunityReactions item={item} t={t} locale={locale} signedIn={signedIn} onRequireSignIn={onRequireSignIn} compact />
@@ -491,7 +491,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                         <span className="om-game-community-topic-body">
                           <strong>{text.title(item)}</strong>
                           <span className="om-game-community-topic-meta">
-                            {item.sourceName} · {formatCommunityDate(item.publishedAt, locale)}
+                            {text.sourceName(item)} · {formatCommunityDate(item.publishedAt, locale)}
                           </span>
                         </span>
                         <span className="om-game-community-topic-heat"><RemixIcon name="fire-line" size={12} />{formatCommunityCount(communityHeat(item), locale)}</span>
@@ -592,7 +592,7 @@ function CardCover({ item }: { item: CommunityFeedItem }) {
 }
 
 /** The source's face on a card: its site icon when the host serves one, otherwise its initial. */
-function SourceAvatar({ item }: { item: CommunityFeedItem }) {
+function SourceAvatar({ item, sourceName }: { item: CommunityFeedItem; sourceName: string }) {
   const [failed, setFailed] = useState(false);
   const icon = communitySourceIcon(item);
   if (icon && !failed) {
@@ -602,7 +602,7 @@ function SourceAvatar({ item }: { item: CommunityFeedItem }) {
       </span>
     );
   }
-  return <CommunityAvatar platform={item.gamePlatform} label={item.sourceName} round />;
+  return <CommunityAvatar platform={item.gamePlatform} label={sourceName} round />;
 }
 
 /**

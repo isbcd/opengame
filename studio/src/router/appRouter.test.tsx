@@ -66,6 +66,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/game', 'game', false, true],
     ['/skills', 'skills', false, true],
     ['/skills/editorial-poster', 'skills', false, true],
+    ['/plugins', 'plugins', false, true],
+    ['/plugins/motionmaxxing', 'plugins', false, true],
     ['/models/veo-3', 'model-overview', false, true],
     ['/models/fal:fal-ai/suno/v4', 'model-overview', false, true],
     ['/model-hub/gemini-4', 'model-hub', false, true],

@@ -138,13 +138,41 @@ by generation scene or settings section.
 the repository's `source_product` (`opengame` in OpenGame), `source_detail`
 (the triggering `hook_id`, or `<product>_editor_login` when unspecified), and an
 `entry_id` / `entry_occurred_at` pair created when the editor starts sign-in.
+For consented local OpenGame sign-ins, `account_sign_in_started` records each
+new attempt before local setup or connector preparation, with its own event
+timestamp and the same attempt and entry keys as its eventual result. An
+already pending attempt returns without another start, and pre-link retries
+within one attempt keep its ID. A replacement start carries
+`predecessor_attempt_id` and retains the original entry attribution.
+Both events use the existing sender's installation, device, and version
+context. The new start event is not an experiment assignment or proof of
+browser approval. It covers both commercial and functional hooks; join
+pricing entries separately rather than treating every start as eligible.
+Browser DNT or an opted-out tracker at login suppresses both attempt events,
+and the sender applies the existing telemetry preference at collection and
+flush time.
+
+Reconcile by `attempt_id` within the same product, environment and installation
+(or device for cohort aggregation), deduplicating each event type separately.
+Distinct attempts can share an entry. Report a start without a result as
+unobserved terminal (including process death, queue loss or consent changes),
+not authorization expiry; expiry requires the existing terminal error code.
+Legacy and non-local terminal-only events are not missing local starts. Neither
+browser approval nor a checkout return closes an attempt.
+
 Attempts replaced within that sign-in retain the entry pair while their
-`attempt_id` changes. A new explicit sign-in creates a new entry pair. Success
-is reported only after the connector completes credential acceptance and the
+`attempt_id` changes. A new explicit sign-in creates a new attempt, preserving
+a valid supplied entry ID or generating one when absent. Success is reported only after the connector completes credential acceptance and the
 local account setup finishes; browser opening or approval alone is not success.
 Successful completion also reports the confirmed account ID as `amr_user_id`,
 so account counts can deduplicate across installations and join AMR account facts.
 For sign-in and export results, `diagnostics_version=1` identifies the reporting producer. Count sign-in failures with `outcome=failure`; the app cancel action, the connector's browser cancellation receipt, and an active service shutdown emit `cancelled` (`cancel_source` of `app`, `browser`, or `shutdown`). Exit 130 alone is an interruption, not evidence of cancellation. `failed_stage` identifies the stage associated with `error_kind` independently of the last observed stage.
+
+Account-storage write failures report `error_code=local_storage_unavailable` and a bounded
+`failure_reason` of `local_storage_permission_denied`, `local_storage_file_busy`,
+`local_storage_disk_full`, `local_storage_invalid_path` or `local_storage_unknown`.
+Connector failures include `error_kind=credential_persist_error` when available; known
+network failures instead report `failure_reason=network_error`. No path or raw write error is sent.
 
 Export requests, worker results and Studio results are separate populations. Use `check_code` for the first failing rule or technical check, `verification_reason` for the observed failure mode, and `render_reason` for recognized renderer signatures. An absent optional diagnostic means the producer had no corresponding evidence. Source paths, command output and activation URLs are excluded.
 
@@ -810,7 +838,7 @@ All plugin login and upgrade touchpoints share the closed `entitlementHookIds` e
 (`entry_id`). Studio also attaches global `signed_in` context on Studio events once account resolution completes
 (without overriding explicit caller fields):
 - Exposure: `surface_view` across `area=entitlement_gate` / `element=gate_card` (`hook_id`), `area=entitlement_modal` /
-  `element=modal` (`balance_gate_topup`, `concurrency_gate_upgrade`, `failure_card_topup`), `area=campaign_banner` /
+  `element=modal` (`studio_free_gate`, `balance_gate_topup`, `concurrency_gate_upgrade`, `studio_res_gate`, `failure_card_topup`, `failure_card_concurrency`, `failure_card_tier_upgrade`, `failure_card_billing_attention`), `area=campaign_banner` /
   `element=banner` (`bf_banner`, `explore_bf_hero`), `area=campaign_banner` / `element=modal` (`bf_banner` for the
   OpenMotion MAGI-2 modal; `bf_modal_image` for the OpenGame modal since the 2026-12-01/02 A/B test ended, with
   `bf_modal_discount` kept only for test-period data and preview URLs), `area=hub_header` / `element=banner` (`model_hub_bf_pill`), and

@@ -68,6 +68,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('game', 'game', <LegacyQueryRedirect />),
         leaf('skills', 'skills'),
         leaf('skills/:id', 'skills'),
+        leaf('plugins', 'plugins'),
+        leaf('plugins/:skill', 'plugins'),
         leaf('model-hub', 'model-hub'),
         leaf('model-hub/:id', 'model-hub'),
         leaf('models/hub/:id', 'model-hub'),

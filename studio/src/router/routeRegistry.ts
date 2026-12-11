@@ -18,6 +18,7 @@ export type WorkspaceRouteId =
   | 'scenario'
   | 'game'
   | 'skills'
+  | 'plugins'
   | 'assets'
   | 'editor';
 
@@ -162,6 +163,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => page.skills || Boolean(page.specialty),
   },
   {
+    id: 'plugins',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'skills',
+    matches: page => page.plugins,
+  },
+  {
     id: 'assets',
     keepAlive: true,
     standalone: true,
@@ -225,6 +233,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || Boolean(page.scenario)
     || page.assets
     || page.skills
+    || page.plugins
     || Boolean(page.studio);
 }
 

@@ -1,14 +1,82 @@
 import type { AudioKind } from './audio-kind.ts';
+import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
 import { findDesignScenario, type DesignScenarioId } from './design-project.ts';
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
+import {
+  DEFAULT_CHOICE_CARD_ACTION_LABEL,
+  DEFAULT_CONCEPT_ART_LABEL,
+  MAX_CHOICE_CARD_GROUPS,
+  MAX_CHOICE_CARD_OPTIONS_PER_GROUP,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
+  hasReferenceUrl,
+  hasStreamingChoiceCardFence,
+  isClearClassicGenrePrompt,
+  isSuperAgentInteractionTrack,
+  resolveChoiceCardDefaultSelections,
+  resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
+  sanitizeChoiceCardSelections,
+  sanitizeSuperAgentChoiceCard,
+  stripStreamingChoiceCardFence,
+  summarizeChoiceCardSelections,
+  type ResolveTurnTrackInput,
+  type ResolvedTurnTrack,
+  type SuperAgentChoiceCard,
+  type SuperAgentChoiceCardResponse,
+  type SuperAgentChoiceCardSubmission,
+  type SuperAgentChoiceGroup,
+  type SuperAgentChoiceOption,
+  type SuperAgentConceptArtOption,
+  type SuperAgentInteractionTrack,
+} from './super-agent-choice-card.ts';
 import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
+import {
+  BILLING_ATTENTION_ERROR_RE,
+  CONCURRENCY_LIMIT_ERROR_RE,
+  LOW_BALANCE_ERROR_RE,
+  PLAN_ENTITLEMENT_ERROR_RE,
+} from './monetization-gate.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
-export type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary };
+export type {
+  ExternalMcpOrigin,
+  SuperAgentExternalHandoff,
+  SuperAgentExternalTaskSummary,
+  ResolveTurnTrackInput,
+  ResolvedTurnTrack,
+  SuperAgentChoiceCard,
+  SuperAgentChoiceCardResponse,
+  SuperAgentChoiceCardSubmission,
+  SuperAgentChoiceGroup,
+  SuperAgentChoiceOption,
+  SuperAgentConceptArtOption,
+  SuperAgentInteractionTrack,
+};
+
+export {
+  DEFAULT_CHOICE_CARD_ACTION_LABEL,
+  DEFAULT_CONCEPT_ART_LABEL,
+  MAX_CHOICE_CARD_GROUPS,
+  MAX_CHOICE_CARD_OPTIONS_PER_GROUP,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
+  hasReferenceUrl,
+  hasStreamingChoiceCardFence,
+  isClearClassicGenrePrompt,
+  isSuperAgentInteractionTrack,
+  resolveChoiceCardDefaultSelections,
+  resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
+  sanitizeChoiceCardSelections,
+  sanitizeSuperAgentChoiceCard,
+  stripStreamingChoiceCardFence,
+  summarizeChoiceCardSelections,
+};
 
 export const SUPER_AGENT_API = '/motion-api/super-agent';
 
@@ -399,7 +467,7 @@ export type SuperAgentArtifact = {
   kind: SuperAgentArtifactKind;
   title: string;
   catalogQuery?: string;
-  catalogDimension?: '2d' | '3d';
+  catalogDimension?: CatalogDimension;
   subtitle?: string;
   playableAd?: boolean;
   projectId?: string;
@@ -524,11 +592,11 @@ export type SuperAgentActionCard = {
   currentPlan?: string;
 };
 
-/** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
-export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
-export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
-export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
+/** Shared monetization error classifiers derived from `shared/monetization-gate.ts` (SSOT). */
+export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = PLAN_ENTITLEMENT_ERROR_RE;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = LOW_BALANCE_ERROR_RE;
+export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = CONCURRENCY_LIMIT_ERROR_RE;
+export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = BILLING_ATTENTION_ERROR_RE;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
 
 export function matchesSuperAgentMonetizationError(
@@ -629,8 +697,16 @@ export type SuperAgentMessage = {
   hiddenInstructions?: string;
   /** User turns only: the creation mode the turn was sent with (e.g. coding), so a retry runs the same path. */
   mode?: SuperAgentModeId;
+  /** User turns only: resolved interaction track used for this turn. */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** User turns only: whether this turn allowed emitting an interactive Choice Card. */
+  supportsChoiceCard?: boolean;
   toolEvent?: SuperAgentToolEvent;
   artifactIds?: string[];
+  /** Assistant turns only: structured Turn 1 creative alignment Choice Card. */
+  choiceCard?: SuperAgentChoiceCard;
+  /** Ephemeral live-snapshot flag while a Choice Card fence is actively streaming (never persisted). */
+  choiceCardStreaming?: boolean;
 };
 
 export type SuperAgentIntent =
@@ -701,6 +777,8 @@ export type SuperAgentQueuedMessage = {
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -810,6 +888,10 @@ export type SuperAgentChat = {
   };
   /** Explicit handoff metadata when this chat took over an external MCP workspace artifact. */
   externalHandoff?: SuperAgentExternalHandoff;
+  /** Session-level dual-track routing state ('direct' executes immediately; 'creative-align' allows Turn 1 Choice Card on under-specified 0->1 briefs). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** Whether the active session client supports rendering interactive Choice Cards. */
+  supportsChoiceCard?: boolean;
   requestReceipts?: { requestId: string; inputHash: string }[];
 };
 
@@ -927,6 +1009,12 @@ export type SuperAgentTurnInput = {
   paidGenerationPolicy?: PaidGenerationPolicy;
   /** Optional per-turn override to fail fast instead of entering 'waiting' state on approvals. */
   failFastOnApproval?: boolean;
+  /** Session/turn interaction track ('direct' executes immediately; 'creative-align' allows Turn 1 Choice Card on under-specified 0->1 briefs). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** Whether the calling client can render interactive Choice Cards (defaults to false for headless/eval/external callers). */
+  supportsChoiceCard?: boolean;
+  /** Optional Turn 2 submission metadata identifying and resolving a Turn 1 Choice Card. */
+  choiceCardResponse?: SuperAgentChoiceCardResponse;
 };
 
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -968,7 +1056,8 @@ export function artifactCanonicalAddress(artifact: SuperAgentArtifact): string {
     case 'workspace-file':
       return `file://${artifact.filePath ?? artifact.title}`;
     case 'model-catalog':
-      return `catalog://${artifact.catalogDimension === '2d' ? 'sprites' : 'models'}${artifact.catalogQuery ? `?q=${encodeURIComponent(artifact.catalogQuery)}` : ''}`;
+      const catalogHost = artifact.catalogDimension === '2d' ? 'sprites' : artifact.catalogDimension === 'texture' ? 'textures' : artifact.catalogDimension === 'audio' ? 'audio' : 'models';
+      return `catalog://${catalogHost}${artifact.catalogQuery ? `?q=${encodeURIComponent(artifact.catalogQuery)}` : ''}`;
     case 'web':
       return artifact.url || 'about:blank';
   }

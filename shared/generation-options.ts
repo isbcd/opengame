@@ -1,6 +1,12 @@
 import type { Model, Modality } from './gateway.ts';
 import { isSfxModel, isSpeechModel } from './audio-kind.ts';
 import { isGatewayProvider } from './provider-registry.ts';
+import {
+  AMR_VERIFIED_SPEECH_VOICES,
+  getAmrVerifiedSpeechVoices,
+  getAmrVideoAudioFallback,
+  isAmrFirstFrameRatioModel,
+} from './amr-media-contract.ts';
 import type { ParameterTier, StandardParameterKey } from '../packages/multimodal-models/src/schema.ts';
 import {
   classifyParameterTier,
@@ -59,34 +65,8 @@ const number = (key: string, label: string, value?: number, min?: number, max?: 
 const toggle = (key: string, label: string, value = false): GenerationOption => ({ key, label, kind: 'boolean', default: value });
 const text = (key: string, label: string, required = false): GenerationOption => ({ key, label, kind: 'text', required });
 
-/** TODO(OPEND-5839): interim fallback until GET /api/v1/media/models?include_audio=true&expand=schema publishes verified TTS 2.0 voice enums (OPEND-6182).
- * OpenDesign speech voices published in the OpenDesign Cloud API docs (https://open-design.ai/help/cloud-api);
- * the first entry is the default. Other voice IDs pass through unchecked: the media API publishes no voice list.
- * Seed TTS 2.0 accepts only its 2.0 (`*_uranus_bigtts`) speakers; 1.0 speakers fail upstream with a resource mismatch. */
-const cloudSpeechVoices: Record<string, { value: string; label: string; previewUrl?: string }[]> = {
-  'byteplus-tts-2': [
-    { value: 'zh_female_vv_uranus_bigtts', label: 'Vivi · Chinese female' },
-    { value: 'zh_male_m191_uranus_bigtts', label: 'Kian · Chinese male' },
-    { value: 'zh_female_xiaohe_uranus_bigtts', label: 'Mindy · Chinese female' },
-    { value: 'zh_female_xiaoxue_uranus_bigtts', label: 'Lyla · Chinese female' },
-    { value: 'zh_female_liuchangnv_uranus_bigtts', label: 'Pearl · Chinese female' },
-    { value: 'zh_female_tianmeitaozi_uranus_bigtts', label: 'Freya · Chinese female' },
-    { value: 'zh_female_yuanqi_uranus_bigtts', label: 'Daisy · Chinese female' },
-    { value: 'en_female_stokie_uranus_bigtts', label: 'Stokie · English female' },
-    { value: 'en_male_tim_uranus_bigtts', label: 'Tim · English male' },
-    { value: 'en_female_jenny_uranus_bigtts', label: 'Jenny · English female' },
-  ],
-  'elevenlabs-v3': [
-    ['21m00Tcm4TlvDq8ikWAM', 'Rachel · Female', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/21m00Tcm4TlvDq8ikWAM/df6788f9-5c96-470d-8312-aab3b3d8f50a.mp3'],
-    ['JBFqnCBsd6RMkjVDRZzb', 'George · Male', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/JBFqnCBsd6RMkjVDRZzb/e6206d1a-0721-4787-aafb-06a6e705cac5.mp3'],
-    ['EXAVITQu4vr4xnSDxMaL', 'Sarah · Female', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/EXAVITQu4vr4xnSDxMaL/01a3e33c-6e99-4ee7-8543-ff2216a32186.mp3'],
-    ['pNInz6obpgDQGcFmaJgB', 'Adam · Male', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/pNInz6obpgDQGcFmaJgB/d6905d7a-dd26-4187-bfff-1bd3a5ea7cac.mp3'],
-    ['nPczCjzI2devNBz1zQrb', 'Brian · Male', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/nPczCjzI2devNBz1zQrb/2dd3e72c-4fd3-42f1-93ea-abc5d4e5aa1d.mp3'],
-    ['pFZP5JQG7iQjIQuC4Bku', 'Lily · Female', 'https://storage.googleapis.com/eleven-public-prod/premade/voices/pFZP5JQG7iQjIQuC4Bku/89b68b35-b3dd-4348-a84a-a3c13a3c2b30.mp3'],
-  ].map(([value, label, previewUrl]) => ({ value, label, previewUrl })),
-};
 const knownVoiceLabels = new Map<string, string>(
-  Object.values(cloudSpeechVoices).flat().map(voice => [voice.value, voice.label.split('·')[0].trim()]),
+  Object.values(AMR_VERIFIED_SPEECH_VOICES).flat().map(voice => [voice.value, voice.label.split('·')[0].trim()]),
 );
 
 /** Resolve a readable voice name for known built-in speech voices (independent of catalogue state). */
@@ -104,43 +84,26 @@ export function knownSpeechVoiceName(voiceId: unknown): string | undefined {
 export function defaultSpeechVoiceId(modelId?: string): string | undefined {
   if (!modelId) return undefined;
   const bare = modelId.includes(':') ? modelId.slice(modelId.indexOf(':') + 1) : modelId;
-  if (Object.hasOwn(cloudSpeechVoices, bare)) return cloudSpeechVoices[bare]?.[0]?.value;
+  const verified = getAmrVerifiedSpeechVoices(bare);
+  if (verified?.length) return verified[0].value;
   if (bare === 'fal-ai/kokoro/american-english') return 'af_heart';
   return undefined;
 }
 const cloudSpeech = (model: Model) => ['opendesign', 'account'].includes(model.provider) && isSpeechModel(model);
-// Own keys only: a model ID such as `constructor` must not resolve to an Object prototype member.
-const checkedVoices = (model: Model) => Object.hasOwn(cloudSpeechVoices, model.modelId) ? cloudSpeechVoices[model.modelId] : undefined;
-/** Phase 1 OPEND-5839: read compact server-published `schemaVoices` ONLY for speech models
- * without a verified interim list in `cloudSpeechVoices`, so newly onboarded speech models work out of
- * the box while keeping `byteplus-tts-2` shielded from the unfixed OPEND-6182 TTS 1.0 voice catalog bug. */
-function schemaSpeechVoices(model: Model): { value: string; label: string }[] | undefined {
-  const rawVoices = Array.isArray(model.schemaVoices) ? model.schemaVoices : undefined;
-  if (!rawVoices) return undefined;
-  const values = [...new Set(
-    rawVoices
-      .filter((v): v is string => typeof v === 'string')
-      .map(v => v.trim())
-      .filter(Boolean),
-  )];
-  if (!values.length) return undefined;
-  return values.map(value => ({ value, label: knownSpeechVoiceName(value) ?? value }));
-}
-const resolvedCloudSpeechVoices = (model: Model) => checkedVoices(model) ?? schemaSpeechVoices(model);
-/** Parameters a request starts from: the model's saved defaults, and for OpenDesign speech its first checked or schema-published voice.
+const resolvedCloudSpeechVoices = (model: Model) => getAmrVerifiedSpeechVoices(model.modelId);
+/** Parameters a request starts from: the model's saved defaults, and for OpenDesign speech its first verified voice.
  * The voice stays out of `model.defaults`, so Settings never shows or saves it as a user override. */
 export function modelDefaults(model: Model): Record<string, unknown> {
   const voice = cloudSpeech(model) ? resolvedCloudSpeechVoices(model)?.[0]?.value : undefined;
   return voice ? { voice, ...model.defaults } : { ...model.defaults };
 }
 
-/** TODO(OPEND-5839): interim fallback until expand=schema expresses per-mode first-frame ratio constraints.
- * These Cloud models derive first-frame video geometry from the input image. */
+/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
 export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
   const images = { ...model.defaults, ...parameters }.images;
-  const firstFrame = Array.isArray(images) && images.some(image => image && typeof image === 'object' && image.role === 'first_frame');
-  return (hasInputImage || firstFrame) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
-    && ['wan-2.7', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115'].includes(model.modelId);
+  const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
+  return (hasInputImage || frameImage) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
+    && isAmrFirstFrameRatioModel(model.modelId);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -166,9 +129,12 @@ function publishedDurations(raw: unknown): { values: number[]; default?: number;
   const unique = [...new Set(rawValues.filter((value): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0))];
   if (!unique.length) return undefined;
   // Extract default before sorting since AMR places the default duration first (e.g. [5, 4, 6, ...]).
+  // If the server's envelope default was a non-positive sentinel (e.g. -1), align with AMR video.ts (prefer 5s, else first).
   const fallback = typeof envelope?.default === 'number' && unique.includes(envelope.default)
     ? envelope.default
-    : Array.isArray(raw) ? unique[0] : undefined;
+    : typeof envelope?.default === 'number' && envelope.default <= 0
+      ? (unique.includes(5) ? 5 : unique[0])
+      : Array.isArray(raw) ? unique[0] : undefined;
   const values = unique.sort((a, b) => a - b);
   const contiguous = values.length > 4 && values.every((v, i) => v === values[0] + i);
   return { values, ...(fallback !== undefined ? { default: fallback } : {}), contiguous };
@@ -222,13 +188,10 @@ function publishedImageProfiles(model: Model, isEdit = false): PublishedImagePro
   return primary ?? parseProfileEnvelope(profiles.generations) ?? parseProfileEnvelope(profiles.edits);
 }
 
+/** Only allow duration=-1 when the backend explicitly advertises `supports_auto_duration: true`.
+ * Raw `-1` values leaked into `capabilities.durations` (e.g. happywan) are rejected by AMR's positive-int validator. */
 function supportsAutoVideoDuration(model: Model): boolean {
-  return model.modality === 'video' && (
-    model.nativeOptions?.supports_auto_duration === true
-    || (Array.isArray((model.nativeOptions?.durations as { values?: unknown[] } | undefined)?.values)
-      && (model.nativeOptions!.durations as { values: unknown[] }).values.includes(-1))
-    || (Array.isArray(model.nativeOptions?.durations) && model.nativeOptions!.durations.includes(-1))
-  );
+  return model.modality === 'video' && model.nativeOptions?.supports_auto_duration === true;
 }
 
 /** Shared AMR-aligned check for OpenDesign image `size`, using the exact operation's profile envelope without cross-operation fallback. */
@@ -275,6 +238,167 @@ export function compatibleImageResolutions(model: Model, aspectRatio: unknown, h
   const envelope = publishedImageProfiles(model, hasInputImage);
   if (!envelope || typeof aspectRatio !== 'string' || !aspectRatio.trim()) return undefined;
   return [...new Set(envelope.profiles.filter(p => p.aspect_ratio === aspectRatio).map(p => p.resolution))];
+}
+
+export type CompactImageResolutionGroup = {
+  resolutions: string[];
+  resolutionsTotal?: number;
+  aspectRatios: string[];
+  aspectRatiosTotal?: number;
+};
+
+export type CompactModelParameterField = {
+  key: string;
+  kind: GenerationOption['kind'];
+  default?: string | number | boolean;
+  min?: number;
+  max?: number;
+  choices?: Array<string | number>;
+  choicesTotal?: number;
+  requires?: Record<string, Record<string, string | number>>;
+};
+
+export type CompactModelParameterSummary = {
+  operation: 'generate' | 'edit';
+  fields: CompactModelParameterField[];
+  resolutionGroups?: CompactImageResolutionGroup[];
+  resolutionGroupsTotal?: number;
+  editFields?: CompactModelParameterField[];
+  editResolutionGroups?: CompactImageResolutionGroup[];
+};
+
+const COMPACT_DEFAULT_CHOICES_CAP = 12;
+const COMPACT_DEFAULT_MAX_GROUPS = 4;
+const COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP = 8;
+const COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP = 6;
+
+/**
+ * Canonical, bounded grouping of aspect_ratio -> valid resolutions when a model's published image profiles
+ * are asymmetric (not a full Cartesian product). Returns undefined for uniform/symmetric models.
+ */
+export function compactImageProfileConstraints(
+  model: Model,
+  hasInputImage = false,
+  options?: { maxGroups?: number; maxRatiosPerGroup?: number; maxResolutionsPerGroup?: number },
+): { groups: CompactImageResolutionGroup[]; groupsTotal: number } | undefined {
+  const envelope = publishedImageProfiles(model, hasInputImage);
+  if (!envelope?.profiles.length) return undefined;
+  const byRatio = new Map<string, Set<string>>();
+  const allResolutions = new Set<string>();
+  for (const profile of envelope.profiles) {
+    allResolutions.add(profile.resolution);
+    const set = byRatio.get(profile.aspect_ratio) ?? new Set<string>();
+    set.add(profile.resolution);
+    byRatio.set(profile.aspect_ratio, set);
+  }
+  if (allResolutions.size <= 1) return undefined;
+  const asymmetric = [...byRatio.values()].some(set => set.size !== allResolutions.size);
+  if (!asymmetric) return undefined;
+
+  // Canonicalize each resolution set (sorted, deduplicated) before grouping so identical sets always collapse.
+  const grouped = new Map<string, { resolutions: string[]; aspectRatios: string[] }>();
+  for (const [ratio, resSet] of byRatio.entries()) {
+    const resolutions = [...resSet].sort((a, b) => a.localeCompare(b));
+    const key = resolutions.join('|');
+    const bucket = grouped.get(key) ?? { resolutions, aspectRatios: [] };
+    bucket.aspectRatios.push(ratio);
+    grouped.set(key, bucket);
+  }
+  const maxGroups = options?.maxGroups ?? COMPACT_DEFAULT_MAX_GROUPS;
+  const maxRatiosPerGroup = options?.maxRatiosPerGroup ?? COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP;
+  const maxResolutionsPerGroup = options?.maxResolutionsPerGroup ?? COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP;
+  const allGroups = [...grouped.values()].map(bucket => ({
+    resolutions: bucket.resolutions.slice(0, maxResolutionsPerGroup),
+    ...(bucket.resolutions.length > maxResolutionsPerGroup ? { resolutionsTotal: bucket.resolutions.length } : {}),
+    aspectRatios: bucket.aspectRatios.slice(0, maxRatiosPerGroup),
+    ...(bucket.aspectRatios.length > maxRatiosPerGroup ? { aspectRatiosTotal: bucket.aspectRatios.length } : {}),
+  }));
+  return {
+    groups: allGroups.slice(0, maxGroups),
+    groupsTotal: allGroups.length,
+  };
+}
+
+function compactFieldsFromSchema(schema: GenerationOptions, maxChoices: number): CompactModelParameterField[] {
+  return schema.fields.map(field => {
+    const entry: CompactModelParameterField = {
+      key: field.key,
+      kind: field.kind,
+    };
+    if (field.default !== undefined) entry.default = field.default;
+    if (field.min !== undefined) entry.min = field.min;
+    if (field.max !== undefined) entry.max = field.max;
+    if (Array.isArray(field.choices) && field.choices.length > 0) {
+      const sliced = field.choices.slice(0, maxChoices);
+      entry.choices = sliced.map(c => (c && typeof c === 'object' ? c.value : c)) as Array<string | number>;
+      if (field.choices.length > maxChoices) entry.choicesTotal = field.choices.length;
+      const reqMap: Record<string, Record<string, string | number>> = {};
+      for (const c of sliced) {
+        if (c && typeof c === 'object' && c.requires && Object.keys(c.requires).length > 0) {
+          reqMap[String(c.value)] = { ...c.requires };
+        }
+      }
+      if (Object.keys(reqMap).length > 0) entry.requires = reqMap;
+    }
+    return entry;
+  });
+}
+
+/**
+ * Single source of truth for compact, operation-aware model parameter discovery shared by MCP media_use and capability_discover.
+ */
+export function compactModelParameterSummary(
+  model: Model | undefined,
+  options?: {
+    hasInputImage?: boolean;
+    includeEditDiff?: boolean;
+    maxChoices?: number;
+    maxGroups?: number;
+    maxRatiosPerGroup?: number;
+    maxResolutionsPerGroup?: number;
+  },
+): CompactModelParameterSummary | undefined {
+  if (!model) return undefined;
+  const hasInputImage = Boolean(options?.hasInputImage);
+  const built = generationOptions(model, hasInputImage);
+  const schema = built?.fields?.length ? built : model.generationOptions;
+  if (!schema?.fields?.length) return undefined;
+  const maxChoices = options?.maxChoices ?? COMPACT_DEFAULT_CHOICES_CAP;
+  const fields = compactFieldsFromSchema(schema, maxChoices);
+  const constraintOpts = {
+    maxGroups: options?.maxGroups ?? COMPACT_DEFAULT_MAX_GROUPS,
+    maxRatiosPerGroup: options?.maxRatiosPerGroup ?? COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP,
+    maxResolutionsPerGroup: options?.maxResolutionsPerGroup ?? COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP,
+  };
+  const primaryConstraints = compactImageProfileConstraints(model, hasInputImage, constraintOpts);
+  let editFields: CompactModelParameterField[] | undefined;
+  let editResolutionGroups: CompactImageResolutionGroup[] | undefined;
+  if (!hasInputImage && options?.includeEditDiff) {
+    const editBuilt = generationOptions(model, true);
+    if (editBuilt?.fields?.length) {
+      const candidateEditFields = compactFieldsFromSchema(editBuilt, maxChoices);
+      if (JSON.stringify(candidateEditFields) !== JSON.stringify(fields)) {
+        editFields = candidateEditFields;
+      }
+    }
+    const editConstraints = compactImageProfileConstraints(model, true, constraintOpts);
+    if (editConstraints && JSON.stringify(editConstraints.groups) !== JSON.stringify(primaryConstraints?.groups ?? [])) {
+      editResolutionGroups = editConstraints.groups;
+    } else if (!editConstraints && primaryConstraints && publishedImageProfiles(model, true)) {
+      // Generation has asymmetric constraints while edits allow every combination: emit [] explicitly so callers see constraint removal.
+      editResolutionGroups = [];
+    }
+  }
+  return {
+    operation: hasInputImage ? 'edit' : 'generate',
+    fields,
+    ...(primaryConstraints ? { resolutionGroups: primaryConstraints.groups } : {}),
+    ...(primaryConstraints && primaryConstraints.groupsTotal > primaryConstraints.groups.length
+      ? { resolutionGroupsTotal: primaryConstraints.groupsTotal }
+      : {}),
+    ...(editFields ? { editFields } : {}),
+    ...(editResolutionGroups ? { editResolutionGroups } : {}),
+  };
 }
 
 function hasMultiRatioProfiles(imageProfiles: PublishedImageProfiles | undefined): boolean {
@@ -468,10 +592,6 @@ function sortResolutions(values: string[]): string[] {
     .map(item => item.value);
 }
 
-// TODO(OPEND-5839): interim fallbacks until AMR publishes capabilities/schema audio state for all video models.
-const seedance25Models = new Set(['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115']);
-const alwaysOnVideoAudioModels = new Set(['wan-2.7', 'magi-2']);
-
 function parseAudioBoolean(value: unknown): boolean | undefined {
   if (typeof value === 'boolean') return value;
   if (typeof value !== 'string') return undefined;
@@ -505,7 +625,7 @@ function publishedAudioToggle(model: Model): { default: boolean } | undefined {
   if (published) {
     return published.values.length >= 2 ? { default: published.default ?? true } : undefined;
   }
-  if (seedance25Models.has(model.modelId)) return { default: true };
+  if (getAmrVideoAudioFallback(model.modelId) === 'toggle_on') return { default: true };
   return undefined;
 }
 
@@ -514,7 +634,7 @@ export function videoAudioAlwaysOn(model: Model): boolean {
   if (!isOpenDesignMedia(model) || model.modality !== 'video') return false;
   const published = publishedAudioValues(model.nativeOptions?.audio);
   if (published) return published.values.length === 1 && published.values[0] === true;
-  return alwaysOnVideoAudioModels.has(model.modelId);
+  return getAmrVideoAudioFallback(model.modelId) === 'always_on';
 }
 
 /** Whether an OpenDesign Cloud/account video model enables native audio when `generate_audio` is omitted. */
@@ -536,10 +656,9 @@ function sortQualityValues(values: string[]): string[] {
   });
 }
 
-/** TODO(OPEND-5839): interim fallback until expand=schema publishes background/profiles for GPT Image 2.6 & Seedream.
- * The fields each production OpenDesign image model honours, measured 2026-11-20 ("OpenDesign API image model
- * capabilities, tested"). GPT Image 2.6 ignores sizes and ratios; Seedream rejects any ratio but 1:1, so neither
- * shows one. `background` offers only "transparent", the value background removal sends. */
+/** Transitional fallback for fixed-shape OpenDesign image models whose native ADR 0005 catalog omits
+ * transparent background or multi-ratio profiles. GPT Image 2.6 ignores sizes and ratios; Seedream rejects
+ * any ratio but 1:1, so neither shows one. `background` offers only "transparent", the value background removal sends. */
 function openDesignImageFields(model: Model): GenerationOption[] | undefined {
   if (/^gpt-image-2\.6-/.test(model.modelId)) {
     const published = publishedStrings(model.nativeOptions?.quality);
@@ -596,7 +715,7 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     number('duration_seconds', 'Duration (seconds)', undefined, 0.5, 22, 0.5),
     toggle('loop', 'Seamless loop'),
   ];
-  // TODO(OPEND-5839): interim fallback until audio_sound_effects publishes parameter schema instead of `{}`.
+  // Transitional AMR audio_sound_effects contract (ADR 0005 returns `capabilities: {}`).
   if (isOpenDesignMedia(model) && model.modality === 'audio' && isSfxModel(model)) fields = [
     number('duration_seconds', 'Duration (seconds)', undefined, 0.5, 30, 0.5),
     toggle('loop', 'Seamless loop'),
@@ -625,7 +744,7 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     }
     const quality = publishedStrings(model.nativeOptions?.quality);
     if (quality) imageFields.push(choice('quality', 'Quality', sortQualityValues(quality.values), quality.default));
-    // TODO(OPEND-5839): interim fallback until GPT Image 2.6 publishes background="transparent" in schema.
+    // GPT Image 2.6 supports background="transparent" (not published in ADR 0005 `capabilities`).
     if (/^gpt-image-2\.6-/.test(model.modelId)) {
       imageFields.push({ ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] });
     }
@@ -650,9 +769,9 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     if (audio) videoFields.push(toggle('generate_audio', 'Generate audio', audio.default));
     if (videoFields.length) fields = videoFields;
   }
-  // Speech models use verified interim voices first (shielding byteplus-tts-2 until OPEND-6182), then server expand=schema voices for newly onboarded models.
+  // Speech models use verified voices from `shared/amr-media-contract.ts` (unknown speech models fall back to a required Voice ID input).
   if (cloudSpeech(model)) { const voices = resolvedCloudSpeechVoices(model); fields = [voices ? { key: 'voice', label: 'Speech voice', kind: 'choice', choices: voices, default: voices[0].value, allowCustom: true } : text('voice', 'Voice ID', true)]; }
-  // TODO(OPEND-5839): interim fallback until audio_music publishes duration range in schema instead of `{}`.
+  // Transitional AMR audio_music contract (ADR 0005 returns `capabilities: {}`).
   // Both account (`--duration`) and Cloud API (`duration` -> `music_length_ms`) accept whole-second music durations.
   // Dedicated sound-effects models (e.g. elevenlabs-sound-v3) use /audio/sound-effects with duration_seconds/loop/prompt_influence instead.
   if (isOpenDesignMedia(model) && model.modality === 'audio' && !isSpeechModel(model) && !isSfxModel(model)) {
@@ -711,7 +830,7 @@ export function validateGenerationOptions(
       if ([width, height].every(n => typeof n === 'number' && Number.isInteger(n) && n > 0)) continue;
     }
     if (field.allowCustom && typeof value === 'string' && value.trim() && !field.choices?.some(c => c.value === value)) continue;
-    // Allow auto duration (-1) when the backend explicitly advertises supports_auto_duration or includes -1 in durations.
+    // Allow auto duration (-1) only when the backend explicitly advertises supports_auto_duration.
     if (field.key === 'duration' && value === -1 && supportsAutoVideoDuration(model)) {
       continue;
     }
@@ -752,6 +871,14 @@ export function assertOpenDesignMediaRequestParameters(
   const soundEffects = music && isSfxModel(model);
   if (model.provider === 'account' && resolvedParameters.images !== undefined) {
     throw new Error('Account reference images must use pinned references');
+  }
+  if (
+    model.modality === 'image'
+    && Array.isArray(resolvedParameters.images)
+    && resolvedParameters.images.length > 0
+    && (model.maxInputImages === 0 || model.nativeOptions?.max_input_images === 0)
+  ) {
+    throw new Error(`Model ${model.id} does not accept reference images (max_input_images is 0).`);
   }
   if (music && resolvedParameters.voice !== undefined) {
     throw new Error(

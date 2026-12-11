@@ -36,7 +36,7 @@
     "Copied. Paste into your Agent.": "已复制，发给 Agent 即可。",
     "Copy failed. Select and copy the instruction below.": "复制失败，请选中下方指令手动复制。",
     "Copy failed. Select and copy the command below.": "复制失败，请选中下方命令手动复制。",
-    "OpenGame on GitHub": "在 GitHub 查看 OpenGame",
+    "OpenDesign on GitHub": "在 GitHub 查看 OpenDesign",
     "Star us on GitHub": "去 GitHub 点个 Star",
     "{count} GitHub stars": "{count} 个 GitHub Star",
     "View on GitHub": "在 GitHub 查看",
@@ -191,7 +191,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "做一条网一促销，或提醒用户活动何时结束。",
     "Black Friday Skills": "黑五 Skill",
     "View collection": "查看专题",
-    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。"
+    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。",
+    "Sale promo Skills": "促销 Skill"
   },
   "ja": {
     "Editable project": "編集可能なプロジェクト",
@@ -231,7 +232,7 @@
     "Copied. Paste into your Agent.": "コピーしました。Agent に貼り付けてください。",
     "Copy failed. Select and copy the instruction below.": "コピーできませんでした。下の指示を選択してコピーしてください。",
     "Copy failed. Select and copy the command below.": "コピーできませんでした。下のコマンドを選択してコピーしてください。",
-    "OpenGame on GitHub": "GitHub で OpenGame を見る",
+    "OpenDesign on GitHub": "GitHub で OpenDesign を見る",
     "Star us on GitHub": "GitHub でスターを付ける",
     "{count} GitHub stars": "GitHub スター {count} 件",
     "View on GitHub": "GitHub で見る",
@@ -311,7 +312,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "サイバーマンデーを告知するか、終了時刻を知らせましょう。",
     "Black Friday Skills": "ブラックフライデーのスキル",
     "View collection": "特集を見る",
-    "Browse Black Friday video references and Skills for your sale.": "セールに使えるブラックフライデーの参考動画とスキルを探しましょう。"
+    "Browse Black Friday video references and Skills for your sale.": "セールに使えるブラックフライデーの参考動画とスキルを探しましょう。",
+    "Sale promo Skills": "セール販促スキル"
   },
   "ko": {
     "Editable project": "편집 가능한 프로젝트",
@@ -351,7 +353,7 @@
     "Copied. Paste into your Agent.": "복사했습니다. Agent에 붙여 넣으세요.",
     "Copy failed. Select and copy the instruction below.": "복사하지 못했습니다. 아래 지침을 선택해 복사하세요.",
     "Copy failed. Select and copy the command below.": "복사하지 못했습니다. 아래 명령을 선택해 복사하세요.",
-    "OpenGame on GitHub": "GitHub에서 OpenGame 보기",
+    "OpenDesign on GitHub": "GitHub에서 OpenDesign 보기",
     "Star us on GitHub": "GitHub에서 스타 남기기",
     "{count} GitHub stars": "GitHub 스타 {count}개",
     "View on GitHub": "GitHub에서 보기",
@@ -431,7 +433,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "사이버 먼데이 광고를 만들거나 세일 종료 시간을 알려주세요.",
     "Black Friday Skills": "블랙 프라이데이 스킬",
     "View collection": "컬렉션 보기",
-    "Browse Black Friday video references and Skills for your sale.": "세일에 활용할 블랙 프라이데이 참고 영상과 스킬을 둘러보세요."
+    "Browse Black Friday video references and Skills for your sale.": "세일에 활용할 블랙 프라이데이 참고 영상과 스킬을 둘러보세요.",
+    "Sale promo Skills": "세일 프로모션 스킬"
   },
   "de": {
     "Editable project": "Bearbeitbares Projekt",
@@ -471,7 +474,7 @@
     "Copied. Paste into your Agent.": "Kopiert. In deinen Agent einfügen.",
     "Copy failed. Select and copy the instruction below.": "Kopieren fehlgeschlagen. Wähle die Anweisung unten aus und kopiere sie.",
     "Copy failed. Select and copy the command below.": "Kopieren fehlgeschlagen. Wähle den Befehl unten aus und kopiere ihn.",
-    "OpenGame on GitHub": "OpenGame auf GitHub",
+    "OpenDesign on GitHub": "OpenDesign auf GitHub",
     "Star us on GitHub": "Auf GitHub einen Stern geben",
     "{count} GitHub stars": "{count} GitHub-Sterne",
     "View on GitHub": "Auf GitHub ansehen",
@@ -551,7 +554,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Erstelle einen Cyber-Monday-Spot oder erinnere an das Ende des Sales.",
     "Black Friday Skills": "Black-Friday-Skills",
     "View collection": "Kollektion ansehen",
-    "Browse Black Friday video references and Skills for your sale.": "Entdecke Videobeispiele und Skills für deine Black-Friday-Aktion."
+    "Browse Black Friday video references and Skills for your sale.": "Entdecke Videobeispiele und Skills für deine Black-Friday-Aktion.",
+    "Sale promo Skills": "Aktions-Skills"
   },
   "fr": {
     "Editable project": "Projet modifiable",
@@ -591,7 +595,7 @@
     "Copied. Paste into your Agent.": "Copié. Collez dans votre Agent.",
     "Copy failed. Select and copy the instruction below.": "Échec de la copie. Sélectionnez et copiez les instructions ci-dessous.",
     "Copy failed. Select and copy the command below.": "Échec de la copie. Sélectionnez et copiez la commande ci-dessous.",
-    "OpenGame on GitHub": "OpenGame sur GitHub",
+    "OpenDesign on GitHub": "OpenDesign sur GitHub",
     "Star us on GitHub": "Donner une étoile sur GitHub",
     "{count} GitHub stars": "{count} étoiles GitHub",
     "View on GitHub": "Voir sur GitHub",
@@ -671,7 +675,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Créez un spot pour le Cyber Monday ou rappelez la fin des promotions.",
     "Black Friday Skills": "Compétences Black Friday",
     "View collection": "Voir la collection",
-    "Browse Black Friday video references and Skills for your sale.": "Découvrez des vidéos de référence et des Skills pour votre promotion du Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Découvrez des vidéos de référence et des Skills pour votre promotion du Black Friday.",
+    "Sale promo Skills": "Skills promo"
   },
   "ru": {
     "Editable project": "Редактируемый проект",
@@ -711,7 +716,7 @@
     "Copied. Paste into your Agent.": "Скопировано. Вставьте в свой Agent.",
     "Copy failed. Select and copy the instruction below.": "Не удалось скопировать. Выделите и скопируйте инструкцию ниже.",
     "Copy failed. Select and copy the command below.": "Не удалось скопировать. Выделите и скопируйте команду ниже.",
-    "OpenGame on GitHub": "OpenGame на GitHub",
+    "OpenDesign on GitHub": "OpenDesign на GitHub",
     "Star us on GitHub": "Поставить звезду на GitHub",
     "{count} GitHub stars": "{count} звёзд GitHub",
     "View on GitHub": "Посмотреть на GitHub",
@@ -791,7 +796,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Сделайте ролик к Киберпонедельнику или напомните об окончании распродажи.",
     "Black Friday Skills": "Навыки для Чёрной пятницы",
     "View collection": "Смотреть подборку",
-    "Browse Black Friday video references and Skills for your sale.": "Посмотрите примеры видео и навыки для распродажи в Чёрную пятницу."
+    "Browse Black Friday video references and Skills for your sale.": "Посмотрите примеры видео и навыки для распродажи в Чёрную пятницу.",
+    "Sale promo Skills": "Промо-скиллы"
   },
   "es": {
     "Editable project": "Proyecto editable",
@@ -831,7 +837,7 @@
     "Copied. Paste into your Agent.": "Copiado. Pégalo en tu Agent.",
     "Copy failed. Select and copy the instruction below.": "No se pudo copiar. Selecciona y copia las instrucciones de abajo.",
     "Copy failed. Select and copy the command below.": "No se pudo copiar. Selecciona y copia el comando de abajo.",
-    "OpenGame on GitHub": "OpenGame en GitHub",
+    "OpenDesign on GitHub": "OpenDesign en GitHub",
     "Star us on GitHub": "Dar una estrella en GitHub",
     "{count} GitHub stars": "{count} estrellas en GitHub",
     "View on GitHub": "Ver en GitHub",
@@ -911,7 +917,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crea un anuncio para el Cyber Monday o recuerda cuándo terminan las rebajas.",
     "Black Friday Skills": "Habilidades de Black Friday",
     "View collection": "Ver colección",
-    "Browse Black Friday video references and Skills for your sale.": "Explora vídeos de referencia y Skills para tu promoción de Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Explora vídeos de referencia y Skills para tu promoción de Black Friday.",
+    "Sale promo Skills": "Skills promocionales"
   },
   "pt-BR": {
     "Editable project": "Projeto editável",
@@ -951,7 +958,7 @@
     "Copied. Paste into your Agent.": "Copiado. Cole no seu Agent.",
     "Copy failed. Select and copy the instruction below.": "Não foi possível copiar. Selecione e copie a instrução abaixo.",
     "Copy failed. Select and copy the command below.": "Não foi possível copiar. Selecione e copie o comando abaixo.",
-    "OpenGame on GitHub": "OpenGame no GitHub",
+    "OpenDesign on GitHub": "OpenDesign no GitHub",
     "Star us on GitHub": "Dar uma estrela no GitHub",
     "{count} GitHub stars": "{count} estrelas no GitHub",
     "View on GitHub": "Ver no GitHub",
@@ -1031,7 +1038,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crie um vídeo para a Cyber Monday ou lembre quando a promoção termina.",
     "Black Friday Skills": "Habilidades de Black Friday",
     "View collection": "Ver coleção",
-    "Browse Black Friday video references and Skills for your sale.": "Explore vídeos de referência e Skills para sua promoção da Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Explore vídeos de referência e Skills para sua promoção da Black Friday.",
+    "Sale promo Skills": "Skills promocionais"
   },
   "it": {
     "Editable project": "Progetto modificabile",
@@ -1071,7 +1079,7 @@
     "Copied. Paste into your Agent.": "Copiato. Incolla nel tuo Agent.",
     "Copy failed. Select and copy the instruction below.": "Copia non riuscita. Seleziona e copia le istruzioni qui sotto.",
     "Copy failed. Select and copy the command below.": "Copia non riuscita. Seleziona e copia il comando qui sotto.",
-    "OpenGame on GitHub": "OpenGame su GitHub",
+    "OpenDesign on GitHub": "OpenDesign su GitHub",
     "Star us on GitHub": "Lascia una stella su GitHub",
     "{count} GitHub stars": "{count} stelle su GitHub",
     "View on GitHub": "Vedi su GitHub",
@@ -1151,7 +1159,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crea uno spot per il Cyber Monday o ricorda quando terminano i saldi.",
     "Black Friday Skills": "Skill per il Black Friday",
     "View collection": "Vedi la raccolta",
-    "Browse Black Friday video references and Skills for your sale.": "Esplora video di riferimento e Skill per la tua promozione del Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Esplora video di riferimento e Skill per la tua promozione del Black Friday.",
+    "Sale promo Skills": "Skill promozionali"
   },
   "tr": {
     "Editable project": "Düzenlenebilir proje",
@@ -1191,7 +1200,7 @@
     "Copied. Paste into your Agent.": "Kopyalandı. Agent’ına yapıştır.",
     "Copy failed. Select and copy the instruction below.": "Kopyalanamadı. Aşağıdaki talimatı seçip kopyala.",
     "Copy failed. Select and copy the command below.": "Kopyalanamadı. Aşağıdaki komutu seçip kopyala.",
-    "OpenGame on GitHub": "GitHub’da OpenGame",
+    "OpenDesign on GitHub": "GitHub’da OpenDesign",
     "Star us on GitHub": "GitHub’da yıldız ver",
     "{count} GitHub stars": "{count} GitHub yıldızı",
     "View on GitHub": "GitHub’da görüntüle",
@@ -1271,6 +1280,7 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Cyber Monday videosu hazırlayın veya indirimin ne zaman biteceğini hatırlatın.",
     "Black Friday Skills": "Black Friday becerileri",
     "View collection": "Koleksiyonu gör",
-    "Browse Black Friday video references and Skills for your sale.": "Black Friday kampanyanız için örnek videolara ve becerilere göz atın."
+    "Browse Black Friday video references and Skills for your sale.": "Black Friday kampanyanız için örnek videolara ve becerilere göz atın.",
+    "Sale promo Skills": "Promosyon Skill’leri"
   }
 }

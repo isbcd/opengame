@@ -2,9 +2,10 @@ import { capabilitySupportsModel, findCapability, type CapabilityDefinition } fr
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
 import { videoFeatures } from '../../../shared/video-features';
+import { isUnifiedCloudGateway, resolveAccountMediaPrompt } from '../../../shared/monetization-gate';
 import { isFeatureScene, sceneFeature, sceneVideoFeature, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import type { loadGateway } from './gatewayClient';
-import { generationAccountPrompt, isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, providerRank, providerReady, studioModelRank, withOpenDesignModels } from './imageMenuModels';
+import { isOpenDesignProvider, modelFamilyLabel, providerRank, providerReady, studioModelRank, withOpenDesignModels } from './imageMenuModels';
 
 /**
  * Resolves eligible models for Studio scenes and ordinary Assets library generation.
@@ -28,7 +29,7 @@ export function creationModels(
   const strictCapabilityFilter = Boolean(activeCap && (activeCap.executor.kind === 'dedicated-model' || (scene && 'capabilityId' in scene)));
   const featureScene = isFeatureScene(scene);
   const mediaStudio = destination?.studio.id === 'design' || destination?.studio.id === 'cinema';
-  const accountPrompt = mediaStudio ? generationAccountPrompt(providers) : undefined;
+  const accountPrompt = mediaStudio ? resolveAccountMediaPrompt(providers) : undefined;
   // Every Studio scene follows the live gateway catalog without static model-ID allowlists; flagship rank orders display only.
   // Keep unconfigured third-party BYOK presets out of Studio pickers unless that provider is ready or explicitly pinned.
   const previewLocalSetup = scene && !(featureScene && isUnifiedCloudGateway(providers));
@@ -75,11 +76,10 @@ export function attachableReferenceLimit(
   const videoFeature = scene && sceneVideoFeature(scene);
   const activeCap = scene ? findCapability(feature ?? videoFeature ?? scene.id, capabilities) : undefined;
   const featureMax = feature ? imageFeatures[feature].maxReferences : undefined;
-  const capMax = activeCap?.input.maxReferences;
+  const capMax = scene?.id === 'text-to-video' ? undefined : activeCap?.input.maxReferences;
   const ceiling = Math.min(
     featureMax ?? Infinity,
     capMax ?? Infinity,
-    scene?.modality === 'video' ? 1 : Infinity,
   );
   if (isFeatureScene(scene)) {
     const pool = resolved.available.length ? resolved.available : resolved.compatible;

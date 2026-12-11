@@ -1,5 +1,6 @@
 import { generationOptions } from '../../../shared/generation-options';
 import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
+import { isOpenDesignMonetizationProvider, resolveAccountMediaPrompt } from '../../../shared/monetization-gate';
 import { providerRegistry, registeredProvider } from '../../../shared/provider-registry';
 import { openDesignImageReferenceCap, openDesignModelLabel, openDesignModels } from '../../../shared/opendesign-models';
 import { openDesignVideoModels, videoModelBadge, videoModelLabel } from '../../../shared/video-features';
@@ -43,14 +44,7 @@ export function imageModelBadge(model: Model) {
   return ['New', 'New', 'Popular', 'Popular', 'Popular'][familyIndex(model)];
 }
 export function isOpenDesignProvider(providerId: string) {
-  return providerId === 'account' || providerId === 'opendesign';
-}
-export function isUnifiedCloudGateway(providers: readonly ProviderState[] | undefined): boolean {
-  return providers?.length === 1 && providers[0].id === 'opendesign' && providers[0].credentialSource === 'environment';
-}
-export function needsUnifiedCloudMediaUpgrade(providers: readonly ProviderState[] | undefined): boolean {
-  const provider = providers?.[0];
-  return isUnifiedCloudGateway(providers) && provider?.available === false && provider.mediaEntitlement === 'not-included';
+  return isOpenDesignMonetizationProvider(providerId);
 }
 export function providerDisplayName(providerId: string, providers: ProviderState[] = []) {
   return providers.find(provider => provider.id === providerId)?.label ?? registeredProvider(providerId)?.label ?? providerId;
@@ -67,19 +61,44 @@ export function providerRank(providerId: string) {
 }
 export const providerReady = (providers: ProviderState[], providerId: string) => providers.some(provider => provider.id === providerId && provider.available);
 
-export function generationAccountPrompt(providers: ProviderState[]): 'sign-in' | 'upgrade' | undefined {
-  const account = providers.find(provider => provider.id === 'account');
-  if (!account) return;
-  if (account.available) return account.mediaEntitlement === 'not-included' ? 'upgrade' : undefined;
-  const cloud = providers.find(provider => provider.id === 'opendesign');
-  if (cloud && !cloud.configured && !cloud.available) return 'sign-in';
-}
-
 /** The same model served by several providers is one choice; providers are picked after the model. */
 export type ModelFamily = { key: string; label: string; variants: Model[]; representative: Model; ready: boolean };
-export const modelFamilyLabel = (model: Model) => (isOpenDesignProvider(model.provider) && openDesignModelLabel(model.modelId))
-  || (model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label);
-export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(modelFamilyLabel(model));
+export const modelFamilyLabel = (model: Model) => {
+  if (isOpenDesignProvider(model.provider)) {
+    const label = model.label.trim();
+    if (label && label !== model.modelId.trim()) return label;
+    const known = openDesignModelLabel(model.modelId);
+    if (known) return known;
+  }
+  return model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label;
+};
+export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(
+  model.modality === 'image' && familyIndex(model) < flagshipFamilies.length
+    ? imageModelLabel(model)
+    : modelFamilyLabel(model),
+);
+
+/** Preset OpenDesign image models highlighted as free-available after sign-in. */
+export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
+  if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return false;
+  const id = normalize(model.modelId);
+  if (id === 'gpt-image-2.6-flare' || id === 'seedream-5.0-flash') return true;
+  const label = modelFamilyLabel(model as Model);
+  return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label);
+}
+
+export type ImageModelTier = 'free' | 'plus' | 'pro';
+
+/** Entitlement tier for OpenDesign image models: free trial models, Plus-covered models, and Pro-only models. */
+export function openDesignImageModelTier(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): ImageModelTier | null {
+  if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return null;
+  if (isFreeAfterSignInImageModel(model)) return 'free';
+  const id = normalize(model.modelId);
+  if (id === 'seedream-5.5') return 'pro';
+  const label = modelFamilyLabel(model as Model);
+  if (/seedream 5\.5/i.test(label)) return 'pro';
+  return 'plus';
+}
 
 /** Choose a provider variant: keep the current provider when it is ready, otherwise the first ready one in provider order. */
 export function preferredVariant(variants: Model[], providers: ProviderState[], providerId?: string) {
@@ -165,7 +184,7 @@ export function menuFamilies(models: Model[], providers: ProviderState[]) {
 }
 
 export function generationMenuModels(models: Model[], providers: ProviderState[], scene: StudioScene) {
-  const prompt = generationAccountPrompt(providers);
+  const prompt = resolveAccountMediaPrompt(providers);
   const listed = withOpenDesignModels(models, providers, prompt === 'upgrade');
   const families = menuFamilies(listed.filter(model => supportsScene(model, scene)), providers);
   if (!prompt) return families;

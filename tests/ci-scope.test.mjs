@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
+import { evaluateBudget } from '../.github/scripts/ci-timing.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
   const before = '# Overview\nOriginal copy\n## Install\nChoose your host.\n### Manual\nKeep the configuration.\n## Showcase\nA film.\n```sh\nnpm ci\n```\n';
@@ -21,9 +22,17 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
-    full: false, maintainability: false, documents: ['README.md'], gameRules: true,
+    full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
+  });
+  assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
+    full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
   });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
+  assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
+  for (const file of ['deploy/Dockerfile', 'package.json', 'package-lock.json', 'server.ts', 'tests/compose-chromium-sandbox.sh', '.github/workflows/ci.yml']) {
+    assert.equal(classifyChanges([file]).dockerSmoke, true, file);
+  }
+  assert.equal(classifyChanges([]).dockerSmoke, true, 'An unknown diff must retain dockerSmoke');
   assert.equal(classifyChanges(['templates/games/racer/cover.webp']).gameRules, false);
   assert.equal(classifyChanges(['templates/games/racer/index.html']).gameRules, true);
   for (const file of [
@@ -153,11 +162,23 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
+  assert(regressionBuild.includes("matrix.suite != 'packaging'"));
+  const packagingBuild = stepBody(distribution, 'Build packaging inputs');
+  assert(packagingBuild.includes("steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'"));
+  assert(packagingBuild.includes('npm run build:studio'));
+  assert(!packagingBuild.includes('npm run build:tracking'));
   assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  const packagingStep = stepBody(distribution, 'Validate application package and desktop staging');
+  assert(packagingStep.includes("steps.scope.outputs.full == 'true' && matrix.suite == 'packaging'"));
+  assert(packagingStep.includes('node --test --test-concurrency=1 tests/package.test.ts desktop/tests/desktop.test.mjs'));
+  assert(distribution.indexOf('name: Build packaging inputs') < distribution.indexOf('name: Validate application package and desktop staging'));
+  for (const name of ['Select rendering package cache version', 'Restore rendering package downloads', 'Install rendering test tools']) {
+    assert(stepBody(distribution, name).includes("matrix.suite != 'packaging'"), name);
+  }
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
   const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
+  assert.deepEqual(JSON.parse(matrix[1]), ['runtime', 'packaging']);
+  assert.deepEqual(suites, ['runtime', 'packaging', 'rendering', 'transcript', 'export']);
   for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
@@ -166,9 +187,38 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
   assert(studioStep.includes("steps.scope.outputs.full == 'true'"));
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
+  // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the 600s budget so ci-timing can report the overrun).
+  for (const job of ['checks', 'studio', 'distribution']) {
+    const lane = jobBody(ci, job);
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
+    assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
+  }
+  assert(!studio.includes('compose-chromium-sandbox'), 'studio regression must not run docker smoke');
+  assert(!distribution.includes('compose-chromium-sandbox'), 'distribution runtime keeps docker smoke in checks');
+});
+
+test('CI timing budget fails pull_request jobs over 10 minutes and stays informational on push', () => {
+  const within = evaluateBudget({ jobLabel: 'Studio regression (1/2)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1600, prBudgetSeconds: 600 });
+  assert.equal(within.exceeded, false);
+  assert.equal(within.elapsedSeconds, 600);
+  assert(within.summaryLine.includes('within budget'));
+
+  const exceeded = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1601, prBudgetSeconds: 600 });
+  assert.equal(exceeded.exceeded, true);
+  assert.equal(exceeded.elapsedSeconds, 601);
+  assert(exceeded.summaryLine.includes('EXCEEDED'));
+
+  const pushSlow = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'push', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 2500, prBudgetSeconds: 600 });
+  assert.equal(pushSlow.exceeded, false);
+  assert(pushSlow.summaryLine.includes('informational'));
+
+  const missing = evaluateBudget({ jobLabel: 'Source checks', eventName: 'pull_request', startEpochSeconds: '' });
+  assert.equal(missing.skipped, true);
+  assert.equal(missing.exceeded, false);
 });
 
 test('the existing standalone gate rejects failed, cancelled, skipped and missing lanes', async () => {
@@ -210,7 +260,7 @@ const unscheduledSuites = [
   'inline-video-preview.test.ts', 'inline-video-result.test.ts', 'install-guide.test.ts', 'install-public-skill.test.ts', 'integration.test.ts',
   'legacy.test.ts', 'library-skill-catalog.test.ts', 'lint.test.ts', 'mcp-client.test.ts', 'mcp-config.test.ts', 'mcp.test.ts', 'media-save.test.ts',
   'npm-distribution-selection.test.ts', 'npm-installer.test.ts', 'npm-package.test.ts', 'onboarding-recovery.test.ts',
-  'package.test.ts', 'page-metadata.test.ts', 'phase1-runtime.test.ts', 'phase1-shared.test.ts',
+  'page-metadata.test.ts', 'phase1-runtime.test.ts', 'phase1-shared.test.ts',
   'prebuilt-bootstrap.test.ts', 'recreate-rendering.test.ts', 'registry-download.test.mjs', 'registry-material-compat.test.ts', 'registry.test.ts',
   'release-notes.test.mjs', 'release-workflows.test.mjs', 'shared-editor.test.ts', 'slacking-and-fruit-gym.test.ts',
   'source-native-runtime.test.ts',

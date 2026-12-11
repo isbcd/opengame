@@ -22,7 +22,7 @@ import {
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
-  readBlackFridayCountdown,
+  readBlackFridayHeroCountdown,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import {
@@ -203,14 +203,14 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
   onExpire?: () => void;
 }) {
   const { t } = useI18n();
-  const [time, setTime] = useState(() => readBlackFridayCountdown());
+  const [time, setTime] = useState(() => readBlackFridayHeroCountdown());
   const [displayDigits, setDisplayDigits] = useState<[string, string, string] | null>(null);
 
   useEffect(() => {
     if (!playing) return;
     const tick = () => {
       if (!blackFridayHeroActive()) { onExpire?.(); return; }
-      const next = readBlackFridayCountdown();
+      const next = readBlackFridayHeroCountdown();
       setTime(prev => (prev.datetime === next.datetime ? prev : next));
     };
     const timer = window.setInterval(tick, 1000);
@@ -258,7 +258,7 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
 
       if (now - lastEmit >= 32) {
         lastEmit = now;
-        const live = readBlackFridayCountdown();
+        const live = readBlackFridayHeroCountdown();
         const targets = [Number(live.hours), Number(live.minutes), Number(live.seconds)];
         const ranges = [23, 59, 59];
         const next: [string, string, string] = ['00', '00', '00'];
@@ -907,7 +907,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
-    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { report: destination => void trackMotion('ui_click', {
+    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { pricingSurface: 'other', campaignActive: true, report: destination => void trackMotion('ui_click', {
       page_name: 'explore',
       area: 'campaign_banner',
       element: 'claim_offer',

@@ -6,8 +6,8 @@ vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 const { gatewayRequest } = await import('./gatewayClient');
 const { UPGRADE_PLANS_OPENED_EVENT, setMotionSignedIn } = await import('./trackingContext');
-const { resetPendingUpgradeSignIn, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
-const { campaignPricingUrl } = await import('./campaignAttribution');
+const { resetPendingUpgradeSignIn, routeGateUpgradeClick, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
+const { campaignPricingUrl, BLACK_FRIDAY_ENDS_AT, pricingCampaignState, YEAR_END_HERO_PREVIEW_KEY, YEAR_END_CAMPAIGN_PREVIEW_KEY } = await import('./campaignAttribution');
 const { studioEvents } = await import('../../../tracking/events.ts');
 const { validProperties } = await import('../../../tracking/core.ts');
 
@@ -33,7 +33,7 @@ const plans = { url: 'https://open-design.ai/dashboard?billing=plan', opened: tr
 /** Answers each local service path from a queue; the last answer of a path repeats. */
 function serve(answers: Record<string, unknown[]>) {
   request.mockImplementation(async (path: string) => {
-    const queue = answers[path];
+    const queue = answers[path] ?? (path.startsWith('settings/account?pricing_hook_id=') ? answers['settings/account'] : undefined);
     if (!queue?.length) throw new Error('unexpected ' + path);
     const next = queue.length > 1 ? queue.shift() : queue[0];
     if (next instanceof Error) throw next;
@@ -261,8 +261,97 @@ it('opens the returned address in a new tab when the service could not launch a 
   expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
 });
 
+it('routes a gate button straight to the console plans dialog with its own source attribution', async () => {
+  setMotionSignedIn(true);
+  request.mockResolvedValue({ url: 'https://open-design.ai/dashboard?billing=plan', opened: true });
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_concurrency_gate', entryId, { locale: 'en', context: { studioId: 'game', modality: 'all' }, report });
+  await flush();
+  expect(request).toHaveBeenCalledExactlyOnceWith('settings/account/subscription', 'POST', { hookId: 'concurrency_gate_upgrade', entryId, studioId: 'game', modality: 'all' });
+  expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it('signs a guest in before the plans dialog when a gate button is clicked', async () => {
+  setMotionSignedIn(false);
+  serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_studio_free_gate', entryId, { locale: 'en', context: { studioId: 'motion', modality: 'video' }, recommendedPlan: 'plus', report });
+  await flush();
+  expect(calls('settings/account/login')[0]?.[2]).toEqual({ hookId: 'studio_free_gate', entryId, studioId: 'motion', modality: 'video' });
+  expect(report).toHaveBeenCalledExactlyOnceWith('sign_in');
+});
+
+it('falls back to a Pricing link that recommends Plus when a gate button cannot reach the plans dialog', async () => {
+  request.mockRejectedValue(new Error('offline'));
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_studio_free_gate', entryId, { locale: 'zh-CN', context: { studioId: 'motion', modality: 'all' }, recommendedPlan: 'plus', signedIn: true, report });
+  await flush();
+  const fallback = new URL(assign.mock.calls[0]?.[0] as string);
+  expect(fallback.pathname).toBe('/zh/pricing/');
+  expect(fallback.searchParams.get('plan')).toBe('plus');
+  expect(fallback.searchParams.get('od_entry_source')).toBe('studio_free_gate');
+  expect(report).toHaveBeenCalledExactlyOnceWith('landing_pricing');
+});
+
 it('registers destination in the closed click schema', () => {
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', destination: 'amr_plans' })).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', destination: 'sign_in' })).toBe(true);
   expect(validProperties(studioEvents, 'ui_click', { page_name: 'studio', area: 'header', element: 'open_pricing', destination: 'checkout' })).toBe(false);
+});
+
+it('attributes a public guest click at the authoritative check without changing its CLI route', async () => {
+  setMotionSignedIn(false);
+  serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId, { pricingSurface: 'header' });
+  await flush();
+  expect(request).toHaveBeenCalledWith('settings/account?pricing_hook_id=header_pricing&pricing_entry_id=' + entryId + '&pricing_surface=header&pricing_campaign_state=inactive');
+  expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'header_pricing', entryId, studioId: 'header', modality: 'all' });
+  expect(window.open).not.toHaveBeenCalled();
+});
+
+it('preserves account reads without attribution for DNT and feature gates', async () => {
+  setMotionSignedIn(false);
+  try {
+    vi.stubGlobal('navigator', { doNotTrack: '1' });
+    serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId);
+    await flush();
+    expect(request).toHaveBeenCalledWith('settings/account');
+    expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'header_pricing', entryId, studioId: 'header', modality: 'all' });
+    expect(request.mock.calls.some(call => call[0].includes('pricing_entry_id'))).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+  resetPendingUpgradeSignIn();
+  request.mockReset();
+  serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId);
+  await flush();
+  expect(request).toHaveBeenCalledWith('settings/account');
+  expect(request.mock.calls.some(call => call[0].includes('pricing_entry_id'))).toBe(false);
+});
+
+it('reads both preview modes at click time, including stale rendered activity and unreadable storage', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT);
+  expect(pricingCampaignState()).toBe('inactive');
+  expect(pricingCampaignState(true)).toBe('active');
+  for (const [param, key] of [['yearend', YEAR_END_CAMPAIGN_PREVIEW_KEY], ['yearend-hero', YEAR_END_HERO_PREVIEW_KEY]]) {
+    window.history.replaceState({}, '', '/?preview=' + param);
+    expect(pricingCampaignState()).toBe('preview');
+    window.history.replaceState({}, '', '/');
+    localStorage.setItem(key, '1');
+    expect(pricingCampaignState()).toBe('preview');
+    window.history.replaceState({}, '', '/?preview=off');
+    expect(pricingCampaignState()).toBe('inactive');
+    localStorage.removeItem(key);
+  }
+  window.history.replaceState({}, '', '/');
+  vi.stubGlobal('localStorage', { getItem() { throw new Error('storage unavailable'); } });
+  try {
+    expect(pricingCampaignState()).toBe('unknown');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

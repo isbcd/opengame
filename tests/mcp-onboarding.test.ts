@@ -208,7 +208,7 @@ test('image feature handbook scenarios cover background removal, relight and ima
   assert.ok(relight.prompt.includes(imageFeaturePrompt('relight', 'Keep the logo sharp.', { direction: 'left', temperature: 'warm', mood: 'golden-hour' })));
   assert.match(relight.prompt, /seedream-5\.5/);
   assert.ok(blend.prompt.includes(imageFeaturePrompt('image-blend', 'Place the speaker from Image 1 onto the wooden table in Image 2, matching the warm daylight and natural shadows.')));
-  assert.match(blend.prompt, /exclude 1-reference models such as seedream-5\.5/);
+  assert.match(blend.prompt, /exclude 1-reference-only models/);
   for (const scenario of [removeBg, relight, blend]) {
     assert.match(scenario.prompt, /target=providers/);
     assert.match(scenario.prompt, /action=resume/);
@@ -252,7 +252,7 @@ test('Workflows capability, Black Friday recipe and design asset embedding stay 
   assert.match(capability.prompt, /openmotion_get_skill/);
   assert.match(capability.prompt, /openmotion:\/\/workflow\/\*/);
   for (const tool of capability.tools) assert.ok(capability.prompt.includes(tool), tool);
-  assert.equal(blackFriday.title, 'Run the Black Friday campaign workflow');
+  assert.equal(blackFriday.title, 'Run the promo campaign workflow');
   assert.equal(blackFriday.prompt, scenarioAgentPrompt(findScenario('black-friday')!));
   assert.deepEqual([...blackFriday.tools], [...scenarioRecipeTools]);
   for (const tool of scenarioRecipeTools) assert.ok(blackFriday.prompt.includes(tool), tool);

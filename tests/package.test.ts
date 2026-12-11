@@ -1,11 +1,12 @@
 import { onboardingSourceFiles } from '../shared/onboarding-templates.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { packageModernMcpSdk, zip } from '../scripts/package.ts';
 import { distributionFiles } from '../scripts/distribution.ts';
 import { getWorkflow, workflowRegistry } from '../shared/workflow.ts';
 import { designSystemDocuments, designSystemRuntimeFiles } from '../packages/design-system/index.js';
-import { readFile, readdir, mkdtemp, mkdir, copyFile, writeFile, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, mkdir, copyFile, writeFile, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -52,7 +53,7 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(![...files].some(file => (file.startsWith('library/templates/catalog/') && !onboardingSourceFiles.includes(file)) || /scripts\/(?:template-library|check-template-library)\.ts$/.test(file)), 'The source catalog and contribution tools must not inflate application packages');
     for (const file of ['docs/assets.md', 'docs/generation-options.md', 'gateway/asset-library.ts', 'gateway/account-media.ts', 'gateway/asset-chat.ts', 'gateway/asset-read.ts', 'shared/asset-tools.ts', 'shared/generation-options.ts']) assert(files.has(file), 'Missing asset runtime or guide: ' + file);
     for (const file of ['scripts/prepare-font.ts', 'scripts/font-specimen.ts', 'shared/font-catalog.ts', 'shared/import-font.ts', 'skills/openmotion-video/fonts/catalog.json']) assert(files.has(file), 'Missing font dependency: ' + file);
-    for (const file of ['game-projects.ts', 'shared/game-contract.ts', 'shared/game-tools.ts', 'shared/community-games.ts', 'shared/game-tags.ts', 'shared/game-community-feed.ts', 'shared/game-community-feed.json', 'shared/community-more-games.json', 'shared/community-game-briefs.json', 'templates/game-downloads.json', 'skills/openmotion-game/SKILL.md', 'skills/openmotion-game/LICENSE-HIGGSFIELD']) assert(files.has(file), 'Missing Game Studio dependency: ' + file);
+    for (const file of ['game-projects.ts', 'gateway/publish-asset-refs.ts', 'shared/change-preservation.ts', 'shared/game-contract.ts', 'shared/game-tools.ts', 'shared/visual-verification.ts', 'shared/community-games.ts', 'shared/game-tags.ts', 'shared/game-community-feed.ts', 'shared/game-community-feed.json', 'shared/community-more-games.json', 'shared/community-game-briefs.json', 'templates/game-downloads.json', 'skills/openmotion-game/SKILL.md', 'skills/openmotion-game/LICENSE-HIGGSFIELD']) assert(files.has(file), 'Missing Game Studio dependency: ' + file);
     for (const file of ['scripts/game-glb-inspect.mjs', 'templates/game-kits/coop-3d/index.html', 'templates/game-kits/coop-3d/client.js', 'templates/game-kits/coop-3d/logic.js', 'templates/game-kits/coop-3d/style.css', 'templates/game-kits/vendor/three.module.min.js', 'templates/game-kits/vendor/GLTFLoader.js', 'templates/game-kits/vendor/SkeletonUtils.js', 'templates/game-kits/vendor/BufferGeometryUtils.js', 'templates/game-kits/vendor/HumanoidRigController.js', 'templates/game-kits/vendor/VfxKit.js', 'templates/game-kits/vendor/CollisionProbe.js', 'templates/game-kits/vendor/GameFeel.js', 'templates/game-kits/vendor/VisualKit.js', 'templates/game-kits/vendor/LICENSE-GameFactory-3A.txt', 'templates/game-kits/vendor/NOTICE-GameFactory-3A.md', 'templates/game-kits/characters/Mage.glb', 'templates/game-kits/characters/Knight.glb', 'templates/game-kits/characters/LICENSE-KayKit.txt']) assert(files.has(file), 'Missing offline game kit dependency: ' + file);
     const gameTemplates = await readdir(new URL('../templates/games/', import.meta.url), { recursive: true, withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
     for (const entry of gameTemplates) if (entry.isFile() && !entry.name.startsWith('.')) {
@@ -66,8 +67,13 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(files.has('gateway/brand-cover.ts'));
     assert(files.has('shared/hyperframes-capture-fix.mjs'), 'The capture recovery preload must ship with every runtime');
     assert(files.has('shared/webmcp-tools.ts'), 'The shared WebMCP adapter must ship with its public tool definitions');
+    assert(files.has('shared/super-agent-choice-card.ts'), 'The dual-track Choice Card runtime module must ship');
     for (const file of ['review-comments.ts', 'shared/review-comments.ts']) assert(files.has(file), 'Missing review comment runtime: ' + file);
     assert(files.has('tracking/device.ts'), 'The device identity runtime dependency must ship');
+    for (const file of ['shared/pricing-rollout.ts', 'shared/pricing-rollout-contract.ts', 'shared/year-end-campaign.ts']) {
+      assert(files.has(file), 'Missing signed Pricing control runtime: ' + file);
+    }
+    assert(!files.has('.github/scripts/verify-pricing-config-signing.mjs'), 'Owner signing checks must not ship in application packages');
     for (const script of ['register_motion.py', 'measure_motion.py']) {
       assert(files.has('skills/openmotion-video/scripts/' + script), 'Missing recreation helper: ' + script);
     }
@@ -77,7 +83,21 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert([...files].some(file => /^studio\/build\/editor-assets\/soundtrack-[\w-]+\.m4a$/.test(file)), 'The bundled Music scene soundtrack must ship');
     assert([...files].some(file => /^studio\/build\/editor-assets\/sfx-whoosh-[\w-]+\.m4a$/.test(file)), 'Sound Studio template previews must ship');
     assert(![...files].some(file => /^studio\/build\/editor-assets\/three-js-.*\.webp$/.test(file)), 'Skill posters are hosted and loaded on demand');
-    assert(![...files].some(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file)), 'Skill preview animations are loaded on demand');
+    const studioClips = [...files].filter(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file));
+    const studioClipSources = [
+      ['scene-art', 'video-vfx-bullet'],
+      ['scene-art', 'video-vfx-liquid'],
+      ['scene-art', 'video-vfx-fpv'],
+      ['model-hubs/nano-banana-3', 'explore-featured-nano-banana-3'],
+      ['model-hubs/hellowan', 'explore-featured-happywan'],
+      ['model-hubs/seedance-2-5', 'explore-featured-seedance-2-5'],
+    ];
+    assert.equal(studioClips.length, studioClipSources.length, 'Studio ships only the registered offline video previews');
+    for (const [directory, name] of studioClipSources) {
+      const built = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
+      assert(built, `Missing offline Studio preview: ${name}`);
+      assert.deepEqual(await readFile(built), await readFile(`studio/src/motion/${directory}/${name}.mp4`));
+    }
     assert(files.has('studio/skill-cover-attribution.md'));
     assert(![...files].some(file => /^(?:\.agents\/skills\/|tests\/|studio\/(?:src|tests)\/)|\.map$|publish-test-package|acceptance\.md$/.test(file)));
     for (const [workflow, definition] of Object.entries(workflowRegistry)) {
@@ -169,6 +189,17 @@ test('packaged server imports without local dependencies and captions use the se
       await mkdir(path.dirname(target), { recursive: true });
       await copyFile(path.join(root, file), target);
     }));
+    // Seed the separate runtime cache with the already installed locked dependencies.
+    // Keep the extracted application itself dependency-free, as in the plugin ZIP.
+    const dataDirectory = path.join(extracted, 'test-data');
+    const runtimeKey = createHash('sha256').update(await readFile(path.join(extracted, 'package-lock.json'))).digest('hex').slice(0, 16);
+    const runtimeRoot = path.join(dataDirectory, 'runtime', runtimeKey);
+    await mkdir(runtimeRoot, { recursive: true });
+    await symlink(path.join(root, 'node_modules'), path.join(runtimeRoot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(path.join(runtimeRoot, 'ready'), runtimeKey);
+    const source = path.join(dataDirectory, 'project');
+    await mkdir(source);
+    await writeFile(path.join(source, 'index.html'), '<!doctype html><html><head><title>Packaged Motion</title></head><body><div data-composition-id="main" data-width="640" data-height="360" data-duration="3">Packaged scene</div></body></html>');
     const script = `
       await import(${JSON.stringify(pathToFileURL(path.join(extracted, 'server.ts')).href)});
       const { loadCaptionSourceOperations } = await import(${JSON.stringify(pathToFileURL(path.join(extracted, 'shared/transcript-captions.ts')).href)});
@@ -182,6 +213,11 @@ test('packaged server imports without local dependencies and captions use the se
       if (framed.canvas.width !== 1080 || framed.canvas.height !== 1920) throw new Error('Packaged canvas operation failed');
       const enabled = toggleCaptionSource(framed.content, '22222222-2222-4222-8222-222222222222', true);
       if (captionTracks(enabled.content)[0]?.cueCount !== 0) throw new Error('Packaged empty caption lane failed');
+      const { buildPublishBundle } = await import('./gateway/web-publish-bundle.ts');
+      const bundle = await buildPublishBundle({ dataDirectory: ${JSON.stringify(dataDirectory)}, kind: 'motion', targetId: 'packaged-motion', sourcePath: ${JSON.stringify(source)}, entryPath: 'index.html' });
+      const document = parseHTML(bundle.files.find(file => file.file === 'index.html').data.toString('utf8')).document;
+      const player = document.querySelector('hyperframes-player[controls][sandbox-origin="opaque"]');
+      if (!player || !player.getAttribute('srcdoc').includes('Packaged scene')) throw new Error('Packaged Motion share failed');
     `;
     const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], { cwd: extracted, encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, result.stderr || result.error?.message);

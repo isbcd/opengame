@@ -115,7 +115,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
             <span>{t('Back to the feed')}</span>
           </Button>
           <span className="om-game-community-origin">
-            {item.sourceName} · <time dateTime={item.publishedAt}>{formatCommunityDate(item.publishedAt, locale)}</time>
+            {text.sourceName(item)} · <time dateTime={item.publishedAt}>{formatCommunityDate(item.publishedAt, locale)}</time>
           </span>
         </div>
 
@@ -153,7 +153,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
         {item.excerpt?.text && (
           <figure className="om-game-community-post-quote" data-post-quote>
             <blockquote lang={item.excerpt.lang}>{item.excerpt.text}</blockquote>
-            <figcaption>{t('From the original · {name}', { name: item.sourceName })}</figcaption>
+            <figcaption>{t('From the original · {name}', { name: text.sourceName(item) })}</figcaption>
           </figure>
         )}
 
@@ -165,7 +165,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
           onClick={() => reportCommunitySourceClick(item, 1)}
         >
           <span>{t('Read the original')}</span>
-          <span className="om-game-community-post-source-name">{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: item.sourceName })}</span>
+          <span className="om-game-community-post-source-name">{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: text.sourceName(item) })}</span>
           <RemixIcon name="external-link-line" size={14} />
         </a>
 
@@ -222,7 +222,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
                     ) : null}
                     <span className="om-game-community-topic-body">
                       <strong>{text.title(post)}</strong>
-                      <span className="om-game-community-topic-meta">{post.sourceName} · {formatCommunityDate(post.publishedAt, locale)}</span>
+                      <span className="om-game-community-topic-meta">{text.sourceName(post)} · {formatCommunityDate(post.publishedAt, locale)}</span>
                     </span>
                   </Button>
                 </li>

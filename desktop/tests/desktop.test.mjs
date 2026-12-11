@@ -624,6 +624,7 @@ test('splash.html contains retry, log export, and WebGL disposal controls and st
     mkdirSync(path.join(fakeRepo, 'studio', 'build', 'editor-assets'), { recursive: true });
     mkdirSync(path.join(fakeRepo, 'shared'), { recursive: true });
     mkdirSync(path.join(fakeRepo, 'gateway'), { recursive: true });
+    mkdirSync(path.join(fakeRepo, 'packages', 'opengame-sdk', 'src'), { recursive: true });
     writeFileSync(path.join(fakeRepo, 'server.ts'), '// server\n');
     writeFileSync(path.join(fakeRepo, 'package.json'), JSON.stringify({ name: 'openmotion' }));
     writeFileSync(path.join(fakeRepo, 'studio', 'build', 'index.html'), '<html></html>');
@@ -631,6 +632,9 @@ test('splash.html contains retry, log export, and WebGL disposal controls and st
     writeFileSync(path.join(fakeRepo, 'studio', 'build', 'editor-assets', 'app.js.map'), '{"version":3}');
     writeFileSync(path.join(fakeRepo, 'shared', 'sample.ts'), 'export const x = 1;\n');
     writeFileSync(path.join(fakeRepo, 'shared', 'sample.test.ts'), 'export const skip = true;\n');
+    writeFileSync(path.join(fakeRepo, 'packages', 'opengame-sdk', 'package.json'), JSON.stringify({ type: 'module' }));
+    writeFileSync(path.join(fakeRepo, 'packages', 'opengame-sdk', 'src', 'index.ts'), 'export const sdk = true;\n');
+    writeFileSync(path.join(fakeRepo, 'packages', 'opengame-sdk', 'src', 'index.test.ts'), 'export const skip = true;\n');
     mkdirSync(path.join(fakeRepo, '.git', 'refs', 'heads'), { recursive: true });
     writeFileSync(path.join(fakeRepo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     writeFileSync(path.join(fakeRepo, '.git', 'refs', 'heads', 'main'), 'ef39c56614a1b2c3d4e5f60718293a4b5c6d7e8f\n');
@@ -651,6 +655,9 @@ test('splash.html contains retry, log export, and WebGL disposal controls and st
     assert.equal(existsSync(path.join(staged.targetDir, 'studio', 'build', 'editor-assets', 'app.js.map')), false);
     assert.ok(existsSync(path.join(staged.targetDir, 'shared', 'sample.ts')));
     assert.equal(existsSync(path.join(staged.targetDir, 'shared', 'sample.test.ts')), false);
+    assert.ok(existsSync(path.join(staged.targetDir, 'packages', 'opengame-sdk', 'package.json')));
+    assert.ok(existsSync(path.join(staged.targetDir, 'packages', 'opengame-sdk', 'src', 'index.ts')));
+    assert.equal(existsSync(path.join(staged.targetDir, 'packages', 'opengame-sdk', 'src', 'index.test.ts')), false);
     const stagedBuildInfo = JSON.parse(readFileSync(path.join(staged.targetDir, 'shared', 'build-info.json'), 'utf8'));
     assert.equal(stagedBuildInfo.commit, 'ef39c56614a1b2c3d4e5f60718293a4b5c6d7e8f');
   } finally {

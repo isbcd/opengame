@@ -129,7 +129,12 @@ test('a one-click remix copies the template project files and briefs an in-place
   assert.equal((await service.read(copy.game.id,'assets/goose.txt')).content,'honk');
   const handoff=await service.handoff(copy.game.id);
   assert.match(handoff.agentInstruction,/copied from a complete, playable built-in template/);
-  assert.match(handoff.agentInstruction,/keep it playable while you work: do NOT set its status to "building"/);
+  assert.match(handoff.agentInstruction,/keep it playable while you work\./);
+  assert.match(handoff.agentInstruction,/Do NOT set its status to "building"/);
+  assert.match(handoff.agentInstruction,/open your reply with one short sentence in the user's language telling them they can keep playing the copy/);
+  assert.match(handoff.agentInstruction,/if they were already playing, they can click Refresh above the preview to load it/);
+  assert.doesNotMatch(handoff.agentInstruction,/refreshes once the changes are done|change is live in the preview/);
+  assert.equal(handoff.agentInstruction.match(/Do NOT set its status to "building"/gi)?.length,1);
   assert.match(handoff.agentInstruction,/smallest in-place edits/);
   assert.match(handoff.agentInstruction,/Verify once: opendesign_verify\(studio="game", projectId="[^"]+", verifier="validate"\), then a single opendesign_verify\(studio="game", projectId="[^"]+", verifier="playtest"\)/);
   // A game built from a brief has no template files to copy and keeps the full build workflow.
@@ -1300,7 +1305,19 @@ test('both bundled starter logic modules simulate and inert determinism examples
     const run=await service.simulate(game.id,{players:1,scripts:'idle',maxTicks:3});assert.equal(run.result.tick,3);
   }
   new GameRuntime(starterLogic+'\n// Math.random Date.now require import\nconst examples=["Math.random()",`Date.now()`,/require/];','examples');
-  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require/);
+  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require.*ctx\.random\(\)/);
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport default { meta };','reject-default'),
+    /cannot use export default.*meta, setup, validateAction, applyAction, isGameOver, viewFor/,
+  );
+  assert.throws(
+    ()=>new GameRuntime('export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };','reject-missing'),
+    /Missing logic exports: setup, validateAction, applyAction, isGameOver, viewFor \(required named exports: meta, setup, validateAction, applyAction, isGameOver, viewFor\)/,
+  );
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport * from "./other.js";','reject-reexport'),
+    /Re-exports are unavailable in logic\.js/,
+  );
 }));
 
 test('empty continuation floods, unfinished messages and oversized receive buffers disconnect',t=>fixture(async(_,workspace)=>{

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RenderQueueItem } from "./RenderQueueItem";
 import type { RenderJob } from "./useRenderQueue";
 
+// The upsell bar reads the account on its own; these tests are about the export file only.
+vi.mock('../../motion/monetization/FirstExportUpsellBar', () => ({ FirstExportUpsellBar: () => null }));
 vi.mock('../../motion/diagnostics', () => ({ recordBrowserDiagnostic: vi.fn(), diagnosticsActive: () => false }));
 const io = vi.hoisted(() => ({ begin: vi.fn(), finish: vi.fn() }));
 const usage = vi.hoisted(() => ({ click: vi.fn() }));

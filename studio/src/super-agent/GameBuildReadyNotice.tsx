@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { reportGameClick } from '../motion/game/gameTracking';
+import { collapseSupersededProjectArtifacts } from './assetPresentation';
 import { GameBuildWaitBanner, notifyBuildFinishedInBackground } from './GameBuildWait';
 import { buildWaitTitleFrom, finishedBuildPhase, readBuildWait, updateBuildWait, useBuildWait, writeBuildWait } from './buildWaitStore';
 import { getSuperAgentChat } from './superAgentClient';
@@ -33,16 +34,21 @@ export function GameBuildReadyNotice({
         if (cancelled || !state) return;
         const current = readBuildWait();
         if (!current || current.chatId !== chatId || current.phase !== 'building') return;
-        const artifact = res.conversation?.artifacts?.find(item => item.id === current.artifactId);
-        // The agent names the game while it builds; follow the name so the strip and notification match it.
+        const { artifacts, replaced } = collapseSupersededProjectArtifacts(res.conversation?.artifacts ?? []);
+        const resolvedId = replaced.get(current.artifactId) ?? current.artifactId;
+        const artifact = artifacts.find(item => item.id === resolvedId);
+        // The agent names the game while it builds; follow the name and resolved id so the strip and notification match it.
         const title = buildWaitTitleFrom(artifact);
-        const titlePatch = title && title !== current.title ? { title } : {};
+        const patch: Partial<typeof current> = {
+          ...(resolvedId !== current.artifactId ? { artifactId: resolvedId } : {}),
+          ...(title && title !== current.title ? { title } : {}),
+        };
         if (state === 'running' || state === 'waiting') {
-          if (title && title !== current.title) updateBuildWait(titlePatch);
+          if (Object.keys(patch).length > 0) updateBuildWait(patch);
           return;
         }
         // Phase and final name land together, so the notification already uses the final name.
-        updateBuildWait({ ...titlePatch, phase: finishedBuildPhase(state, artifact) });
+        updateBuildWait({ ...patch, phase: finishedBuildPhase(state, artifact) });
       } catch (error) {
         // The chat was deleted: nothing will ever finish, so stop following it. Other failures retry next tick.
         const message = error instanceof Error ? error.message : '';

@@ -5,9 +5,11 @@ import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  hasStreamingChoiceCardFence,
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
+  stripStreamingChoiceCardFence,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -28,20 +30,24 @@ import {
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
-import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
-import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
-import { useAccountSummary } from '../motion/AccountSettings';
+import { openBalanceGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
+import { routeGateUpgradeClick } from '../motion/upgradeRouting';
+import { captureCurrentPlan } from '../motion/entitlementAttribution';
+import { fetchAccountSummary, useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
-import { presentedAssetIds } from './assetPresentation';
+import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
@@ -49,7 +55,10 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
+
+export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
   id: string;
@@ -63,6 +72,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   hasRunning: boolean;
+  hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
   durationMs?: number;
 };
@@ -228,7 +238,11 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
   return rawTurns.map((group, idx) => {
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
-    const allAssistant = group.rest.filter(m => m.role === 'assistant' && (m.text.trim() || !m.artifactIds?.length));
+    const allAssistant = group.rest.filter(
+      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || Boolean(m.choiceCardStreaming) || !m.artifactIds?.length),
+    );
+    const hasStreamingChoiceCard = isCurrentRunningTurn
+      && allAssistant.some(m => !m.choiceCard && (Boolean(m.choiceCardStreaming) || hasStreamingChoiceCardFence(m.text)));
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -254,7 +268,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     } else {
       const trailingAssistant = group.rest
         .slice(lastWorkIdx + 1)
-        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || !m.artifactIds?.length));
+        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length));
       if (trailingAssistant.length > 0) {
         assistantItems = trailingAssistant;
         const trailingIds = new Set(trailingAssistant.map(m => m.id));
@@ -298,9 +312,11 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
         claimedArtifactIds.add(artifact.id);
       }
     }
-    const artifacts = [...artifactIds]
-      .map(id => artifactsById.get(id))
-      .filter((a): a is SuperAgentArtifact => Boolean(a));
+    const artifacts = dedupeTurnProjectArtifacts(
+      [...artifactIds]
+        .map(id => artifactsById.get(id))
+        .filter((a): a is SuperAgentArtifact => Boolean(a)),
+    );
     const actionCardsByKey = new Map<string, SuperAgentActionCard>();
     const tuningCardsByGame = new Map<string, SuperAgentTuningCard>();
     for (const item of workItems) {
@@ -378,6 +394,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       hasRunning,
+      hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
       durationMs,
     };
@@ -1144,7 +1161,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(message.text.trim(), t);
+  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1498,6 +1515,8 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
+              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              if (!commentaryContent) return null;
               return (
                 <article
                   key={msg.id}
@@ -1509,7 +1528,7 @@ function WorkLogSection({
                   <div className="om-sa-message-body">
                     <div className="om-sa-assistant-content">
                       <SimpleMarkdown
-                        content={normalizeInternalJargon(msg.text.trim(), t)}
+                        content={commentaryContent}
                         collapsibleCodeBlocks
                         onCopyCode={onCopyText}
                         onOpenWebUrl={onOpenWebUrl}
@@ -2225,6 +2244,8 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onSubmitChoiceCard,
+  onChoiceCardDraftChange,
   agentRecovery,
   onSignInAgent,
   onSwitchAgent,
@@ -2257,6 +2278,8 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
+  onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
@@ -2605,8 +2628,9 @@ export function ExecutionTimeline({
               return (
                 <>
                   {turn.assistantItems.map(msg => {
+                    const withoutChoiceFence = stripStreamingChoiceCardFence(msg.text);
                     const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      msg.text, [...deliverableArtifacts, ...presentations],
+                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
                     );
                     const cleanedContent = normalizeInternalJargon(
                       stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
@@ -2614,19 +2638,42 @@ export function ExecutionTimeline({
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
-                          <div className="om-sa-assistant-content">
-                            <SimpleMarkdown
-                              content={cleanedContent}
-                              collapsibleCodeBlocks
-                              onCopyCode={onCopyText}
-                              onOpenWebUrl={onOpenWebUrl}
-                              onOpenFilePath={onOpenFilePath}
+                          {cleanedContent.trim() && (
+                            <div className="om-sa-assistant-content">
+                              <SimpleMarkdown
+                                content={cleanedContent}
+                                collapsibleCodeBlocks
+                                onCopyCode={onCopyText}
+                                onOpenWebUrl={onOpenWebUrl}
+                                onOpenFilePath={onOpenFilePath}
+                              />
+                            </div>
+                          )}
+                          {msg.choiceCard && (
+                            <ChoiceCard
+                              card={msg.choiceCard}
+                              isLatestTurn={isLastTurn}
+                              disabled={busy || sending || Boolean(chat.approvals?.length)}
+                              onSubmit={onSubmitChoiceCard}
+                              onDraftChange={onChoiceCardDraftChange}
                             />
-                          </div>
+                          )}
                         </div>
                       </article>
                     );
                   })}
+
+                  {isActiveTurn && turn.hasStreamingChoiceCard && !turn.assistantItems.some(m => Boolean(m.choiceCard)) && (
+                    <div
+                      className="om-sa-choice-streaming"
+                      data-choice-card-streaming="true"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <Sparkle size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
+                      <span>{t('Preparing direction choices…')}</span>
+                    </div>
+                  )}
 
                   {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
                     <div className="om-sa-action-cards">
@@ -2962,9 +3009,10 @@ function formatPlanDisplayName(plan?: string): string {
   const clean = plan?.trim();
   if (!clean) return 'Plus';
   const lower = clean.toLowerCase();
-  if (lower === 'plus') return 'Plus';
-  if (lower === 'pro') return 'Pro';
-  if (lower === 'max') return 'Max';
+  if (lower === 'plus' || lower === 'go_plus' || lower === 'go-plus') return 'Plus';
+  if (lower === 'pro' || lower === 'go_pro' || lower === 'go-pro') return 'Pro';
+  if (lower === 'max' || lower === 'go_max' || lower === 'go-max') return 'Max';
+  if (lower === 'ultra' || lower === 'go_ultra' || lower === 'go-ultra') return 'Ultra';
   if (lower === 'go') return 'Go';
   if (lower === 'free') return 'Free';
   return clean.charAt(0).toUpperCase() + clean.slice(1);
@@ -3205,6 +3253,17 @@ function TurnTimeoutCard({
   );
 }
 
+// Keys of monetization gate cards that already recovered and triggered auto-resume (survives remounts).
+const recoveredGateKeys = new Set<string>();
+/**
+ * Concurrency cards whose upgrade click went to the plans page, by card key, with the plan the account had at the
+ * click (`undefined` until it is known). Kept outside the card so a card that remounts (another chat opened while
+ * checking out) still resumes its request once the account comes back on a different plan.
+ */
+const pendingConcurrencyUpgrades = new Map<string, string | undefined>();
+/** Test-only: clear recovered gate action card state. */
+export function resetGateActionRecovered() { recoveredGateKeys.clear(); pendingConcurrencyUpgrades.clear(); }
+
 export function GateActionCard({
   card,
   handoffKey,
@@ -3218,29 +3277,49 @@ export function GateActionCard({
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const descriptionId = useId();
   const meta = actionCardMeta(card);
   const hookId = actionCardHookId(card.kind);
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
+  // Touchpoint 12: Agent upgrade cards. A tier-upgrade card recommends the next tier above the card's current plan.
+  const cardTargetTier = card.kind === 'upgrade_tier'
+    ? (isMaxPlanTier(card.currentPlan) || isUltraPlanTier(card.currentPlan) ? 'ultra' as const : isProPlanTier(card.currentPlan) ? 'max' as const : 'pro' as const)
+    : undefined;
+  const signInCard = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
+  const yearEnd = signInCard
+    ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {})
+    : yearEndFields('ye_12', {
+      account: card.currentPlan ? { state: 'signed-in', plan: card.currentPlan } : undefined,
+      campaign,
+      ...(cardTargetTier ? { targetTier: cardTargetTier } : {}),
+    });
+  const gateKey = handoffKey ?? card.id;
+  const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
   useEffect(() => {
-    if (!hookId || reportedRef.current) return;
+    setRecovered(recoveredGateKeys.has(gateKey));
+  }, [gateKey]);
+
+  useEffect(() => {
+    if (!hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...yearEnd,
     });
-  }, [hookId, entryId, campaign]);
+  }, [hookId, entryId, campaign, yearEnd, recovered]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
+  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
+  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
     : null;
@@ -3248,13 +3327,95 @@ export function GateActionCard({
     ? quotaShare(account.quota)
     : null;
 
+  const handleRecovered = onResume
+    ? async () => {
+        await onResume(card, { key: gateKey });
+        recoveredGateKeys.add(gateKey);
+        setRecovered(true);
+      }
+    : undefined;
+
+  // The concurrency upgrade goes straight to the plans page, so the card itself picks the task back up: back from
+  // checkout, the account is refreshed, and once the plan really changed the interrupted request resumes.
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const resumeAfterUpgradeRef = useRef(handleRecovered);
+  resumeAfterUpgradeRef.current = handleRecovered;
+  const resumeAfterUpgrade = async () => {
+    const resume = resumeAfterUpgradeRef.current;
+    if (!resume) return;
+    setResumeError(null);
+    setResuming(true);
+    try {
+      await resume();
+      pendingConcurrencyUpgrades.delete(gateKey);
+    } catch (error) {
+      setResumeError(error instanceof Error && error.message ? error.message : t('Could not continue the conversation. Try again.'));
+    } finally {
+      setResuming(false);
+    }
+  };
+  const resumeAfterUpgradeHandler = useRef(resumeAfterUpgrade);
+  resumeAfterUpgradeHandler.current = resumeAfterUpgrade;
+  const upgradeDetectedRef = useRef(false);
+  // Until the upgrade is seen, every return to this page (and a remount after another chat) reads the billing
+  // account again: a visit to the plans page that ended without paying must not use up the check.
+  const [awaitingUpgrade, setAwaitingUpgrade] = useState(() => pendingConcurrencyUpgrades.has(gateKey));
+  useEffect(() => {
+    if (!isConcurrency || !awaitingUpgrade || recovered) return;
+    const recheck = () => {
+      if (document.visibilityState !== 'visible' || upgradeDetectedRef.current) return;
+      void fetchAccountSummary({ billing: true })
+        .then(() => window.dispatchEvent(new Event('motion:account-changed')))
+        .catch(() => {});
+    };
+    recheck();
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [isConcurrency, awaitingUpgrade, recovered]);
+  useEffect(() => {
+    if (!isConcurrency || upgradeDetectedRef.current || !pendingConcurrencyUpgrades.has(gateKey)) return;
+    const from = pendingConcurrencyUpgrades.get(gateKey);
+    if (from === undefined || normalizedPlan == null || normalizedPlan === from) return;
+    upgradeDetectedRef.current = true;
+    void resumeAfterUpgradeHandler.current();
+  }, [isConcurrency, gateKey, normalizedPlan]);
+
+  if (recovered) {
+    const recoveredTitle = t(
+      isTopUp
+        ? 'Balance topped up — continuing your request'
+        : isBillingAttention
+          ? 'Billing updated — continuing your request'
+          : 'Plan upgraded — continuing your request',
+    );
+    return (
+      <div className="om-sa-action-card" data-kind={card.kind} data-recovered="true" role="status" aria-label={recoveredTitle}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name="checkbox-circle-line" size={15} />
+            </span>
+            <strong>{recoveredTitle}</strong>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function handleTrigger() {
-    if (hookId) {
+    // The concurrency entry reports its click once the route settles, with where it landed.
+    if (hookId && !isConcurrency) {
+      const isSignIn = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
       reportEntitlementGateClick(
         'creative_studio',
-        card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' ? 'start_sign_in' : 'open_pricing',
+        isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     if (isTopUp) {
@@ -3265,35 +3426,46 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
     }
     if (isConcurrency) {
+      if (handleRecovered) {
+        pendingConcurrencyUpgrades.set(gateKey, normalizedPlan);
+        setAwaitingUpgrade(true);
+        // The account may not have loaded yet: take the plan at the click from the service instead.
+        if (normalizedPlan == null) {
+          void captureCurrentPlan().then(plan => {
+            if (pendingConcurrencyUpgrades.has(gateKey) && pendingConcurrencyUpgrades.get(gateKey) === undefined && plan) {
+              pendingConcurrencyUpgrades.set(gateKey, plan.trim().toLowerCase());
+            }
+          });
+        }
+      }
+      // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
       const clickedId = entryId;
-      openConcurrencyGate({
-        reason: 'concurrency_limit',
-        pageName: 'creative_studio',
-        studioId: 'game',
-        entryId: clickedId,
-        hookId: hookId ?? 'failure_card_concurrency',
-        ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
-        ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      routeGateUpgradeClick('opengame_failure_card_concurrency', clickedId, {
+        locale,
+        context: { studioId: 'game', modality: 'all' },
+        ...(hookId ? {
+          report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, {
+            studio_id: 'game', entry_id: clickedId, ...yearEnd, destination,
+          }),
+        } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
     }
     if (isTierUpgrade) {
       const clickedId = entryId;
-      openBalanceGate({
-        reason: 'plan_not_included',
+      openPlanGate({
         pageName: 'creative_studio',
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3306,7 +3478,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3320,7 +3492,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
@@ -3336,7 +3508,7 @@ export function GateActionCard({
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     if (onOpenSettings) {
@@ -3349,11 +3521,13 @@ export function GateActionCard({
       studioId: 'game',
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
-      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
     });
   }
 
-  const ctaLabel = (isConcurrency || isTierUpgrade) && campaign ? t('Upgrade · 50% OFF') : t(meta.cta);
+  const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
+  const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
     return (
@@ -3388,6 +3562,15 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after top-up')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3398,7 +3581,7 @@ export function GateActionCard({
               className="om-sa-action-card-ghost om-sa-action-card-btn"
               onClick={handleTrigger}
             >
-              {campaign ? t('Upgrade · 50% OFF') : t('More plans')}
+              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
             </Button>
             <Button
               variant="plain"
@@ -3439,14 +3622,33 @@ export function GateActionCard({
               </div>
             )}
             <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+              <span>{t('Queue status')}</span>
+              <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
+        {resumeError && (
+          <div className="om-sa-action-card-body" role="alert" data-testid="concurrency-resume-error">
+            <p>{resumeError}</p>
+          </div>
+        )}
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
+            {resumeError && (
+              <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" disabled={resuming} onClick={() => void resumeAfterUpgrade()}>
+                {t('Try again')}
+              </Button>
+            )}
             <Button
               variant="plain"
               type="button"
@@ -3455,16 +3657,18 @@ export function GateActionCard({
             >
               {t('View running tasks')}
             </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{ctaLabel}</span>
-            </Button>
+            {!isTopConcurrencyPlan && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{ctaLabel}</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -3473,23 +3677,35 @@ export function GateActionCard({
 
   if (isTierUpgrade) {
     const planDisplay = formatPlanDisplayName(card.currentPlan);
-    const requiredTier = card.currentPlan?.toLowerCase() === 'pro' ? 'Max' : t('Pro or above');
+    const isAlreadyUltra = isUltraPlanTier(card.currentPlan);
+    const isUltraUpgrade = isMaxPlanTier(card.currentPlan);
+    const requiredTier = isAlreadyUltra
+      ? 'Ultra'
+      : isUltraUpgrade
+        ? 'Ultra'
+        : isProPlanTier(card.currentPlan)
+          ? 'Max'
+          : t('Pro or above');
+    const tierTitle = isUltraUpgrade ? t('Upgrade to OpenDesign Ultra') : t(meta.title);
+    const tierDescription = isUltraUpgrade
+      ? t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
+      : t(meta.description);
+    const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
+    const tierCta = isAlreadyUltra ? t('More plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" data-target-tier={isUltraUpgrade ? 'ultra' : undefined} role="group" aria-label={tierTitle}>
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
-              </svg>
+              <RemixIcon name="flashlight-line" size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{tierTitle}</strong>
           </div>
-          <span className="om-sa-action-card-tag">{campaign ? t('50% OFF') : meta.tag}</span>
+          <span className="om-sa-action-card-tag">{tierTag}</span>
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{tierDescription}</p>
           <div className="om-sa-action-card-kv-list">
             <div className="om-sa-action-card-kv">
               <span>{t('Current plan')}</span>
@@ -3499,11 +3715,26 @@ export function GateActionCard({
               <span>{t('Required plan')}</span>
               <strong>{requiredTier}</strong>
             </div>
+            {isUltraUpgrade && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Ultra perks')}</span>
+                <strong>{t('8K · up to 100 concurrency · up to $8,000/mo')}</strong>
+              </div>
+            )}
             <div className="om-sa-action-card-kv">
               <span>{t('Current progress')}</span>
               <strong>{t('Saved — continues automatically after upgrade')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3526,7 +3757,7 @@ export function GateActionCard({
               aria-describedby={descriptionId}
               onClick={handleTrigger}
             >
-              <span>{ctaLabel}</span>
+              <span>{tierCta}</span>
             </Button>
           </div>
         </div>

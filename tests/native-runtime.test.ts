@@ -609,9 +609,13 @@ test('requireNativeRuntime honors retryScope and caches negative system media di
 
   const native = await nativeConfiguration(root);
   await mkdir(native.cache, { recursive: true });
-  await writeJSON(path.join(native.cache, 'ffmpeg-' + assets.ffmpeg.sha256 + '.status.json'), {
-    pid: 2147483647, stage: 'failed', errorCode: 'download', error: 'offline', retryable: false, nextRetryAt: null,
-  });
+  // This test exercises the blocked-media state and the system probe cache, not detached preparation.
+  // Block both components so neither guard can launch an idle ffprobe worker while PATH is isolated.
+  for (const id of ['ffmpeg', 'ffprobe']) {
+    await writeJSON(path.join(native.cache, id + '-' + assets[id].sha256 + '.status.json'), {
+      pid: 2147483647, stage: 'failed', errorCode: 'download', error: 'offline', retryable: false, nextRetryAt: null,
+    });
+  }
 
   // Default retryScope is 'same_request' for pre-mutation/import gates; post-enqueue workers opt into 'new_request'.
   await assert.rejects(
@@ -622,6 +626,7 @@ test('requireNativeRuntime honors retryScope and caches negative system media di
     requireNativeRuntime(root, 'media', { waitMs: 0, retryScope: 'new_request' }),
     (err: any) => err?.code === 'NATIVE_RUNTIME_NOT_READY' && /new requestId/.test(err.message) && !/same requestId/.test(err.message),
   );
+  await assert.rejects(readFile(path.join(native.cache, 'preparation.log')), { code: 'ENOENT' });
 
   // Installing tools on PATH stays hidden behind the negative cache until explicit recheck clears it.
   for (const tool of ['ffmpeg', 'ffprobe']) {

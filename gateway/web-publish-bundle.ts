@@ -2,15 +2,12 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
-  insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
-} from '@hyperframes/core/compiler/html-document';
-import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
+import { pathToFileURL } from 'node:url';
+import { ensureRuntime } from '../hyperframes.ts';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
 import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
-import { injectWebFallbackSdkHtml } from '../shared/game-sdk/web-fallback-script.ts';
+import { injectWebFallbackSdkHtml, type WebFallbackAnalyticsOptions } from '../shared/game-sdk/web-fallback-script.ts';
 import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
@@ -166,11 +163,20 @@ export function injectGameShareMetadata(
   if (!hasMetaTag(nextHtml, 'property', 'og:title')) {
     tagsToInject.push(`<meta property="og:title" content="${safeOgTitle}" />`);
   }
+  if (!hasMetaTag(nextHtml, 'name', 'description')) {
+    tagsToInject.push(`<meta name="description" content="${safeDescription}" />`);
+  }
   if (!hasMetaTag(nextHtml, 'property', 'og:description')) {
     tagsToInject.push(`<meta property="og:description" content="${safeDescription}" />`);
   }
   if (!hasMetaTag(nextHtml, 'property', 'og:image')) {
     tagsToInject.push(`<meta property="og:image" content="${safeOgImage}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:image:secure_url')) {
+    tagsToInject.push(`<meta property="og:image:secure_url" content="${safeOgImage}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:image:alt')) {
+    tagsToInject.push(`<meta property="og:image:alt" content="${escapeHtmlAttr(baseTitle)}" />`);
   }
   if (!hasMetaTag(nextHtml, 'name', 'twitter:card')) {
     tagsToInject.push('<meta name="twitter:card" content="summary_large_image" />');
@@ -461,15 +467,26 @@ async function collectSourceFiles(
 }
 
 /** Compile only the files approved for publication, using the same engine as the editor. */
-async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
+async function replaceMotionEntryWithPlayer(dataDirectory: string, files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
   const entry = files.find(file => file.file === entryPath);
   if (!entry) return;
+  // A packaged plugin has no node_modules; resolve ESM exports from the locked,
+  // separately installed runtime rather than from the application directory.
+  const runtimeRoot = await ensureRuntime(dataDirectory, false);
+  const coreRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/core');
+  const core = JSON.parse(await readFile(path.join(coreRoot, 'package.json'), 'utf8'));
+  const coreExport = (name: string) => pathToFileURL(path.join(coreRoot, core.exports[name].import)).href;
+  const {
+    escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
+    insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
+  } = await import(coreExport('./compiler/html-document')) as typeof import('@hyperframes/core/compiler/html-document');
   const source = entry.data.toString('utf8');
   if (!hasCompositionOutsideTemplates(source) && !isTemplateEntry(source)) return;
 
   const snapshot = await mkdtemp(path.join(tmpdir(), 'om-motion-share-'));
   try {
-    const { bundleToSingleHtml } = await import('@hyperframes/core/compiler');
+    const { bundleToSingleHtml } = await import(coreExport('./compiler')) as typeof import('@hyperframes/core/compiler');
+    const { getHyperframeRuntimeScript } = await import(coreExport('./runtime-script')) as typeof import('@hyperframes/core/runtime-script');
     await stagePublishFiles(snapshot, files);
     const compiled = await bundleToSingleHtml(snapshot, {
       entryFile: entryPath, inlineAssets: false, staticGuard: false, runtime: 'placeholder',
@@ -481,10 +498,11 @@ async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPat
       preview = injectTagsAtHeadStart(preview, `<base href="${escapeHtmlAttr(base)}/">`);
     }
 
-    const playerModule = import.meta.resolve('@hyperframes/player');
+    const playerRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/player');
+    const playerManifest = JSON.parse(await readFile(path.join(playerRoot, 'package.json'), 'utf8'));
     const [player, license] = await Promise.all([
-      readFile(new URL('./hyperframes-player.global.js', playerModule), 'utf8'),
-      readFile(new URL('../LICENSE', playerModule), 'utf8'),
+      readFile(path.join(playerRoot, playerManifest.exports['.'].script), 'utf8'),
+      readFile(path.join(playerRoot, 'LICENSE'), 'utf8'),
     ]);
     const document = parseHTMLContent(source);
     const title = sanitizeMetaText(document.title, 140) || fallbackTitle;
@@ -530,6 +548,12 @@ export async function buildPublishBundle(input: {
   bundleMode?: GamePublishBundleMode;
   /** Inject the default silent Web Fallback SDK (`OpenDesignGameSDK`) into non-playableAd game bundles. Defaults to `false`. */
   injectWebSdk?: boolean;
+  /** Optional cloud share-link identifier injected alongside `gameId` for analytics attribution. */
+  publicationId?: string;
+  /** Optional cloud publish version injected alongside `gameId` for analytics attribution. */
+  publishVersion?: string;
+  /** Optional Tracert analytics configuration injected into the Web Fallback SDK (silent when omitted). */
+  analytics?: WebFallbackAnalyticsOptions;
   /** Inject Open Graph / Twitter Card share metadata into game entry HTML. Defaults to `true`. */
   includeSocialMeta?: boolean;
 }): Promise<PublishBundle> {
@@ -563,6 +587,18 @@ export async function buildPublishBundle(input: {
         input.coverImage ?? '',
         includeSocialMeta,
         shouldInjectWebSdk,
+        shouldInjectWebSdk ? (input.publicationId ?? '') : '',
+        shouldInjectWebSdk ? (input.publishVersion ?? '') : '',
+        shouldInjectWebSdk && input.analytics
+          ? [
+              input.analytics.enabled !== false,
+              input.analytics.endpoint ?? '',
+              input.analytics.spmA ?? 0,
+              input.analytics.scopeId ?? '',
+              input.analytics.environment ?? 'prod',
+              input.analytics.captureRuntimeErrors === true,
+            ]
+          : null,
         gameMeta.playableAd ?? false,
         gameMeta.remixState ?? null,
         process.env.CWEBP_PATH ?? '',
@@ -758,7 +794,7 @@ export async function buildPublishBundle(input: {
   let extraAdvisories: string[] = [];
 
   if (input.kind === 'motion') {
-    await replaceMotionEntryWithPlayer(finalFiles, input.entryPath, input.title || input.targetId);
+    await replaceMotionEntryWithPlayer(input.dataDirectory, finalFiles, input.entryPath, input.title || input.targetId);
     totalBytes = finalFiles.reduce((sum, file) => sum + file.data.length, 0);
     if (totalBytes > maxBytes) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
@@ -816,7 +852,13 @@ export async function buildPublishBundle(input: {
         nextEntryBuf = Buffer.from(nextHtml, 'utf8');
       }
       if (shouldInjectWebSdk) {
-        nextEntryBuf = injectWebFallbackSdkHtml(nextEntryBuf, { gameId: input.targetId });
+        nextEntryBuf = injectWebFallbackSdkHtml(nextEntryBuf, {
+          gameId: input.targetId,
+          publicationId: input.publicationId,
+          publishVersion: input.publishVersion,
+          channel: 'web_publish',
+          analytics: input.analytics,
+        });
       }
       const delta = nextEntryBuf.length - prevEntry.data.length;
       if (delta !== 0 && totalBytes + delta <= maxBytes) {
