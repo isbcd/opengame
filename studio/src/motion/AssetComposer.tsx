@@ -38,8 +38,10 @@ import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './i
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
-import { setPendingAttribution } from './entitlementAttribution';
+import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { routeGateUpgradeClick } from './upgradeRouting';
+import { newCampaignEntryId } from './campaignAttribution';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import * as generationTracking from './generationTracking';
@@ -65,6 +67,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
+  // Back from the plans page after a locked-model click, refresh the account so the upgraded models unlock.
+  const markModelPickerCheckout = useCheckoutReturnRefresh(trackingPage, 'model_picker_upgrade', { studioId: effectiveStudioId, modality: draft.modality }, { enabled: active });
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
@@ -881,7 +885,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
-      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
+      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+      onLockedModelClick={() => {
+        const entryId = newCampaignEntryId();
+        markModelPickerCheckout(entryId);
+        // Straight to the console plans page, like the year-end upgrade links: no intermediate gate dialog.
+        routeGateUpgradeClick('opengame_model_picker', entryId, {
+          locale,
+          context: { studioId: effectiveStudioId, modality: draft.modality },
+          recommendedPlan: 'plus',
+          report: destination => tracking.reportEntitlementGateClick(trackingPage, 'open_pricing', 'model_picker_upgrade', {
+            studio_id: effectiveStudioId,
+            modality: draft.modality,
+            entry_id: entryId,
+            destination,
+          }),
+        });
+      }}
+      popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
       onOpenModels={generationContext ? () => generationTracking.reportModelPickerOpen(generationContext) : undefined} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed

@@ -866,4 +866,127 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();
   });
+  it('sends the GateActionCard concurrency upgrade straight to the console plans dialog without a gate dialog', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const { resetPendingUpgradeSignIn } = await import('../upgradeRouting');
+    const { GateActionCard } = await import('../../super-agent/ExecutionTimeline');
+    setMotionSignedIn(true);
+    vi.mocked(gatewayRequest).mockReset();
+    vi.mocked(gatewayRequest).mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }));
+    const card = { id: 'card-concurrency-1', kind: 'concurrency_limit' as const, activeCount: 2, limitCount: 2 };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={card} handoffKey="chat-1:turn-1:card-concurrency-1" />
+        </I18nProvider>,
+      );
+    });
+
+    const cta = container.querySelector<HTMLButtonElement>('[data-primary]')!;
+    expect(cta).not.toBeNull();
+    await act(async () => { cta.click(); });
+
+    expect(getMonetizationGateSnapshot()).toBeNull();
+    expect(document.querySelector('[data-testid="concurrency-gate-dialog"]')).toBeNull();
+    expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith(
+      'settings/account/subscription',
+      'POST',
+      expect.objectContaining({ hookId: 'failure_card_concurrency', studioId: 'game', modality: 'all' }),
+    );
+    // One click report, sent once the route settles, carrying where it landed.
+    const clicks = tracked().filter(e => e.event === 'ui_click' && e.properties.hook_id === 'failure_card_concurrency');
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].properties).toMatchObject({ element: 'open_pricing', destination: 'amr_plans', studio_id: 'game' });
+    setMotionSignedIn(undefined);
+    resetPendingUpgradeSignIn();
+  });
+
+  it('resumes the interrupted request once the account comes back upgraded from the plans page, and not before', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const { resetPendingUpgradeSignIn } = await import('../upgradeRouting');
+    const { GateActionCard, resetGateActionRecovered } = await import('../../super-agent/ExecutionTimeline');
+    resetGateActionRecovered();
+    setMotionSignedIn(true);
+    let plan = 'free';
+    vi.mocked(gatewayRequest).mockReset();
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => (
+      path === 'settings/account/subscription'
+        ? { url: 'https://open-design.ai/dashboard?billing=plan', opened: true }
+        : { state: 'signed-in', plan, balance: '0.00' }
+    ) as never);
+    const onResume = vi.fn().mockResolvedValue(undefined);
+    const card = { id: 'card-concurrency-2', kind: 'concurrency_limit' as const, activeCount: 2, limitCount: 2 };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={card} handoffKey="chat-1:turn-1:card-concurrency-2" onResume={onResume} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-primary]')!.click(); });
+
+    // Back without paying: nothing resumes.
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Back again after upgrading: the account is read again, changes plan, and the request resumes once.
+    plan = 'plus';
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
+    setMotionSignedIn(undefined);
+    resetPendingUpgradeSignIn();
+    resetGateActionRecovered();
+  });
+
+  it('offers a retry when resuming after the upgrade fails, and resumes a card remounted after checkout', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const { resetPendingUpgradeSignIn } = await import('../upgradeRouting');
+    const { GateActionCard, resetGateActionRecovered } = await import('../../super-agent/ExecutionTimeline');
+    resetGateActionRecovered();
+    setMotionSignedIn(true);
+    let plan = 'free';
+    vi.mocked(gatewayRequest).mockReset();
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => (
+      path === 'settings/account/subscription'
+        ? { url: 'https://open-design.ai/dashboard?billing=plan', opened: true }
+        : { state: 'signed-in', plan, balance: '0.00' }
+    ) as never);
+    const onResume = vi.fn().mockRejectedValueOnce(new Error('network down')).mockResolvedValue(undefined);
+    const card = { id: 'card-concurrency-3', kind: 'concurrency_limit' as const, activeCount: 2, limitCount: 2 };
+    const view = () => (
+      <I18nProvider initialLocale="en">
+        <GateActionCard card={card} handoffKey="chat-2:turn-1:card-concurrency-3" onResume={onResume} />
+      </I18nProvider>
+    );
+
+    await act(async () => { root.render(view()); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-primary]')!.click(); });
+    // Another chat is opened while checking out: the card unmounts, then comes back after the upgrade.
+    await act(async () => { root.render(<div />); });
+    plan = 'plus';
+    await act(async () => { root.render(view()); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).toHaveBeenCalledTimes(1);
+    const alert = container.querySelector('[data-testid="concurrency-resume-error"]');
+    expect(alert?.textContent).toContain('network down');
+
+    const retry = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Try again')!;
+    await act(async () => { retry.click(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(onResume).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
+    setMotionSignedIn(undefined);
+    resetPendingUpgradeSignIn();
+    resetGateActionRecovered();
+  });
 });

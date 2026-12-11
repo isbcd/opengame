@@ -227,6 +227,8 @@ export const entitlementHookIds = [
   // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): the model hub line (hw_02) and the parameter
   // popovers (hw_07). hw_02's guest chip on the Nano Banana 3 hub uses model_hub_signin.
   'happywan_hub', 'happywan_params',
+  // Free/Go accounts after their first export or game publish (studio/src/motion/monetization/FirstExportUpsellBar.tsx).
+  'export_done_upsell',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.

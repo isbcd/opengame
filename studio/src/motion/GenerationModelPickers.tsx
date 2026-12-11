@@ -129,9 +129,9 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
+  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
   /** Called each time the model list opens (reporting only). */ onOpenModels?: () => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
@@ -389,6 +389,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                     window.location.assign(fallbackUrl);
                   }
                 });
+                return;
+              }
+              if (tierState.kind === 'legacy-locked' && onLockedModelClick) {
+                onLockedModelClick(model);
                 return;
               }
               if (!chosen) onChoose(model.id);

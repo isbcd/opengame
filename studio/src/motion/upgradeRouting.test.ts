@@ -6,7 +6,7 @@ vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 const { gatewayRequest } = await import('./gatewayClient');
 const { UPGRADE_PLANS_OPENED_EVENT, setMotionSignedIn } = await import('./trackingContext');
-const { resetPendingUpgradeSignIn, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
+const { resetPendingUpgradeSignIn, routeGateUpgradeClick, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
 const { campaignPricingUrl, BLACK_FRIDAY_ENDS_AT, pricingCampaignState, YEAR_END_HERO_PREVIEW_KEY, YEAR_END_CAMPAIGN_PREVIEW_KEY } = await import('./campaignAttribution');
 const { studioEvents } = await import('../../../tracking/events.ts');
 const { validProperties } = await import('../../../tracking/core.ts');
@@ -259,6 +259,39 @@ it('opens the returned address in a new tab when the service could not launch a 
   await flush();
   expect(window.open).toHaveBeenCalledWith('https://open-design.ai/login?intentId=abc', '_blank', 'noopener,noreferrer');
   expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
+});
+
+it('routes a gate button straight to the console plans dialog with its own source attribution', async () => {
+  setMotionSignedIn(true);
+  request.mockResolvedValue({ url: 'https://open-design.ai/dashboard?billing=plan', opened: true });
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_concurrency_gate', entryId, { locale: 'en', context: { studioId: 'game', modality: 'all' }, report });
+  await flush();
+  expect(request).toHaveBeenCalledExactlyOnceWith('settings/account/subscription', 'POST', { hookId: 'concurrency_gate_upgrade', entryId, studioId: 'game', modality: 'all' });
+  expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it('signs a guest in before the plans dialog when a gate button is clicked', async () => {
+  setMotionSignedIn(false);
+  serve({ 'settings/account': [signedOut], 'settings/account/login': [authorizing] });
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_studio_free_gate', entryId, { locale: 'en', context: { studioId: 'motion', modality: 'video' }, recommendedPlan: 'plus', report });
+  await flush();
+  expect(calls('settings/account/login')[0]?.[2]).toEqual({ hookId: 'studio_free_gate', entryId, studioId: 'motion', modality: 'video' });
+  expect(report).toHaveBeenCalledExactlyOnceWith('sign_in');
+});
+
+it('falls back to a Pricing link that recommends Plus when a gate button cannot reach the plans dialog', async () => {
+  request.mockRejectedValue(new Error('offline'));
+  const report = vi.fn();
+  routeGateUpgradeClick('opengame_studio_free_gate', entryId, { locale: 'zh-CN', context: { studioId: 'motion', modality: 'all' }, recommendedPlan: 'plus', signedIn: true, report });
+  await flush();
+  const fallback = new URL(assign.mock.calls[0]?.[0] as string);
+  expect(fallback.pathname).toBe('/zh/pricing/');
+  expect(fallback.searchParams.get('plan')).toBe('plus');
+  expect(fallback.searchParams.get('od_entry_source')).toBe('studio_free_gate');
+  expect(report).toHaveBeenCalledExactlyOnceWith('landing_pricing');
 });
 
 it('registers destination in the closed click schema', () => {
