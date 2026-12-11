@@ -1,7 +1,7 @@
 {
   "zh-CN": {
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频",
-    "Free after sign-in": "登录即免费",
+    "Free after sign-in": "登录免费",
     "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "登录后二选一领取。升级 Plus 可在 OpenGame 中生成 3D 资产、游戏原画、音效、配音和更多视频，无需配置 API 密钥。",
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频。登录成功后，我会自动继续。"
   },
@@ -55,7 +55,7 @@
   },
   "tr": {
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur",
-    "Free after sign-in": "Girişte ücretsiz",
+    "Free after sign-in": "Girişle ücretsiz",
     "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Giriş yaptıktan sonra birini seç. Plus ile OpenGame'de 3D varlıklar, oyun görselleri, ses efektleri, seslendirmeler ve daha fazla video oluştur. API anahtarı ayarlamana gerek yok.",
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur. Giriş yaptığında otomatik olarak devam edeceğim."
   }
