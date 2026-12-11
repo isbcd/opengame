@@ -386,11 +386,11 @@ export function MonetizationGateModal() {
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
   const title = isMediaQuota ? t('Plan quota') : presentation.title;
-  let description = presentation.description;
+  let description: string | undefined = presentation.description;
   if (isMediaQuota) {
     description = t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
-    description = t('Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.');
+    description = undefined;
   } else if (isUltraTopUpOnly) {
     description = t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
   }
@@ -649,7 +649,7 @@ export function MonetizationGateModal() {
           </header>
 
           <div className="om-mg-body">
-            <p className="om-mg-copy">{description}</p>
+            {description && <p className="om-mg-copy">{description}</p>}
 
             {kvRows.length > 0 && (
               <div className="om-mg-kv-list">

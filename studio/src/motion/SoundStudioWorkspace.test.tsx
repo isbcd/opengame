@@ -1785,7 +1785,10 @@ describe('SoundStudioWorkspace', () => {
       model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
       assets: [], createdAt: Date.now(), updatedAt: Date.now(), errorCode: code, error: message,
     };
-    await renderSound(makeStudio('music'), { jobs: [job] });
+    const { updateState } = await renderSound(makeStudio('music'), {
+      jobs: [{ ...job, state: 'running', phase: 'generating', errorCode: undefined, error: undefined }],
+    });
+    await updateState({ jobs: [job] });
     const row = host.querySelector('.om-sound-failed-row')!;
     expect(row.querySelector('.om-sound-row-title')?.textContent).toBe(message);
     const action = row.querySelector<HTMLButtonElement>('[data-monetization-gate]');
