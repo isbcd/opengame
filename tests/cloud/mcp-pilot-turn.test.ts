@@ -1087,7 +1087,10 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const rendered = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: 'video', source: 'render', query: 'Launch' }, null);
     assert.notEqual(rendered.result.isError, true, JSON.stringify(rendered));
     assert.deepEqual(assetCalls.at(-1)?.args, { action: 'list', modality: 'video', source: 'render', query: 'Launch' });
-    const badSource = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'game' }, null);
+    const fromGames = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'game' }, null);
+    assert.notEqual(fromGames.result.isError, true, JSON.stringify(fromGames));
+    assert.deepEqual(assetCalls.at(-1)?.args, { action: 'list', source: 'game' });
+    const badSource = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'unknown' }, null);
     assert.equal(badSource.result.isError, true);
 
     const listed3d = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: '3d' }, null);

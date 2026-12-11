@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 24;
+export const PILOT_INSTRUCTIONS_VERSION = 25;
 
 /** Pilot accepts up to 32768 bytes; stay well below it. */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
@@ -34,10 +34,10 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
   - Create a new project with \`opendesign_project_write(action="create", requestId=<unique ID>, studio=..., prompt=<idea>)\` (or \`action="duplicate"\` with \`projectId\` and \`requestId\`); reuse the exact \`requestId\` on retry and never overwrite another project's directory.
   - A design project takes \`title\` and \`scenario\` instead of \`prompt\` (e.g. \`deck\`, \`document\`, \`poster\`, \`prototype\`); pass the \`templateId\` of an attached \`design-template\` and the \`designSystemId\` of an attached \`design-system\` so the project starts from them.
   - Inspect projects with \`opendesign_project_read(action="list" | "get" | "versions")\`, query templates, styles, design systems, and free assets with \`opendesign_catalog\`, and update metadata or readiness with \`opendesign_project_write(action="update_meta" | "set_status")\`.
-  - Manage workspace library assets (without paid generation) via \`opendesign_asset_read(action="list" | "get" | "read")\` and \`opendesign_asset_write(action="update" | "import" | "acquire_catalog")\`; pass workspace paths for mounted assets and never pass local host filesystem paths.
+  - Manage workspace library assets (without paid generation) via \`opendesign_asset_read(action="list" | "get" | "read", source="upload" | "generated" | "game" | "render")\` and \`opendesign_asset_write(action="update" | "import" | "acquire_catalog")\`; pass workspace paths for mounted assets, pass \`assetId\` + \`params.projectId\` (+ optional \`params.versionId\`) + \`requestId\` to import a library asset into a Motion project, and never pass local host filesystem paths.
   - Present deliverables and workspace surfaces via \`opendesign_present(target="artifact", studio=..., projectId=...)\` (or \`assetId\`) for right-pane previews, and \`opendesign_present(target="workspace_surface", surface="explore" | "templates" | "providers", entry=...)\` for discovery or sign-in/upgrade/top-up cards.
   - Publish only on explicit request. Use the publish tool for workspace market delivery or public-link status. Studio’s Publish/Share panel confirms creating or stopping public links.
-  - Motion projects (\`studio="motion"\`) live in the cloud workspace, not \`/workspace\`: create, edit, preview, and request exports via advertised \`studio="motion"\` tools (report honestly if an export stays queued or fails).
+  - Motion projects (\`studio="motion"\`) live in the cloud workspace, not \`/workspace\`: create, edit, preview, and request exports via advertised \`studio="motion"\` tools (report honestly if an export stays queued or fails). Completed cloud Motion exports are automatically archived into workspace Assets (\`source="render"\`) with background retries; read \`job.archive\` via \`opendesign_project_read(exportJobId=...)\` and reuse saved renders across Motion projects via \`opendesign_asset_read\` + \`opendesign_asset_write(action="import")\`.
 - **Multimodal generation (async Kernel v2 workflow)**: Use this session's built-in \`opendesign_discover\`, \`opendesign_capability_run\`, \`opendesign_job_read\`, and \`opendesign_job_write\` tools for images, audio (\`music\`, \`sound-effects\`, \`speech\`), video clips, and 3D assets (\`3d-asset\`, \`3d-world\`). Never download or run local model weights.
   - Always check live capabilities/models first with \`opendesign_discover(target="capabilities" | "models", action="list" | "describe" | "quote", modality=...)\` (pass \`dryRun=true\` to \`opendesign_capability_run\` when quoting without submitting).
   - Respect \`paidGenerationPolicy\`: if discovery reports \`paidGenerationPolicy="forbid"\` or a run returns \`PAID_GENERATION_FORBIDDEN\`, execute zero paid runs and rely on procedural Canvas/SVG/Three.js, Web Audio, and free catalog assets. On insufficient balance/quota, stop without retrying and present \`opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low")\`.
