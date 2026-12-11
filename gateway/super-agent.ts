@@ -261,7 +261,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
-import { APPROVAL_CONNECTION_MESSAGE, hasPilotApprovalReceipt, isPilotApprovalCardId, PilotApprovalLoop, pilotApprovalEnabled, type PilotApprovalSdk } from './cloud/pilot/approvals.ts';
+import { APPROVAL_CONNECTION_MESSAGE, hasPilotApprovalReceipt, isPilotApprovalCardId, PILOT_APPROVAL_REQUEST_TIMEOUT_MS, PilotApprovalLoop, pilotApprovalEnabled, type PilotApprovalSdk } from './cloud/pilot/approvals.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
@@ -3135,7 +3135,18 @@ export class SuperAgentConversations {
       }
 
       if (command.kind === 'approve') {
-        if (!ownsActive) return { ok: false, message: 'Approval is no longer pending' };
+        if (!ownsActive) {
+          if (!isPilotApprovalCardId(command.approvalId) || !pilotApprovalEnabled() || !this.options.pilotApprovals) {
+            return { ok: false, message: 'Approval is no longer pending' };
+          }
+          for (let i = 0; i < 40 && this.preparingHoldTokens.get(id) === holdToken; i += 1) {
+            if (this.active.get(id)?.holdToken === holdToken) break;
+            await delay(25);
+          }
+          if (this.active.get(id)?.holdToken !== holdToken) {
+            return { ok: false, status: 503, code: 'PILOT_APPROVAL_UNAVAILABLE', message: APPROVAL_CONNECTION_MESSAGE };
+          }
+        }
         const chat = await this.answer(id, command.approvalId, command.accepted, command.alwaysAllow);
         return { ok: true, chat: chat as unknown as StoredChat };
       }
@@ -3613,7 +3624,7 @@ export class SuperAgentConversations {
   /** Marks a stored turn that no process runs as interrupted, and fills in what is derived from the conversation. */
   private async prepareStoredChat(chat: SuperAgentChat, hydrateFiles: boolean): Promise<SuperAgentChat> {
     const id = chat.id;
-    if (chat.approvals?.some(item => item.singleUse) && (!pilotApprovalEnabled() || !this.options.pilotApprovals)) {
+    if (chat.approvals?.some(item => item.singleUse) && (!pilotApprovalEnabled() || !this.options.pilotApprovals || !chat.remote?.activeInput?.approvalUiEnabled || chat.remote.activeInput.stopRequested)) {
       chat.approvals = chat.approvals.filter(item => !item.singleUse);
       if (chat.state === 'waiting' && !chat.approvals.length && chat.remote?.activeInput) {
         chat.state = 'running';
@@ -6607,10 +6618,12 @@ export class SuperAgentConversations {
     if (!this.cluster) await this.assertNotOwnedExternally(id);
     if (typeof accepted !== 'boolean') throw new Error('Approval is no longer pending');
     const active = this.active.get(id);
-    if (isPilotApprovalCardId(approvalId) && pilotApprovalEnabled() && this.options.pilotApprovals && !alwaysAllow) {
-      const chat = active?.chat ?? await this.get(id);
-      if (hasPilotApprovalReceipt(chat.messages, approvalId, accepted)) return this.get(id);
-    }
+    const remoteApproval = isPilotApprovalCardId(approvalId) && pilotApprovalEnabled() && !!this.options.pilotApprovals && !alwaysAllow;
+    const approvalChat = remoteApproval ? active?.chat ?? await this.get(id) : undefined;
+    if (approvalChat && hasPilotApprovalReceipt(approvalChat.messages, approvalId, accepted)) return this.get(id);
+    const waitingForOwner = () => approvalChat?.remote?.activeInput?.approvalUiEnabled && !approvalChat.remote.activeInput.stopRequested
+      && approvalChat.approvals?.some(item => item.id === approvalId);
+    const unavailable = () => new CloudTurnError(503, 'PILOT_APPROVAL_UNAVAILABLE', APPROVAL_CONNECTION_MESSAGE);
     if (!active) {
       if (this.cluster && await this.turns.heldElsewhere(id)) {
         const ack = await this.requestRemoteChatControl(id, {
@@ -6618,7 +6631,8 @@ export class SuperAgentConversations {
           approvalId,
           accepted,
           alwaysAllow,
-        });
+        }, remoteApproval ? 4 * (this.options.pilotApprovalTimeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)
+          + CLUSTER_STOP_CONTROL_TIMEOUT_BUFFER_MS : undefined);
         if (!ack) {
           if (await this.turns.heldElsewhere(id)) {
             throw new CloudTurnError(
@@ -6627,6 +6641,7 @@ export class SuperAgentConversations {
               'Could not reach the running conversation right now. Try again in a moment.',
             );
           }
+          if (waitingForOwner()) throw unavailable();
           throw new Error('Approval is no longer pending');
         }
         if (!ack.ok) throw this.controlResultError(ack);
@@ -6635,10 +6650,13 @@ export class SuperAgentConversations {
         }
         return this.get(id);
       }
+      if (waitingForOwner()) throw unavailable();
       throw new Error('Approval is no longer pending');
     }
     if (isPilotApprovalCardId(approvalId)) {
-      if (alwaysAllow || !pilotApprovalEnabled() || !active.pilotApprovalLoop || active.stopped || active.pilotStop) {
+      if (!remoteApproval || active.stopped || active.pilotStop) throw new Error('Approval is no longer pending');
+      if (!active.pilotApprovalLoop) {
+        if (waitingForOwner()) throw unavailable();
         throw new Error('Approval is no longer pending');
       }
       await active.pilotApprovalLoop.answer(approvalId, accepted);
@@ -7895,8 +7913,11 @@ export class SuperAgentConversations {
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
+    const approvalUiEnabled = pilotApprovalEnabled() && this.options.pilotApprovals
+      && !this.resolveFailFastOnApproval(active, await this.getPreferences());
     await this.endPilotTurn(active, await runPilotTurn(active, {
       ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+      approvalUiEnabled: approvalUiEnabled ? true : undefined,
     }, {
       ...this.pilotTurnDeps(active, runtime),
       resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
@@ -8028,27 +8049,38 @@ export class SuperAgentConversations {
   }
 
   private watchPilotApprovals(active: ActiveSuperAgentChat, record: SuperAgentPilotInput, client: PilotInputClient) {
-    if (!pilotApprovalEnabled() || !this.options.pilotApprovals || record.mediaPolicy?.mode !== 'ask' || record.stopRequested) return;
+    if (!pilotApprovalEnabled() || !this.options.pilotApprovals || !record.approvalUiEnabled
+      || record.mediaPolicy?.mode !== 'ask' || record.stopRequested) return;
     const sdk = this.options.pilotApprovals(client);
     const live = () => !active.stopped && !active.deleted && !active.pilotStop
       && active.chat.remote?.activeInput === record && !record.stopRequested;
+    let needsSave = false;
     const loop = new PilotApprovalLoop({ sdk, scope: { sessionId: record.sessionId, requestId: record.requestId }, publish: async view => {
+      const prefs = view.pending.length ? await this.getPreferences().catch(() => null) : undefined;
       if (!live()) return;
       const chat = active.chat;
-      const pending = [...chat.approvals.filter(item => !item.singleUse), ...view.pending];
+      const allowed = prefs === undefined || (prefs !== null && this.resolveEffectivePaidPolicy(active, prefs) !== 'forbid' && !this.resolveFailFastOnApproval(active, prefs));
+      const unavailable = view.unavailable || prefs === null;
+      const pending = [...chat.approvals.filter(item => !item.singleUse), ...(allowed ? view.pending : [])];
       const previousPhase = chat.turnActivity?.phase;
       const previousLabel = chat.turnActivity?.label;
-      const phase = pending.length ? 'waiting_approval' : view.unavailable ? 'tool'
+      const phase = pending.length ? 'waiting_approval' : unavailable ? 'tool'
         : previousPhase === 'waiting_approval' || previousLabel === APPROVAL_CONNECTION_MESSAGE ? 'thinking' : previousPhase;
-      const label = view.unavailable ? APPROVAL_CONNECTION_MESSAGE : '';
+      const label = unavailable ? APPROVAL_CONNECTION_MESSAGE : '';
       const receipts = view.receipts.filter(receipt => !chat.messages.some(message => message.id === receipt.id));
-      if (receipts.length === 0 && JSON.stringify(pending) === JSON.stringify(chat.approvals) && phase === previousPhase
-        && (view.unavailable ? previousLabel === label : previousLabel !== APPROVAL_CONNECTION_MESSAGE)) return;
+      if (!needsSave && receipts.length === 0 && JSON.stringify(pending) === JSON.stringify(chat.approvals) && phase === previousPhase
+        && (unavailable ? previousLabel === label : previousLabel !== APPROVAL_CONNECTION_MESSAGE)) return;
       chat.messages.push(...receipts);
       chat.approvals = pending;
       chat.state = pending.length ? 'waiting' : 'running';
-      if (phase) this.updateActivity(active, { phase, label }, false);
-      await this.persistOrThrow(active);
+      if (phase) this.updateActivity(active, {
+        phase,
+        ...(unavailable || previousPhase === 'waiting_approval' || previousLabel === APPROVAL_CONNECTION_MESSAGE || pending.length
+          ? { label } : {}),
+      }, false);
+      // Pilot's snapshot is authoritative; local save failures are not transport
+      // failures or evidence that a canonical decision was rolled back.
+      needsSave = (await this.persist(active, true)) !== 'saved';
     }, mayDecide: async accepted => {
       if (!live() || !pilotApprovalEnabled() || !await this.turns.hold(active.chat.id, active.holdToken)) return false;
       if (!accepted) return live();
@@ -8160,6 +8192,13 @@ export class SuperAgentConversations {
     const run = async () => {
       const record = active.chat.remote!.activeInput!;
       record.stopRequested = true;
+      if (active.chat.approvals?.some(item => item.singleUse)) {
+        active.chat.approvals = active.chat.approvals.filter(item => !item.singleUse);
+        if (!active.chat.approvals.length && active.chat.state === 'waiting') {
+          active.chat.state = 'running';
+          this.updateActivity(active, { phase: 'thinking', label: '' }, false);
+        }
+      }
       await this.persist(active, true);
       const confirmMs = this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
       const deadline = new AbortController();

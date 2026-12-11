@@ -195,7 +195,7 @@ export type PilotTurnDeps = {
   log?: (message: string, detail?: Record<string, unknown>) => void;
 };
 
-export type PilotTurnInput = { requestId: string; text: string; mediaPolicy?: PilotMediaPolicy };
+export type PilotTurnInput = { requestId: string; text: string; mediaPolicy?: PilotMediaPolicy; approvalUiEnabled?: true };
 
 export type PilotTurnOutcome =
   /**
@@ -865,7 +865,7 @@ export async function runPilotTurn(
       return { state: 'cancelled' };
     }
     checkStopped();
-    return runPilotTurn(turn, { ...input, mediaPolicy: policy }, deps, {
+    return runPilotTurn(turn, { ...input, mediaPolicy: policy, approvalUiEnabled: record.approvalUiEnabled }, deps, {
       requestId: next,
       // An absent first input never delivered the previous conversation to the new session.
       ...(settled.kind === 'absent' && record.needsSessionSummary ? { summarySessionId: record.sessionId } : {}),
@@ -1211,6 +1211,8 @@ export async function runPilotTurn(
     // Step 3: record the send ID and where the turn's events start, then send.
     const record: SuperAgentPilotInput = {
       requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy,
+      ...((sameInput ? earlier.approvalUiEnabled : input.approvalUiEnabled) && mediaPolicy.mode === 'ask'
+        ? { approvalUiEnabled: true as const } : {}),
       ...(requestId !== originalRequestId ? { originalRequestId } : {}),
       ...(summarySessionId === session.sessionId ? { needsSessionSummary: true } : {}),
     };

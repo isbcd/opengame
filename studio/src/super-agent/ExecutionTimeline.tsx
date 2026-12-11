@@ -4,6 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
 import {
+  APPROVAL_CONNECTION_MESSAGE,
   describeSuperAgentApproval,
   gameValidationPassed,
   hasStreamingChoiceCardFence,
@@ -978,6 +979,9 @@ function resolveConsumerLiveActivity(
   }
   const activity = chat.turnActivity;
   const phase = activity?.phase ?? 'thinking';
+  if (activity?.label === APPROVAL_CONNECTION_MESSAGE) {
+    return { icon: 'error-warning-line', spinning: false, text: t(APPROVAL_CONNECTION_MESSAGE) };
+  }
   if (phase === 'connecting') {
     return {
       icon: 'loader-4-line',
@@ -2718,11 +2722,14 @@ export function ExecutionTimeline({
               onOpenFilePath={onOpenFilePath}
             />
 
-            {[...new Set(turn.workItems.flatMap(item =>
-              (item.toolEvent?.status === 'blocked' || item.toolEvent?.tool === 'paid_media_approval')
-                && item.toolEvent.summary ? [item.toolEvent.summary] : [],
-            ))].map(summary => (
-              <article key={summary} className="om-sa-message" data-role="assistant" role="status">
+            {[
+              ...[...new Set(turn.workItems.flatMap(item =>
+                item.toolEvent?.status === 'blocked' && item.toolEvent.summary ? [item.toolEvent.summary] : [],
+              ))].map(summary => ({ id: summary, summary })),
+              ...turn.workItems.flatMap(item => item.toolEvent?.tool === 'paid_media_approval' && item.toolEvent.summary
+                ? [{ id: item.id, summary: item.toolEvent.summary }] : []),
+            ].map(({ id, summary }) => (
+              <article key={id} className="om-sa-message" data-role="assistant" role="status">
                 <div className="om-sa-message-body">
                   <div className="om-sa-assistant-content"><p>{t(summary)}</p></div>
                 </div>

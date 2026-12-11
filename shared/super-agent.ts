@@ -829,6 +829,8 @@ export const SUPER_AGENT_MODE_IDS: readonly SuperAgentModeId[] = [
   'coding', 'design', 'research', 'visualization', 'website', 'motion', 'deck', 'document', 'game', 'image', 'media', 'audio',
 ];
 
+export const APPROVAL_CONNECTION_MESSAGE = 'Could not check paid media approvals. Try again in a moment.';
+
 export type SuperAgentApproval = {
   id: string;
   kind: 'generation' | 'command' | 'file' | 'tool';
@@ -963,6 +965,8 @@ export type SuperAgentPilotInput = {
   startedAt: number;
   /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
   mediaPolicy?: PilotMediaPolicy;
+  /** Local approval UI eligibility at admission, not a Pilot wire field. */
+  approvalUiEnabled?: true;
   /** A newly created session still needs the preceding conversation summary on its first input. */
   needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */

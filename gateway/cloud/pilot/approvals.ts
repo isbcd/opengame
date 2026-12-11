@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { SuperAgentApproval, SuperAgentMessage, SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentApproval, type SuperAgentMessage, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { CloudTurnError } from './models.ts';
 
 // Provisional wire types. Only this module knows Pilot approval field names.
@@ -29,7 +29,8 @@ export function pilotApprovalEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return env.OPENGAME_PILOT_MEDIA_APPROVALS === '1';
 }
 
-export const APPROVAL_CONNECTION_MESSAGE = 'Could not check paid media approvals. Try again in a moment.';
+export { APPROVAL_CONNECTION_MESSAGE };
+export const PILOT_APPROVAL_REQUEST_TIMEOUT_MS = 5_000;
 const unavailable = () => new CloudTurnError(503, 'PILOT_APPROVAL_UNAVAILABLE', APPROVAL_CONNECTION_MESSAGE);
 const noLongerPending = () => new CloudTurnError(409, 'APPROVAL_NOT_PENDING', 'Approval is no longer pending');
 
@@ -119,7 +120,7 @@ export class PilotApprovalLoop {
   }
 
   private async read(signal: AbortSignal): Promise<ApprovalSnapshot> {
-    const snapshot = validateSnapshot(await bounded(AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs ?? 5_000)]),
+    const snapshot = validateSnapshot(await bounded(AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
       attempt => this.options.sdk.listApprovals(this.options.scope, attempt)));
     if (this.current && snapshot.revision < this.current.revision) throw unavailable();
     return snapshot;
@@ -164,9 +165,17 @@ export class PilotApprovalLoop {
     }
   }
 
+  private async canDecide(accepted: boolean): Promise<boolean> {
+    try {
+      return !this.signal.aborted && await this.options.mayDecide(accepted) && !this.signal.aborted;
+    } catch {
+      throw unavailable();
+    }
+  }
+
   async answer(id: string, accepted: boolean) {
     return this.serial(async () => {
-      if (this.signal.aborted || !await this.options.mayDecide(accepted)) throw noLongerPending();
+      if (!await this.canDecide(accepted)) throw noLongerPending();
       try {
         await this.apply(await this.read(this.signal));
       } catch {
@@ -178,16 +187,28 @@ export class PilotApprovalLoop {
       const expected = accepted ? 'approved' : 'declined';
       if (item?.status === expected) return; // The canonical receipt, including a retry after a lost response.
       if (!item || item.status !== 'pending' || item.expiresAt <= Date.now()) throw noLongerPending();
-      if (this.signal.aborted || !await this.options.mayDecide(accepted)) throw noLongerPending();
+      if (!await this.canDecide(accepted)) throw noLongerPending();
       try {
-        const result = validateSnapshot(await bounded(AbortSignal.any([this.signal, AbortSignal.timeout(this.options.timeoutMs ?? 5_000)]),
+        const result = validateSnapshot(await bounded(AbortSignal.any([this.signal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
           signal => this.options.sdk.decideApproval(this.options.scope, item.approvalId, {
             decision: accepted ? 'approve' : 'decline', expectedRevision: snapshot.revision,
           }, signal)));
         if (result.revision <= snapshot.revision
           || result.approvals.find(record => cardId(this.options.scope, record) === id)?.status !== expected) throw unavailable();
         await this.apply(result);
-      } catch {
+      } catch (error) {
+        if (!this.signal.aborted && error instanceof CloudTurnError && error.status === 409) {
+          // An operation may have expired or another decision won. Reconcile the full
+          // snapshot; do not remove independent pending cards on a known conflict.
+          try {
+            await this.apply(await this.read(this.signal));
+          } catch {
+            await this.degraded();
+            throw unavailable();
+          }
+          if (this.current?.approvals.some(record => cardId(this.options.scope, record) === id && record.status === expected)) return;
+          throw noLongerPending();
+        }
         // A failed response does not establish a decision. Only re-reading Pilot can establish what happened.
         if (!this.signal.aborted) await this.degraded();
         throw unavailable();
