@@ -992,6 +992,8 @@ function isEarlySuperAgentNetworkError(rawCode: string, status: number | undefin
 export function superAgentError(error: unknown, cancelled = false): SuperAgentErrorCode {
   if (cancelled) return 'ABORTED';
   const { rawCode, status, text, exitCode, exitSignal, rpcCode } = superAgentErrorFields(error);
+  if (rawCode === 'QUOTA_EXCEEDED') return 'TURN_FAILED';
+  if (rawCode === 'MODEL_NOT_ENTITLED') return 'MODEL_ERROR';
   // Pilot model authorization is not a local Agent account sign-in error.
   if (isPilotModelAuthFailedMessage(text)) return 'TURN_FAILED';
   // JSON-RPC -32000 is a generic implementation-defined server error (agents use it for auth, missing sessions and
@@ -1053,6 +1055,8 @@ export function superAgentErrorAttribution(error: unknown, cancelled = false): S
     return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
   }
   const { rawCode, status, text } = superAgentErrorFields(error);
+  if (rawCode === 'QUOTA_EXCEEDED') return { error_code, error_domain: 'user_env', error_detail: 'quota_exhausted' };
+  if (rawCode === 'MODEL_NOT_ENTITLED') return { error_code, error_domain: 'user_env', error_detail: 'unknown' };
   if (text.includes('agent conversation stopped')) {
     return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
   }

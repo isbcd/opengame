@@ -27,7 +27,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, InputStatus, ModelSelection, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
@@ -200,13 +200,15 @@ export type PilotTurnInput = {
   failFastOnApproval?: boolean;
 };
 
+type PilotTurnFailure = { state: 'failed'; error: string; pilotFailure?: SuperAgentPilotFailure };
+
 export type PilotTurnOutcome =
   /**
    * The turn completed; `game` is the game the turn worked on and `revisions` the Shelf revision Pilot committed
    * for each mounted project at the end of the turn, by Shelf project, for the delivery check.
    */
   | { state: 'idle'; game?: PilotSessionGame; revisions?: Readonly<Record<string, string>> }
-  | { state: 'failed'; error: string }
+  | PilotTurnFailure
   /** Pilot cancelled the input after the turn's owner asked to stop it. */
   | { state: 'cancelled' }
   /** The turn was ended locally by its owner; the caller has already ended it. */
@@ -271,11 +273,23 @@ function isUncertain(error: unknown): boolean {
   return errorCode(error) === 'result_uncertain' || (error as { uncertain?: unknown } | null)?.uncertain === true;
 }
 
+function failedTurn(error: string, code?: string | null): PilotTurnFailure {
+  switch (code) {
+    case 'quota_exceeded':
+      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'top_up' } };
+    case 'model_not_entitled':
+      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } };
+    default:
+      return { state: 'failed', error };
+  }
+}
+
 function sessionErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
     case 'game_not_found': return PILOT_MESSAGES.gameNotFound;
     case 'model_unavailable': return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled': return PILOT_MESSAGES.modelNotEntitled;
+    case 'quota_exceeded': return PILOT_MESSAGES.quotaExceeded;
     case 'skills_unavailable': return PILOT_MESSAGES.temporarilyUnavailable;
     case 'no_workspace_access': return PILOT_MESSAGES.noWorkspaceAccess;
     case 'pilot_unavailable': return PILOT_MESSAGES.unavailable;
@@ -787,10 +801,9 @@ async function followToEnd(input: {
   }
   if (final.state === 'cancelled' && record.stopRequested) return { state: 'cancelled' };
   log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, state: final.state, reason: final.reason });
-  return {
-    state: 'failed',
-    error: final.state === 'cancelled' ? PILOT_MESSAGES.turnCancelled : pilotFailureMessage(final.reason, final.error?.retryable),
-  };
+  return final.state === 'cancelled'
+    ? failedTurn(PILOT_MESSAGES.turnCancelled)
+    : failedTurn(pilotFailureMessage(final.reason, final.error?.retryable), final.reason);
 }
 
 function validMediaPolicy(policy: PilotMediaPolicy | undefined): PilotMediaPolicy {
@@ -980,9 +993,9 @@ export async function runPilotTurn(
     return withApplied(await guardedAttempt());
   };
 
-  const fail = async (error: string, clear: boolean): Promise<PilotTurnOutcome> => {
+  const fail = async (error: string, clear: boolean, code?: string): Promise<PilotTurnOutcome> => {
     if (clear) await clearActiveInput(requestId);
-    return { state: 'failed', error };
+    return failedTurn(error, code);
   };
 
   try {
@@ -993,7 +1006,7 @@ export async function runPilotTurn(
       client = sessions.createPilotClient(turn);
     } catch (error) {
       checkStopped();
-      return { state: 'failed', error: sessionErrorMessage(error) };
+      return failedTurn(sessionErrorMessage(error), errorCode(error));
     }
 
     // An earlier input is still recorded: its turn was shown as stopped or failed, so it must not keep
@@ -1038,7 +1051,7 @@ export async function runPilotTurn(
       session = await sessions.ensureSession(turn);
     } catch (error) {
       checkStopped();
-      return { state: 'failed', error: sessionErrorMessage(error) };
+      return failedTurn(sessionErrorMessage(error), errorCode(error));
     }
     checkStopped();
 
@@ -1185,21 +1198,21 @@ export async function runPilotTurn(
       built = await buildInput(session);
     } catch (error) {
       checkStopped();
-      if (errorCode(error) !== 'session_missing') return { state: 'failed', error: handOverErrorMessage(error) };
+      if (errorCode(error) !== 'session_missing') return failedTurn(handOverErrorMessage(error), errorCode(error));
       // Pilot no longer has the session the turn's files were to be mounted into: start a new one, as a send would.
       log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
       try {
         session = await sessions.rebuildSession(turn);
       } catch (rebuildError) {
         checkStopped();
-        return { state: 'failed', error: sessionErrorMessage(rebuildError) };
+        return failedTurn(sessionErrorMessage(rebuildError), errorCode(rebuildError));
       }
       checkStopped();
       try {
         built = await buildInput(session);
       } catch (retryError) {
         checkStopped();
-        return { state: 'failed', error: handOverErrorMessage(retryError) };
+        return failedTurn(handOverErrorMessage(retryError), errorCode(retryError));
       }
     }
     checkStopped();
@@ -1230,7 +1243,7 @@ export async function runPilotTurn(
         session = await sessions.rebuildSession(turn);
       } catch (error) {
         checkStopped();
-        return fail(sessionErrorMessage(error), true);
+        return fail(sessionErrorMessage(error), true, errorCode(error));
       }
       checkStopped();
       record.sessionId = session.sessionId;
@@ -1281,7 +1294,7 @@ export async function runPilotTurn(
         return fail(PILOT_MESSAGES.rejected, false);
       case 'rejected':
         log('Pilot rejected the input', { chatId: chat.id, requestId, code: errorCode(result.error) });
-        return fail(rejectionMessage(result.error), true);
+        return fail(rejectionMessage(result.error), true, errorCode(result.error));
       default:
         break;
     }
