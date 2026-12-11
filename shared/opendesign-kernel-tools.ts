@@ -273,7 +273,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Project mutations requiring explicit studio: create (flat fields—Game: prompt, title, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta (Game: title, description, controls, genre, orientation + params: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (game), duplicate, archive (reversible trash), restore, and restore_version. Hard delete is prohibited.',
+      'Explicit studio required: create (Game: prompt, title, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta (Game: title, description, controls + params: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (game), duplicate, archive, restore, restore_version. No hard delete.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
