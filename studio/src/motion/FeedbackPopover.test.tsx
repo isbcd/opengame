@@ -55,7 +55,7 @@ describe('FeedbackPopover modal', () => {
     expect(submitBtn?.disabled).toBe(true);
 
     const chips = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
-    expect(chips.some(btn => btn.textContent === '公众号 / 微信')).toBe(true);
+    expect(chips.some(btn => btn.textContent === '公众号')).toBe(true);
     const otherChip = chips.find(btn => btn.textContent === '其他');
     expect(otherChip).not.toBeUndefined();
     act(() => {

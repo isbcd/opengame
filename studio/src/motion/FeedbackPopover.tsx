@@ -77,12 +77,10 @@ const ZH_COPY: FeedbackCopy = {
   anotherLabel: '再写一条',
   doneLabel: '完成',
   sources: [
-    { id: 'wechat_article', label: '公众号 / 微信' },
-    { id: 'github', label: 'GitHub' },
+    { id: 'wechat_article', label: '公众号' },
     { id: 'xiaohongshu', label: '小红书' },
     { id: 'bilibili', label: 'B站' },
-    { id: 'x', label: 'X / Twitter' },
-    { id: 'ai_assistant', label: 'AI 推荐' },
+    { id: 'github', label: 'GitHub' },
     { id: 'friend', label: '朋友推荐' },
     { id: 'other', label: '其他' },
   ],
@@ -111,9 +109,8 @@ const EN_COPY: FeedbackCopy = {
     { id: 'github', label: 'GitHub' },
     { id: 'x', label: 'X / Twitter' },
     { id: 'ai_assistant', label: 'ChatGPT / AI' },
-    { id: 'search', label: 'Google / Search' },
     { id: 'youtube', label: 'YouTube' },
-    { id: 'friend', label: 'Friend' },
+    { id: 'search', label: 'Google' },
     { id: 'other', label: 'Other' },
   ],
 };
@@ -350,13 +347,14 @@ export function FeedbackPopover({
             </form>
 
             <div className={styles.footer}>
-              <Button variant="secondary" type="button" onClick={closeDialog}>
+              <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
                 {copy.cancelLabel}
               </Button>
               <Button
-                variant="primary"
+                variant="plain"
                 type="submit"
                 form={`${titleId}-form`}
+                className={styles.primaryBtn}
                 disabled={!canSubmit}
               >
                 {submitting ? copy.submittingLabel : copy.submitLabel}
@@ -371,10 +369,10 @@ export function FeedbackPopover({
             <h2 id={titleId} className={styles.successTitle}>{copy.successTitle}</h2>
             <p className={styles.successText}>{copy.successBody}</p>
             <div className={styles.successActions}>
-              <Button variant="secondary" type="button" onClick={resetForm}>
+              <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
                 {copy.anotherLabel}
               </Button>
-              <Button variant="primary" type="button" onClick={closeDialog}>
+              <Button variant="plain" type="button" className={styles.primaryBtn} onClick={closeDialog}>
                 {copy.doneLabel}
               </Button>
             </div>
