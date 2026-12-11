@@ -687,7 +687,8 @@ jobs:
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
             tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
-            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/template-attribution.test.ts tests/tracking.test.ts
+            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/template-attribution.test.ts tests/tracking.test.ts \
+            tests/mcp-tracking-host.test.ts tests/strategy-tracking-enrichment.test.ts
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:
@@ -732,7 +733,7 @@ jobs:
             tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/kernel-v2-game-parity.test.ts \
             tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
             tests/design-catalog.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
-            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
+            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
             tests/cloud-remix-roundtrip.test.ts \
             tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
