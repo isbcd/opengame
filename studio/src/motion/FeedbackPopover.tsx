@@ -6,6 +6,8 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import type { AccountSummary } from '../../../shared/provider-directory';
+import { useAccountSummary } from './AccountSettings';
 import { getFeedbackCopy, type FeedbackSourceId } from './feedbackCopy';
 import styles from './FeedbackPopover.module.css';
 
@@ -13,11 +15,21 @@ const MAX_MESSAGE_LENGTH = 1000;
 
 export type { FeedbackSourceId };
 
+export interface FeedbackUserIdentity {
+  /** True for unauthenticated guests; guests can still submit freely. */
+  isGuest: boolean;
+  /** Signed-in account fields (backend should also verify/enrich user_id & distinct_id from session for analytics lookup). */
+  email: string | null;
+  name: string | null;
+  plan: string | null;
+}
+
 export interface FeedbackSubmissionPayload {
   message: string;
   source: FeedbackSourceId | null;
   sourceDetail: string | null;
   contact: string | null;
+  user: FeedbackUserIdentity;
   context: {
     url: string;
     locale: string;
@@ -35,6 +47,8 @@ export interface FeedbackPopoverProps {
   tooltipSide?: 'top' | 'bottom';
   /** Visual density: labeled pill for top bars, compact icon for tight sidebars. */
   triggerVariant?: 'pill' | 'icon';
+  /** Optional account snapshot override (useful for tests or host injection). */
+  account?: AccountSummary | null;
 }
 
 export function FeedbackPopover({
@@ -42,10 +56,14 @@ export function FeedbackPopover({
   defaultContact = '',
   tooltipSide = 'bottom',
   triggerVariant = 'pill',
+  account: accountProp,
 }: FeedbackPopoverProps = {}) {
   const { locale } = useI18n();
   const isZh = locale === 'zh-CN';
   const copy = getFeedbackCopy(locale);
+  const { account: liveAccount } = useAccountSummary({ eager: false });
+  const activeAccount = accountProp !== undefined ? accountProp : liveAccount;
+  const isSignedIn = activeAccount?.state === 'signed-in';
 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'form' | 'submitted'>('form');
@@ -105,6 +123,12 @@ export function FeedbackPopover({
       source,
       sourceDetail: source === 'other' && sourceOther.trim() ? sourceOther.trim() : null,
       contact: contact.trim() || null,
+      user: {
+        isGuest: !isSignedIn,
+        email: isSignedIn ? (activeAccount?.user?.email?.trim() || null) : null,
+        name: isSignedIn ? (activeAccount?.user?.name?.trim() || null) : null,
+        plan: isSignedIn ? (activeAccount?.plan?.trim() || null) : null,
+      },
       context: {
         url: typeof window !== 'undefined' ? window.location.href : '',
         locale,

@@ -3,9 +3,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, languages } from '../i18n/I18n';
 import { FEEDBACK_COPY_BY_LOCALE } from './feedbackCopy';
 import { FeedbackPopover, type FeedbackSubmissionPayload } from './FeedbackPopover';
+
+vi.mock('./AccountSettings', () => ({
+  useAccountSummary: () => ({ account: null, error: false, refresh: async () => null }),
+}));
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -90,6 +95,7 @@ describe('FeedbackPopover modal', () => {
       source: 'other',
       sourceDetail: '公众号推荐',
       contact: 'wx_creator_01',
+      user: { isGuest: true, email: null, name: null, plan: null },
       context: { locale: 'zh-CN', regionProfile: 'cn' },
     });
 
@@ -146,6 +152,47 @@ describe('FeedbackPopover modal', () => {
       context: { locale: 'en', regionProfile: 'global' },
     });
     expect(dialog.textContent).toContain('Got it, thank you!');
+  });
+
+  it('attaches signed-in account metadata when submitted by a logged-in user', async () => {
+    const submitted: FeedbackSubmissionPayload[] = [];
+    const signedInAccount: AccountSummary = {
+      state: 'signed-in',
+      user: { name: 'Creator A', email: 'creator@example.com' },
+      plan: 'plus',
+      consoleUrl: 'https://open-design.ai',
+    };
+
+    mount(
+      <FeedbackPopover
+        account={signedInAccount}
+        onSubmitFeedback={payload => {
+          submitted.push(payload);
+        }}
+      />,
+      'zh-CN',
+    );
+
+    act(() => {
+      document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click();
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeTextareaSetter.call(textarea, '已登录用户反馈');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    });
+
+    expect(submitted[0].user).toEqual({
+      isGuest: false,
+      email: 'creator@example.com',
+      name: 'Creator A',
+      plan: 'plus',
+    });
   });
 
   it('provides localized copy and compact pill labels for all 11 supported locales', () => {
