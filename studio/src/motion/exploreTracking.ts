@@ -5,6 +5,7 @@ import type { GameCard } from '../../../shared/game-contract';
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { V2Page } from '../../../tracking/v2/enums.ts';
 import type { StudioDestination } from './creativeStudios';
+import type { YearEndFields } from './yearEndTracking';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
@@ -133,8 +134,10 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
     campaignId?: Click['campaign_id']; promptEdited?: boolean; copyStatus?: Click['copy_status'];
     collection?: string; game?: GameCard | null; destination?: Click['destination'];
     interactionMethod?: Click['interaction_method'];
+    /** Year-End touchpoint fields (yearEndTracking.ts); they carry their own campaign_id. v1 only. */
+    yearEnd?: YearEndFields;
   } = {}) {
-  const { video, template, position, model, signedIn, filter, action, hookId, entryId, campaignId, promptEdited, copyStatus, interactionMethod, collection, game, destination } = fields;
+  const { video, template, position, model, signedIn, filter, action, hookId, entryId, campaignId, promptEdited, copyStatus, interactionMethod, collection, game, destination, yearEnd } = fields;
   const filterId = filter === undefined ? {} : optionId(filter);
   const { model_id: modelId } = modelFields(model);
   trackV2ElementClicked({
@@ -149,7 +152,7 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
     ...(position === undefined ? {} : { position }), ...(signedIn === undefined ? {} : { signed_in: signedIn }), ...filterId, ...(action ? { template_action: action } : {}),
     ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }), ...(copyStatus ? { copy_status: copyStatus } : {}),
-    ...(interactionMethod ? { interaction_method: interactionMethod } : {}) });
+    ...(interactionMethod ? { interaction_method: interactionMethod } : {}), ...yearEnd });
 }
 /** The model hub's campaign pill was shown (v2). Its v1 surface_view stays in ModelHub; clicks go through reportHubClick. */
 export function reportHubPromoPillViewV2(hub: string, entryId: string) {

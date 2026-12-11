@@ -3,7 +3,7 @@ import { isDesktopApp } from '../utils/platformHost';
 import { useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { YEAR_END_CAMPAIGN, campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
@@ -12,6 +12,7 @@ import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { useAccountSummary } from './AccountSettings';
 import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
+import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './PricingEntry.module.css';
 
 export function PricingEntry({
@@ -45,6 +46,13 @@ export function PricingEntry({
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
       : t('{label} · Year-End up to 60% off', { label }))
     : label;
+  // Touchpoint 02. Max sees "Upgrade to Ultra"; other campaign states point at the annual plans in general.
+  const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
+  // Waits for the account read, so one mount reports one exposure with the viewer's plan (v1 and v2, one entry_id).
+  const afterExposure = useYearEndExposure(account !== null, yearEndExposureKey(yearEnd), () => {
+    reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
+    reportYearEndViewV2(layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', mapCreativePageToV2Page(trackingPage), entryId, {}, templateTrackingIds());
+  });
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
@@ -68,7 +76,7 @@ export function PricingEntry({
       page_name: trackingPage,
       area: 'header',
       element: 'open_pricing',
-      ...(showCampaignOffer ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      ...yearEnd,
       hook_id: 'header_pricing',
       entry_id: clickedEntryId,
       destination,
@@ -76,7 +84,8 @@ export function PricingEntry({
     });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   return (

@@ -12,7 +12,9 @@ import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
-import { useBlackFridayActive } from './campaignAttribution';
+import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { peekCachedGateway } from './gatewayCache';
+import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -290,7 +292,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
   isLockedResolution?: (value: string) => boolean;
-  onLockedResolutionClick?: (value: string, label: string) => void;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
   onSwitchRatioModel?: () => void;
   suppressCampaign?: boolean;
   onChange: (draft: ParameterDraft) => void;
@@ -298,6 +300,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   const { t } = useI18n();
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
   const campaign = useBlackFridayActive() && !suppressCampaign;
+  // Touchpoint 08 entry: shared by the hint's exposure, its click and the resolution gate it opens (which reports the outcome).
+  const [resolutionHintEntryId, setResolutionHintEntryId] = useState(newCampaignEntryId);
   const settingsLabelId = useId();
   const settingsSummaryId = useId();
   const [openPopover, setOpenPopover] = useState<string | null>(null);
@@ -436,16 +440,27 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const highestLocked = lockedResolutions[lockedResolutions.length - 1];
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
     const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
+    // Touchpoint 08: the hint opens the resolution gate (touchpoint 11), which reports its own view and Pricing click.
+    const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
+    const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
       <Button
         variant="plain"
         type="button"
         className="om-resolution-yearend-hint"
-        onClick={() => {
+        onClick={event => {
+          reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
+          reportYearEndClickV2('resolution_hint', 'studio', resolutionHintEntryId);
           setOpenPopover(null);
-          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label));
+          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId);
+          window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
       >
+        {/* Rendered only while visible: inline under a select, or inside an open (unmounted when closed) popover. */}
+        <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
+          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality });
+          reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
+        }} />
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
           {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}

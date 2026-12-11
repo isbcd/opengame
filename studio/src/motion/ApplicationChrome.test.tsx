@@ -12,6 +12,8 @@ import { resetMotionTrackingForTests } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { SOURCE_UPDATE_COMMAND, SourceUpdateNotice } from './SourceUpdateNotice';
 import { gatewayRequest } from './gatewayClient';
+import { reportYearEndClick, reportYearEndView, reportYearEndViewV2 } from './yearEndTracking';
+import { trackV2ElementClicked } from './trackingV2';
 
 const accountHook = vi.hoisted(() => ({
   account: null as Record<string, unknown> | null,
@@ -44,6 +46,20 @@ vi.mock('./tracertClient', () => ({
 vi.mock('./ModelSwitcher', () => ({ ModelSwitcher: () => null }));
 vi.mock('./GitHubLink', () => ({ GitHubLink: () => null }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ version: 'test' })) }));
+const checkoutMock = vi.hoisted(() => ({ mark: vi.fn(), hook: vi.fn() }));
+vi.mock('./entitlementAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('./entitlementAttribution')>()),
+  useCheckoutReturnRefresh: (...args: unknown[]) => { checkoutMock.hook(...args); return checkoutMock.mark; },
+}));
+// Year-End and v2 reporters keep their real behaviour; the spies only read what was reported.
+vi.mock('./yearEndTracking', async importOriginal => {
+  const actual = await importOriginal<typeof import('./yearEndTracking')>();
+  return { ...actual, reportYearEndView: vi.fn(actual.reportYearEndView), reportYearEndClick: vi.fn(actual.reportYearEndClick), reportYearEndViewV2: vi.fn(actual.reportYearEndViewV2) };
+});
+vi.mock('./trackingV2', async importOriginal => {
+  const actual = await importOriginal<typeof import('./trackingV2')>();
+  return { ...actual, trackV2ElementClicked: vi.fn(actual.trackV2ElementClicked) };
+});
 
 beforeEach(() => {
   accountHook.account = null;
@@ -731,4 +747,39 @@ it('offers no upgrade while billing is unavailable', async () => {
   await click(document.querySelector('[aria-label="Account menu"]'));
   expect(document.querySelector('.om-account-upgrade')).toBeNull();
   expect(document.querySelector('[role="menu"] a[href*="pricing"]')).toBeNull();
+});
+
+it('reports the Year-End account row exposure and click (v1 and v2) with one entry and arms the checkout return in the chrome', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    vi.mocked(reportYearEndView).mockClear();
+    vi.mocked(reportYearEndViewV2).mockClear();
+    vi.mocked(reportYearEndClick).mockClear();
+    vi.mocked(trackV2ElementClicked).mockClear();
+    accountHook.account = { state: 'signed-in', plan: 'free', billingInterval: 'month', balance: '15.00', quota: { remainingPercent: 15 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: true });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    expect(reportYearEndView).toHaveBeenCalledTimes(1);
+    const [page, area, element, view] = vi.mocked(reportYearEndView).mock.calls[0]!;
+    expect([page, area, element]).toEqual(['explore', 'account_menu', 'upgrade']);
+    expect(view).toMatchObject({ touchpoint_id: 'ye_06', plan_tier: 'free', plan_billing_cycle: 'monthly', offer_variant: 'low_quota', hook_id: 'header_pricing', campaign_id: 'year_end_2026' });
+    expect(reportYearEndViewV2).toHaveBeenCalledExactlyOnceWith('account_menu', 'explore', view.entry_id, {}, expect.anything());
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    await click(row);
+    expect(checkoutMock.mark).toHaveBeenCalledExactlyOnceWith(view.entry_id);
+    expect(vi.mocked(trackV2ElementClicked).mock.calls.map(([props]) => props)).toContainEqual(expect.objectContaining({
+      page: 'explore', area: 'user_menu', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing', entry_id: view.entry_id,
+    }));
+    await vi.waitFor(() => expect(reportYearEndClick).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(reportYearEndClick).mock.calls[0]!.slice(0, 3)).toEqual(['explore', 'account_menu', 'open_pricing']);
+    expect(vi.mocked(reportYearEndClick).mock.calls[0]![3]).toMatchObject({ touchpoint_id: 'ye_06', offer_variant: 'low_quota', entry_id: view.entry_id });
+  } finally {
+    vi.useRealTimers();
+  }
 });

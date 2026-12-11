@@ -1,0 +1,182 @@
+// @vitest-environment happy-dom
+import { act, useState, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Model, ProviderState } from '../../../shared/gateway';
+import type { LocalAgent } from '../../../shared/local-agents';
+import { studioEvents } from '../../../tracking/events.ts';
+import { validProperties } from '../../../tracking/core.ts';
+import { V2_AREAS, V2_ELEMENTS, V2_HOOK_IDS, V2_NAV_TARGETS, V2_PAGES } from '../../../tracking/v2/enums.ts';
+import { I18nProvider } from '../i18n/I18n';
+import { preloadAllLocales } from '../i18n/messages';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { AgentModelPicker } from '../super-agent/AgentModelPicker';
+import { GameBuildWaitStage } from '../super-agent/GameBuildWait';
+import { CreationModelPicker } from './GenerationModelPickers';
+import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
+import { trackMotion } from './tracking';
+
+// Only the transports are replaced, to read the payloads.
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+const v2 = vi.hoisted(() => ({ viewed: vi.fn(() => 'queued'), clicked: vi.fn(() => 'queued') }));
+vi.mock('./trackingV2', async importOriginal => ({
+  ...(await importOriginal<typeof import('./trackingV2')>()),
+  trackV2ElementViewed: v2.viewed,
+  trackV2ElementClicked: v2.clicked,
+}));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(async () => {
+  localStorage.clear();
+  await preloadAllLocales();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.mocked(trackMotion).mockClear();
+  v2.viewed.mockClear();
+  v2.clicked.mockClear();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
+  // Cloud Web reports the click synchronously (Pricing opens in a new tab from the link itself).
+  setCachedCloudDisklessMode(true);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  setCachedCloudDisklessMode(null);
+  act(() => root.unmount());
+  container.remove();
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const render = async (node: ReactNode) => {
+  await act(async () => { root.render(<I18nProvider initialLocale="en">{node}</I18nProvider>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+};
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+const v1Calls = (event: 'surface_view' | 'ui_click') =>
+  vi.mocked(trackMotion).mock.calls.filter(([name]) => name === event).map(([, props]) => props as Record<string, unknown>);
+const v2Views = () => v2.viewed.mock.calls.map(call => call[0] as Record<string, unknown>);
+const v2Clicks = () => v2.clicked.mock.calls.map(call => call[0] as Record<string, unknown>);
+const clickLink = async (link: HTMLAnchorElement) => {
+  link.addEventListener('click', event => event.preventDefault());
+  await act(async () => { link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
+  await settle();
+};
+const has = (list: readonly string[], value: unknown) => typeof value === 'string' && list.includes(value);
+function expectInDictionary(props: Record<string, unknown>) {
+  expect(has(V2_PAGES, props.page), `page ${String(props.page)}`).toBe(true);
+  expect(has(V2_AREAS, props.area), `area ${String(props.area)}`).toBe(true);
+  expect(has(V2_ELEMENTS, props.element), `element ${String(props.element)}`).toBe(true);
+  expect(has(V2_HOOK_IDS, props.hook_id), `hook_id ${String(props.hook_id)}`).toBe(true);
+  if (props.nav_target !== undefined) expect(has(V2_NAV_TARGETS, props.nav_target), `nav_target ${String(props.nav_target)}`).toBe(true);
+}
+
+/**
+ * One exposure and one click of a touchpoint: v1 surface_view / ui_click and v2 element_viewed / element_clicked all
+ * carry the same entry_id, and v1 payloads pass the closed schema.
+ */
+async function expectFunnel(touchpoint: string, v1Area: string, v2Expected: Record<string, unknown>) {
+  await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === touchpoint)).toHaveLength(1));
+  await vi.waitFor(() => expect(v1Calls('ui_click').filter(props => props.touchpoint_id === touchpoint)).toHaveLength(1));
+  const view = v1Calls('surface_view').find(props => props.touchpoint_id === touchpoint)!;
+  const click = v1Calls('ui_click').find(props => props.touchpoint_id === touchpoint)!;
+  expect(validProperties(studioEvents, 'surface_view', view)).toBe(true);
+  expect(validProperties(studioEvents, 'ui_click', click)).toBe(true);
+  expect(view).toMatchObject({ area: v1Area, campaign_id: 'year_end_2026', entry_id: expect.any(String) });
+  expect(click).toMatchObject({ area: v1Area, campaign_id: 'year_end_2026', entry_id: view.entry_id, destination: 'landing_pricing' });
+  const v2View = v2Views().filter(props => props.entry_id === view.entry_id);
+  const v2Click = v2Clicks().filter(props => props.entry_id === view.entry_id);
+  expect(v2View).toHaveLength(1);
+  expect(v2Click).toHaveLength(1);
+  const { nav_target: navTarget, ...viewExpected } = v2Expected;
+  expect(v2View[0]).toMatchObject(viewExpected);
+  expect(v2View[0]).not.toHaveProperty('campaign_id');
+  expect(v2Click[0]).toMatchObject({ ...viewExpected, ...(navTarget ? { nav_target: navTarget } : {}) });
+  [v2View[0]!, v2Click[0]!].forEach(expectInDictionary);
+  return { view, click };
+}
+
+describe('Year-End touchpoints report v1 and v2 exposure and click under one entry_id', () => {
+  it('02 header Pricing pill', async () => {
+    await render(<PricingEntry trackingPage="explore" />);
+    await clickLink(container.querySelector<HTMLAnchorElement>('a')!);
+    const { view } = await expectFunnel('ye_02', 'header', { page: 'explore', area: 'header', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ element: 'pricing_entry', hook_id: 'header_pricing', plan_tier: 'free' });
+    // One exposure per mount: the click rotated the link's entry without a new exposure.
+    expect(v1Calls('surface_view')).toHaveLength(1);
+  });
+
+  it('04 sidebar upgrade card', async () => {
+    await render(<SidebarUpgradeCard trackingPage="studio" />);
+    await clickLink(container.querySelector<HTMLAnchorElement>('section a')!);
+    const { view, click } = await expectFunnel('ye_04', 'sidebar', { page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', offer_variant: 'non_annual_free' });
+    expect(click).toMatchObject({ element: 'open_pricing', hook_id: 'header_pricing' });
+  });
+
+  it('05 media model picker Year-End footer, with a fresh entry per opening', async () => {
+    const model: Model = { id: 'account:seedance-2-5', provider: 'account', modelId: 'seedance-2-5', label: 'SeeDance 2.5', modality: 'video', mode: 'text-to-video', source: 'builtin' };
+    const providers: ProviderState[] = [{ id: 'account', label: 'OpenDesign', available: true, configured: true, credentialSource: 'account', plan: 'free', entitledModelIds: [model.id] }];
+    await render(<CreationModelPicker models={[model]} providers={providers} selected={model} modelHeading={<span>Model</span>} disabled={false} onChoose={() => {}} />);
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+    await act(async () => { trigger.click(); });
+    await settle();
+    await clickLink(document.querySelector<HTMLAnchorElement>('.om-picker-yearend-link')!);
+    const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'studio', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ element: 'upgrade', hook_id: 'header_pricing', modality: 'video' });
+    // Reopening the picker is a new exposure with a new entry.
+    await act(async () => { trigger.click(); });
+    await settle();
+    await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === 'ye_05')).toHaveLength(2));
+    const [first, second] = v1Calls('surface_view').filter(props => props.touchpoint_id === 'ye_05');
+    expect(second!.entry_id).not.toBe(first!.entry_id);
+    expect(v2Views().map(props => props.entry_id)).toContain(second!.entry_id);
+  });
+
+  it('05 Agent model picker Year-End bar', async () => {
+    const agent: LocalAgent = { id: 'pi', label: 'Pi', bin: 'pi', icon: 'pi', website: 'https://example.invalid', installed: true, auth: 'signed-in', checkedAt: 'now', models: [] };
+    // The picker closes on the click, as in the composer, so the rotated entry is not shown again.
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return <AgentModelPicker open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
+        activeAgent={agent} activeRuntime={undefined} runtimeOnline engineChoices={[{ id: 'pi', label: 'Pi', agent, ready: true }]}
+        browsingEngine="pi" inspectingEngine={null} onBrowseEngine={() => {}} onChangeSelection={() => {}} onOpenAgentSettings={() => {}} />;
+    }
+    await render(<Host />);
+    await clickLink(document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!);
+    const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ studio_id: 'game', hook_id: 'header_pricing' });
+  });
+
+  it('05 Agent model picker gives each opening its own Year-End entry', async () => {
+    const agent: LocalAgent = { id: 'pi', label: 'Pi', bin: 'pi', icon: 'pi', website: 'https://example.invalid', installed: true, auth: 'signed-in', checkedAt: 'now', models: [] };
+    const picker = (open: boolean) => (
+      <AgentModelPicker open={open} onOpenChange={() => {}} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
+        activeAgent={agent} activeRuntime={undefined} runtimeOnline engineChoices={[{ id: 'pi', label: 'Pi', agent, ready: true }]}
+        browsingEngine="pi" inspectingEngine={null} onBrowseEngine={() => {}} onChangeSelection={() => {}} onOpenAgentSettings={() => {}} />
+    );
+    await render(picker(true));
+    await render(picker(false));
+    await render(picker(true));
+    await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === 'ye_05')).toHaveLength(2));
+    const entries = v1Calls('surface_view').filter(props => props.touchpoint_id === 'ye_05').map(props => props.entry_id);
+    expect(new Set(entries).size).toBe(2);
+    expect(v2Views().filter(props => props.area === 'composer').map(props => props.entry_id)).toEqual(entries);
+  });
+
+  it('09 game build-wait strip, handing the clicked entry to the parent checkout return', async () => {
+    const onCheckout = vi.fn();
+    await render(<GameBuildWaitStage startedAt={Date.now()} followKey={{ chatId: 'c1', artifactId: 'a1' }} onCheckout={onCheckout} />);
+    await clickLink(container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend')!);
+    const { view } = await expectFunnel('ye_09', 'game_build_wait', { page: 'studio', area: 'game_build_wait', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', studio_id: 'game' });
+    expect(onCheckout).toHaveBeenCalledExactlyOnceWith(view.entry_id);
+  });
+});

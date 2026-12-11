@@ -92,6 +92,7 @@ import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from
 import { GameFeedStage } from '../motion/game/GameFeedStage';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
@@ -1436,6 +1437,8 @@ function GameProjectArtifactView({
   onPlayWhileBuilding?: (artifact: SuperAgentArtifact, intent?: 'play' | 'follow') => void;
 }) {
   const { t } = useI18n();
+  // Touchpoint 09 outcome: the build-wait strip unmounts when the build finishes, often while the visitor is at checkout.
+  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' });
   const { account: feedAccount } = useAccountSummary({
     eager: isTrial && Boolean(gameFeed) && getMotionSignedIn() === undefined,
   });
@@ -1991,6 +1994,7 @@ function GameProjectArtifactView({
       <GameBuildWaitStage
         startedAt={buildStartedAt}
         followKey={{ chatId, artifactId: artifact.id }}
+        onCheckout={markBuildWaitCheckoutReturn}
         onPlayWhileWaiting={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'play_while_waiting', gameMeta);
           onPlayWhileBuilding(artifact, 'play');

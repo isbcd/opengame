@@ -24,6 +24,7 @@ import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
@@ -119,6 +120,9 @@ export function ApplicationAccountMenu({
   const campaignActive = useBlackFridayActive();
   const billingAvailable = signedIn && !account.billingUnavailable;
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
+    { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
   const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 
@@ -136,7 +140,7 @@ export function ApplicationAccountMenu({
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
-      {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} share={share} trackingPage={trackingPage} />}
+      {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
       {!showYearEndMenuItem && <MenuSeparator />}
       <MenuItem onClick={() => {
         trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });

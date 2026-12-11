@@ -5,7 +5,6 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import {
-  YEAR_END_CAMPAIGN,
   campaignPricingHref,
   campaignPricingUrl,
   newCampaignEntryId,
@@ -17,7 +16,6 @@ import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRe
 import { useCloudWebMode } from './entitlementModalBus';
 import type { CreativePage } from './exploreTracking';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
-import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import {
@@ -28,7 +26,16 @@ import {
   normalizePlanTier,
   resolveBillingInterval,
 } from './yearEndFlagships';
+import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './SidebarUpgradeCard.module.css';
+
+const STRATEGY_VARIANT = {
+  'non-annual-free': 'non_annual_free',
+  'non-annual-paid': 'non_annual_paid',
+  'annual-low': 'annual_low',
+  'annual-pro': 'annual_pro',
+  'annual-max': 'annual_max',
+} as const;
 
 const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
 
@@ -88,7 +95,7 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   // Hide only for annual Ultra (or Ultra when billing cadence is unreported); monthly Ultra still sees the annual-switch offer.
-  if (isUltraPlan && billingInterval !== 'month') return null;
+  const hidden = isUltraPlan && billingInterval !== 'month';
   const isYearEndActive = campaign;
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
@@ -106,6 +113,15 @@ export function SidebarUpgradeCard({
   const strategy: StrategyKey = isAnnual
     ? (isMaxPlan ? 'annual-max' : isProPlan ? 'annual-pro' : isGoOrPlusPlan ? 'annual-low' : 'non-annual-free')
     : (isPaidPlan ? 'non-annual-paid' : 'non-annual-free');
+  // Touchpoint 04: the offer each strategy recommends — the next annual tier, or annual on the current/entry tier.
+  const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
+  const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
+  // A collapsed card is still an exposure of the same offer; v1 and v2 share the entry_id the next click reuses.
+  const afterExposure = useYearEndExposure(!hidden && account !== null, yearEndExposureKey(yearEnd, strategy), () => {
+    reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
+    reportYearEndViewV2('sidebar_card', mapCreativePageToV2Page(trackingPage), entryId, {}, templateTrackingIds());
+  });
+  if (hidden) return null;
 
   const heading = (() => {
     switch (strategy) {
@@ -218,7 +234,7 @@ export function SidebarUpgradeCard({
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
     (onCheckout ?? markCheckoutReturn)(clickedEntryId);
-    const interactionMethod = event.detail === 0 ? ('keyboard' as const) : ('pointer' as const);
+    const method = interactionMethod(event);
     trackV2ElementClicked({
       page: mapCreativePageToV2Page(trackingPage),
       area: 'sidebar',
@@ -236,21 +252,20 @@ export function SidebarUpgradeCard({
           ...(cloudWeb ? { persistAuthContext: true } : {}),
         });
     const report = (destination: UpgradeDestination) =>
-      void trackMotion('ui_click', {
-        page_name: trackingPage,
-        area: 'header',
-        element: 'open_pricing',
-        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      reportYearEndClick(trackingPage, 'sidebar', 'open_pricing', {
+        ...yearEnd,
         hook_id: 'header_pricing',
         entry_id: clickedEntryId,
         destination,
-        interaction_method: interactionMethod,
+        interaction_method: method,
       });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
+  // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.
   function toggleCollapsed() {
     setCollapsed(prev => {
       const next = !prev;
