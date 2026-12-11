@@ -20,7 +20,7 @@ import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.png';
 import arcadeRightHand from './scene-art/yearend-arcade-right-hand.png';
 import { ArcadeNeonChompGame, type ArcadeDirection } from './ArcadeNeonChompGame';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -34,7 +34,9 @@ import {
   shouldSkipExploreHeroIntro,
 } from './magi2LaunchModalConfig';
 import { trackMotion } from './tracking';
-import { routeUpgradeClick } from './upgradeRouting';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 
 const WIPE_DELAY_MS = 1420;
 const UI_REVEAL_DELAY_MS = 1540;
@@ -605,6 +607,7 @@ export function ExploreYearEndArcadeHero({
     }
   }, []);
 
+  const cloud = useCloudDisklessMode();
   const localMarkHeroCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_hero', undefined, {
     enabled: !onMarkCheckoutReturn,
   });
@@ -618,7 +621,14 @@ export function ExploreYearEndArcadeHero({
       area: 'campaign_banner',
       element: 'banner',
       hook_id: 'explore_bf_hero',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      campaign_id: YEAR_END_CAMPAIGN,
+      entry_id: entryId,
+    });
+    trackV2ElementViewed({
+      page: 'explore',
+      area: 'hero',
+      element: 'banner',
+      hook_id: 'campaign_cta',
       entry_id: entryId,
     });
   }, [active, entryId]);
@@ -628,19 +638,28 @@ export function ExploreYearEndArcadeHero({
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
-    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
-      report: destination => void trackMotion('ui_click', {
-        page_name: 'explore',
-        area: 'campaign_banner',
-        element: 'claim_offer',
-        hook_id: 'explore_bf_hero',
-        campaign_id: BLACK_FRIDAY_CAMPAIGN,
-        entry_id: clickedId,
-        destination,
-        interaction_method: interactionMethod,
-      }),
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'hero',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedId,
     });
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+      persistAuthContext: true,
+    });
+    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
+      page_name: 'explore',
+      area: 'campaign_banner',
+      element: 'claim_offer',
+      hook_id: 'explore_bf_hero',
+      campaign_id: YEAR_END_CAMPAIGN,
+      entry_id: clickedId,
+      destination,
+      interaction_method: interactionMethod,
+    });
+    if (cloud) report('landing_pricing');
+    else routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
 
