@@ -1,6 +1,6 @@
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
-import { CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -223,7 +223,9 @@ export class GatewayError extends Error {
 
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();
-  if (['insufficient_credits', 'credits_exhausted', 'balance_low'].includes(normalized)) return 'insufficient_balance';
+  if (['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required'].includes(normalized)) return 'insufficient_balance';
+  if (BILLING_ATTENTION_ERROR_CODES.has(normalized)) return 'billing_past_due';
+  if (['rate_limit_exceeded', 'upstream_rate_limited', 'too_many_requests'].includes(normalized)) return 'rate_limited';
   if (normalized === 'plan_not_entitled') return 'tier_model_not_entitled';
   if (['timeout', 'request_timeout', 'provider_timeout', 'gateway_timeout'].includes(normalized)) return 'upstream_timeout';
   return normalized;

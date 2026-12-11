@@ -8,6 +8,8 @@ import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
+import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
+import { workspacePageHref } from '../workspacePageRouting';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
 import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { useCloudWebMode } from '../entitlementModalBus';
@@ -155,6 +157,7 @@ export function MonetizationGateModal() {
   const { locale, t } = useI18n();
   const cloudWeb = useCloudWebMode();
   const gate = useMonetizationGate();
+  const openSubscriptionSettings = useOptionalWorkspaceChrome()?.openSubscriptionSettings;
   const { account, refresh } = useAccountSummary({ eager: false });
   const campaign = useBlackFridayActive();
   const entryId = useMemo(() => gate?.entryId ?? newCampaignEntryId(), [gate]);
@@ -377,6 +380,7 @@ export function MonetizationGateModal() {
   });
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
+  const isUltraMediaQuota = isUltra && isMediaQuota;
   const isMax = isMaxPlanTier(accountPlanRaw);
   const isPro = isProPlanTier(accountPlanRaw);
   const isGoOrPlus = isGoOrPlusPlanTier(accountPlanRaw);
@@ -388,7 +392,7 @@ export function MonetizationGateModal() {
   const title = isMediaQuota ? t('Plan quota') : presentation.title;
   let description: string | undefined = presentation.description;
   if (isMediaQuota) {
-    description = t('Higher weekly quota and parallel builds with zero API key setup');
+    description = isUltraMediaQuota ? undefined : t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
     description = undefined;
   } else if (isUltraTopUpOnly) {
@@ -480,7 +484,7 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp;
+  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
   const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks
@@ -749,7 +753,20 @@ export function MonetizationGateModal() {
                 {t("I've updated payment — continue")}
               </Button>
             )}
-            <a
+            {isUltraMediaQuota ? <a
+              className="om-mg-primary"
+              href={workspacePageHref(window.location.href, { settings: 'subscription' })}
+              onClick={event => {
+                if (openSubscriptionSettings && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                  event.preventDefault();
+                  closeMonetizationGate();
+                  openSubscriptionSettings();
+                }
+              }}
+              data-testid="monetization-gate-cta"
+            >
+              {t('Subscription & usage')}
+            </a> : <a
               className="om-mg-primary"
               href={pricingHref}
               target="_blank"
@@ -759,7 +776,7 @@ export function MonetizationGateModal() {
               data-testid="monetization-gate-cta"
             >
               <span>{primaryLabel}</span>
-            </a>
+            </a>}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

@@ -1799,6 +1799,25 @@ describe('SoundStudioWorkspace', () => {
     }
   });
 
+  it.each([
+    ['insufficient_balance', 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.', /余额不足/, '去充值'],
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.', /套餐额度已用完/, '升级套餐'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.', /账单已逾期/, '查看账单'],
+    ['rate_limited', 'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.', /过于频繁/, undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', /请求超时/, undefined],
+  ] as const)('localizes the audio failure and recovery action for %s in Chinese', async (errorCode, error, localized, action) => {
+    const job: GenerationJob = {
+      id: 'localized-audio-failure', state: 'running', phase: 'generating', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const { updateState } = await renderSound(makeStudio('music'), { jobs: [job], locale: 'zh-CN' });
+    await updateState({ jobs: [{ ...job, state: 'failed', phase: 'failed', errorCode, error }] });
+    const row = host.querySelector('.om-sound-failed-row');
+    expect(row?.querySelector('.om-sound-row-title')?.textContent).toMatch(localized);
+    expect(row?.querySelector('[data-monetization-gate]')?.textContent).toBe(action);
+  });
+
   it('hides Custom voice ID in Cloud P1 mode for speech models, sanitizes recreated custom voices, and restores when re-enabled', async () => {
     setCachedCloudDisklessMode(true);
     const cloudEleven: Model = withOptions({

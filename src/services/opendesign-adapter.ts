@@ -133,7 +133,7 @@ function readErrorDetails(body: Record<string, unknown>) {
   const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
     ? body.error as Record<string, unknown>
     : undefined;
-  const rawCode = [error?.code, body.code, body.error].find(
+  const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
   const status = error?.status ?? body.status;

@@ -2173,6 +2173,7 @@ describe('OpenDesign media submission and terminal task failures (OPEND-6675)', 
   const cases = [
     [402, undefined, 'insufficient_balance', /balance is too low/],
     [402, 'insufficient_credits', 'insufficient_balance', /balance is too low/],
+    [402, 'payment_required', 'insufficient_balance', /balance is too low/],
     [undefined, 'credits_exhausted', 'insufficient_balance', /balance is too low/],
     [undefined, 'insufficient_credits', 'insufficient_balance', /balance is too low/],
     [undefined, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/],
@@ -2180,8 +2181,15 @@ describe('OpenDesign media submission and terminal task failures (OPEND-6675)', 
     [403, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/],
     [undefined, 'billing_past_due', 'billing_past_due', /payment is overdue/],
     [402, 'billing_past_due', 'billing_past_due', /payment is overdue/],
+    [undefined, 'subscription_past_due', 'billing_past_due', /payment is overdue/],
+    [undefined, 'payment_method_required', 'billing_past_due', /payment is overdue/],
+    [402, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/, 'nested_error_code'],
+    [undefined, 'billing_past_due', 'billing_past_due', /payment is overdue/, 'root_error_code'],
     [429, undefined, 'rate_limited', /Too many requests/],
     [429, 'too_many_requests', 'rate_limited', /Too many requests/],
+    [undefined, 'rate_limit_exceeded', 'rate_limited', /Too many requests/],
+    [undefined, 'upstream_rate_limited', 'rate_limited', /Too many requests/],
+    [undefined, 'too_many_requests', 'rate_limited', /Too many requests/],
     [408, undefined, 'upstream_timeout', /timed out/],
     [undefined, 'provider_timeout', 'upstream_timeout', /timed out/],
     [504, undefined, 'upstream_timeout', /timed out/],
@@ -2198,14 +2206,19 @@ describe('OpenDesign media submission and terminal task failures (OPEND-6675)', 
     const model = { ...input, id: 'opendesign:fixture-model', label: 'Fixture', provider: 'opendesign', source: 'live' as const };
     const ctx = { workspaceId: 'test-workspace' };
 
-    for (const [status, upstreamCode, code, message] of cases) {
-      it(`classifies ${modality} ${status ?? 'no status'} ${upstreamCode ?? 'no code'} on submit and poll`, async () => {
-        const error = { code: upstreamCode, message: 'Untrusted upstream error detail' };
+    for (const [status, upstreamCode, code, message, field = 'code'] of cases) {
+      it(`classifies ${modality} ${status ?? 'no status'} ${upstreamCode ?? 'no code'} (${field}) on submit and poll`, async () => {
+        const error = {
+          code: field === 'code' ? upstreamCode : undefined,
+          error_code: field === 'nested_error_code' ? upstreamCode : undefined,
+          message: 'Untrusted upstream error detail',
+        };
+        const errorCode = field === 'root_error_code' ? upstreamCode : undefined;
         const gateway = new OpenDesignModelGateway({
           apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
           fetcher: async (_url, init) => init?.method === 'POST'
-            ? Response.json({ error }, { status: status ?? 200 })
-            : Response.json({ status: 'failed', error: { ...error, status } }),
+            ? Response.json({ error, error_code: errorCode }, { status: status ?? 200 })
+            : Response.json({ status: 'failed', error: { ...error, status }, error_code: errorCode }),
         });
         const rawCode = upstreamCode ?? `http_${status}`;
         await assert.rejects(gateway.submitTask(ctx, { ...input, model }), (error: unknown) => {

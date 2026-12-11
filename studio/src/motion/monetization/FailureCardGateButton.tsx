@@ -24,7 +24,7 @@ export function resolveFailureCardGate(
       : (context.fallbackModality ?? 'image');
   const code = jobErrorCode(job);
   const gate = detectMonetizationGateFromError(
-    code ? { code } : { message: job.error },
+    { code, message: !code || code === 'rate_limited' ? job.error : undefined },
     {
       pageName: context.pageName,
       studioId: context.studioId,
