@@ -31,6 +31,14 @@ const props: ComponentProps<typeof AssetComposer> = {
 };
 beforeEach(async () => { await loadReportingTransport(); vi.clearAllMocks(); loadGateway.mockResolvedValue({ models: [model], status: { providers: [{ id: 'codex', available: true }], routes: {} } }); container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+async function openImageSettings() {
+  const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger')!;
+  if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
+  return trigger;
+}
+function imageOptions(group: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>(`.om-image-settings-popover [role="group"][aria-label="${group}"] button`)];
+}
 it('temporarily hides the Agent tab and keeps direct generation available when viewing a conversation', async () => {
   await act(async () => root.render(<AssetComposer {...props} mode="agent" />));
   expect(container.querySelector('button[aria-label="Agent conversation"]')).toBeNull();
@@ -819,19 +827,16 @@ it('keeps cloud recovery available when a compatible cached model can no longer 
 it.each(['included', 'not-included'] as const)('handles an empty cloud catalog when media is %s in the plan', async mediaEntitlement => {
   await renderBackgroundRemoval([], [{ ...unifiedCloudProvider, available: false, mediaEntitlement }]);
 
-  const notice = container.querySelector('.om-creation-model [role="status"]')!;
-  expect(notice.textContent).toContain(mediaEntitlement === 'included'
-    ? 'No media models available yet.'
-    : 'Unlock AI');
+  const notice = container.querySelector('.om-creation-model [role="status"]');
+  if (mediaEntitlement === 'included') {
+    expect(notice?.textContent).toContain('No media models available yet.');
+  } else {
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    expect(notice).toBeNull();
+  }
   expect(container.textContent).not.toMatch(/Add an OpenDesign Cloud API key|Sign in with OpenDesign|Configure \{provider\}|This task’s model is unavailable/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
-  if (mediaEntitlement === 'not-included') {
-    const upgradeLink = notice.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
-    expect(upgradeLink).not.toBeNull();
-    expect(upgradeLink!.textContent).toMatch(/Upgrade/);
-    expect(notice.textContent).not.toContain('Manage subscription');
-  }
 });
 
 it.each([
@@ -840,7 +845,7 @@ it.each([
   ['text-to-image', 'empty', 'image'],
   ['text-to-video', 'empty', 'video'],
   ['image-to-video', 'empty', 'video'],
-] as const)('shows the cloud subscription gate for %s when the catalog is %s', async (scene, catalogState, modality) => {
+] as const)('locks submission without inline campaign bars for %s when the catalog is %s', async (scene, catalogState, modality) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const provider = { ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included' as const };
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -854,9 +859,8 @@ it.each([
     destination: mediaEditorDestination(scene, models[0]?.id),
   }} />));
 
-  const notice = container.querySelector('.om-creation-model [role="status"]')!;
-  expect(notice?.textContent ?? '').toContain('Unlock AI');
-  expect(notice.querySelector('a')?.textContent).toMatch(/Upgrade/);
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
   expect(container.textContent).not.toMatch(/needs setup before generating|Configure \{provider\}|This task’s model is unavailable|Sync models/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
   expect(container.querySelector('.om-generation-summary')).toBeNull();
@@ -864,8 +868,6 @@ it.each([
   expect(submit.disabled).toBe(true);
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
-  expect(notice.querySelector('a[href*="pricing"]')).not.toBeNull();
-  expect(notice.textContent).not.toContain('Manage subscription');
 });
 
 it.each(['plus', 'local', 'guest'] as const)('keeps the image editing model and its %s behavior', async plan => {
@@ -963,7 +965,8 @@ it.each(['free', 'plus', 'unavailable'])('resolves the %s plan on a direct visit
   expect(gatewayRequest).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[aria-label="Provider"] .om-picker-trigger-label')?.textContent)
     .toBe(plan === 'unavailable' ? 'OpenDesign Cloud' : 'OpenDesign');
-  expect(Boolean(container.querySelector('[data-generation-offer="upgrade"]'))).toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
 });
 
 it.each(['free', 'plus'])('keeps the background removal draft through sign-in and resolves the %s plan in place', async plan => {
@@ -981,11 +984,11 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
     status: { routes: { image: otherCutoutModels[0].id }, providers: [
       ...otherCutoutModels.map(model => ({ id: model.provider, label: model.provider, available: true })),
       { id: 'opendesign', label: 'OpenDesign Cloud', available: false, configured: false },
-      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn && billingRead ? plan === 'plus' ? 'included' : 'not-included' : undefined },
+      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn ? (billingRead ? (plan === 'plus' ? 'included' : 'not-included') : 'unknown') : undefined },
     ] },
   }));
   function Harness() {
-    const catalog = useMediaCatalog(true);
+    const catalog = useMediaCatalog(true, true);
     const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', prompt: 'Keep the mug', references: [reference('mug')] });
     return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={{ catalog, chooseModel: vi.fn(), remember: vi.fn(),
       destination: mediaEditorDestination('remove-background') }} />;
@@ -1000,29 +1003,26 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   expect(container.querySelector('[aria-label="Generation model"] .om-account-offer')?.textContent).toBe('Plus and above');
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
-  const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
-  expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  const setupNotice = container.querySelector('.om-provider-setup[role="status"]')!;
+  expect(container.querySelector('.om-dock-above-tray')?.contains(setupNotice)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
-  expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
-  const login = card.querySelector<HTMLButtonElement>('button')!;
-  expect(login.hasAttribute('data-primary')).toBe(false);
+  expect([...setupNotice.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in with OpenDesign']);
+  const login = setupNotice.querySelector<HTMLButtonElement>('button')!;
   await act(async () => login.click());
   const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'sign_in');
   expect(cardClicks).toHaveLength(1);
   const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'sign_in', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
+  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', element: 'sign_in', hook_id: 'studio_generate', studio_id: 'design', modality: 'image',
+    entry_id: expect.stringMatching(uuid) });
   expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: (packet as Record<string, unknown>).entry_id });
-  expect(chrome.openAccountSettings).not.toHaveBeenCalled();
-  expect(container.textContent).toContain('Complete sign-in in your browser');
+  expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   signedIn = true;
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => { window.dispatchEvent(new Event('motion:gateway-changed')); });
   expect(billingRead).toBe(true);
   expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign');
-  expect(container.querySelector('[data-generation-offer="upgrade"] button')?.textContent === 'Upgrade').toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   expect(submit().disabled).toBe(plan === 'free');
   expect(container.querySelector<HTMLTextAreaElement>('.om-media-prompt')?.value).toBe('Keep the mug');
   expect(container.querySelector('.om-scene-source-file')?.textContent).toContain('mug');
@@ -1058,6 +1058,7 @@ it.each([
       expect(picker('Generation model').textContent).toContain('Codex Image');
       expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
       expect(container.querySelector('[data-generation-offer]')).toBeNull();
+      expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
       await render(state, featureModels().accountGpt.id);
     }
     expect(container.querySelector('.om-creation-prompt-footer, .om-creation-save-note, .om-creation-billing')).toBeNull();
@@ -1065,17 +1066,19 @@ it.each([
     expect(picker('Generation model').textContent).toMatch(
       state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
     );
-    expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
-    const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
-    expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
+    expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    if (state === 'guest') {
+      expect(container.querySelector('.om-provider-setup button')?.textContent).toBe('Sign in with OpenDesign');
+    } else {
+      expect(container.querySelector('.om-provider-setup')).toBeNull();
+    }
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
     await click(picker('Provider'));
     await click(picker('Generation model'));
+    expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
     const names = optionNames();
     expect(names).toContain(modality === 'video' ? 'Wan 2.7' : 'GPT Image 2.6 Sunburst');
     expect(names.includes('Seedream 5.5')).toBe(modality === 'image' && sceneId !== 'remove-background');
@@ -1086,7 +1089,8 @@ it.each([
     await render('locked', otherCutoutModels[0].id);
     expect(picker('Provider').textContent).toBe('Codex');
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
-    expect(container.querySelector('[data-generation-offer="upgrade"]')).toBeNull();
+    expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   }
   await render('cloud');
   expect(picker('Provider').textContent).toBe('OpenDesign Cloud');
@@ -1153,6 +1157,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     expect(picker('Provider').textContent).toBe('OpenDesign Cloud');
     expect(submit().disabled).toBe(false);
     expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
     await click(picker('Provider'));
     await choose('OpenDesign');
   }
@@ -1164,22 +1169,9 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
-  const offer = container.querySelector('section[data-generation-offer="upgrade"]')!;
-  expect(offer.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(offer.querySelector('p')?.textContent).toBe('Year-End · Up to 60% off · Go from $7/mo');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   expect(submit().disabled).toBe(true);
-  gatewayRequest.mockResolvedValue({ opened: true });
-  const upgrade = offer.querySelector<HTMLButtonElement>('button')!;
-  expect(upgrade.textContent).toBe('Upgrade');
-  expect(upgrade.querySelector('[data-remix-icon="arrow-right-up-line"]')).not.toBeNull();
-  await click(upgrade);
-  const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'view_plans');
-  expect(cardClicks).toHaveLength(1);
-  const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'upgrade', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
-  expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'studio_free_gate', entryId: (packet as Record<string, unknown>).entry_id });
 
   await click(picker('Provider'));
   expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud']);
@@ -1199,7 +1191,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   }));
 });
 
-it('keeps the default background removal model on the account after returning from an upgrade', async () => {
+it('unlocks background removal cleanly after account upgrade without rendering inline promo cards', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { sunburst, accountGpt } = featureModels();
   function Harness({ upgraded }: { upgraded: boolean }) {
@@ -1214,12 +1206,10 @@ it('keeps the default background removal model on the account after returning fr
     }} />;
   }
   await act(async () => root.render(<Harness upgraded={false} />));
-  gatewayRequest.mockResolvedValue({ opened: true });
-  await act(async () => container.querySelector<HTMLButtonElement>('section[data-generation-offer="upgrade"] button')!.click());
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account?refresh=true');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
   await act(async () => root.render(<Harness upgraded />));
-  expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign');
   expect(container.textContent).not.toContain('Requires upgrade to Plus');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
   expect(generate).not.toHaveBeenCalled();
@@ -1233,14 +1223,13 @@ it('removes a background with GPT Image 2.6 on either OpenDesign route, an optio
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   expect(optionNames()).toEqual(['GPT Image 2.6 Flare', 'GPT Image 2.6 Sunburst']);
   expect(container.querySelector('.om-scene-source')?.textContent).not.toContain('The result is a PNG with a transparent background.');
-  const qualityPill = container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!;
-  expect(qualityPill).toBeTruthy();
-  expect(container.querySelector('[aria-label="Background"]')?.textContent).toContain('Transparent');
-  await act(async () => qualityPill.click());
-  expect(document.querySelector('.om-vertical-popover')?.textContent).toContain('Quality');
+  const settings = await openImageSettings();
+  expect(imageOptions('Quality').length).toBeGreaterThan(0);
+  expect(document.querySelector('.om-image-settings-popover')?.textContent).toContain('Transparent');
+  expect(imageOptions('Background')).toHaveLength(0);
   const picker = container.querySelector('.om-creation-model')!;
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  expect(picker.compareDocumentPosition(qualityPill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(picker.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(picker.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(submit.disabled).toBe(false);
   generate.mockResolvedValue({ job: { id: 'job' } });
@@ -1272,7 +1261,8 @@ it('seeds GPT Image 2.6 studio generation to medium quality by default and forwa
     catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: studioDestination(findMediaStudio('design')!, 'text-to-image', flare.id),
   }} />));
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('medium');
+  await openImageSettings();
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('medium');
   generate.mockResolvedValue({ job: { id: 'gpt-medium' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -1280,30 +1270,38 @@ it('seeds GPT Image 2.6 studio generation to medium quality by default and forwa
     parameters: { quality: 'medium' },
   }));
 
-  // Selecting Quality high via dock vertical popover overrides the Studio medium default, and Reset returns to medium.
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!.click());
+  // The panel allows overriding and then restoring the Studio default.
+  await openImageSettings();
   expect(document.querySelector('.om-generation-popover textarea[aria-label="Model parameters"]')).toBeNull();
-  const highOption = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(opt => opt.textContent?.trim() === 'high')!;
+  const highOption = imageOptions('Quality').find(opt => opt.textContent?.trim() === 'high')!;
   await act(async () => highOption.click());
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('high');
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('high');
   generate.mockClear();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     model: flare.id,
     parameters: { quality: 'high' },
   }));
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!.click());
-  const resetButton = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-popover button')].find(btn => btn.textContent === 'Reset')!;
+  await openImageSettings();
+  const resetButton = document.querySelector<HTMLButtonElement>('.om-image-setting-head button[aria-label^="Reset"]')!;
   await act(async () => resetButton.click());
-  expect(container.querySelector('button[aria-label="Quality"]')?.textContent).toContain('medium');
+  await openImageSettings();
+  expect(imageOptions('Quality').find(opt => opt.getAttribute('aria-pressed') === 'true')?.textContent).toBe('medium');
 });
 
 it('relights one image with Seedream 5.5 by default and writes the chosen light into the prompt', async () => {
   await renderFeature('relight', { prompt: 'Keep the logo sharp.', references: [reference('room')], relight: { direction: 'back', temperature: 'cool', mood: 'neon' } });
   expect(container.querySelector('.om-asset-composer')?.getAttribute('data-form-surface')).toBe('subtle');
-  expect([...container.querySelectorAll('.om-relight-field .om-eyebrow')].map(node => node.textContent)).toEqual(['Light direction', 'Color temperature', 'Lighting mood']);
-  expect(container.querySelectorAll('.om-relight-field [data-form-control="boxed"]')).toHaveLength(3);
-  expect(container.querySelectorAll('.om-creation-model .om-picker-trigger[data-form-control="boxed"]')).toHaveLength(2);
+  expect(container.querySelector('.om-dock-capability-bar')).toBeNull();
+  const lighting = container.querySelector<HTMLButtonElement>('.om-dock-controls-row .om-relight-trigger')!;
+  expect(lighting.nextElementSibling?.classList.contains('om-dock-model-slot')).toBe(true);
+  await act(async () => lighting.click());
+  const groups = [...document.querySelectorAll('.om-relight-popover [role="group"]')];
+  expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['Light direction', 'Color temperature', 'Lighting mood']);
+  expect(groups.map(group => group.querySelector('[aria-pressed="true"]')?.textContent)).toEqual(['Backlight', 'Cool light', 'Neon night']);
+  await act(async () => lighting.click());
+  expect(container.querySelectorAll('.om-creation-model .om-dock-pill')).toHaveLength(2);
+  expect(container.querySelector('.om-dock-controls-row button[data-form-control="boxed"]')).toBeNull();
   const promptInput = container.querySelector<HTMLTextAreaElement>('.om-media-prompt')!;
   expect(promptInput.labels?.[0]?.textContent).toBe('Prompt');
   expect(promptInput.classList.contains('om-dock-prompt-input')).toBe(true);
@@ -1346,7 +1344,7 @@ it('blends 2 to 5 references: blocks submit below two with a hint, numbers each 
   expect(submit().disabled).toBe(true);
   expect(hint()).not.toBeNull();
   expect(translate).toHaveBeenCalledWith('Add at least {min} images to blend ({count}/{min}).', { min: 2, count: 1 });
-  expect(container.querySelectorAll('.om-scene-source-index')).toHaveLength(1);
+  expect(container.querySelectorAll('.om-dock-prompt-row .om-scene-source-file')).toHaveLength(1);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Two references without a prompt: the blend instruction is required.
@@ -1355,17 +1353,16 @@ it('blends 2 to 5 references: blocks submit below two with a hint, numbers each 
   expect(submit().disabled).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
-  // Two references and a prompt: numbered badges sit beside (not on) the remove control and the request is sent.
+  // Blend references keep their accessible order without drawing numbers over the images.
   translate.mockClear();
   await renderFeature('image-blend', { prompt: 'Place the speaker from Image 1 on the table in Image 2.', model: 'opendesign:single-ref-editor', references: [reference('one'), reference('two')] });
   expect(hint()).toBeNull();
   const tiles = [...container.querySelectorAll('.om-scene-source-file[data-layout="grid"]')];
   expect(tiles).toHaveLength(2);
   tiles.forEach(tile => {
-    const badge = tile.querySelector('.om-scene-source-index')!;
-    expect(badge).not.toBeNull();
-    expect(badge.closest('button')).toBeNull();
-    expect(tile.querySelector('.om-scene-source-remove')?.contains(badge)).toBe(false);
+    expect(tile.querySelector('.om-scene-source-index, .om-video-ref-index')).toBeNull();
+    expect(tile.querySelector('.sr-only')?.textContent).toBe('Image {index}');
+    expect(tile.querySelector('.om-scene-source-remove')).not.toBeNull();
   });
   expect(translate).toHaveBeenCalledWith('Image {index}', { index: 1 });
   expect(translate).toHaveBeenCalledWith('Image {index}', { index: 2 });
@@ -1696,6 +1693,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     models: [existing.sunburst, existing.singleRef],
     status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
   };
+  const addButton = () => container.querySelector<HTMLButtonElement>('.om-dock-add-btn')!;
   const oneRef = [reference('hero-1')];
   const fiveRefs = ['hero-1', 'hero-2', 'hero-3', 'hero-4', 'hero-5'].map(id => reference(id));
 
@@ -1704,7 +1702,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Hides Upload/Choose once all 5 Image blend slots are filled.
@@ -1712,7 +1710,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).toBeNull();
+  expect(addButton().disabled).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // Before provider setup (!selected), Image blend still allows attaching up to 5 images.
@@ -1721,7 +1719,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // While catalog is still loading (undefined), Image blend falls back to its 5-image limit.
@@ -1730,7 +1728,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // A pinned 1-ref model is never used for blending; Sunburst runs it instead.
@@ -1739,7 +1737,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     destination: mediaEditorDestination('image-blend'),
   }} />));
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')?.textContent).toContain('GPT Image 2.6 Sunburst');
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   await act(async () => root.unmount()); root = createRoot(container);
 
   // When only a 1-ref model exists, nothing can blend: attaching stays open to the feature's limit but generation is blocked.
@@ -1748,7 +1746,7 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('image-blend'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).not.toBeNull();
+  expect(addButton().disabled).toBe(false);
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled ?? true).toBe(true);
   await act(async () => root.unmount()); root = createRoot(container);
 
@@ -1757,9 +1755,9 @@ it('keeps Image blend upload actions available up to 5 images even with a 1-ref 
     catalog: { catalog: multiCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination('remove-background'),
   }} />));
-  expect(container.querySelector('.om-source-actions')).toBeNull();
+  expect(addButton().disabled).toBe(true);
   expect(container.querySelector('.om-scene-source-count')).toBeNull();
-  expect(container.querySelector('.om-scene-source-files')?.getAttribute('data-layout')).toBeNull();
+  expect(container.querySelector('.om-dock-prompt-row .om-scene-source-file[data-layout="grid"] img')).not.toBeNull();
 });
 
 it('shows reference quota counter, compact thumbnail grid, drag/paste upload, stable uploading button, and no model-switch notice on Image blend', async () => {
@@ -1790,7 +1788,7 @@ it('shows reference quota counter, compact thumbnail grid, drag/paste upload, st
   expect(container.querySelector('.om-scene-source-count')?.textContent).toBe('1 / 5');
   expect(container.querySelector('.om-scene-source-files')?.getAttribute('data-layout')).toBe('grid');
   expect(container.querySelector('.om-scene-source-file')?.getAttribute('data-layout')).toBe('grid');
-  expect(container.querySelector('.om-source-hint')?.textContent).toBe('Drop or paste images here');
+  expect(container.querySelector('.om-dock-source .om-source-actions')).toBeNull();
 
   // Dragging & dropping image files onto the reference section triggers onUploadFiles.
   const sourceSection = container.querySelector<HTMLElement>('.om-scene-source')!;
@@ -1846,9 +1844,10 @@ it('shows reference quota counter, compact thumbnail grid, drag/paste upload, st
     draft={{ modality: 'image', prompt: 'Hero in Tokyo', model: existing.singleRef.id, references: [reference('hero-1')] }}
     studio={studio}
   />));
-  const uploadingBtn = container.querySelector<HTMLButtonElement>('.om-source-actions button')!;
+  const uploadingBtn = container.querySelector<HTMLButtonElement>('.om-dock-add-btn')!;
   expect(uploadingBtn.disabled).toBe(true);
-  expect(uploadingBtn.textContent).toBe('Uploading…');
+  expect(uploadingBtn.getAttribute('aria-label')).toBe('Uploading…');
+  expect(uploadingBtn.getAttribute('aria-busy')).toBe('true');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
 
   // Image blend never selects a 1-ref model, so growing from 1 -> 2 references keeps Sunburst without a switch notice.
@@ -2203,15 +2202,13 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
       destination: mediaEditorDestination('text-to-image'),
     }}
   />));
-  const qualityTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Quality"]')!;
-  expect(qualityTrigger).toBeTruthy();
-  expect(qualityTrigger.textContent).toContain('medium');
+  await openImageSettings();
+  const qualityOptions = imageOptions('Quality');
+  expect(qualityOptions.map(node => node.textContent?.trim())).toEqual(['low', 'medium', 'high']);
+  expect(qualityOptions[1].getAttribute('aria-pressed')).toBe('true');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
-  await act(async () => qualityTrigger.click());
-  const qualityOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].map(node => node.textContent?.trim());
-  expect(qualityOptions).toEqual(['low', 'medium', 'high']);
-  await act(async () => document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')[2]!.click());
-  expect(qualityTrigger.textContent).toContain('high');
+  await act(async () => qualityOptions[2].click());
+  expect(qualityOptions[2].getAttribute('aria-pressed')).toBe('true');
   const imgUpdater = setImageDraft.mock.calls.at(-1)?.[0] as ((current: AssetDraft) => AssetDraft);
   const nextImageDraft = imgUpdater({ modality: 'image', prompt: 'Porcelain cup', references: [] });
   expect(nextImageDraft.parameters).toMatchObject({ quality: 'high' });
@@ -2429,15 +2426,14 @@ it('opens the 2K Pro gate and closes Generation settings when a Plus user re-cli
     }}
   />));
 
-  const resTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Resolution"]')!;
-  await act(async () => resTrigger.click());
-  const locked2k = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(el => el.textContent?.includes('2K'))!;
+  await openImageSettings();
+  const locked2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
   expect(locked2k).toBeTruthy();
   expect(locked2k.dataset.locked).toBe('true');
   await act(async () => locked2k.click());
 
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
-  expect(document.querySelector('.om-vertical-popover')).toBeNull();
+  expect(document.querySelector('.om-image-settings-popover')).toBeNull();
   expect(generate).not.toHaveBeenCalled();
   closeMonetizationGate();
 });
@@ -2524,7 +2520,7 @@ it('restores video task ratio into structured values so attaching a first frame 
   expect(generate.mock.calls[0][0].parameters).not.toHaveProperty('ratio');
 });
 
-it('shows Auto/Transparent vertical background menu, hides unsupported resolution on GPT Image 2.6, and switches to a multi-ratio model from Fixed ratio', async () => {
+it('shows Auto and Transparent in image settings, hides unsupported resolution on GPT Image 2.6, and switches to a multi-ratio model from Fixed ratio', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { generationOptions } = await import('../../../shared/generation-options');
   const flareBase: Model = {
@@ -2570,22 +2566,16 @@ it('shows Auto/Transparent vertical background menu, hides unsupported resolutio
   // Leading + reference trigger sits at the start of the compact control bar beneath the open prompt.
   expect(container.querySelector('.om-dock-controls-row .om-dock-add-btn')).not.toBeNull();
   expect(container.querySelector('.om-dock-prompt-row .om-dock-prompt-input')).not.toBeNull();
-  // GPT Image 2.6 Flare exposes Quality + Background (defaulting to Auto, not Transparent) and hides Resolution.
-  expect(container.querySelector('button[aria-label="Resolution"]')).toBeNull();
-  const bgTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Background"]')!;
-  expect(bgTrigger.textContent).toBe('Auto');
+  const settingsTrigger = await openImageSettings();
+  expect(imageOptions('Resolution')).toHaveLength(0);
+  expect(settingsTrigger.textContent).toContain('Fixed ratio');
   expect(container.querySelector('.om-dock-ref-tile')).toBeNull();
-  await act(async () => bgTrigger.click());
-  const bgOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')];
-  expect(bgOptions.map(node => node.querySelector('.om-vertical-option-label')?.textContent)).toEqual(['Auto', 'Transparent']);
-  expect(bgOptions.map(node => node.querySelector('.om-vertical-option-sub')?.textContent)).toEqual(['Default opaque background', 'Transparent PNG channel']);
+  const bgOptions = imageOptions('Background');
+  expect(bgOptions.map(node => node.textContent)).toEqual(['Auto', 'Transparent']);
+  expect(bgOptions[0].getAttribute('aria-pressed')).toBe('true');
   await act(async () => bgOptions[1].click());
-  expect(bgTrigger.textContent).toBe('Transparent');
+  expect(bgOptions[1].getAttribute('aria-pressed')).toBe('true');
 
-  // Fixed ratio capsule offers a 1-click switch to the multi-ratio model (Nano Banana 2).
-  const ratioTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Aspect ratio"]')!;
-  expect(ratioTrigger.textContent).toContain('Fixed ratio');
-  await act(async () => ratioTrigger.click());
   const switchBtn = document.querySelector<HTMLButtonElement>('.om-fixed-ratio-switch')!;
   expect(switchBtn).not.toBeNull();
   await act(async () => switchBtn.click());
@@ -2865,7 +2855,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
 
-  // Cloud gateway also hides Provider trigger in Image Dock and exposes 1..4 batch stepper.
+  // Cloud gateway also hides Provider trigger in Image Dock and exposes 1..4 output count choices.
   generate.mockReset();
   generate.mockResolvedValue({ job: { id: 'batch-job-image' } });
   onCreated.mockReset();
@@ -2881,16 +2871,17 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   />));
 
   expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
-  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
-  expect(imageBatch).not.toBeNull();
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  expect(imageBatch.textContent).toContain('2/4');
+  const settingsTrigger = await openImageSettings();
+  const counts = imageOptions('Output count');
+  expect(counts.map(option => option.textContent)).toEqual(['1', '2', '3', '4']);
+  await act(async () => counts[1].click());
+  expect(settingsTrigger.textContent).toContain('x2');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
 });
 
-it('places the Image dock reference tray between mode tabs and prompt card and opens @ mentions on direct typing', async () => {
+it('shows reference thumbnails inside the Image composer between the mode tabs and prompt and supports typed @ mentions', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const flare: Model = {
     id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
@@ -2919,9 +2910,15 @@ it('places the Image dock reference tray between mode tabs and prompt card and o
 
   await act(async () => renderDock());
   const dockRoot = container.querySelector('.om-image-dock-composer')!;
-  const childClasses = [...dockRoot.children].map(el => el.className);
-  expect(childClasses.indexOf('om-image-dock-scenes')).toBeLessThan(childClasses.indexOf('om-dock-above-tray'));
-  expect(childClasses.indexOf('om-dock-above-tray')).toBeLessThan(childClasses.indexOf('om-image-dock-card'));
+  const card = dockRoot.querySelector('.om-image-dock-card')!;
+  const promptRow = card.querySelector('.om-image-dock-scenes + .om-dock-prompt-row')!;
+  expect(promptRow.querySelector('.om-dock-source .om-scene-source-file img')).not.toBeNull();
+  expect(promptRow.querySelector('.om-dock-source ~ textarea')).not.toBeNull();
+  expect(promptRow.querySelector('.om-scene-source-index, .om-video-ref-index, .om-scene-source-header')).toBeNull();
+  expect(dockRoot.querySelector('.om-dock-above-tray .om-scene-source')).toBeNull();
+  expect(card.querySelectorAll('button[aria-label="Choose an asset"]')).toHaveLength(1);
+  expect(card.querySelector('.om-dock-source button.om-unified-add-btn')).toBeNull();
+  expect(card.querySelector('.om-image-dock-scenes .om-dock-scene-tabs')).not.toBeNull();
   // No explicit @ button clutters the Image dock prompt row.
   expect(container.querySelector('.om-dock-mention-btn')).toBeNull();
 
@@ -3055,7 +3052,7 @@ it('omits empty dock above-tray when notices are absent and supports collapsing 
   expect(container.querySelector('.om-dock-model-slot')).not.toBeNull();
   expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
 
-  // Locked unified cloud plan lifts StudioFreeGateCard into the full-width above-tray (never squished into .om-dock-model-slot).
+  // Locked unified cloud plan keeps Image dock free of inline campaign bars while locking submission.
   await act(async () => root.render(<AssetComposer
     {...props}
     dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
@@ -3065,7 +3062,8 @@ it('omits empty dock above-tray when notices are absent and supports collapsing 
     draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
     studio={baseStudio}
   />));
-  expect(container.querySelector('.om-dock-above-tray [data-testid="studio-free-gate"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
   expect(container.querySelector('.om-dock-model-slot')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')?.disabled).toBe(true);
 
@@ -3138,10 +3136,8 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
       destination: mediaEditorDestination('text-to-image', flare.id),
     }}
   />));
-  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
-  expect(imageBatch).not.toBeNull();
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
+  await openImageSettings();
+  await act(async () => imageOptions('Output count')[2].click());
   const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   await act(async () => submitBtn.click());
   expect(onCreated).toHaveBeenCalledTimes(1);

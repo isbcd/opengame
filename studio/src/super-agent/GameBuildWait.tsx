@@ -141,6 +141,7 @@ export function GameBuildWaitStage({
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'game', modality: 'all' });
     onCheckout?.(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportYearEndClick('creative_studio', 'game_build_wait', 'open_pricing', {
         ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',

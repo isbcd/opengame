@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
-import { campaignPlansAttribution, pricingLinkTargetProps, type CampaignEntrySource, type CampaignPricingContext } from './campaignAttribution';
+import { isPricingExperimentHook, type PricingSurface } from '../../../shared/pricing-experiment';
+import { campaignPlansAttribution, campaignPricingUrl, pricingCampaignState, pricingLinkTargetProps, type CampaignEntrySource, type CampaignPricingContext } from './campaignAttribution';
 import { gatewayRequest } from './gatewayClient';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, setMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { notifyProvidersChanged } from './useProviderDirectory';
@@ -15,6 +16,7 @@ import type { MonetizationModality } from '../../../shared/product-identity';
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
+type PricingContext = { surface: PricingSurface; campaignActive?: boolean };
 type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
 
 const SIGN_IN_POLL_MS = 1500;
@@ -99,8 +101,16 @@ async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, 
  * with the click's attribution and opens the plans dialog once that sign-in finishes. Rejects when neither
  * could start, so the caller falls back to public Pricing.
  */
-async function signInThenOpenPlans(run: number, attribution: PlansAttribution, pricingHref: string): Promise<UpgradeDestination> {
-  let summary = await gatewayRequest<AccountSummary>('settings/account');
+async function signInThenOpenPlans(run: number, attribution: PlansAttribution, pricingHref: string, pricing: PricingContext): Promise<UpgradeDestination> {
+  // Carry the entry to the authoritative guest check before login, not to the eventual sign-in result.
+  // No experiment assignment affects navigation in this preparation release.
+  const accountPath = isPricingExperimentHook(attribution.hookId) && navigator.doNotTrack !== '1'
+    ? 'settings/account?' + new URLSearchParams({
+      pricing_hook_id: attribution.hookId, pricing_entry_id: attribution.entryId,
+      pricing_surface: pricing.surface, pricing_campaign_state: pricingCampaignState(pricing.campaignActive),
+    })
+    : 'settings/account';
+  let summary = await gatewayRequest<AccountSummary>(accountPath);
   if (summary.state !== 'signed-in') {
     if (run !== pendingSignIn) return 'sign_in';
     summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
@@ -134,16 +144,43 @@ export function routeUpgradeClick(
   event: MouseEvent<HTMLAnchorElement>,
   source: CampaignEntrySource,
   entryId: string,
-  options: {
-    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>;
-    /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
-    signedIn?: boolean;
-    report?: (destination: UpgradeDestination) => void;
-  } = {},
+  options: UpgradeRouteOptions = {},
 ): void {
-  const report = options.report ?? (() => {});
   const pricingHref = event.currentTarget.href;
   event.preventDefault();
+  routeUpgrade(pricingHref, source, entryId, options);
+}
+
+type UpgradeRouteOptions = {
+  context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>;
+  /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
+  signedIn?: boolean;
+  /** Component semantics, not placement or the shared billing hook. */
+  pricingSurface?: PricingSurface;
+  /** Protect a still-rendered campaign offer at the time boundary. */
+  campaignActive?: boolean;
+  report?: (destination: UpgradeDestination) => void;
+};
+
+/**
+ * `routeUpgradeClick` for an upgrade button that is not a Pricing link: the same landing (console plans dialog,
+ * sign-in first for a guest, public Pricing as the fallback), with the fallback Pricing link built from `source`.
+ */
+export function routeGateUpgradeClick(
+  source: CampaignEntrySource,
+  entryId: string,
+  options: UpgradeRouteOptions & { locale?: string; recommendedPlan?: CampaignPricingContext['recommendedPlan'] } = {},
+): void {
+  const { locale, recommendedPlan, ...route } = options;
+  const pricingHref = campaignPricingUrl(locale, source, entryId, {
+    ...route.context,
+    ...(recommendedPlan ? { recommendedPlan } : {}),
+  });
+  routeUpgrade(pricingHref, source, entryId, route);
+}
+
+function routeUpgrade(pricingHref: string, source: CampaignEntrySource, entryId: string, options: UpgradeRouteOptions): void {
+  const report = options.report ?? (() => {});
   const attribution = campaignPlansAttribution(source, entryId, options.context);
   // Every upgrade click takes over: a sign-in still waiting for an older click no longer opens anything, and an
   // upgrade remembered from an earlier failed sign-in gives way to this click's own landing.
@@ -152,7 +189,10 @@ export function routeUpgradeClick(
   const signedIn = (options.signedIn ?? getMotionSignedIn()) === true;
   const landing: Promise<UpgradeDestination> = signedIn
     ? openPlansDialogWith(attribution).then(() => 'amr_plans' as const)
-    : signInThenOpenPlans(run, attribution, pricingHref);
+    : signInThenOpenPlans(run, attribution, pricingHref, {
+      surface: options.pricingSurface ?? 'unknown',
+      campaignActive: options.campaignActive,
+    });
   // The click's own navigation was cancelled, so a failure opens the Pricing link through the host instead.
   void landing.then(report, () => {
     // A guest click a newer click replaced opens nothing: the newer one lands the upgrade.

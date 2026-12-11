@@ -1006,6 +1006,21 @@ it('opens Image Studio on its full-width Generations gallery with a floating doc
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
 });
 
+it.each([true, false])('returns from Community to the default image tab (has records: %s)', async hasRecords => {
+  if (!hasRecords) records.clear();
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const studio = { destination: mediaEditorDestination('text-to-image'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
+  await act(async () => root.render(<AssetsPage active studio={{ ...studio, initialTab: 'community' }} />));
+  await flush();
+  expect(button('Community').getAttribute('aria-pressed')).toBe('true');
+  await act(async () => root.render(<AssetsPage active studio={studio} />));
+  await flush();
+  expect(button(hasRecords ? 'Generations' : 'How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(Boolean(button('Generations'))).toBe(hasRecords);
+  expect(Boolean(container.querySelector('.om-canvas-deck'))).toBe(!hasRecords);
+});
+
 it.each([
   {
     scene: 'image-edit', image: 'sofa-edit.webp', title: 'Edit images with ease',
@@ -1031,6 +1046,8 @@ it.each([
   expect(guide.querySelector('img')?.getAttribute('src')).toContain(image);
   expect(guide.querySelector('h2')?.textContent).toBe(title);
   expect(guide.querySelector('p')?.textContent).toMatch(description);
+  expect(guide.firstElementChild?.matches('header.om-canvas-head')).toBe(true);
+  expect(guide.children[1]?.querySelector('img')).toBe(guide.querySelector('img'));
   expect(guide.querySelector('video, ol, button')).toBeNull();
   await click('Generations');
   expect(container.querySelector('.om-scene-comparison')).toBeNull();
@@ -1098,6 +1115,8 @@ it('switches to Asset library on generate and shows blurred placeholder tiles at
   };
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
   expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
+  expect(button('How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Generations')).toBeUndefined();
   const makeJob = (id: string, prompt: string, createdAt: number, hasRef = false): import('../../../shared/gateway').GenerationJob => ({
     id, requestId: `req-${id}`, modality: 'image', prompt, state: 'running',
     model: { id: 'gpt-image-2', label: 'GPT Image 2', provider: 'opendesign' },
@@ -1382,8 +1401,8 @@ it('keeps the empty studio canvas model aligned with composer selection on Codex
     remember: vi.fn(), chooseModel: vi.fn(),
   };
   await act(async () => root.render(<AssetsPage active studio={textToImageStudio} />)); await flush();
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1].click());
-  expect(container.textContent).toContain('Codex Image');
+  expect(button('How it works').getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('.om-canvas-head h2')?.textContent).toContain('Codex Image');
 
   const sunburst = { id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 16 };
   const singleRef = { id: 'opendesign:single-ref-editor', provider: 'opendesign', modelId: 'single-ref-editor', label: 'Single-Ref Editor', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 1 };
@@ -1940,7 +1959,7 @@ it('uses backLabel and onBackToSource in AssetDetailWorkspace when opened from a
   expect(onAssetRoute).not.toHaveBeenCalledWith(null, null);
 });
 
-it('uploads a local file directly from inside the unified AssetPicker modal and filters the Image gallery by model and ratio', async () => {
+it('uploads a local file directly from the image composer flyout and filters the Image gallery by model and ratio', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const sunburst = {
     id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst',
@@ -2002,7 +2021,9 @@ it('uploads a local file directly from inside the unified AssetPicker modal and 
   expect(picker.querySelector('.om-picker-upload-tile')).not.toBeNull();
   expect(picker.querySelector('.om-asset-picker-toolbar')).toBeNull();
   const dialog = picker.closest('[role="dialog"]')!;
-  expect(document.querySelector('.om-settings-backdrop')).not.toBeNull();
+  expect(document.querySelector('.om-settings-backdrop')).toBeNull();
+  expect(dialog.classList.contains('om-image-picker-flyout')).toBe(true);
+  expect(picker.querySelector<HTMLElement>('.om-asset-grid')?.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))');
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   expect(tabs.map(tab => tab.textContent)).toEqual(['Local upload', 'AI generated']);
   expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -2268,7 +2289,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
     id: 'opendesign:happywan',
     provider: 'opendesign',
     modelId: 'happywan',
-    label: 'Happywan',
+    label: 'HappyWan',
     modality: 'video' as const,
     mode: 'text-to-video',
     source: 'catalog' as const,
@@ -2306,7 +2327,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).toHaveBeenCalledWith(happywanModel.id, true);
   chooseVideoModel.mockClear();
   const videoModelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
-  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Happywan', 'Seedance 2.5', 'Gemini 4 Neon']);
+  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'HappyWan', 'Seedance 2.5', 'Gemini 4 Neon']);
   // Browsing Seedance 2.5 and Gemini 4 Neon templates does NOT switch the composer's selected model.
   await act(async () => videoModelTabs[2].click());
   await flush();

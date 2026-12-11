@@ -58,7 +58,7 @@ const accountMusic: Model = withOptions({
   id: 'account:elevenlabs-music-v2',
   provider: 'account',
   modelId: 'elevenlabs-music-v2',
-  label: 'ElevenLabs Music',
+  label: 'ElevenLabs Music V2',
   modality: 'audio',
   mode: 'text-to-audio',
   source: 'live',
@@ -88,7 +88,7 @@ const elevenSpeech: Model = withOptions({
   id: 'account:elevenlabs-v3',
   provider: 'account',
   modelId: 'elevenlabs-v3',
-  label: 'ElevenLabs Voice',
+  label: 'ElevenLabs V3',
   modality: 'audio',
   mode: 'text-to-speech',
   source: 'live',
@@ -728,7 +728,7 @@ describe('SoundStudioWorkspace', () => {
     expect(generatedRow.querySelector('.om-sound-row-title')?.textContent).toBe('Today is a good day');
     // Voice chip resolves model default voice even for legacy empty-parameter records.
     expect(generatedRow.querySelector('.om-sound-voice-chip')?.textContent).toBe('Rachel');
-    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('Eleven v3');
+    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('ElevenLabs V3');
     // Raw byte counts belong in details, not cluttered into list rows; day group avoids repeating date.
     const generatedDesc = generatedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
     const uploadedDesc = uploadedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
@@ -787,7 +787,7 @@ describe('SoundStudioWorkspace', () => {
     expect(genRow.querySelector('.om-sound-row-spinner')).not.toBeNull();
     expect(genRow.querySelector('.om-sound-wave-generating')).not.toBeNull();
     expect(genRow.textContent).toContain('Rachel');
-    expect(genRow.textContent).toContain('Eleven v3');
+    expect(genRow.textContent).toContain('ElevenLabs V3');
     expect(host.querySelectorAll('.om-sound-day-group').length).toBeGreaterThanOrEqual(1);
 
     // Busy-requeued job shows reassuring status badge while keeping Cancel active.
@@ -1149,18 +1149,12 @@ describe('SoundStudioWorkspace', () => {
     for (const models of [[], [cachedModel]]) {
       studio.catalog.catalog = { models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
-      const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Unlock AI');
-      expect(gate?.textContent ?? '').toContain('Plus');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
-      const upgradeLink = gate.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
-      expect(upgradeLink).not.toBeNull();
-      expect(upgradeLink!.textContent).toMatch(/Upgrade/);
-      expect(gate.textContent).not.toContain('Manage subscription');
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
@@ -1209,7 +1203,7 @@ describe('SoundStudioWorkspace', () => {
       },
     };
     await renderSound(gatedStudio, { assets: [], initialPrompt: 'Warm lo-fi piano loop' });
-    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
     expect(host.textContent).not.toContain('needs setup before generating');
     const submitBtn = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(submitBtn.disabled).toBe(true);

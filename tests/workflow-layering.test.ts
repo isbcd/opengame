@@ -613,13 +613,18 @@ test('openmotion-game prioritizes multimodal discovery, 3-view->3D slot, and man
   assert.doesNotMatch(gameAssetInstructions, /1–2 focal images/);
   assert.match(gameAssetInstructions, /startsWith\("\/"\)/);
 
+  const gameEntry = await readFile(new URL('../skills-v2/game/SKILL.md', import.meta.url), 'utf8');
+  assert.match(gameEntry, /at most 1 focused visual polish pass/);
+  assert.match(gameEntry, /startsWith\('\/'\)` guard/);
+  assert.match(gameEntry, /requireSelfTests: true/);
+  assert.match(gameEntry, /simulate` only when validation reports `hasLogicModule/);
+  assert.match(gameEntry, /compiled-bundle.*replaceAll: true/);
+  const publishRef = await readFile(new URL('../skills-v2/publish/references/wechat-minigame.md', import.meta.url), 'utf8');
+  assert.match(publishRef, /Publish → WeChat Mini Game/);
   for (const [label, prompt] of [['Codex', SUPER_AGENT_INSTRUCTIONS], ['Claude', CLAUDE_SUPER_AGENT_INSTRUCTIONS]] as const) {
     assert.doesNotMatch(prompt, /no extra cosmetic rewrite\/playtest loops/, `${label} must not carry V1 polish ban`);
     assert.doesNotMatch(prompt, /visuals may stay lightweight/, `${label} must not contradict playable-ad visual guidance`);
-    assert.match(prompt, /allow at most 1 focused visual\/cohesion\/onboarding polish pass/, `${label} must align with V2 polish pass`);
-    assert.match(prompt, /without `startsWith\('\/'\)` guards|without startsWith\('\/'\) guards/, `${label} must align with cloud-publish asset loading guard`);
     assert.match(prompt, /Treat UI composer selections .* as neutral metadata, never hard overrides/, `${label} must keep PR #246 intent precedence`);
-    assert.match(prompt, /Publish → WeChat Mini Game panel/, `${label} must keep PR #246 WeChat publish contract`);
     assert.match(prompt, /<business_instructions>[\s\S]*<\/business_instructions>/, `${label} must wrap L1 in <business_instructions>`);
     assert.match(prompt, /<host_environment>[\s\S]*<\/host_environment>/, `${label} must wrap L2 in <host_environment>`);
     assert.match(prompt, /<available_skills>[\s\S]*<skill name="game"[\s\S]*<skill name="publish"[\s\S]*<\/available_skills>/, `${label} must index Tier-1 skills in <available_skills>`);

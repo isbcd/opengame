@@ -492,6 +492,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
 }
 export function AssetPicker({
   sidebarAnchor,
+  dockAnchor,
   onClose,
   onPick,
   onPickMany,
@@ -510,6 +511,7 @@ export function AssetPicker({
   imageOnly = false,
 }: {
   sidebarAnchor?: RefObject<HTMLSpanElement | null>;
+  dockAnchor?: RefObject<HTMLDivElement | null>;
   imageOnly?: boolean;
   multiple?: boolean;
   maxSelect?: number;
@@ -529,7 +531,8 @@ export function AssetPicker({
 }) {
   const { t } = useI18n(), [kind, setKind] = useState<AssetKind>(imageOnly ? 'image' : 'all'), [selected, setSelected] = useState<LibraryAsset>(), [version, setVersion] = useState('');
   const [sourceTab, setSourceTab] = useState<'upload' | 'generated'>('upload');
-  const browser = useAssetBrowser({ kind, revision, lockedSource: onUploadFiles ? sourceTab : undefined });
+  const hasSourceTabs = Boolean(dockAnchor || onUploadFiles);
+  const browser = useAssetBrowser({ kind, revision, lockedSource: hasSourceTabs ? sourceTab : undefined });
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const effectiveBusy = busy || uploading;
   const [selectedMap, setSelectedMap] = useState<Map<string, { asset: LibraryAsset; versionId: string }>>(() => new Map());
@@ -676,16 +679,16 @@ export function AssetPicker({
   const collection = <AssetBrowserContent
     browser={browser}
     onOpen={pick}
-    toolbar={onUploadFiles ? <UploadPickerFilters browser={browser} imageOnly={imageOnly} setKind={setKind} /> : undefined}
+    toolbar={hasSourceTabs ? <UploadPickerFilters browser={browser} imageOnly={imageOnly} setKind={setKind} /> : undefined}
     minimalTiles
-    fixedColumns={sidebarAnchor ? 4 : undefined}
+    fixedColumns={sidebarAnchor || dockAnchor || (imageOnly && onUploadFiles) ? 4 : undefined}
     leadingTiles={uploadTile}
     selectedId={!multiple ? selected?.id : undefined}
     selectedIds={multiple ? selectedIds : undefined}
     attachedIds={attachedIds}
     onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
   />;
-  const sourceTabs = onUploadFiles && <TabsList aria-label={t('Source')}>
+  const sourceTabs = hasSourceTabs && <TabsList aria-label={t('Source')}>
     <Tab value="upload">{t('Local upload')}</Tab>
     <Tab value="generated">{t('AI generated')}</Tab>
   </TabsList>;
@@ -705,9 +708,9 @@ export function AssetPicker({
         }}
       />
     )}
-    {!imageOnly && (!onUploadFiles || multiple) && (
+    {!imageOnly && (!hasSourceTabs || multiple) && (
       <div className="om-asset-picker-toolbar">
-        {!onUploadFiles && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
+        {!hasSourceTabs && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
         {multiple && (
           <div className="om-asset-picker-bulk">
             <Button variant="secondary" size="sm" type="button" disabled={effectiveBusy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
@@ -722,7 +725,7 @@ export function AssetPicker({
         )}
       </div>
     )}
-    {onUploadFiles ? <TabPanel value={sourceTab} className="om-upload-picker-panel">{collection}</TabPanel> : collection}
+    {hasSourceTabs ? <TabPanel value={sourceTab} className="om-upload-picker-panel">{collection}</TabPanel> : collection}
     {multiple ? (
       <div className="om-asset-picker-selection">
         {selectedList.length === 1 ? (
@@ -777,12 +780,13 @@ export function AssetPicker({
       </div>
     ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><Select disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RemixIcon name="loader-4-line" size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
   </div>;
-  const dialog = sidebarAnchor ? (
+  const anchor = sidebarAnchor ?? dockAnchor;
+  const dialog = anchor ? (
     <Popover.Root open modal={false} onOpenChange={open => { if (!open) onClose(); }}>
       <Popover.Portal>
-        <Popover.Positioner anchor={sidebarAnchor} positionMethod="fixed" side="right" align="start"
+        <Popover.Positioner anchor={anchor} positionMethod="fixed" side={sidebarAnchor ? 'right' : 'top'} align={sidebarAnchor ? 'start' : 'center'}
           sideOffset={6} collisionPadding={8} collisionAvoidance={{ side: 'none', align: 'shift' }} className={POPUP_LAYER}>
-          <Popover.Popup className="om-dialog om-settings-dialog om-upload-picker-dialog om-video-picker-flyout" aria-label={t(title)}>
+          <Popover.Popup className={sidebarAnchor ? 'om-dialog om-settings-dialog om-upload-picker-dialog om-video-picker-flyout' : 'om-dialog om-image-picker-flyout'} aria-label={t(title)}>
             <header className="om-settings-row">
               {sourceTabs || <Popover.Title className="om-subtitle">{t(title)}</Popover.Title>}
               <Popover.Close className="motion-icon-button" aria-label={t('Close')}><RemixIcon name="close-line" size={20} /></Popover.Close>
@@ -792,8 +796,8 @@ export function AssetPicker({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  ) : <SettingsDialog title={t(title)} onClose={onClose} className={onUploadFiles ? 'om-upload-picker-dialog' : undefined} headerContent={sourceTabs}>
+  ) : <SettingsDialog title={t(title)} onClose={onClose} className={imageOnly && onUploadFiles ? 'om-compact-image-upload' : onUploadFiles ? 'om-upload-picker-dialog' : undefined} headerContent={sourceTabs}>
     {contents}
   </SettingsDialog>;
-  return onUploadFiles ? <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>{dialog}</Tabs> : dialog;
+  return hasSourceTabs ? <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>{dialog}</Tabs> : dialog;
 }

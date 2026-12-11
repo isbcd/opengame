@@ -128,12 +128,12 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
-  const campaign = useBlackFridayActive();
+  const campaign = useBlackFridayActive() && !suppressCampaign;
   const { account: liveAccount } = useAccountSummary({ eager: false });
   const account = accountProp !== undefined ? accountProp : liveAccount;
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
@@ -143,7 +143,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const popoverSide = isVideoHero ? 'right' : isDock ? 'top' : 'bottom';
   const SearchInput = boxed ? FieldInput : 'input';
   const popupClass = cn('om-picker-popover', !boxed && 'om-selection-panel', popupClassName);
-  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" /> : undefined;
+  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" className={isDock ? 'hf-od-floating-surface' : undefined} /> : undefined;
   const [open, setOpen] = useState<'model' | 'provider' | null>(null);
   const [query, setQuery] = useState('');
   const providerIds = useMemo(() => {
@@ -246,7 +246,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       disabled,
       'aria-label': label,
       'aria-description': description,
-      'data-form-control': boxed ? 'boxed' : undefined,
+      'data-form-control': boxed && !isDock ? 'boxed' : undefined,
     };
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>
@@ -326,6 +326,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'model_picker', modality: pickerModality });
     markYearEndCheckoutReturn(clickedId);
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'model_picker', modality: pickerModality },
       report: destination => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
         ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, modality: pickerModality,
@@ -386,6 +387,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                     window.location.assign(fallbackUrl);
                   }
                 });
+                return;
+              }
+              if (tierState.kind === 'legacy-locked' && onLockedModelClick) {
+                onLockedModelClick(model);
                 return;
               }
               if (!chosen) onChoose(model.id);

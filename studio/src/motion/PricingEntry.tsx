@@ -51,6 +51,7 @@ export function PricingEntry({
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click.
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedEntryId, { studioId: 'header', modality: 'all' });
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedEntryId, {
+      pricingSurface: 'header', campaignActive: campaign,
       context: { studioId: 'header', modality: 'all' },
       report: destination => void trackMotion('ui_click', {
         page_name: trackingPage,

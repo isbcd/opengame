@@ -226,6 +226,7 @@ export function SidebarUpgradeCard({
       modality: 'all',
     });
     routeUpgradeClick(event, 'openmotion_header_pricing', clickedEntryId, {
+      pricingSurface: 'sidebar', campaignActive: campaign,
       context: { studioId: 'header', modality: 'all' },
       report: destination =>
         reportYearEndClick(trackingPage, 'sidebar', 'open_pricing', {

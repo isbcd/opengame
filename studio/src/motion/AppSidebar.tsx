@@ -31,6 +31,7 @@ import {
 import { getDesktopBridge, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
@@ -519,7 +520,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
   ) : controls;
 }
 
-export type ActiveStudioContext = 'game' | 'motion' | 'design' | null;
+export type ActiveStudioContext = 'game' | 'motion' | 'design' | 'ads' | null;
 
 let rememberedStudioContext: ActiveStudioContext = null;
 const studioContextListeners = new Set<() => void>();
@@ -548,16 +549,20 @@ export function resolveActiveStudioContext({
   specialty,
   motionActive,
   designActive,
+  scenarioActive,
   activeChatIntent,
 }: {
   specialty?: { id: string } | null;
   motionActive?: boolean;
   designActive?: boolean;
+  scenarioActive?: ScenarioId | 'hub' | null;
   activeChatIntent?: string | null;
 }): ActiveStudioContext {
   if (specialty?.id === 'game') return 'game';
+  if (specialty?.id === 'ads') return 'ads';
   if (motionActive) return 'motion';
   if (designActive) return 'design';
+  if (scenarioActive) return 'ads';
   if (activeChatIntent === 'game') return 'game';
   if (activeChatIntent === 'design' || activeChatIntent === 'website' || activeChatIntent === 'slides') return 'design';
   if (activeChatIntent === 'video') return 'motion';
@@ -601,14 +606,14 @@ export function useEffectiveStudioContext({
     specialty,
     motionActive,
     designActive,
+    scenarioActive,
     activeChatIntent,
   });
   const onExplicitNonStudio =
     currentPage === 'explore'
     || currentPage === 'mcp'
     || Boolean(cinemaActive)
-    || Boolean(scenarioActive)
-    || Boolean(specialty && specialty.id !== 'game')
+    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'ads')
     || Boolean(soundTab)
     || Boolean(destination)
     || (currentPage === 'agent' && !activeChatId && !designActive)
@@ -944,7 +949,7 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'motion', 'design'] as const)
+  const workspacePrimaryStudios = (['game', 'ads', 'motion', 'design'] as const)
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
@@ -958,6 +963,7 @@ export function AppSidebar({
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
+    if (studio.id === 'ads') return activeStudioContext === 'ads' || Boolean(scenarioActive);
     return isStudioActive(studio);
   };
 
@@ -1160,10 +1166,11 @@ export function AppSidebar({
               variant="plain"
               type="button"
               className="om-nav-item om-app-brand"
-              aria-label={brand.editorName}
+              aria-label={`${brand.editorName} (Beta)`}
               onClick={() => navigateAndClose(() => onOpenPage('explore'))}
             >
               <BrandLogo variant="editor" compact />
+              <BetaBadge />
             </Button>
           </Tooltip>
           <div className="om-app-sidebar-head-actions">
@@ -1382,7 +1389,13 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Studios')}</h2>
               {workspacePrimaryStudios.map(studio => {
                 const active = isWorkspaceStudioActive(studio);
-                const preloadTarget = studio.surface === 'techniques' ? 'skills' : studio.id;
+                const preloadTarget = studio.id === 'ads'
+                  ? 'workflows'
+                  : studio.id === 'game'
+                    ? 'game'
+                    : studio.surface === 'techniques'
+                      ? 'skills'
+                      : studio.id;
                 return (
                   <Button
                     key={studio.id}
@@ -1773,7 +1786,9 @@ export function AppCollapsedTopBar({
         ? t('Motion Studio')
         : activeStudioContext === 'design'
           ? t('Design Studio')
-          : t('Workspace')
+          : activeStudioContext === 'ads'
+            ? t('OpenAds')
+            : t('Workspace')
     : undefined);
 
   return (
@@ -1807,10 +1822,11 @@ export function AppCollapsedTopBar({
             variant="plain"
             type="button"
             className="om-nav-item om-app-brand"
-            aria-label={brand.editorName}
+            aria-label={`${brand.editorName} (Beta)`}
             onClick={() => onOpenPage('explore')}
           >
             <BrandLogo variant="editor" compact />
+            <BetaBadge />
           </Button>
         ) : null)}
       </div>

@@ -2,11 +2,8 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
-  insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
-} from '@hyperframes/core/compiler/html-document';
-import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
+import { pathToFileURL } from 'node:url';
+import { ensureRuntime } from '../hyperframes.ts';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
 import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
@@ -470,15 +467,26 @@ async function collectSourceFiles(
 }
 
 /** Compile only the files approved for publication, using the same engine as the editor. */
-async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
+async function replaceMotionEntryWithPlayer(dataDirectory: string, files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
   const entry = files.find(file => file.file === entryPath);
   if (!entry) return;
+  // A packaged plugin has no node_modules; resolve ESM exports from the locked,
+  // separately installed runtime rather than from the application directory.
+  const runtimeRoot = await ensureRuntime(dataDirectory, false);
+  const coreRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/core');
+  const core = JSON.parse(await readFile(path.join(coreRoot, 'package.json'), 'utf8'));
+  const coreExport = (name: string) => pathToFileURL(path.join(coreRoot, core.exports[name].import)).href;
+  const {
+    escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
+    insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
+  } = await import(coreExport('./compiler/html-document')) as typeof import('@hyperframes/core/compiler/html-document');
   const source = entry.data.toString('utf8');
   if (!hasCompositionOutsideTemplates(source) && !isTemplateEntry(source)) return;
 
   const snapshot = await mkdtemp(path.join(tmpdir(), 'om-motion-share-'));
   try {
-    const { bundleToSingleHtml } = await import('@hyperframes/core/compiler');
+    const { bundleToSingleHtml } = await import(coreExport('./compiler')) as typeof import('@hyperframes/core/compiler');
+    const { getHyperframeRuntimeScript } = await import(coreExport('./runtime-script')) as typeof import('@hyperframes/core/runtime-script');
     await stagePublishFiles(snapshot, files);
     const compiled = await bundleToSingleHtml(snapshot, {
       entryFile: entryPath, inlineAssets: false, staticGuard: false, runtime: 'placeholder',
@@ -490,10 +498,11 @@ async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPat
       preview = injectTagsAtHeadStart(preview, `<base href="${escapeHtmlAttr(base)}/">`);
     }
 
-    const playerModule = import.meta.resolve('@hyperframes/player');
+    const playerRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/player');
+    const playerManifest = JSON.parse(await readFile(path.join(playerRoot, 'package.json'), 'utf8'));
     const [player, license] = await Promise.all([
-      readFile(new URL('./hyperframes-player.global.js', playerModule), 'utf8'),
-      readFile(new URL('../LICENSE', playerModule), 'utf8'),
+      readFile(path.join(playerRoot, playerManifest.exports['.'].script), 'utf8'),
+      readFile(path.join(playerRoot, 'LICENSE'), 'utf8'),
     ]);
     const document = parseHTMLContent(source);
     const title = sanitizeMetaText(document.title, 140) || fallbackTitle;
@@ -785,7 +794,7 @@ export async function buildPublishBundle(input: {
   let extraAdvisories: string[] = [];
 
   if (input.kind === 'motion') {
-    await replaceMotionEntryWithPlayer(finalFiles, input.entryPath, input.title || input.targetId);
+    await replaceMotionEntryWithPlayer(input.dataDirectory, finalFiles, input.entryPath, input.title || input.targetId);
     totalBytes = finalFiles.reduce((sum, file) => sum + file.data.length, 0);
     if (totalBytes > maxBytes) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);

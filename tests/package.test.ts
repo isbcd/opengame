@@ -1,11 +1,12 @@
 import { onboardingSourceFiles } from '../shared/onboarding-templates.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { packageModernMcpSdk, zip } from '../scripts/package.ts';
 import { distributionFiles } from '../scripts/distribution.ts';
 import { getWorkflow, workflowRegistry } from '../shared/workflow.ts';
 import { designSystemDocuments, designSystemRuntimeFiles } from '../packages/design-system/index.js';
-import { readFile, readdir, mkdtemp, mkdir, copyFile, writeFile, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, mkdir, copyFile, writeFile, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -69,6 +70,10 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(files.has('shared/super-agent-choice-card.ts'), 'The dual-track Choice Card runtime module must ship');
     for (const file of ['review-comments.ts', 'shared/review-comments.ts']) assert(files.has(file), 'Missing review comment runtime: ' + file);
     assert(files.has('tracking/device.ts'), 'The device identity runtime dependency must ship');
+    for (const file of ['shared/pricing-rollout.ts', 'shared/pricing-rollout-contract.ts', 'shared/year-end-campaign.ts']) {
+      assert(files.has(file), 'Missing signed Pricing control runtime: ' + file);
+    }
+    assert(!files.has('.github/scripts/verify-pricing-config-signing.mjs'), 'Owner signing checks must not ship in application packages');
     for (const script of ['register_motion.py', 'measure_motion.py']) {
       assert(files.has('skills/openmotion-video/scripts/' + script), 'Missing recreation helper: ' + script);
     }
@@ -184,6 +189,17 @@ test('packaged server imports without local dependencies and captions use the se
       await mkdir(path.dirname(target), { recursive: true });
       await copyFile(path.join(root, file), target);
     }));
+    // Seed the separate runtime cache with the already installed locked dependencies.
+    // Keep the extracted application itself dependency-free, as in the plugin ZIP.
+    const dataDirectory = path.join(extracted, 'test-data');
+    const runtimeKey = createHash('sha256').update(await readFile(path.join(extracted, 'package-lock.json'))).digest('hex').slice(0, 16);
+    const runtimeRoot = path.join(dataDirectory, 'runtime', runtimeKey);
+    await mkdir(runtimeRoot, { recursive: true });
+    await symlink(path.join(root, 'node_modules'), path.join(runtimeRoot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(path.join(runtimeRoot, 'ready'), runtimeKey);
+    const source = path.join(dataDirectory, 'project');
+    await mkdir(source);
+    await writeFile(path.join(source, 'index.html'), '<!doctype html><html><head><title>Packaged Motion</title></head><body><div data-composition-id="main" data-width="640" data-height="360" data-duration="3">Packaged scene</div></body></html>');
     const script = `
       await import(${JSON.stringify(pathToFileURL(path.join(extracted, 'server.ts')).href)});
       const { loadCaptionSourceOperations } = await import(${JSON.stringify(pathToFileURL(path.join(extracted, 'shared/transcript-captions.ts')).href)});
@@ -197,6 +213,11 @@ test('packaged server imports without local dependencies and captions use the se
       if (framed.canvas.width !== 1080 || framed.canvas.height !== 1920) throw new Error('Packaged canvas operation failed');
       const enabled = toggleCaptionSource(framed.content, '22222222-2222-4222-8222-222222222222', true);
       if (captionTracks(enabled.content)[0]?.cueCount !== 0) throw new Error('Packaged empty caption lane failed');
+      const { buildPublishBundle } = await import('./gateway/web-publish-bundle.ts');
+      const bundle = await buildPublishBundle({ dataDirectory: ${JSON.stringify(dataDirectory)}, kind: 'motion', targetId: 'packaged-motion', sourcePath: ${JSON.stringify(source)}, entryPath: 'index.html' });
+      const document = parseHTML(bundle.files.find(file => file.file === 'index.html').data.toString('utf8')).document;
+      const player = document.querySelector('hyperframes-player[controls][sandbox-origin="opaque"]');
+      if (!player || !player.getAttribute('srcdoc').includes('Packaged scene')) throw new Error('Packaged Motion share failed');
     `;
     const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], { cwd: extracted, encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, result.stderr || result.error?.message);

@@ -10,6 +10,8 @@ Describe the behavior or contribution reviewers should inspect.
 
 List checks actually run and their results. Mark unrun checks explicitly; include relevant preview or reproduction evidence.
 
+- For `studio/src/` or `packages/open-design-ui/` UI changes: run `npm run lint:ui -- --base origin/main` and attach at least one current screenshot (dark / paper theme) for quick visual review.
+
 ## Install package impact
 
 For distribution changes, report the compressed npm package size before and after, the largest new assets or dependencies, and why users need them bundled. Review generated Studio assets as well as source. Use "None" for changes that do not affect the install package.

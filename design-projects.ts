@@ -23,6 +23,7 @@ import { validateReviewAnnotation } from './shared/review-comments.ts';
 import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
 import { DESIGN_DECK_INACTIVE_ATTRIBUTE, DESIGN_DECK_ISOLATION_CSS, DESIGN_DECK_SLIDE_SELECTOR } from './shared/design-deck-bridge.ts';
 import { designCatalog } from './shared/design-catalog.ts';
+import { designSkillCoverSvg } from './shared/design-skill-cover.ts';
 import {
   analyzeChangePreservation,
   PRESERVATION_SOURCE_FILE_RE,
@@ -4055,6 +4056,22 @@ export async function designHttp(
     }
     if (sub === 'catalog/skills' && req.method === 'GET') {
       return sendJson(200, { skills: catalog.skills({ scenario: url.searchParams.get('scenario') ?? undefined, q: url.searchParams.get('q') ?? undefined }) });
+    }
+    const skillCover = /^catalog\/skills\/([^/]+)\/cover\.svg$/.exec(sub);
+    if (skillCover && (req.method === 'GET' || req.method === 'HEAD')) {
+      let id = '';
+      try { id = decodeURIComponent(skillCover[1]); } catch { return sendJson(404, { error: { code: 'NOT_FOUND', message: 'Design skill not found' } }); }
+      const skill = catalog.skills({}).find(entry => entry.id === id);
+      if (!skill) return sendJson(404, { error: { code: 'NOT_FOUND', message: 'Design skill not found' } });
+      const svg = designSkillCoverSvg(skill);
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
+      });
+      res.end(req.method === 'HEAD' ? undefined : svg);
+      return true;
     }
 
     // --- Editors & Import ---

@@ -606,6 +606,7 @@ export async function collectWorkspaceResources(
           kind: 'design-skill',
           title: skill.title,
           subtitle: skill.description,
+          previewUrl: designRoutes.catalogSkillCover(skill.id),
           scenario: skill.scenario ?? undefined,
           tags: skill.category ? [skill.category] : undefined,
         }, { description: skill.description }))

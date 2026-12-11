@@ -312,6 +312,49 @@ it('shows Restart to apply when background update already updated disk HEAD, and
   expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('idle');
 });
 
+it('keeps a dismissed Restart to apply notice hidden after reload until a newer commit lands', async () => {
+  let liveHead = '2222222bbbb';
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+    if (path === 'update/status?automatic=1') {
+      return {
+        status: 'up_to_date',
+        checked: false,
+        updateAvailable: false,
+        restartRequired: true,
+        runningCommit: '1111111aaaa',
+        currentCommit: liveHead,
+      };
+    }
+    return { version: 'test' };
+  });
+  const mount = async () => {
+    cleanupMounted();
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <SourceUpdateNotice />
+      </I18nProvider>,
+    );
+    await settle();
+    return document.querySelector<HTMLElement>('.om-header-update-notice');
+  };
+
+  const notice = await mount();
+  expect(notice?.getAttribute('data-phase')).toBe('applied');
+  // The update is already on disk, so copying `npm run update` is no longer offered.
+  expect(notice?.querySelector('button[aria-label="Copy update command"]')).toBeNull();
+  await click(notice!.querySelector('button[aria-label="Dismiss"]'));
+  expect(document.querySelector('.om-header-update-notice')).toBeNull();
+
+  // Reload in the same tab and in a fresh tab (new sessionStorage): still hidden.
+  expect(await mount()).toBeNull();
+  sessionStorage.clear();
+  expect(await mount()).toBeNull();
+
+  // A newer commit on disk shows the notice again.
+  liveHead = '3333333cccc';
+  expect((await mount())?.getAttribute('data-phase')).toBe('applied');
+});
+
 it('polls while a background source update is applying and transitions to restartRequired', async () => {
   vi.useFakeTimers();
   try {

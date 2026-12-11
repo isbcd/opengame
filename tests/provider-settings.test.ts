@@ -13,11 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fixture } from './fixtures.ts';
 import { gatewayFor, ModelGateway } from '../gateway/service.ts';
 import { ProviderConnections, connectionBaseUrl } from '../gateway/connections.ts';
-import { AccountRequestError, OpenDesignAccount, startIpv4ConnectProxy, systemBrowserCommand, type SignInRecord } from '../gateway/account.ts';
+import { AccountRequestError, OpenDesignAccount, startIpv4ConnectProxy, systemBrowserCommand, type SignInRecord, type SignInStartRecord } from '../gateway/account.ts';
 import { productionApi } from '../gateway/opendesign.ts';
 import { accountDirectory, sharedAccountDirectory } from '../gateway/account-directory.ts';
 import { connectorAdvice, connectorPackage, ConnectorUnavailable, connectorVersion, findNpmCli, installConnector, manualInstallCommand, npmCliCandidates } from '../gateway/account-connector.ts';
-import { createTracker, validProperties } from '../tracking/core.ts';
+import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
 import { createPosthogSender } from '../tracking/node.ts';
 import { omEvents } from '../tracking/events.ts';
 import { providerDirectory, setDefaultModel } from '../gateway/settings.ts';
@@ -194,6 +194,11 @@ function mediaTransport(directory: string) {
   };
 }
 
+function setTestEnv(t: import('node:test').TestContext, name: string, value: string) {
+  const previous = process.env[name];
+  process.env[name] = value;
+  t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+}
 async function until(check: () => Promise<boolean>) { for (let n = 0; n < 500; n++) { if (await check()) return; await delay(20); } throw new Error('Fixture timed out'); }
 async function finish(store: any, id: string) { const g = gatewayFor(store); await g.tick(); await Promise.all([...g.active.values()].map(task => task.done)); return g.getJob(id); }
 async function signIn(account: OpenDesignAccount, apiUrl?: string) {
@@ -831,11 +836,12 @@ test('sign-in setup write failure preserves existing credentials, stays local du
   // Replacing a directory with a file reports different error codes on Windows.
   skip: process.platform === 'win32',
 }, t => fixture(async store => {
-  const records: SignInRecord[] = [], logs: string[] = [];
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [], logs: string[] = [];
   sharedAccount(t, path.join(store.directory, 'shared-account'));
   const account = new OpenDesignAccount(store.directory, {
     binary, rapidFailureThresholdMs: 60_000, rapidFailureCooldownMs: 60_000,
-    log: line => logs.push(line), track: record => records.push(record),
+    log: line => logs.push(line), track: record => records.push(record), trackStart: record => starts.push(record),
     spawn: () => { assert.fail('The connector must not start when local storage fails'); },
   });
   t.after(() => account.close());
@@ -857,6 +863,7 @@ test('sign-in setup write failure preserves existing credentials, stays local du
   assert.equal(await readFile(config, 'utf8'), existing);
   await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
   assert.equal(records.length, 2);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
   for (const record of records) {
     assert.equal(record.error_code, 'local_storage_unavailable');
     assert.equal(record.failure_reason, 'local_storage_invalid_path');
@@ -1026,8 +1033,9 @@ test('sign-in failures are classified by the stage reached and logged without ac
 
 test('a transient authorization creation failure recovers with one login result', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, track: record => records.push(record) });
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, track: record => records.push(record), trackStart: record => starts.push(record) });
   t.after(() => account.close());
   await mkdir(account.home, { recursive: true });
   await writeFile(path.join(account.home, 'fixture-mode'), 'login-create-fails-once');
@@ -1037,6 +1045,7 @@ test('a transient authorization creation failure recovers with one login result'
   await until(async () => (await account.summary()).state === 'signed-in');
   assert.deepEqual(records.map(record => record.outcome), ['success']);
   assert.equal(records[0].http_status, undefined);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
 }));
 
 test('a rejected authorization start runs the connector once', t => fixture(async store => {
@@ -1128,8 +1137,9 @@ test('persistent TLS timeout surfaces clear network guidance and rapid failures 
 
 test('closing the account service during an active sign-in records shutdown cancellation instead of failure', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record), trackStart: record => starts.push(record) });
   t.after(() => account.close());
   await account.login();
   await until(async () => Boolean((await account.summary()).authorizationUrl));
@@ -1140,6 +1150,7 @@ test('closing the account service during an active sign-in records shutdown canc
   assert.equal(records.length, 1);
   assert.equal(records[0].outcome, 'cancelled');
   assert.equal(records[0].cancel_source, 'shutdown');
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
   assert.equal(records[0].error_code, undefined);
   assert.equal(records[0].interruption, undefined);
   assert(validProperties(omEvents, 'account_sign_in_result', records[0]), JSON.stringify(records[0]));
@@ -1181,8 +1192,9 @@ test('rapid 0s pre-link interrupted (exit 130) failures also trigger backoff coo
 
 test('an interrupted sign-in is confirmed by the next attempt, or replaced by a new authorization once the service refuses it', t => fixture(async store => {
   await chmod(binary, 0o755);
-  const logs: string[] = [], records: SignInRecord[] = [];
-  const account = new OpenDesignAccount(store.directory, { binary, log: line => logs.push(line), track: record => records.push(record) }); t.after(() => account.close());
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
+  const logs: string[] = [], records: SignInRecord[] = [], starts: SignInStartRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: line => logs.push(line), track: record => records.push(record), trackStart: record => starts.push(record) }); t.after(() => account.close());
   const config = path.join(account.home, 'config.json');
   const mode = async (scenario: string) => {
     await mkdir(account.home, { recursive: true });
@@ -1227,24 +1239,166 @@ test('an interrupted sign-in is confirmed by the next attempt, or replaced by a 
   assert.equal(records[3].entry_id, records[4].entry_id);
   assert.equal(records[3].entry_occurred_at, records[4].entry_occurred_at);
   assert.notEqual(records[2].entry_id, records[3].entry_id);
+  assert.deepEqual(starts.map(record => record.attempt_id), records.map(record => record.attempt_id));
+  assert.equal(starts[4].predecessor_attempt_id, starts[3].attempt_id);
+  assert.equal(starts[4].entry_id, starts[3].entry_id);
+  assert.equal(starts[4].entry_occurred_at, starts[3].entry_occurred_at);
+  for (const record of starts) assert(validProperties(omEvents, 'account_sign_in_started', record));
+}));
+
+test('local account HTTP starts count attempts, not requests, and respect product, deployment and consent boundaries', t => fixture(async store => {
+  await chmod(binary, 0o755);
+  for (const [name, value] of Object.entries({
+    OPENMOTION_PRODUCT: 'opengame', MOTION_DEPLOYMENT_MODE: 'local', OPENMOTION_DEPLOYMENT_MODE: 'local',
+  })) setTestEnv(t, name, value);
+  const events: PendingEvent[] = [];
+  const tracking = createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true, flushIntervalMs: 0,
+    send: async batch => { events.push(...batch); return 'accepted'; } });
+  const gateway = gatewayFor(store, tracking);
+  gateway.account = new OpenDesignAccount(store.directory, { binary, log: () => {} });
+  const account = gateway.account;
+  const http = transport(store, { tracking });
+  const entryId = randomUUID();
+  const login = async (hookId = 'header_pricing', dnt = false) => {
+    const response = await http('/motion-api/settings/account/login', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(dnt ? { DNT: '1' } : {}) },
+      body: JSON.stringify({ hookId, entryId }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const starts = () => events.filter(event => event.event === 'account_sign_in_started');
+  const results = () => events.filter(event => event.event === 'account_sign_in_result');
+  try {
+    const pending = await login();
+    await until(async () => Boolean((await account.summary()).authorizationUrl));
+    const reused = await login('studio_generate');
+    assert.equal(reused.attempt.id, pending.attempt.id);
+    await tracking.flush();
+    assert.equal(starts().length, 1);
+    assert.equal(results().length, 0, 'An observed start without a terminal is not an expiry');
+    const start = starts()[0];
+    assert.equal(start.event_id, pending.attempt.id);
+    assert.equal(start.properties.attempt_id, pending.attempt.id);
+    assert.equal(start.properties.entry_id, entryId);
+    assert.equal(start.properties.hook_id, 'header_pricing');
+    assert(validProperties(omEvents, 'account_sign_in_started', start.properties));
+    assert(!validProperties(omEvents, 'account_sign_in_started', { ...start.properties, amr_user_id: 'private-account' }));
+    await http('/motion-api/settings/account/cancel', { method: 'POST' });
+    await tracking.flush();
+    assert.equal(results().length, 1);
+    assert.equal(results()[0].properties.attempt_id, start.properties.attempt_id);
+    assert.equal(results()[0].properties.outcome, 'cancelled');
+
+    // A later explicit feature-gate request may reuse the same entry but creates another attempt.
+    await login('studio_generate');
+    await until(async () => Boolean((await account.summary()).authorizationUrl));
+    account.options.authorizationMs = 300;
+    await http('/motion-api/settings/account/cancel', { method: 'POST' });
+    await login('studio_generate');
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    await tracking.flush();
+    assert.equal(starts().length, 3);
+    assert.equal(new Set(starts().map(event => event.properties.attempt_id)).size, 3);
+    assert(starts().every(event => event.properties.entry_id === entryId));
+    assert.equal(starts()[1].properties.hook_id, 'studio_generate');
+    assert.equal(results()[2].properties.error_code, 'authorization_expired');
+    assert.deepEqual(starts().map(event => event.properties.attempt_id), results().map(event => event.properties.attempt_id));
+
+    account.options.binary = path.join(store.directory, 'missing-connector');
+    await login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    await tracking.flush();
+    assert.equal(starts().length, 4);
+    assert.equal(results()[3].properties.error_code, 'connector_unavailable');
+    assert.equal(results()[3].properties.attempt_id, starts()[3].properties.attempt_id);
+
+    // A real new attempt can be observed without telemetry when requested or when opted out.
+    account.options.binary = binary;
+    account.options.authorizationMs = 10_000;
+    for (const [mode, alternateMode, product, dnt, enabled] of [
+      ['local', 'local', 'opengame', true, true],
+      ['local', 'local', 'opengame', false, false],
+      ['cloud', 'local', 'opengame', false, true],
+      ['hybrid', 'local', 'opengame', false, true],
+      ['local', 'cloud', 'opengame', false, true],
+      ['local', 'hybrid', 'opengame', false, true],
+      ['local', 'local', 'openmotion', false, true],
+    ] as const) {
+      process.env.MOTION_DEPLOYMENT_MODE = mode;
+      process.env.OPENMOTION_DEPLOYMENT_MODE = alternateMode;
+      process.env.OPENMOTION_PRODUCT = product;
+      tracking.setEnabled(enabled);
+      const count = results().length;
+      const response = await login('header_pricing', dnt);
+      assert.equal(response.state, 'authorizing');
+      if (!enabled) tracking.setEnabled(true); // Re-enabling must not backfill an excluded attempt.
+      await http('/motion-api/settings/account/cancel', { method: 'POST' });
+      await tracking.flush();
+      assert.equal(starts().length, 4, JSON.stringify({ mode, alternateMode, product, dnt, enabled }));
+      // Preserve the pre-existing terminal producer outside local OG, but not for DNT or opt-out.
+      assert.equal(results().length, count + (dnt || !enabled ? 0 : 1));
+    }
+  } finally {
+    await gateway.close();
+    tracking.close();
+  }
+}));
+
+test('a process lost after an observed start leaves the attempt unclosed, not expired', { skip: process.platform === 'win32' }, () => fixture(async store => {
+  const accountModule = new URL('../gateway/account.ts', import.meta.url).href;
+  const script = String.raw`
+    import { writeSync } from 'node:fs';
+    import { OpenDesignAccount } from ${JSON.stringify(accountModule)};
+    const account = new OpenDesignAccount(process.argv[1], {
+      binary: process.argv[2],
+      trackStart(record) {
+        writeSync(1, JSON.stringify({ event: 'account_sign_in_started', record }) + '\n');
+        process.kill(process.pid, 'SIGKILL');
+      },
+      track(record) {
+        writeSync(1, JSON.stringify({ event: 'account_sign_in_result', record }) + '\n');
+      },
+    });
+    await account.login({ hookId: 'header_pricing' });
+  `;
+  const { signal, stdout } = await new Promise<{ signal?: string; stdout: string }>((resolve, reject) => {
+    execFile(process.execPath, ['--input-type=module', '-e', script, store.directory, path.join(store.directory, 'missing-connector')],
+      { env: { ...process.env, OPENMOTION_PRODUCT: 'opengame', MOTION_ACCOUNT_DIR: path.join(store.directory, 'isolated-account') }, timeout: 10_000 },
+      (error, stdout) => error?.signal ? resolve({ signal: error.signal, stdout }) : reject(error ?? new Error('Expected abrupt process loss')));
+  });
+  assert.equal(signal, 'SIGKILL');
+  const observations = stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0].event, 'account_sign_in_started');
+  assert(validProperties(omEvents, 'account_sign_in_started', observations[0].record));
 }));
 
 test('completed sign-in delivers its source through the shared sender and respects opt-out', t => fixture(async store => {
   await chmod(binary, 0o755);
+  setTestEnv(t, 'OPENMOTION_PRODUCT', 'opengame');
   const batches: any[] = [], installationId = randomUUID();
   let enabled = true;
   const tracking = createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true, isEnabled: () => enabled, flushIntervalMs: 0,
     send: createPosthogSender({ identity: { installation_id: installationId, utm_source: 'creator', created_at: new Date().toISOString() },
       appVersion: '0.0.1', env: 'test', host: 'https://collector.example', token: 'phc_test',
+      device: async () => ({ device_id: 'omd_' + 'a'.repeat(64), device_id_source: 'platform' }),
       fetch: async (_url, init) => { batches.push(JSON.parse(String(init?.body))); return Response.json({ status: 1 }); } }) });
   t.after(() => tracking.close());
-  const account = new OpenDesignAccount(store.directory, { binary, track: record => { tracking.track('account_sign_in_result', record); } });
+  const account = new OpenDesignAccount(store.directory, { binary, track: record => { tracking.track('account_sign_in_result', record); },
+    trackStart: record => { tracking.track('account_sign_in_started', record, record.attempt_id); } });
   t.after(() => account.close());
   await signIn(account);
   assert.equal(await tracking.flush(), 'accepted');
   const batch = batches[0].batch;
-  assert.equal(batch.length, 1); assert.equal(batch[0].event, 'account_sign_in_result');
-  const fields = batch[0].properties;
+  assert.equal(batch.length, 2);
+  assert.equal(batch[0].event, 'account_sign_in_started'); assert.equal(batch[1].event, 'account_sign_in_result');
+  const start = batch[0].properties, fields = batch[1].properties;
+  for (const key of ['device_id', 'device_id_source', 'installation_id', 'app_version', 'attempt_id', 'entry_id']) {
+    assert.equal(start[key], fields[key], key);
+    assert.notEqual(start[key], undefined, key);
+  }
+  assert.equal(start.amr_user_id, undefined);
   const product = currentProductId();
   assert.equal(fields.outcome, 'success'); assert.equal(fields.product, product);
   assert.equal(fields.source_product, product); assert.equal(fields.source_detail, `${product}_editor_login`);
