@@ -33,6 +33,18 @@
   color: var(--motion-strong);
 }
 
+/* Collapse pill label to an icon-only button on tighter top-bar widths so verbose locales never crowd nav items. */
+@media (max-width: 1360px) {
+  .pillTrigger {
+    width: var(--motion-control-sm);
+    padding: 0;
+  }
+
+  .pillLabel {
+    display: none;
+  }
+}
+
 .backdrop {
   position: fixed;
   inset: 0;

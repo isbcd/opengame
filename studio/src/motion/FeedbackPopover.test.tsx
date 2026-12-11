@@ -3,7 +3,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '../i18n/I18n';
+import { I18nProvider, languages } from '../i18n/I18n';
+import { FEEDBACK_COPY_BY_LOCALE } from './feedbackCopy';
 import { FeedbackPopover, type FeedbackSubmissionPayload } from './FeedbackPopover';
 
 let host: HTMLDivElement | null = null;
@@ -145,5 +146,16 @@ describe('FeedbackPopover modal', () => {
       context: { locale: 'en', regionProfile: 'global' },
     });
     expect(dialog.textContent).toContain('Got it, thank you!');
+  });
+
+  it('provides localized copy and compact pill labels for all 11 supported locales', () => {
+    for (const { locale } of languages) {
+      const copy = FEEDBACK_COPY_BY_LOCALE[locale];
+      expect(copy).toBeDefined();
+      expect(copy.pillLabel.length).toBeGreaterThan(0);
+      expect(copy.pillLabel.length).toBeLessThanOrEqual(10);
+      expect(copy.title.length).toBeGreaterThan(0);
+      expect(copy.sources.length).toBeGreaterThanOrEqual(8);
+    }
   });
 });

@@ -6,24 +6,12 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { getFeedbackCopy, type FeedbackSourceId } from './feedbackCopy';
 import styles from './FeedbackPopover.module.css';
 
 const MAX_MESSAGE_LENGTH = 1000;
 
-export type FeedbackSourceId =
-  | 'x'
-  | 'wechat_article'
-  | 'xiaohongshu'
-  | 'bilibili'
-  | 'douyin'
-  | 'youtube'
-  | 'tiktok'
-  | 'instagram'
-  | 'github'
-  | 'ai_assistant'
-  | 'search'
-  | 'friend'
-  | 'other';
+export type { FeedbackSourceId };
 
 export interface FeedbackSubmissionPayload {
   message: string;
@@ -37,94 +25,6 @@ export interface FeedbackSubmissionPayload {
     submittedAt: string;
   };
 }
-
-interface FeedbackCopy {
-  triggerLabel: string;
-  pillLabel: string;
-  title: string;
-  closeLabel: string;
-  messageLabel: string;
-  messagePlaceholder: string;
-  sourceLabel: string;
-  optionalTag: string;
-  otherPlaceholder: string;
-  contactLabel: string;
-  contactPlaceholder: string;
-  cancelLabel: string;
-  submitLabel: string;
-  submittingLabel: string;
-  errorFallback: string;
-  successTitle: string;
-  successBody: string;
-  anotherLabel: string;
-  doneLabel: string;
-  sources: ReadonlyArray<{ id: FeedbackSourceId; label: string }>;
-}
-
-const ZH_COPY: FeedbackCopy = {
-  triggerLabel: '反馈与建议',
-  pillLabel: '反馈',
-  title: '反馈与建议',
-  closeLabel: '关闭',
-  messageLabel: '想和我们说点什么？',
-  messagePlaceholder: '遇到什么问题，或者有好点子？都可以直接写下来…',
-  sourceLabel: '你是从哪儿发现我们的？',
-  optionalTag: '选填',
-  otherPlaceholder: '方便告诉我们具体是哪儿吗？',
-  contactLabel: '怎么联系到你',
-  contactPlaceholder: '微信或邮箱，方便我们回复你',
-  cancelLabel: '取消',
-  submitLabel: '发送反馈',
-  submittingLabel: '发送中…',
-  errorFallback: '发送失败了，请稍后再试一次',
-  successTitle: '收到啦！',
-  successBody: '谢谢你的分享，我们会认真看每一条反馈。',
-  anotherLabel: '再说一条',
-  doneLabel: '好的',
-  sources: [
-    { id: 'x', label: 'X / Twitter' },
-    { id: 'wechat_article', label: '公众号' },
-    { id: 'xiaohongshu', label: '小红书' },
-    { id: 'bilibili', label: 'B站' },
-    { id: 'douyin', label: '抖音' },
-    { id: 'youtube', label: 'YouTube' },
-    { id: 'github', label: 'GitHub' },
-    { id: 'friend', label: '朋友推荐' },
-    { id: 'other', label: '其他' },
-  ],
-};
-
-const EN_COPY: FeedbackCopy = {
-  triggerLabel: 'Share feedback',
-  pillLabel: 'Feedback',
-  title: 'Share feedback',
-  closeLabel: 'Close',
-  messageLabel: "What's on your mind?",
-  messagePlaceholder: 'Run into a snag or have an idea? Tell us anything…',
-  sourceLabel: 'How did you find us?',
-  optionalTag: 'Optional',
-  otherPlaceholder: 'Where did you hear about us?',
-  contactLabel: 'How can we reach you?',
-  contactPlaceholder: 'Email or Discord so we can reply',
-  cancelLabel: 'Cancel',
-  submitLabel: 'Send feedback',
-  submittingLabel: 'Sending…',
-  errorFallback: "Couldn't send right now. Please try again.",
-  successTitle: 'Got it, thank you!',
-  successBody: 'We read every note and appreciate you taking the time.',
-  anotherLabel: 'Send another',
-  doneLabel: 'Done',
-  sources: [
-    { id: 'x', label: 'X / Twitter' },
-    { id: 'youtube', label: 'YouTube' },
-    { id: 'tiktok', label: 'TikTok' },
-    { id: 'instagram', label: 'Instagram' },
-    { id: 'github', label: 'GitHub' },
-    { id: 'ai_assistant', label: 'Google / AI' },
-    { id: 'friend', label: 'Friend' },
-    { id: 'other', label: 'Other' },
-  ],
-};
 
 export interface FeedbackPopoverProps {
   /** Optional custom submit handler (defaults to local demo submit until backend endpoint is wired). */
@@ -145,7 +45,7 @@ export function FeedbackPopover({
 }: FeedbackPopoverProps = {}) {
   const { locale } = useI18n();
   const isZh = locale === 'zh-CN';
-  const copy = isZh ? ZH_COPY : EN_COPY;
+  const copy = getFeedbackCopy(locale);
 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'form' | 'submitted'>('form');
@@ -413,7 +313,7 @@ export function FeedbackPopover({
             onClick={() => setOpen(true)}
           >
             <RemixIcon name="chat-1-line" size={14} />
-            <span>{copy.pillLabel}</span>
+            <span className={styles.pillLabel}>{copy.pillLabel}</span>
           </Button>
         ) : (
           <IconButton
