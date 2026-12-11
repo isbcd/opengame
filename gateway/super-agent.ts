@@ -510,53 +510,99 @@ export function resolveSuperAgentWorkContext(input: {
 }): { workType: V2WorkType; studio: V2Studio } {
   const { latestGameId, latestMotionId, latestDesignId, latestArtifact, designScenario, intent } = input;
   const rawIntent = typeof intent === 'string' ? intent.trim().toLowerCase() : '';
-  const hasDesignProject = Boolean(latestDesignId || latestArtifact?.kind === 'design-project');
+  const hasGameWork = Boolean(latestGameId || latestArtifact?.kind === 'game-project');
+  const hasMotionWork = Boolean(latestMotionId || latestArtifact?.kind === 'motion-project');
+  const hasDesignWork = Boolean(latestDesignId || latestArtifact?.kind === 'design-project');
   const resolvedScenario =
     designScenario ??
     (latestArtifact?.kind === 'design-project' ? latestArtifact.scenario : undefined);
 
+  // Per OpenDesign Tracking v2 contract: `work_type` represents an actual associated work
+  // and must be `'none'` when no work exists (orthogonal to `studio`).
   let workType: V2WorkType;
-  if (latestGameId || latestArtifact?.kind === 'game-project' || rawIntent === 'game') {
+  if (hasGameWork) {
     workType = 'game';
-  } else if (latestMotionId || latestArtifact?.kind === 'motion-project' || rawIntent === 'video') {
+  } else if (hasMotionWork) {
     workType = 'motion';
-  } else if (resolvedScenario) {
-    workType = designScenarioToV2WorkType(resolvedScenario);
-  } else if (rawIntent === 'website') {
-    workType = 'website';
-  } else if (rawIntent === 'slides' || rawIntent === 'deck') {
-    workType = 'ppt';
-  } else if (rawIntent === 'prototype') {
-    workType = 'prototype';
-  } else if (hasDesignProject || rawIntent === 'design' || rawIntent === 'document' || rawIntent === 'poster') {
-    workType = 'design';
+  } else if (hasDesignWork) {
+    if (resolvedScenario) {
+      workType = designScenarioToV2WorkType(resolvedScenario);
+    } else if (rawIntent === 'website') {
+      workType = 'website';
+    } else if (rawIntent === 'slides' || rawIntent === 'deck') {
+      workType = 'ppt';
+    } else if (rawIntent === 'prototype') {
+      workType = 'prototype';
+    } else {
+      workType = 'design';
+    }
   } else {
     workType = 'none';
   }
 
   const studio: V2Studio =
-    workType === 'game'
+    hasGameWork || rawIntent === 'game'
       ? 'game'
-      : workType === 'motion'
+      : hasMotionWork || rawIntent === 'video' || rawIntent === 'motion'
         ? 'motion'
-        : hasDesignProject || workType === 'design' || workType === 'prototype' || workType === 'ppt' || workType === 'website'
+        : hasDesignWork ||
+            rawIntent === 'design' ||
+            rawIntent === 'website' ||
+            rawIntent === 'slides' ||
+            rawIntent === 'deck' ||
+            rawIntent === 'prototype' ||
+            rawIntent === 'document' ||
+            rawIntent === 'poster'
           ? 'design'
           : 'super_agent';
 
   return { workType, studio };
 }
 
-function mapSuperAgentFeedbackReasonTag(code: string): V2FeedbackReasonTag {
-  const c = code.toLowerCase();
+const SUPER_AGENT_FEEDBACK_REASON_V2_MAP: Readonly<Record<SuperAgentFeedbackReason, V2FeedbackReasonTag>> = {
+  // Positive game & general reasons
+  game_fun: 'great_quality',
+  game_great_visuals: 'great_quality',
+  game_smooth_controls: 'great_quality',
+  game_matches_request: 'fast_and_accurate',
+  great_result: 'great_quality',
+  matches_request: 'fast_and_accurate',
+  fast_delivery: 'fast_and_accurate',
+  clear_and_helpful: 'fast_and_accurate',
+  // Negative game & general reasons
+  game_not_fun: 'game_gameplay_boring',
+  game_weak_visuals: 'poor_visual_quality',
+  game_clunky_controls: 'game_controls_broken',
+  game_buggy_or_broken: 'technical_error',
+  game_missed_request: 'did_not_follow_instructions',
+  missed_request: 'did_not_follow_instructions',
+  low_quality: 'poor_visual_quality',
+  broken_or_error: 'technical_error',
+  too_slow_or_off_track: 'too_slow',
+};
+
+export function mapSuperAgentFeedbackReasonTag(code: string): V2FeedbackReasonTag {
+  const c = code.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(SUPER_AGENT_FEEDBACK_REASON_V2_MAP, c)) {
+    return SUPER_AGENT_FEEDBACK_REASON_V2_MAP[c as SuperAgentFeedbackReason];
+  }
   if (c.includes('playable') || c.includes('launch') || c.includes('start')) return 'game_not_playable';
   if (c.includes('control') || c.includes('input')) return 'game_controls_broken';
-  if (c.includes('boring') || c.includes('gameplay') || c.includes('fun')) return 'game_gameplay_boring';
+  if (c.includes('boring') || c.includes('gameplay') || c.includes('not_fun')) return 'game_gameplay_boring';
   if (c.includes('asset') || c.includes('art')) return 'game_assets_mismatch';
   if (c.includes('slow') || c.includes('latency')) return 'too_slow';
-  if (c.includes('error') || c.includes('bug') || c.includes('crash')) return 'technical_error';
-  if (c.includes('visual') || c.includes('ugly') || c.includes('quality')) return 'poor_visual_quality';
+  if (c.includes('error') || c.includes('bug') || c.includes('crash') || c.includes('broken')) return 'technical_error';
+  if (c.includes('weak_visual') || c.includes('ugly') || c.includes('low_quality') || c.includes('poor_visual')) {
+    return 'poor_visual_quality';
+  }
   if (c.includes('incomplete') || c.includes('missing')) return 'incomplete_result';
-  if (c.includes('instruction') || c.includes('prompt') || c.includes('wrong')) return 'did_not_follow_instructions';
+  if (c.includes('instruction') || c.includes('prompt') || c.includes('wrong') || c.includes('missed') || c.includes('off_track')) {
+    return 'did_not_follow_instructions';
+  }
+  if (c.includes('great') || c.includes('fun')) return 'great_quality';
+  if (c.includes('fast') || c.includes('accurate') || c.includes('matches_request') || c.includes('helpful')) {
+    return 'fast_and_accurate';
+  }
   return 'other';
 }
 
@@ -2932,6 +2978,8 @@ export class SuperAgentConversations {
   private readonly bootedAt = Date.now();
   /** Conversations being created for a request ID, so concurrent resends share one creation. */
   private readonly creatingChats = new Map<string, Promise<SuperAgentChat>>();
+  /** In-flight single-chat reads (e.g. concurrent GET + SSE subscribe on cold open / SPA switch, OPEND-6708). */
+  private readonly inflightGets = new Map<string, Promise<SuperAgentChat>>();
   /** Serializes concurrent model switches per conversation so sequence numbers and records stay ordered. */
   private readonly modelSwitches = new Map<string, Promise<unknown>>();
   readonly options: {
@@ -3569,7 +3617,7 @@ export class SuperAgentConversations {
     }
     chat.intent = inferSuperAgentIntent(chat);
     this.syncProjectDir(chat);
-    if (hydrateFiles) {
+    if (hydrateFiles && deploymentMode() !== 'cloud') {
       const hydrated = await hydrateLegacyTurnChangedFiles(this.store.directory, chat).catch(() => undefined);
       if (hydrated) chat.turnChangedFiles = hydrated;
     }
@@ -3601,15 +3649,38 @@ export class SuperAgentConversations {
   }
 
   async get(id: string): Promise<SuperAgentChat> {
+    const existing = this.inflightGets.get(id);
+    if (existing) {
+      const loaded = await existing;
+      const clone = structuredClone(loaded);
+      const base = this.chatBases.get(loaded);
+      if (base) this.chatBases.set(clone, base);
+      return clone;
+    }
+    const run = this.loadSingleChat(id);
+    this.inflightGets.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.inflightGets.get(id) === run) this.inflightGets.delete(id);
+    }
+  }
+
+  private async loadSingleChat(id: string): Promise<SuperAgentChat> {
     const chat = await this.readChat(id, true);
     const gameArtifacts = chat.artifacts.filter(artifact =>
       artifact.kind === 'game-project' && artifact.projectId,
     );
     if (gameArtifacts.length) {
       const games = gameProjectsFor(this.store.directory);
-      await Promise.all(gameArtifacts.map(async artifact => {
-        const game = await games.get(artifact.projectId!).catch(() => undefined);
-        if (!game) return;
+      const uniqueProjectIds = [...new Set(gameArtifacts.map(artifact => artifact.projectId!))];
+      const loadedGames = new Map<string, Awaited<ReturnType<typeof games.get>> | undefined>();
+      await Promise.all(uniqueProjectIds.map(async projectId => {
+        loadedGames.set(projectId, await games.get(projectId).catch(() => undefined));
+      }));
+      for (const artifact of gameArtifacts) {
+        const game = loadedGames.get(artifact.projectId!);
+        if (!game) continue;
         const nextPlayableAd = game.playableAd === true;
         artifact.playableAd = nextPlayableAd;
         artifact.scenario = game.orientation === 'portrait' ? 'portrait' : 'landscape';
@@ -3619,14 +3690,21 @@ export class SuperAgentConversations {
         if (game.titleCustomized) artifact.title = game.title;
         const previewUrl = resolveGameArtifactPreviewUrl(game.id, game.cover);
         if (previewUrl) artifact.previewUrl = previewUrl;
-      }));
+      }
     }
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
-    return this.prepareLiveDisplaySnapshot(chat, isLive);
+    const display = this.prepareLiveDisplaySnapshot(chat, isLive);
+    if (display !== chat) {
+      const base = this.chatBases.get(chat);
+      if (base) this.chatBases.set(display, base);
+    }
+    return display;
   }
 
   private async loadAllChats(): Promise<SuperAgentChat[]> {
-    const stored = await this.stores.chats.list();
+    const stored = this.stores.chats.listForSummary
+      ? await this.stores.chats.listForSummary()
+      : await this.stores.chats.list();
     return Promise.all(stored.map(({ chat: storedChat, version }) => {
       if (this.active.has(storedChat.id)) return this.readChat(storedChat.id, false);
       const chat = storedChat as unknown as SuperAgentChat;

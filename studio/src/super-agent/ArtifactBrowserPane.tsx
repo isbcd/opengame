@@ -3795,10 +3795,10 @@ export function ArtifactBrowserPane({
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))
+    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
-    // A game the Agent stopped before finishing has nothing to share yet (OPEND-6782).
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild)
+    // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
+    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -4184,7 +4184,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
     <Button
       variant="plain"
       type="button"
@@ -5425,6 +5425,7 @@ export function ArtifactBrowserPane({
             artifact={activeArtifact}
             chatId={chatId}
             reloadKey={reloadKey}
+            generating={Boolean(chatRunning)}
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
             onSnapshotChange={setMotionSnapshot}

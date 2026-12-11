@@ -672,7 +672,7 @@ it('reports schema-valid surface_view impressions for Fable 5.2 entry banners an
       area: 'hub_header',
       element: 'banner',
       hook_id: 'model_hub_bf_pill',
-      campaign_id: 'black_friday_2026',
+      campaign_id: 'year_end_2026',
       hub_id: FABLE_5_2_HUB_ID,
       signed_in: true,
     });

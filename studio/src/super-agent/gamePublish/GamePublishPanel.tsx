@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../../motion/AccountSettings';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
 import { routeUpgradeClick } from '../../motion/upgradeRouting';
 import { readAccountPlan, useCheckoutReturnRefresh } from '../../motion/entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
@@ -618,7 +618,7 @@ function OpenDesignChoice({
         studio_id: 'game',
         publish_target: 'game',
         entry_id: upgradeEntryId,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       });
     }
   }, [isFreePlan, upgradeEntryId, campaign, session.artifactId]);
@@ -646,7 +646,7 @@ function OpenDesignChoice({
         publish_target: 'game',
         entry_id: clickedId,
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
     window.setTimeout(() => setUpgradeEntryId(newCampaignEntryId()), 0);

@@ -3,7 +3,7 @@ import { isDesktopApp } from '../utils/platformHost';
 import { useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
@@ -68,7 +68,7 @@ export function PricingEntry({
       page_name: trackingPage,
       area: 'header',
       element: 'open_pricing',
-      ...(showCampaignOffer ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(showCampaignOffer ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       hook_id: 'header_pricing',
       entry_id: clickedEntryId,
       destination,

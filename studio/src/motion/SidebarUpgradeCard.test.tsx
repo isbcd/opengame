@@ -7,6 +7,7 @@ import { preloadAllLocales } from '../i18n/messages';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { trackMotion } from './tracking';
 
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  setCachedCloudDisklessMode(false);
   window.history.replaceState(null, '', '/');
   sessionStorage.clear();
   act(() => root.unmount());
@@ -57,7 +59,7 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
   expect(link?.textContent).toContain('开通年付享 4 折');
   const url = new URL(link!.href);
   expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
-  expect(url.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
+  expect(url.searchParams.get('od_campaign_id')).toBe('year_end_2026');
 
   await act(async () => {
     link!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -168,4 +170,22 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(container.querySelector('section[data-collapsed="false"]')).toBeTruthy();
   expect(container.querySelectorAll('li').length).toBe(3);
   expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
+});
+
+it('opens Pricing in a new tab under Cloud Web in both expanded and collapsed states', async () => {
+  setCachedCloudDisklessMode(true);
+  await render(<SidebarUpgradeCard trackingPage="explore" />);
+
+  const expandedLink = container.querySelector('section[data-collapsed="false"] a') as HTMLAnchorElement | null;
+  expect(expandedLink?.getAttribute('target')).toBe('_blank');
+  expect(expandedLink?.getAttribute('rel')).toBe('noopener noreferrer');
+
+  const collapseBtn = container.querySelector('button[aria-expanded="true"]') as HTMLButtonElement | null;
+  await act(async () => {
+    collapseBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+
+  const collapsedLink = container.querySelector('section[data-collapsed="true"] a') as HTMLAnchorElement | null;
+  expect(collapsedLink?.getAttribute('target')).toBe('_blank');
+  expect(collapsedLink?.getAttribute('rel')).toBe('noopener noreferrer');
 });

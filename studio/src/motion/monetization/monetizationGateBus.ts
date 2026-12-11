@@ -39,7 +39,7 @@ export interface MonetizationGateRequest {
 
 export type MonetizationGateContext = Pick<
   MonetizationGateRequest,
-  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'onRecovered'
+  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'activeCount' | 'limitCount' | 'onRecovered'
 > & {
   /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
   provider?: string | null;
@@ -141,6 +141,8 @@ export function detectMonetizationGateFromError(
     ...(context.modality !== undefined ? { modality: context.modality } : {}),
     ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
     ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),
+    ...(context.activeCount !== undefined ? { activeCount: context.activeCount } : {}),
+    ...(context.limitCount !== undefined ? { limitCount: context.limitCount } : {}),
     ...(context.onRecovered !== undefined ? { onRecovered: context.onRecovered } : {}),
   };
 }

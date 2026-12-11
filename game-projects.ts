@@ -3896,7 +3896,11 @@ export class GameProjects {
         async name => shelfFiles ? shelfFiles.get(name) : readFile(await safeFile(target, name)),
       )),
     );
-    const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: scaffoldKit, editableKind, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: sourceId, createdAt: now, updatedAt: now };
+    const inheritedAds = !overrides.cleanScaffold && !playableAd
+      ? (readGameAdsManifest(originalMeta) ?? readGameAdsManifest(original) ?? undefined)
+      : undefined;
+    const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, ...(inheritedAds ? { ads: inheritedAds } : {}), titleCustomized: undefined, tags: undefined, kit: scaffoldKit, editableKind, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: sourceId, createdAt: now, updatedAt: now };
+    if (!inheritedAds) delete game.ads;
     delete game.mcpOrigin;
     delete game.originSurface;
     delete game.sidebarHidden;

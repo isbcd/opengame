@@ -6,6 +6,7 @@ import { RenderQueue } from "./RenderQueue";
 import type { RenderJob } from "./useRenderQueue";
 import { useStudioShellContext } from "../../contexts/StudioContext";
 import { usePreviewVariablesStore } from "../../hooks/previewVariablesStore";
+import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
 
 /**
  * The Renders tab, wired to the shell context.
@@ -22,6 +23,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { on
   const composition = chosen?.projectId === projectId ? chosen.path : activeCompPath || 'index.html';
   const current = composition === (activeCompPath || 'index.html');
   const fileManager = useFileManagerContextOptional();
+  const agentGenerating = useMotionBridgeGenerating();
 
   const recheck = renderQueue.recheckFfmpeg;
   useEffect(() => { recheck(); }, [recheck]);
@@ -34,7 +36,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { on
         onRetry={renderQueue.recheckFfmpeg}
         pendingImport={fileManager?.pendingImport ? { count: fileManager.pendingImport.files.length, retry: () => { void fileManager.retryPendingImport(); } } : undefined}
       />
-      <ExportCompositionSelect value={composition} onChange={path => setChosen({ projectId, path })} disabled={renderQueue.exportBusy} />
+      <ExportCompositionSelect value={composition} onChange={path => setChosen({ projectId, path })} disabled={renderQueue.exportBusy || agentGenerating} />
       <div className="min-h-0 flex-1">
         <RenderQueue
           onClose={onClose}
@@ -53,6 +55,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { on
           ffmpegChecking={renderQueue.ffmpegChecking}
           onRecheckFfmpeg={renderQueue.recheckFfmpeg}
           onStartRender={async (format, quality, resolution, fps, gpu, gifLoop, engine) => {
+            if (agentGenerating) return;
             await waitForPendingDomEditSaves();
             // Use the explicit selected composition without changing the editor preview.
             await renderQueue.startRender({

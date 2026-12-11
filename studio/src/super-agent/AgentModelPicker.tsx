@@ -916,7 +916,7 @@ export function AgentModelPicker({
             <a
               className="om-sa-model-yearend-bar"
               href={yearEndHref}
-              {...pricingLinkTargetProps()}
+              {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
               onClick={openYearEndBar}
               onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
                 if (event.button !== 1) return;

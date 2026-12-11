@@ -7,7 +7,7 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { useAccountSummary } from './AccountSettings';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { templateTrackingIds } from './entitlementAttribution';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
@@ -132,7 +132,7 @@ export function YearEndAccountMenuItem({
           page_name: trackingPage,
           area: 'header',
           element: 'open_pricing',
-          campaign_id: BLACK_FRIDAY_CAMPAIGN,
+          campaign_id: YEAR_END_CAMPAIGN,
           hook_id: 'header_pricing',
           entry_id: clickedId,
           destination,

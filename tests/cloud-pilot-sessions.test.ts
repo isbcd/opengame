@@ -687,7 +687,6 @@ describe('Pilot session management', () => {
     assert.match(text, /opendesign_job_read/);
     assert.match(text, /opendesign_job_write/);
     assert.match(text, /filename="assets\/\.\.\."/);
-    assert.match(text, /opendesign_verify/);
     assert.match(text, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(text, /mounted directory/);
     assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write|generate_media|list_media_models/i);
@@ -704,12 +703,12 @@ describe('Pilot session management', () => {
     assert.doesNotMatch(text, /never create a new game|openmotion-game-context|\/workspace\/assets|\/workspace\/index\.html/);
   });
 
-  it('requires a passing self-test suite in the Pilot sandbox before the changed game is ready', () => {
-    const text = buildPilotInstructions();
-    assert.match(text, /`window\.__omGame\.runSelfTests\(\)` in headless Chromium/);
-    assert.match(text, /empty\/malformed result.*failed check/);
-    assert.match(text, /fix it, and rerun before marking `ready`/);
-    assert.doesNotMatch(text, /verifier="(?:playtest|simulate)"/);
+  it('keeps game validation out of the fallback instructions sent to a new session', async () => {
+    const { pilot, chat, sessions } = setup();
+    await sessions.ensureSession(userTurn(chat, 'm1', 'Make a promo video about racing games'));
+    const text = pilot.calls[0].config.instructions;
+    assert.equal(text, buildPilotInstructions());
+    assert.doesNotMatch(text, /runSelfTests|selfTestReport|capture_cover/);
   });
 
   it('gives new sessions the configured Skills package and the OpenGame MCP endpoint', async () => {

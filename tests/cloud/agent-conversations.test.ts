@@ -147,6 +147,21 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       await pool.query('DELETE FROM agent_preferences WHERE workspace_id = $1 AND user_id = $2', [owner.workspaceId, owner.userId]);
       await b.chats.remove('chat-2');
 
+      // listForSummary() omits heavy tool and reasoning rows at the SQL layer while preserving user/assistant rows (OPEND-6708).
+      const mixed = chatWith('chat-summary', 'Summary Test', [
+        { id: 'u-1', role: 'user', text: 'build a game', createdAt: 1 },
+        { id: 'r-1', role: 'reasoning', text: 'thinking...', createdAt: 2 },
+        { id: 't-1', role: 'tool', text: 'tool output', createdAt: 3 },
+        { id: 'a-1', role: 'assistant', text: 'ready!', createdAt: 4 },
+      ]);
+      await a.chats.save(mixed, { version: null });
+      const summaryEntry = (await a.chats.listForSummary!()).find(item => item.chat.id === 'chat-summary');
+      assert.ok(summaryEntry, 'listForSummary returns the saved conversation');
+      assert.deepEqual(summaryEntry.chat.messages.map(item => item.id), ['u-1', 'a-1']);
+      const fullEntry = (await a.chats.list()).find(item => item.chat.id === 'chat-summary');
+      assert.deepEqual(fullEntry?.chat.messages.map(item => item.id), ['u-1', 'r-1', 't-1', 'a-1']);
+      await b.chats.remove('chat-summary');
+
       // Removing a conversation removes its messages.
       await b.chats.remove('chat-1');
       assert.equal(await a.chats.read('chat-1'), null);

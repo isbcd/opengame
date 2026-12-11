@@ -70,6 +70,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('game', 'game', <LegacyQueryRedirect />),
         leaf('skills', 'skills'),
         leaf('skills/:id', 'skills'),
+        leaf('plugins', 'plugins'),
+        leaf('plugins/:skill', 'plugins'),
         ...LOCALIZED_MODEL_HUB_SLUGS.flatMap(slug => [
           ...MODEL_HUB_LOCALES.map(locale => ({
             ...leaf(localizedModelHubPath(locale, slug).slice(1), 'model-hub', <LocalizedModelHubRoute />),

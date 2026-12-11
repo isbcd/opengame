@@ -42,6 +42,7 @@ import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
 import { trackV2ElementClicked } from "../../motion/trackingV2";
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
+import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
 
 export interface CompositionDimensions {
   width: number;
@@ -229,6 +230,7 @@ function FormatExportButton({
   const { t } = useI18n();
   const persisted = getPersistedRenderSettings();
   const mvp = useMvpEditor();
+  const agentGenerating = useMotionBridgeGenerating();
   const projectId = useStudioShellContextOptional()?.projectId;
   const previewIframe = useLivePreviewIframe();
   const [format, setFormat] = useState<"mp4" | "webm" | "mov" | "gif">(persisted.format);
@@ -269,7 +271,7 @@ function FormatExportButton({
   // setups that are perfectly fine. Holding the narrowed value rather than a
   // boolean keeps the notice from re-testing what this line already decided.
   const missingFfmpeg = !usingBrowserExport && ffmpeg && !ffmpeg.ok ? ffmpeg : null;
-  const exportBlocked = emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
+  const exportBlocked = agentGenerating || emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
 
   // MOV (ProRes) is a fixed-quality codec — quality selector has no effect.
   const showQuality = format !== "mov";
@@ -385,7 +387,13 @@ function FormatExportButton({
         data-testid="renders-export"
         loading={isRendering}
         disabled={exportBlocked}
-        title={missingFfmpeg ? t("Install FFmpeg to export. See the note above.") : undefined}
+        title={
+          agentGenerating
+            ? t("Generating video — export unlocks once the first version is ready")
+            : missingFfmpeg
+              ? t("Install FFmpeg to export. See the note above.")
+              : undefined
+        }
         onClick={(event) => {
           // loading already disables the button; this guard also stops a
           // double-click in the same frame from enqueueing two renders.

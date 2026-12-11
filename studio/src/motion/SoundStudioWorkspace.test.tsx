@@ -1253,18 +1253,12 @@ describe('SoundStudioWorkspace', () => {
     for (const models of [[], [cachedModel]]) {
       studio.catalog.catalog = { mode: 'opendesign', models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
-      const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Unlock AI');
-      expect(gate?.textContent ?? '').toContain('Plus');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
-      const upgradeLink = gate.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
-      expect(upgradeLink).not.toBeNull();
-      expect(upgradeLink!.textContent).toMatch(/Upgrade/);
-      expect(gate.textContent).not.toContain('Manage subscription');
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
@@ -1355,7 +1349,7 @@ describe('SoundStudioWorkspace', () => {
     try {
       setCatalog('not-included');
       await renderSound(studio, options);
-      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(submit().disabled).toBe(true);
       await act(async () => {
         submit().click();
@@ -1388,7 +1382,11 @@ describe('SoundStudioWorkspace', () => {
       expect(host.textContent).not.toContain('This task’s model is unavailable');
       const guideSignIn = host.querySelector<HTMLButtonElement>('[data-guest-model-guide="true"] button')!;
       await act(async () => guideSignIn.click());
-      expect(modal).toHaveBeenCalledExactlyOnceWith({ mode: 'guest', hookId: 'studio_generate' });
+      expect(modal).toHaveBeenCalledExactlyOnceWith({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        entryId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+      });
       expect(startAccountLogin).not.toHaveBeenCalled();
 
       modal.mockClear();
@@ -1565,7 +1563,7 @@ describe('SoundStudioWorkspace', () => {
         await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
         expect(host.querySelector('.om-entitlement-gate')).toBeNull();
         const locked = scenario === 'account-locked';
-        expect(host.querySelectorAll('[data-testid="sound-studio-free-gate"]')).toHaveLength(locked ? 1 : 0);
+        expect(host.querySelectorAll('[data-testid="sound-studio-free-gate"]')).toHaveLength(0);
         const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
         expect(submit.disabled).toBe(locked);
         await act(async () => submit.click());
