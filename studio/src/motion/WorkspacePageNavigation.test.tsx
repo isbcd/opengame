@@ -1318,6 +1318,57 @@ it('opens a saved media collection and returns to home from the global Explore e
   expect(container.querySelector('.om-explore-host:not([hidden]) .om-explore-shelf[aria-label="Game templates"]')).not.toBeNull();
 });
 
+it('plays Explore model previews only for visible cards in an active tab with motion enabled', async () => {
+  const observed = new Map<Element, (visible: boolean) => void>();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) {
+      observed.set(target, visible => this.callback([{ target, isIntersecting: visible, intersectionRatio: Number(visible) }]));
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
+  const motion = Object.assign(new EventTarget(), { matches: false, media: reducedMotionQuery, onchange: null, addListener: () => {}, removeListener: () => {} });
+  const originalMatchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => query === reducedMotionQuery ? motion : originalMatchMedia(query));
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  history.replaceState(null, '', '/explore');
+  await mount();
+
+  const featuredCards = () => ['nano-banana-3', 'happywan', 'seedance-2-5']
+    .map(id => container.querySelector(`.om-home-row-studios [data-hub="${id}"]`))
+    .filter((card): card is Element => card !== null);
+  await waitForMount(() => {
+    const cards = featuredCards();
+    return cards.length === 3 && cards.every(card => observed.has(card.querySelector('img')!));
+  }, 'featured model previews');
+  const cards = featuredCards();
+  const posters = cards.map(card => card.querySelector('img')!);
+  const playing = () => cards.map(card => Boolean(card.querySelector('video[src]')));
+  expect(playing()).toEqual([false, false, false]);
+  await act(async () => observed.get(posters[0])!(true));
+  expect(playing()).toEqual([true, false, false]);
+  const firstPlayer = cards[0].querySelector('video')!;
+  await act(async () => {
+    observed.get(posters[0])!(false);
+    observed.get(posters[1])!(true);
+  });
+  expect(firstPlayer.hasAttribute('src')).toBe(false);
+  expect(playing()).toEqual([false, true, false]);
+
+  hidden.mockReturnValue(true);
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(playing()).toEqual([false, false, false]);
+  hidden.mockReturnValue(false);
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(playing()).toEqual([false, true, false]);
+
+  motion.matches = true;
+  await act(async () => motion.dispatchEvent(new Event('change')));
+  expect(playing()).toEqual([false, false, false]);
+});
+
 it('rotates the home Agent hint while keeping home content cards still', async () => {
   const observed = new Map<Element, (visible: boolean) => void>();
   vi.stubGlobal('IntersectionObserver', class {
@@ -1337,7 +1388,7 @@ it('rotates the home Agent hint while keeping home content cards still', async (
   await waitForMount(() => home.querySelector('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover')
     && home.querySelector('.om-explore-shelf[aria-label="Motion templates"] [data-template-id]'), 'home cards');
   const input = home.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
-  const cards = ['.om-home-model', '.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover', '.om-explore-shelf[aria-label="Motion templates"] [data-template-id]']
+  const cards = ['.om-home-model[data-hub="gpt-image-2-6"]', '.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover', '.om-explore-shelf[aria-label="Motion templates"] [data-template-id]']
     .map(selector => home.querySelector<HTMLElement>(selector)!);
     await act(async () => { cards.forEach(card => observed.get(card)?.(true)); });
     const first = input.placeholder;
@@ -2210,7 +2261,7 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 it.each([
   ['2027-01-01T12:00:00+08:00', false],
   ['2026-12-10T18:00:00+08:00', true],
-] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
+] as const)('shows the campaign banner at the very top across all tabs including Explore and Super Agent and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));
   localStorage.clear();
@@ -2224,40 +2275,54 @@ it.each([
     await mount();
     const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Year-End campaign banner"]');
     const hero = () => Boolean(container.querySelector('.om-explore-host:not([hidden]) [data-bf-hero]'));
-    // Explore home carries its own hero, so the top banner stays off there.
-    expect(banner()).toBeNull();
+    // Explore home shows the campaign banner at the very top of the app shell above HomeTopNav.
+    expect(banner()).not.toBeNull();
+    const host = banner()!.parentElement!;
+    expect(host.classList.contains('om-app-shell')).toBe(true);
+    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe(`${banner()!.offsetHeight}px`);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(hero()).toBe(heroVisible);
+    // Explore home shows the Year-End launch modal during the campaign window (#989).
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).not.toBeNull();
 
-    // Workspaces with an expanded desktop sidebar already render SidebarUpgradeCard, so the top banner stays off.
+    // Workspaces with an expanded desktop sidebar keep the banner at the very top above HomeTopNav.
     await click('Motion Studio');
-    expect(banner()).toBeNull();
+    expect(banner()).not.toBeNull();
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
 
-    // Return to Explore, then open a full-width creation page without an expanded desktop sidebar to see the top banner above HomeTopNav.
+    // Entering an active Super Agent conversation keeps the banner at the very top above HomeTopNav.
+    await act(async () => {
+      history.pushState(null, '', '/agent/review-chat');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      await Promise.resolve();
+    });
+    expect(banner()).not.toBeNull();
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
+
+    // Full-width creation tabs keep the banner at the very top and report impression once per page load.
     await click('Explore');
     await click('Image');
     expect(banner()).not.toBeNull();
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-    // Under unified top nav, the campaign banner sits full-width right beneath the top bar above the shell body.
-    const host = banner()!.parentElement!;
-    expect(host.classList.contains('om-app-shell')).toBe(true);
-    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe(`${banner()!.offsetHeight}px`);
-    expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
-    const before = banner()!.previousElementSibling;
-    expect(before === null || before.classList.contains('om-home-topnav')).toBe(true);
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(trackMotion.mock.calls.filter(([event, properties]) => event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'bf_banner'))
       .toEqual([['surface_view', expect.objectContaining({ area: 'campaign_banner', element: 'banner' })]]);
 
-    await click('Explore');
-    expect(banner()).toBeNull();
-    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe('');
-    expect(hero()).toBe(heroVisible);
-
-    await click('Image');
     await act(async () => banner()!.querySelector<HTMLButtonElement>('button[aria-label="Close campaign banner"]')!.click());
     expect(banner()).toBeNull();
+    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe('');
     expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'campaign_banner', element: 'close_banner' }));
 
     await click('Explore');
+    expect(banner()).toBeNull();
+    expect(hero()).toBe(heroVisible);
     await click('Image');
     expect(banner()).toBeNull();
   } finally {
@@ -2596,7 +2661,8 @@ it('opens the localized NB3 hub from Explore and exposes Nano Banana 3 and Happy
   await click('Explore');
   const exploreUrl = location.href;
   await waitForMount(() => container.querySelector('.om-home-model[data-hub="nano-banana-3"]'), 'Nano Banana 3 card');
-  const card = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"]')!;
+  const card = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"] .om-home-model-featured-trigger')
+    ?? container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"]')!;
   await act(async () => card.click());
   expect(location.pathname).toBe('/en/models/nano-banana-3');
   await waitForMount(() => container.querySelector('.om-model-hub[data-hub="nano-banana-3"] h1'), 'Nano Banana 3 hub');
