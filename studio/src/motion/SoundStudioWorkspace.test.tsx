@@ -1018,6 +1018,10 @@ describe('SoundStudioWorkspace', () => {
 
       // No dead/disabled left composer form.
       expect(host.querySelector('.om-sound-composer')).toBeNull();
+      // Narrow screens (<800px) must keep the stage visible on Soon tabs even when mobileView defaults to "create".
+      const rootEl = host.querySelector<HTMLElement>('.om-sound-studio')!;
+      expect(rootEl.dataset.soonTab).toBe('true');
+      expect(rootEl.dataset.mobileView).toBe('library');
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
@@ -1028,6 +1032,11 @@ describe('SoundStudioWorkspace', () => {
       await act(async () => { pivotBtn.click(); });
       expect(studio.selectSoundTab).toHaveBeenCalledWith(tab.pivotTab);
     }
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, './soundStudio.css'), 'utf8');
+    expect(css).toContain('.om-sound-studio[data-mobile-view="create"]:not([data-soon-tab="true"]) .om-sound-stage');
   });
 
   it('hides redundant Advanced JSON panels for built-in audio models and keeps Custom voice ID inline inside the Voice card', async () => {

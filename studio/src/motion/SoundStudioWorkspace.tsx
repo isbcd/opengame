@@ -1184,7 +1184,7 @@ export function SoundStudioWorkspace({
   };
 
   return (
-    <div className="om-sound-studio" data-mobile-view={mobileView} data-sound-tab={activeTab}>
+    <div className="om-sound-studio" data-mobile-view={isSoonTab ? 'library' : mobileView} data-sound-tab={activeTab} data-soon-tab={isSoonTab || undefined}>
       {!isSoonTab && (
         <div className="om-assets-view-switch" role="group" aria-label={t('Sound Studio views')}>
           <div className="om-choice-tabs">

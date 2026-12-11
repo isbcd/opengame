@@ -3694,3 +3694,53 @@ it('keeps NB3 hub model unpinned and single-image when a cloud guest signs in di
     resetAccountSummaryCacheForTest();
   }
 });
+
+it('shows an inline error banner with retry when generation submission is rejected', async () => {
+  const imageModel: Model = {
+    id: 'opendesign:gpt-image-2',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    supportsImageReference: true,
+    maxInputImages: 4,
+  };
+  loadGateway.mockResolvedValue({
+    models: [imageModel],
+    status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
+  });
+  generate.mockRejectedValueOnce(new Error('Prompt violates safety policy'));
+  const onError = vi.fn();
+  const onCreated = vi.fn();
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    onError={onError}
+    onCreated={onCreated}
+    draft={{ modality: 'image', prompt: 'Generate a husky', model: imageModel.id, references: [] }}
+  />));
+
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  await act(async () => submitBtn.click());
+  const alert = container.querySelector('.om-composer-submit-error[role="alert"]');
+  expect(alert?.textContent).toContain('Prompt violates safety policy');
+  expect(onError).toHaveBeenCalledWith('Prompt violates safety policy');
+
+  generate.mockResolvedValueOnce({ job: { id: 'retry-ok' } });
+  const retryBtn = [...alert!.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Retry')!;
+  await act(async () => retryBtn.click());
+  expect(onCreated).toHaveBeenCalledWith({ id: 'retry-ok' });
+  expect(container.querySelector('.om-composer-submit-error')).toBeNull();
+});
+
+it('keeps dock control rows wrappable so batch stepper cannot collide with the submit CTA at narrow widths', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const css = fs.readFileSync(path.resolve(__dirname, './assets.css'), 'utf8');
+  const controlsRule = css.match(/\.om-dock-controls-row\s*\{[^}]*\}/)?.[0] ?? '';
+  const paramsRule = css.match(/\.om-dock-params\s*\{[^}]*\}/)?.[0] ?? '';
+  expect(controlsRule).toContain('flex-wrap: wrap');
+  expect(controlsRule).toContain('flex: 1 1 auto');
+  expect(paramsRule).toContain('flex-wrap: wrap');
+});

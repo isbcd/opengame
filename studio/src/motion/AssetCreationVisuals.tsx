@@ -67,6 +67,6 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
         }}
       />
     )}
-    {error && <details className="om-creation-job-error"><summary>{t('Failure details')}</summary><p>{error}</p></details>}
+    {error && <details className="om-creation-job-error" open={job.state === 'failed' || undefined}><summary>{t('Failure details')}</summary><p>{error}</p></details>}
   </section>;
 }
