@@ -136,6 +136,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
+      if (controller.signal.aborted || stale()) return;
       setNotStored(!saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() }));
       const { selection: current, onChange: change, gameId: shown } = latest.current;
       if (shown === askedFor) change({ ...current, skinId: id });
