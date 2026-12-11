@@ -270,7 +270,7 @@ const EXCLUDED_NAMES = new Set([
 
 const JS_MODULE_FILE = /\.(?:m?js|cjs)$/i;
 const GAME_PLAY_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/games\/([^/]+)\/play\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
-const DESIGN_RAW_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/design\/raw\/([^/]+)\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
+const DESIGN_RAW_REF = /(?:https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?)?\/(?:motion-api|cloud-api|api)\/design\/raw\/([^/]+)\/(?:~t\/[^/]+\/)?([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
 
 export interface StagedPublishFile {
   file: string;
@@ -517,7 +517,7 @@ export async function buildPublishBundle(input: {
   virtualEntryHtml?: string;
   motionSource?: never;
 } | {
-  kind: 'motion';
+  kind: 'motion' | 'design';
   motionSource: {
     appOrigin?: string;
     files: Array<{ path: string; data: Buffer }>;
@@ -694,7 +694,7 @@ export async function buildPublishBundle(input: {
     } else if (input.kind === 'design') {
       text = text.replace(DESIGN_RAW_REF, (matched, rawDesignId: string, relSuffix: string) => {
         try {
-          if (decodeURIComponent(rawDesignId) !== input.targetId) return matched;
+          if (decodeURIComponent(rawDesignId).toLowerCase() !== input.targetId.toLowerCase()) return matched;
         } catch {
           return matched;
         }

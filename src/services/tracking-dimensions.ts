@@ -420,7 +420,7 @@ function mapWebShareRow(row: {
   return {
     share_id: row.slug,
     work_id: row.gameId,
-    work_type: row.targetKind === 'motion' ? 'motion' : 'game',
+    work_type: row.targetKind === 'motion' ? 'motion' : row.targetKind === 'design' ? 'design' : 'game',
     author_account_id: row.appUserId ?? row.ownerId,
     share_target: 'cloud_link',
     created_at: row.publishedAt.toISOString(),

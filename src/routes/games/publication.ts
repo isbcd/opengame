@@ -20,6 +20,7 @@ import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
 import { fileContentVersion, getMimeType } from '../../studio/etag.ts';
+import type { DesignWebPublishService } from '../../services/design-web-publish.ts';
 import type { MotionWebPublishService } from '../../services/motion-web-publish.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
@@ -119,7 +120,7 @@ function prefersChineseLanguage(acceptLanguage: string | undefined): boolean {
   return false;
 }
 
-function buildUnavailableShareHtml(kind: 'game' | 'motion', acceptLanguage: string | undefined): string {
+function buildUnavailableShareHtml(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): string {
   const isZh = prefersChineseLanguage(acceptLanguage);
   const lang = isZh ? 'zh-CN' : 'en';
   const title = kind === 'game'
@@ -207,7 +208,7 @@ function buildUnavailableShareHtml(kind: 'game' | 'motion', acceptLanguage: stri
 </html>`;
 }
 
-function unavailableShareResponse(kind: 'game' | 'motion', acceptLanguage: string | undefined): Response {
+function unavailableShareResponse(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): Response {
   return new Response(buildUnavailableShareHtml(kind, acceptLanguage), {
     status: 404,
     headers: {
@@ -422,8 +423,8 @@ export function gameFileRoutes(
 }
 
 export function webPublicationRoutes(
-  service: GameWebPublishService | MotionWebPublishService, auth: MiddlewareHandler<AuthEnv>,
-  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' },
+  service: GameWebPublishService | MotionWebPublishService | DesignWebPublishService, auth: MiddlewareHandler<AuthEnv>,
+  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' | 'design' },
 ) {
   const router = publicationRouter();
   router.use('/:id', gameRequestContext, auth);
@@ -492,7 +493,7 @@ function escapeInlineJson(value: unknown): string {
 function buildShareTrackingSnippet(params: {
   slug: string;
   workId: string;
-  kind: 'game' | 'motion';
+  kind: 'game' | 'motion' | 'design';
   appOrigin: string;
   trackUrl: string;
 }): string {
@@ -721,7 +722,7 @@ export function tracertRelayRoutes(options: {
 
 /** Mounted before session resolution. Shared documents have an opaque origin even on localhost. */
 export function publicPreviewRoutes(
-  kind: 'game' | 'motion',
+  kind: 'game' | 'motion' | 'design',
   service: {
     origin: string;
     readShare(slug: string, name: string): Promise<Buffer>;
@@ -900,10 +901,11 @@ export function publicPreviewRoutes(
     let relative: string;
     try { relative = decodeURIComponent(new URL(c.req.url).pathname.slice(prefix.length)); }
     catch { throw new CloudError('INVALID_PATH', 'Invalid game asset path.'); }
-    if (kind === 'motion' && relative && relative.split('/').some(part =>
-      !part || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
-    )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
-    const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
+    const snapshotKind = kind === 'motion' || kind === 'design';
+    if (snapshotKind && relative && relative.split('/').some(part =>
+      !part || part === '.' || part === '..' || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
+    )) throw new CloudError('INVALID_PATH', `Invalid ${kind === 'design' ? 'Design' : 'Motion'} preview path.`);
+    const name = snapshotKind ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
     let data: Buffer;
     let precomputedEtag: string | undefined;
     try {
@@ -966,14 +968,29 @@ export function publicPreviewRoutes(
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
     const analyticsConnect = kind === 'game' && analyticsEndpoint ? ` ${analyticsEndpoint}` : '';
-    const csp = [
-      kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
-      `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
-      `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
-      `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
-      ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
-      "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
-    ].join('; ');
+    const csp = kind === 'design'
+      ? [
+          'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads',
+          "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' blob: data: https: ${assets}`,
+          `style-src 'unsafe-inline' blob: data: https: ${assets}`,
+          `img-src data: blob: https: ${assets}`,
+          `media-src blob: data: https: ${assets}`,
+          `font-src data: blob: https: ${assets}`,
+          `connect-src blob: data: https: ${assets}`,
+          'frame-src about: blob: data:',
+          `worker-src blob: ${assets}`,
+          "base-uri 'none'",
+          `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ')
+      : [
+          kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
+          `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
+          `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
+          ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
+          "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ');
     const cacheableGameShare = kind === 'game' && !trackingDegraded;
     const cacheHeaders = cacheableGameShare ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
     const etag = cacheableGameShare ? (precomputedEtag ?? fileContentVersion(data)) : null;
@@ -990,7 +1007,7 @@ export function publicPreviewRoutes(
       return new Response(null, { status: 304, headers: baseHeaders });
     }
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name),
+      'Content-Type': snapshotKind ? getMimeType(name) : gameMimeForPath(name),
       ...baseHeaders,
     } });
   });
