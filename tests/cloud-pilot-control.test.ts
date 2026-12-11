@@ -4,7 +4,7 @@
 // cancelled before the next one is sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk } from '../gateway/cloud/pilot/approvals.ts';
+import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk, PilotApprovalLoop } from '../gateway/cloud/pilot/approvals.ts';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1247,6 +1247,50 @@ test('cloud media approvals: a known decision conflict reconciles other pending 
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');
   }, { pilotApprovals: () => sdk, pilotApprovalPollMs: 10 });
 }));
+
+test('cloud media approvals: aborting conflict reconciliation never publishes a degraded post-stop view', async () => {
+  const sdk = new MockPilotApprovalSdk();
+  const scope = { sessionId: 's-1', requestId: 'req-1' };
+  const controller = new AbortController();
+  sdk.seed(scope, { revision: 1, approvals: [{
+    approvalId: 'image-1', status: 'pending', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+  }] });
+  const list = sdk.listApprovals.bind(sdk);
+  let conflict = false;
+  let readingConflict = false;
+  sdk.decideApproval = async () => {
+    conflict = true;
+    throw new CloudTurnError(409, 'APPROVAL_NOT_PENDING', 'Conflict');
+  };
+  sdk.listApprovals = (...args) => {
+    if (!conflict) return list(...args);
+    readingConflict = true;
+    return new Promise(() => {});
+  };
+  let approvalId: string | undefined;
+  const degraded: boolean[] = [];
+  const loop = new PilotApprovalLoop({
+    sdk, scope, parent: controller.signal, intervalMs: 100,
+    mayDecide: async () => true,
+    publish: async view => {
+      degraded.push(view.unavailable);
+      approvalId = view.pending[0]?.id;
+    },
+  });
+  try {
+    await until(() => !!approvalId, 'card');
+    // Observe the rejected promise immediately; the test controls when the second read is aborted.
+    const answer = assert.rejects(loop.answer(approvalId!, true), /Could not check paid media approvals/);
+    await until(() => readingConflict, 'conflict reconciliation');
+    controller.abort();
+    await answer;
+    assert.ok(degraded.length > 0 && degraded.every(value => !value));
+    assert.equal(sdk.decisions.length, 0);
+  } finally {
+    controller.abort();
+    await loop.close();
+  }
+});
 
 test('cloud turn: Stop cancels the input on Pilot and the conversation can send again', () => fixture(async store => {
   const pilot = new FakePilot();

@@ -203,7 +203,7 @@ export class PilotApprovalLoop {
           try {
             await this.apply(await this.read(this.signal));
           } catch {
-            await this.degraded();
+            if (!this.signal.aborted) await this.degraded();
             throw unavailable();
           }
           if (this.current?.approvals.some(record => cardId(this.options.scope, record) === id && record.status === expected)) return;
