@@ -237,6 +237,12 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
+  it('uses Super Agent copy for the audio shortcut and poster example on a cold Chinese route', async () => {
+    await ensureLocaleNamespaces('zh-CN', resolveInitialI18nNamespaces('/agent', '?mode=design&scene=image'));
+    expect(translate('zh-CN', 'Create audio', {}, 'creation shortcut')).toBe('创作音频');
+    expect(translate('zh-CN', 'Two-ink retro print poster', {}, 'showcase card')).toBe('双色孔版复古海报');
+  });
+
   it('localizes the shared footer links with only the core namespace loaded', async () => {
     for (const locale of NON_ENGLISH_LOCALES) {
       await ensureLocaleNamespaces(locale, ['core']);
