@@ -2552,7 +2552,7 @@ export function ModeResourceShowcase({
       : designScenarios.find(scenario => scenario.id === (modeOptions?.designScenario ?? 'prototype'))?.label ?? mode.label)
     : mode.id === 'image' ? 'Image design'
       : mode.id === 'audio' ? 'Create audio'
-        : mode.label;
+        : effectiveHeroMode.label;
 
   return (
     <div className="om-sa-mode-showcase">
@@ -2562,7 +2562,7 @@ export function ModeResourceShowcase({
       >
         {mode.id !== 'game' && (
           <nav className="om-workspace-breadcrumb om-breadcrumb om-sa-mode-breadcrumb" aria-label={t('Breadcrumb')}>
-            <Button type="button" variant="ghost" size="md" onClick={onClose}>{t('New task')}</Button>
+            <Button type="button" variant="plain" className="om-text-link" data-quiet onClick={onClose}>{t('New task')}</Button>
             <RemixIcon name="arrow-right-s-line" size={14} aria-hidden="true" />
             <span aria-current="page">{t(pageLabel)}</span>
           </nav>

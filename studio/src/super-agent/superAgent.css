@@ -6537,6 +6537,10 @@
   text-align: start;
 }
 
+.om-sa-mode-breadcrumb > button {
+  min-height: var(--motion-control-sm);
+}
+
 .om-sa-mode-hero-icon {
   width: 46px;
   height: 46px;

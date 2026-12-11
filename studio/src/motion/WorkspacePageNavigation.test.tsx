@@ -2556,6 +2556,15 @@ it.each([
   ['deck', 'Slide deck'],
   ['website', 'Prototype'],
   ['coding', 'Coding'],
+  ['research', 'Research'],
+  ['visualization', 'Visualization'],
+  ['document', 'Document'],
+  ['design&scene=prototype', 'Prototype'],
+  ['design&scene=mobile-app', 'Mobile App'],
+  ['design&scene=web-clone', 'Website clone'],
+  ['design&scene=live-artifact', 'Live artifact'],
+  ['design&scene=poster', 'Poster'],
+  ['design&scene=webgl', 'WebGL'],
 ])('returns home from a direct and refreshed %s deep link with the sidebar collapsed', async (mode, label) => {
   history.replaceState(null, '', `/agent?mode=${mode}`);
   localStorage.setItem('openmotion.app-sidebar.open', '0');
@@ -2577,7 +2586,21 @@ it('returns home from Image design selected inside New task and reflects module 
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
   expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Slide deck');
+  const index = workspaceHistoryIndex();
   await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it('names the video mode selected by the creation home and returns without adding a history entry', async () => {
+  history.replaceState(null, '', '/agent');
+  await mount();
+  const index = workspaceHistoryIndex();
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
+    .find(card => card.textContent?.includes('Make a video'))!.click());
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Cinema Video');
+  expect(location.pathname + location.search).toBe('/agent');
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
 });
 
 it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
