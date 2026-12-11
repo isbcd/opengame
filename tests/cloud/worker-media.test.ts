@@ -4643,7 +4643,9 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
       outputName: 'launch-film.mp4',
     } } });
     try {
-      await assert.rejects(() => ctx.run(), { code: 'ASSET_TOO_LARGE', status: 413 });
+      await assert.rejects(() => ctx.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string; status?: number }).code === 'ASSET_TOO_LARGE' && (err as { status?: number }).status === 413
+      ));
       assert.deepEqual(
         ctx.updates.map((values) => [values.state, values.errorCode, values.failureStage]),
         [['failed', 'ASSET_TOO_LARGE', 'export_archive']],
@@ -4660,7 +4662,9 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
       streamError: new CloudError('INVALID_ARGUMENT', 'Object exceeds maximum size', { status: 413 }),
     });
     try {
-      await assert.rejects(() => ctx.run(), { code: 'ASSET_TOO_LARGE', status: 413 });
+      await assert.rejects(() => ctx.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string; status?: number }).code === 'ASSET_TOO_LARGE' && (err as { status?: number }).status === 413
+      ));
       const failed = ctx.updates.at(-1);
       assert.deepEqual([failed?.state, failed?.errorCode, failed?.failureStage], ['failed', 'ASSET_TOO_LARGE', 'export_archive']);
       assert.equal(ctx.inserts.length, 0);

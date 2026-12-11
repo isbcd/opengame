@@ -15,6 +15,7 @@ import {
   loudnessMeasureArgs,
   parseEbur128Summary,
 } from '@hyperframes/studio-server/loudness';
+import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
@@ -2133,6 +2134,13 @@ export async function handleExportArchiveJob(
         );
     } catch {
       // Keep the original error; the queue retry or a later save request records the failure again.
+    }
+    // Permanent failures cannot succeed on retry; stop BullMQ from burning the ~1h retry window.
+    if (errorCode === 'ASSET_TOO_LARGE' || errorCode === 'EXPORT_NOT_FOUND' || errorCode === 'NOT_FOUND') {
+      throw Object.assign(new UnrecoverableError(message), {
+        code: errorCode,
+        ...(isCloudError(error) ? { status: error.status } : {}),
+      });
     }
     throw error;
   } finally {
