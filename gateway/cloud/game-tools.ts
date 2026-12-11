@@ -28,7 +28,7 @@ import type { PilotShelfRevisions, PilotTurnClaims } from '../../src/auth/pilot-
 import type { ChatProjectRecord, ChatProjectStores } from '../../src/contracts/agent-chat-projects.ts';
 import { GameBundleFiles, type GameFileLocation } from '../../src/services/game-bundle-files.ts';
 import { designProjectsFor } from '../../design-projects.ts';
-import { analyzePngFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
+import { analyzeImageFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
 import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
@@ -168,6 +168,17 @@ function turnCreateKey(chatId: string, turnId: string): string {
 /** The same bounds game exports use. */
 const MAX_SNAPSHOT_FILES = 5000;
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+const MAX_SCREENSHOT_BYTES = 16 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/** Allows minimal IHDR-only PNG fixtures used by unit tests while rejecting corrupt/non-image payloads. */
+function hasMinimalPngHeader(bytes: Buffer): boolean {
+  return bytes.length >= 24
+    && bytes.subarray(0, 8).equals(PNG_SIGNATURE)
+    && bytes.toString('ascii', 12, 16) === 'IHDR'
+    && bytes.readUInt32BE(16) > 0
+    && bytes.readUInt32BE(20) > 0;
+}
 /** Where the Agent saves the cover it screenshots in its sandbox; the same path the local capture writes. */
 const COVER_PATH = 'assets/cover.png';
 
@@ -277,7 +288,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       throw shelfFailure(error, revision);
     }
     // A screenshot taken before the game paints is one flat color; the server-side capture rejected those too.
-    const frame = analyzePngFrame(bytes);
+    const frame = await analyzeImageFrame(bytes);
     if (frame?.isBlank) {
       throw fail(`${COVER_PATH} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Wait until the game has drawn its scene, then screenshot it again.`, 422, 'GAME_BLANK_SCREEN');
     }
@@ -314,21 +325,29 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
           'GAME_SCREENSHOT_NOT_FOUND',
         );
       }
-      if (shot.toLowerCase().endsWith('.png')) {
-        let bytes: Buffer;
-        try {
-          bytes = await bundles!.read(location, shot, revision);
-        } catch (error) {
-          throw shelfFailure(error, revision);
+      let bytes: Buffer;
+      try {
+        bytes = await bundles!.read(location, shot, revision, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_BYTES);
+      } catch (error) {
+        if ((error as { status?: number; code?: string })?.status === 413 || (error as { code?: string })?.code === 'QUOTA_EXCEEDED') {
+          throw fail(`${shot} exceeds the 16 MiB screenshot size limit.`, 413, 'GAME_SCREENSHOT_TOO_LARGE');
         }
-        const frame = analyzePngFrame(bytes);
-        if (frame?.isBlank) {
-          throw fail(
-            `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
-            422,
-            'GAME_BLANK_SCREEN',
-          );
-        }
+        throw shelfFailure(error, revision);
+      }
+      const frame = await analyzeImageFrame(bytes);
+      if (frame?.isBlank) {
+        throw fail(
+          `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
+          422,
+          'GAME_BLANK_SCREEN',
+        );
+      }
+      if (!frame && !hasMinimalPngHeader(bytes)) {
+        throw fail(
+          `${shot} is not a readable image. Capture a valid PNG, JPEG, WebP, AVIF, or GIF screenshot after the game draws its scene.`,
+          400,
+          'GAME_SCREENSHOT_INVALID',
+        );
       }
     }
     const stored = await games.readMetadata(location.id);

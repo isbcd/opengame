@@ -8,7 +8,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
+import sharp from 'sharp';
+import { analyzeImageFrame, forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
 import { GAME_RECEIPT_CONFLICT, type GameReceiptRecord, type GameStore, type StoredGameRecord } from '../src/contracts/game-store.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import { designProjectsFor } from '../design-projects.ts';
@@ -1464,6 +1465,115 @@ describe('cloud game tools', () => {
     casRev = 'cas-4';
     assert.equal(await checkPilotDelivery({ gameId, games, shelf: casShelf, revision: 'cas-4' }), 'delivered');
     assert.equal((await games.get(gameId)).selfTestVerification?.outcome, 'unverified_missing');
+  });
+
+  test('blank-screen detection rejects solid JPEG/WebP/GIF/AVIF screenshots, corrupt payloads, and non-PNG blank covers', async () => {
+    const makeSolid = (fmt: 'jpeg' | 'webp' | 'gif' | 'avif', bg: { r: number; g: number; b: number }, width = 320, height = 180) =>
+      sharp({ create: { width, height, channels: 3, background: bg } })[fmt]().toBuffer();
+
+    const makeScene = async (fmt: 'jpeg' | 'webp', width = 320, height = 180) => {
+      const raw = Buffer.alloc(width * height * 3);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const offset = (y * width + x) * 3;
+          const stripe = (Math.floor(x / 32) + Math.floor(y / 32)) % 2 === 0;
+          raw[offset] = stripe ? 32 : 220;
+          raw[offset + 1] = stripe ? 64 : 140;
+          raw[offset + 2] = stripe ? 180 : 40;
+        }
+      }
+      return sharp(raw, { raw: { width, height, channels: 3 } })[fmt]().toBuffer();
+    };
+
+    const [blankJpg, blankWebpNavy, blankGif, blankAvif, blankCoverJpg, validJpg, validWebp, largeBlankJpg, largeValidWebp] = await Promise.all([
+      makeSolid('jpeg', { r: 0, g: 0, b: 0 }),
+      // Dark navy WebP triggers lossy chroma dithering (+/-2 per channel) that exact RGBA matching misses.
+      makeSolid('webp', { r: 26, g: 27, b: 38 }),
+      makeSolid('gif', { r: 255, g: 255, b: 255 }),
+      makeSolid('avif', { r: 17, g: 85, b: 153 }),
+      makeSolid('jpeg', { r: 12, g: 16, b: 24 }, 1280, 720),
+      makeScene('jpeg'),
+      makeScene('webp'),
+      makeSolid('jpeg', { r: 0, g: 0, b: 0 }, 1600, 900),
+      makeScene('webp', 1600, 900),
+    ]);
+
+    // Verify bounded downscale path on >1024px images directly.
+    assert.equal((await analyzeImageFrame(largeBlankJpg))?.isBlank, true);
+    assert.equal((await analyzeImageFrame(largeValidWebp))?.isBlank, false);
+
+    for (const [shotName, payload] of [
+      ['assets/playtest-blank.jpg', blankJpg],
+      ['assets/playtest-blank.webp', blankWebpNavy],
+      ['assets/playtest-blank.gif', blankGif],
+      ['assets/playtest-blank.avif', blankAvif],
+    ] as const) {
+      const rev = shelf.commit(projectId, {
+        'index.html': playableHtml,
+        'main.js': playableMain,
+        [shotName]: payload,
+      });
+      await assert.rejects(
+        tools.callGameTool(claims(), {
+          ...call('openmotion_game_validate', {
+            id: gameId,
+            selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }], screenshotPath: shotName },
+          }, rev),
+          write: true,
+        }),
+        status(422, 'GAME_BLANK_SCREEN'),
+        `${shotName} must be rejected as blank`,
+      );
+    }
+
+    // Corrupt non-image payload disguised as a JPEG screenshot is rejected with GAME_SCREENSHOT_INVALID.
+    const revCorrupt = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/playtest-corrupt.jpg': Buffer.from('not a real image'),
+    });
+    await assert.rejects(
+      tools.callGameTool(claims(), {
+        ...call('openmotion_game_validate', {
+          id: gameId,
+          selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }], screenshotPath: 'assets/playtest-corrupt.jpg' },
+        }, revCorrupt),
+        write: true,
+      }),
+      status(400, 'GAME_SCREENSHOT_INVALID'),
+    );
+
+    // A monochrome JPEG saved at assets/cover.png is caught by capture_cover's blank-screen check.
+    const revBlankCoverJpg = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/cover.png': blankCoverJpg,
+    });
+    await assert.rejects(
+      tools.callGameTool(claims(), call('openmotion_game_capture_cover', { id: gameId }, revBlankCoverJpg)),
+      status(422, 'GAME_BLANK_SCREEN'),
+    );
+
+    // Real non-blank JPEG and WebP gameplay screenshots pass validation and persist cleanly.
+    const revValidNonPng = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/playtest-shot-1.jpg': validJpg,
+      'assets/playtest-shot-2.webp': validWebp,
+    });
+    const accepted = await kernelCall('opendesign_verify', {
+      verifier: 'validate',
+      params: {
+        selfTestReport: {
+          outcome: 'verified',
+          checks: [{ name: 'boot', pass: true }],
+          screenshotPaths: ['assets/playtest-shot-1.jpg', 'assets/playtest-shot-2.webp'],
+        },
+      },
+    }, revValidNonPng);
+    assert.equal(accepted.passed, true);
+    assert.equal(accepted.selfTestVerification.outcome, 'verified');
+    assert.deepEqual(accepted.gameplayScreenshots, ['assets/playtest-shot-1.jpg', 'assets/playtest-shot-2.webp']);
   });
 
   test('listGames, getGameVersions, getDesign, and indexGameAssets honor conversation mount isolation and real Shelf indexing', async () => {

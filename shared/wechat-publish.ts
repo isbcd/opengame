@@ -1,5 +1,160 @@
 export type ConfirmStep = 'account' | 'testers' | 'category' | 'review' | 'filing' | 'release';
 export type StepKey = ConfirmStep | 'appid' | 'key' | 'ip' | 'port' | 'preview' | 'upload';
+
+/** WeChat Mini Game package limits: the main package is capped at 4 MiB, all packages together at 30 MiB. */
+export const WECHAT_MAIN_PACKAGE_LIMIT_BYTES = 4 * 1024 * 1024;
+export const WECHAT_TOTAL_PACKAGE_LIMIT_BYTES = 30 * 1024 * 1024;
+
+/** Root-level files skipped during upload (matching `ignores` passed to miniprogram-ci); excluded from package size. */
+export function isWechatIgnoredUploadFile(relative: string): boolean {
+  return relative === 'port-report.json' || /^mock-[^/]*\.js$/.test(relative);
+}
+
+/** Subpackage roots declared in game.json (`subpackages` / `subPackages`); a root is a folder or a single .js entry file. */
+export function wechatSubpackageRoots(gameJson: unknown): string[] {
+  const config = gameJson && typeof gameJson === 'object' ? gameJson as Record<string, unknown> : {};
+  const list = Array.isArray(config.subpackages) ? config.subpackages : Array.isArray(config.subPackages) ? config.subPackages : [];
+  const roots: string[] = [];
+  for (const entry of list) {
+    const raw = entry && typeof entry === 'object' ? (entry as Record<string, unknown>).root : undefined;
+    if (typeof raw !== 'string') continue;
+    const root = raw.replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+    if (root && !root.split('/').includes('..')) roots.push(root);
+  }
+  return roots;
+}
+
+/**
+ * Common `packOptions.ignore` rules (folder/file/suffix/prefix) from project.config.json, for size estimation only.
+ * glob/regexp rules and `packOptions.include` are not modelled; source estimates never block preview/upload.
+ */
+export type WechatPackIgnore = { type: 'folder' | 'file' | 'suffix' | 'prefix'; value: string };
+
+export function wechatPackIgnores(projectConfig: unknown): WechatPackIgnore[] {
+  const config = projectConfig && typeof projectConfig === 'object' ? projectConfig as Record<string, any> : {};
+  const list = Array.isArray(config.packOptions?.ignore) ? config.packOptions.ignore : [];
+  const rules: WechatPackIgnore[] = [];
+  for (const entry of list) {
+    const type = entry?.type, value = entry?.value;
+    if (!['folder', 'file', 'suffix', 'prefix'].includes(type) || typeof value !== 'string' || !value) continue;
+    rules.push({
+      type,
+      value: type === 'folder' || type === 'file' ? value.replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '') : value,
+    });
+  }
+  return rules;
+}
+
+export function isWechatPackIgnored(relative: string, rules: readonly WechatPackIgnore[]): boolean {
+  return rules.some(({ type, value }) => {
+    const name = relative.slice(relative.lastIndexOf('/') + 1);
+    if (type === 'folder') return relative.startsWith(`${value}/`);
+    if (type === 'file') return relative === value;
+    if (type === 'suffix') return name.toLowerCase().endsWith(value.toLowerCase());
+    return name.toLowerCase().startsWith(value.toLowerCase());
+  });
+}
+
+export function isInWechatSubpackage(relative: string, roots: readonly string[]): boolean {
+  return roots.some(root => relative === root || relative.startsWith(`${root}/`));
+}
+
+export function formatWechatMib(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function wechatPackageSizeWarning(
+  mainPackageBytes: number,
+  totalBytes: number,
+  mainPackageLimitBytes = WECHAT_MAIN_PACKAGE_LIMIT_BYTES,
+  totalLimitBytes = WECHAT_TOTAL_PACKAGE_LIMIT_BYTES,
+): string | null {
+  if (mainPackageBytes > mainPackageLimitBytes) {
+    return `Main package is ${formatWechatMib(mainPackageBytes)}, over the WeChat ${formatWechatMib(mainPackageLimitBytes)} limit; compress assets or move them into subpackages declared in game.json`;
+  }
+  if (totalBytes > totalLimitBytes) {
+    return `All packages total ${formatWechatMib(totalBytes)}, over the WeChat ${formatWechatMib(totalLimitBytes)} limit; compress images and audio`;
+  }
+  return null;
+}
+
+export type WechatPackageMeasurement = {
+  totalBytes: number;
+  mainPackageBytes: number;
+  mainPackageLimitBytes: number;
+  totalLimitBytes: number;
+  subpackageRoots: string[];
+  missingSubpackageEntries: string[];
+  sizeWarning: string | null;
+};
+
+/**
+ * Shared WeChat package measurement used by both local and cloud publish flows.
+ * Excludes upload-ignored helper files (`port-report.json`, `mock-*.js`) and optional `packOptions.ignore` rules,
+ * separates main-package bytes from declared `subpackages` / `subPackages`, and verifies subpackage entries exist.
+ */
+export function measureWechatPackage(input: {
+  files: ReadonlyArray<{ path: string; bytes: number }>;
+  gameJson?: unknown;
+  packIgnoreRules?: readonly WechatPackIgnore[];
+}): WechatPackageMeasurement {
+  const roots = wechatSubpackageRoots(input.gameJson);
+  const rules = input.packIgnoreRules ?? [];
+  const fileSet = new Set<string>();
+  let totalBytes = 0;
+  let mainPackageBytes = 0;
+  for (const file of input.files) {
+    fileSet.add(file.path);
+    if (isWechatIgnoredUploadFile(file.path)) continue;
+    if (rules.length > 0 && isWechatPackIgnored(file.path, rules)) continue;
+    totalBytes += file.bytes;
+    if (!isInWechatSubpackage(file.path, roots)) mainPackageBytes += file.bytes;
+  }
+  const missingSubpackageEntries: string[] = [];
+  for (const subRoot of roots) {
+    const entry = /\.js$/.test(subRoot) ? subRoot : `${subRoot}/game.js`;
+    if (!fileSet.has(entry)) missingSubpackageEntries.push(entry);
+  }
+  return {
+    totalBytes,
+    mainPackageBytes,
+    mainPackageLimitBytes: WECHAT_MAIN_PACKAGE_LIMIT_BYTES,
+    totalLimitBytes: WECHAT_TOTAL_PACKAGE_LIMIT_BYTES,
+    subpackageRoots: roots,
+    missingSubpackageEntries,
+    sizeWarning: wechatPackageSizeWarning(mainPackageBytes, totalBytes),
+  };
+}
+
+/**
+ * Validates `wechat-minigame/port-report.json`.
+ * Requires `smokeTest === "passed"`, and when an optional `files` manifest is recorded, verifies that listed
+ * packaged files still match their recorded byte lengths so stale reports after source edits are rejected.
+ */
+export function verifyWechatPortReport(
+  raw: unknown,
+  files: ReadonlyArray<{ path: string; bytes: number }>,
+  exemptFiles: ReadonlySet<string> = new Set(['opengame-minigame-bridge.js']),
+): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const report = raw as { smokeTest?: unknown; files?: unknown };
+  if (report.smokeTest !== 'passed') return false;
+  if (report.files === undefined) return true;
+  if (!Array.isArray(report.files)) return false;
+  const byPath = new Map<string, number>();
+  for (const file of files) byPath.set(file.path, file.bytes);
+  for (const item of report.files) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const entry = item as { path?: unknown; bytes?: unknown };
+    if (typeof entry.path !== 'string' || !entry.path.trim()) return false;
+    const norm = entry.path.trim().replace(/\\/g, '/').replace(/^wechat-minigame\//, '').replace(/^\.?\/+/, '');
+    if (!norm || isWechatIgnoredUploadFile(norm) || exemptFiles.has(norm)) continue;
+    if (typeof entry.bytes !== 'number' || !Number.isFinite(entry.bytes) || byPath.get(norm) !== entry.bytes) {
+      return false;
+    }
+  }
+  return true;
+}
 export type PublishState = {
   appid?: string;
   confirmed: Partial<Record<ConfirmStep, string>>;
@@ -167,7 +322,17 @@ export function updateManualSteps(state: PublishState, input: WechatAction, now:
 }
 
 export type WechatProjectStatus = {
-  exists: boolean; hasGameJs: boolean; hasGameJson: boolean; totalBytes: number; mainPackageLimitBytes: number; portReady: boolean;
+  exists: boolean;
+  hasGameJs: boolean;
+  hasGameJson: boolean;
+  totalBytes: number;
+  mainPackageLimitBytes: number;
+  portReady: boolean;
+  mainPackageBytes?: number;
+  totalLimitBytes?: number;
+  subpackageRoots?: string[];
+  missingSubpackageEntries?: string[];
+  sizeWarning?: string | null;
 };
 
 export function wechatPublishStatus(id: string, state: PublishState, project: WechatProjectStatus,
@@ -200,8 +365,19 @@ export function wechatPublishStatus(id: string, state: PublishState, project: We
   return {
     guidance: deriveWechatGuidance({ gameId: id, current, keyRejected, ipCheck: state.ipCheck, upload: state.upload, nextVersion }),
     gameId: id, appid: state.appid ?? null, hasKey, keyRejected,
-    project: { exists: project.exists, hasGameJs: project.hasGameJs, hasGameJson: project.hasGameJson,
-      totalBytes: project.totalBytes, mainPackageLimitBytes: project.mainPackageLimitBytes, portReady: project.portReady },
+    project: {
+      exists: project.exists,
+      hasGameJs: project.hasGameJs,
+      hasGameJson: project.hasGameJson,
+      totalBytes: project.totalBytes,
+      mainPackageLimitBytes: project.mainPackageLimitBytes,
+      portReady: project.portReady,
+      ...(project.mainPackageBytes !== undefined ? { mainPackageBytes: project.mainPackageBytes } : {}),
+      ...(project.totalLimitBytes !== undefined ? { totalLimitBytes: project.totalLimitBytes } : {}),
+      ...(project.subpackageRoots !== undefined ? { subpackageRoots: project.subpackageRoots } : {}),
+      ...(project.missingSubpackageEntries !== undefined ? { missingSubpackageEntries: project.missingSubpackageEntries } : {}),
+      ...(project.sizeWarning !== undefined ? { sizeWarning: project.sizeWarning } : {}),
+    },
     steps, current, ...(adsConfig ? { adsConfig } : {}),
     ipCheck: state.ipCheck ?? null, preview: state.preview ? { createdAt: state.preview.createdAt, qrcodeUrl: previewUrl(id) } : null,
     upload: state.upload ?? null, uploadedVersion: state.uploadedVersion ?? null, nextVersion,
