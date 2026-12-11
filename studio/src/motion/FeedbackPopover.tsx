@@ -128,11 +128,14 @@ export interface FeedbackPopoverProps {
   onSubmitFeedback?: (payload: FeedbackSubmissionPayload) => Promise<void> | void;
   /** Optional initial contact (e.g. signed-in account email). */
   defaultContact?: string;
+  /** Tooltip placement for top-bar vs. bottom-docked triggers. */
+  tooltipSide?: 'top' | 'bottom';
 }
 
 export function FeedbackPopover({
   onSubmitFeedback,
   defaultContact = '',
+  tooltipSide = 'bottom',
 }: FeedbackPopoverProps = {}) {
   const { locale } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -392,7 +395,7 @@ export function FeedbackPopover({
 
   return (
     <>
-      <Tooltip label={copy.triggerLabel} side="bottom">
+      <Tooltip label={copy.triggerLabel} side={tooltipSide}>
         <IconButton
           variant="ghost"
           type="button"

@@ -1694,6 +1694,7 @@ export function AppSidebar({
           />
         </div>
         <div className="om-app-sidebar-links">
+          <FeedbackPopover tooltipSide="top" />
           <CommunityLink />
           <GitHubLink />
         </div>
