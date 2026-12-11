@@ -159,7 +159,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           />
         ))}
       </HorizontalRail>
-      <HomeModelGrid active={active} showCampaign={showCampaignHero && heroRenderedExternally} yearEnd={heroRenderedExternally} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
+      <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );
 }

@@ -133,7 +133,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
 /**
  * Each featured model opens its compatible editor. The account variant takes precedence when runnable.
  */
-export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireCampaign, onMarkCheckoutReturn, onNavigate }: {
+export function HomeModelGrid({ active, showCampaign, yearEnd = true, onExpireCampaign, onMarkCheckoutReturn, onNavigate }: {
   active: boolean;
   showCampaign: boolean;
   yearEnd?: boolean;

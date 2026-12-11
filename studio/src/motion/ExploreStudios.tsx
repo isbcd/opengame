@@ -48,6 +48,7 @@ import { skillCategoryId } from './pageTracking';
 import { optionId, send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { queueSuperAgentHandoff } from './superAgentHandoff';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
@@ -804,6 +805,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const knownCloudGuest = useIsKnownCloudGuest();
   const isExploreHome = !community && !props.filters.medium;
+  const showArcadeYearEndHero = showYearEndHero && gamesEnabled;
   const openGame = (gameId?: string, view?: 'templates' | 'news') => {
     if (props.onOpenGameStudio) props.onOpenGameStudio(gameId, view);
     else { const studio = findTechniqueStudio('game'); if (studio) props.onChooseStudio(studio); }
@@ -815,16 +817,38 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
     </main>;
   }
   return <main className="om-explore" data-home-landing={isExploreHome || undefined}>
-    {showYearEndHero && (
+    {showArcadeYearEndHero && (
       <ExploreYearEndArcadeHero
         active={props.active}
         onExpire={expireHeroCampaign}
         onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
         onStartGame={props.onBuildGameInSuperAgent}
+        onSubmitCloudBrief={handoff => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'composer',
+              element: 'try_prompt',
+              option_value: sanitizeSnakeEnum(handoff.mode ?? 'agent'),
+              nav_target: 'home',
+            },
+            { studio: 'super_agent' },
+          );
+          send('ui_click', {
+            page_name: 'explore',
+            area: 'explore_featured',
+            element: 'open_studio',
+            ...slugField('studio_id', handoff.mode ?? 'agent'),
+            nav_target: 'super-agent',
+          });
+          queueSuperAgentHandoff(handoff);
+          if (props.onOpenAgent) props.onOpenAgent();
+          else props.onBuildGameInSuperAgent?.();
+        }}
         onOpenGameStudio={() => openGame()}
       />
     )}
-    {isExploreHome && showYearEndHero && (
+    {isExploreHome && showArcadeYearEndHero && (
       <div className="om-discovery-page om-home-editorial-band">
         <header className="om-discovery-heading om-discovery-heading-compact">
           <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
@@ -840,7 +864,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         />
       </div>
     )}
-    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
+    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
       onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}

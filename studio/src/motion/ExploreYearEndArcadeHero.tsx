@@ -36,7 +36,11 @@ import {
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
+import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
+import { homeBriefHandoff } from './superAgentHandoff';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 
 const WIPE_DELAY_MS = 1420;
 const UI_REVEAL_DELAY_MS = 1540;
@@ -369,15 +373,19 @@ export function ExploreYearEndArcadeHero({
   onExpire,
   onMarkCheckoutReturn,
   onStartGame,
+  onSubmitCloudBrief,
   onOpenGameStudio,
 }: {
   active?: boolean;
   onExpire?: () => void;
   onMarkCheckoutReturn?: (entryId: string) => void;
   onStartGame?: (prompt?: string) => void;
+  onSubmitCloudBrief?: (handoff: SuperAgentHandoffPayload) => void;
   onOpenGameStudio?: () => void;
 } = {}) {
   const { locale, t } = useI18n();
+  const cloud = useCloudDisklessMode();
+  const chrome = useOptionalWorkspaceChrome();
   const script = locale.startsWith('zh') ? 'zh' : (locale === 'ja' || locale === 'ko') ? 'cjk' : 'latin';
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const [startedInstant] = useState(() => (
@@ -397,7 +405,11 @@ export function ExploreYearEndArcadeHero({
   const [hasSwitchedChannel, setHasSwitchedChannel] = useState(false);
   const [crtHovered, setCrtHovered] = useState(false);
   const [promptFocused, setPromptFocused] = useState(false);
-  const [promptValue, setPromptValue] = useState('');
+  const [promptValue, setPromptValue] = useState(() => {
+    const pending = cloud ? readAuthPendingDraft() : null;
+    return isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '')
+      ? pending?.instruction ?? '' : '';
+  });
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [emptyNudge, setEmptyNudge] = useState(false);
 
@@ -607,7 +619,6 @@ export function ExploreYearEndArcadeHero({
     }
   }, []);
 
-  const cloud = useCloudDisklessMode();
   const localMarkHeroCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_hero', undefined, {
     enabled: !onMarkCheckoutReturn,
   });
@@ -633,7 +644,9 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, {
+    persistAuthContext: true,
+  });
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
@@ -876,8 +889,13 @@ export function ExploreYearEndArcadeHero({
   const handleRemixEasterEgg = useCallback(() => {
     setEasterEggActive(false);
     const prompt = t('Build a retro neon maze chomp arcade game with glowing purple walls, power orbs, and chasing pixel drones');
+    if (cloud && chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
+      setPromptValue(prompt);
+      chrome.startGuestSignIn({ action: 'create_brief', instruction: prompt });
+      return;
+    }
     onStartGame?.(prompt);
-  }, [onStartGame, t]);
+  }, [chrome, cloud, onStartGame, t]);
 
   useEffect(() => {
     if (!active) setIdeasOpen(false);
@@ -933,9 +951,14 @@ export function ExploreYearEndArcadeHero({
   const handleSelectStarterIdea = useCallback((prompt: string) => {
     setIdeasOpen(false);
     setEmptyNudge(false);
+    if (cloud && chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
+      setPromptValue(prompt);
+      chrome.startGuestSignIn({ action: 'create_brief', instruction: prompt });
+      return;
+    }
     setPromptValue('');
     onStartGame?.(prompt);
-  }, [onStartGame]);
+  }, [chrome, cloud, onStartGame]);
 
   const handleSurpriseIdea = useCallback(() => {
     const count = HERO_SURPRISE_PROMPT_KEYS.length;
@@ -970,6 +993,23 @@ export function ExploreYearEndArcadeHero({
     }
     setIdeasOpen(false);
     setEmptyNudge(false);
+    if (cloud) {
+      if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
+        chrome.startGuestSignIn({ action: 'create_brief', instruction: promptValue });
+        return;
+      }
+      const pending = readAuthPendingDraft();
+      const saved = isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '') ? pending : null;
+      if (saved) clearAuthPendingDraft();
+      setPromptValue('');
+      const handoff = homeBriefHandoff(trimmed, saved?.instruction?.trim() === trimmed ? saved.idempotencyKey : crypto.randomUUID());
+      if (onSubmitCloudBrief) {
+        onSubmitCloudBrief(handoff);
+      } else {
+        onStartGame?.(trimmed);
+      }
+      return;
+    }
     setPromptValue('');
     onStartGame?.(trimmed);
   };
