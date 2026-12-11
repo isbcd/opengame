@@ -1,6 +1,6 @@
 /**
- * Shared Studio parameter linkage helpers backed by `@powerformer-internal/media-sdk/capabilities`
- * and `shared/generation-options.ts`.
+ * Shared Studio parameter linkage helpers backed directly by `@powerformer-internal/media-sdk/capabilities`
+ * (Vite-bundled into Studio static assets, keeping `shared/` free of internal private package imports).
  *
  * Single source of truth for parameter updates across:
  *   - `GenerationParameters.tsx` (AssetComposer / Image & Video Studios)
@@ -8,12 +8,50 @@
  *   - `super-agent/modelParams.ts` (Super Agent & ModelParameterPills)
  */
 
+import {
+  compatibleImageResolutions as sdkCompatibleImageResolutions,
+  normalizeMediaModel,
+  type NormalizedMediaModel,
+} from '@powerformer-internal/media-sdk/capabilities';
+import type { MediaModelKind } from '@powerformer-internal/media-sdk/types';
+import { isSfxModel, isSpeechModel } from '../../../shared/audio-kind';
 import type { Model } from '../../../shared/gateway';
 import {
   compatibleImageResolutions,
-  toNormalizedOpenDesignModel,
   type GenerationOption,
 } from '../../../shared/generation-options';
+import { isOpenDesignProvider } from './imageMenuModels';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+function amrKindForModel(model: Model): MediaModelKind {
+  if (model.modality === 'image') return 'image';
+  if (model.modality === 'video') return 'video';
+  if (model.modality === 'audio') {
+    if (isSpeechModel(model)) return 'audio_speech';
+    if (isSfxModel(model)) return 'audio_sound_effects';
+    return 'audio_music';
+  }
+  return model.modality;
+}
+
+/**
+ * Normalize an OpenDesign Cloud/account `Model` through `@powerformer-internal/media-sdk/capabilities`
+ * using live `model.nativeOptions` (`snapshot: false` avoids bleeding unrequested baked-in fields).
+ */
+export function normalizeStudioOpenDesignModel(model: Model): NormalizedMediaModel | undefined {
+  if (!isOpenDesignProvider(model.provider)) return undefined;
+  return normalizeMediaModel(
+    {
+      model: model.modelId,
+      kind: amrKindForModel(model),
+      enabled: true,
+      capabilities: isRecord(model.nativeOptions) ? model.nativeOptions : {},
+    },
+    { snapshot: false },
+  );
+}
 
 export type ApplyGenerationOptionChangeOptions = {
   readonly hasInputImage?: boolean;
@@ -55,7 +93,17 @@ export function applyGenerationOptionChange(
     const effectiveRatio = isUnset
       ? (fallbackAspectRatio ?? model.defaults?.aspect_ratio)
       : nextValue;
-    const allowed = compatibleImageResolutions(model, effectiveRatio, hasInputImage);
+    const normalized = normalizeStudioOpenDesignModel(model);
+    const sdkAllowed = normalized && typeof effectiveRatio === 'string' && effectiveRatio.trim()
+      ? sdkCompatibleImageResolutions(
+          normalized,
+          effectiveRatio.trim(),
+          hasInputImage ? 'edit' : 'generate',
+        )
+      : undefined;
+    const allowed = sdkAllowed && sdkAllowed.length > 0
+      ? sdkAllowed
+      : compatibleImageResolutions(model, effectiveRatio, hasInputImage);
     if (allowed && typeof values.resolution === 'string' && !allowed.includes(values.resolution)) {
       delete values.resolution;
     }
@@ -74,7 +122,7 @@ export function modelPromptMaxLength(model: Model | undefined, fallback: number)
     return liveLimit;
   }
   if (model) {
-    const sdkLimit = toNormalizedOpenDesignModel(model)?.inputs.maxPromptLength;
+    const sdkLimit = normalizeStudioOpenDesignModel(model)?.inputs.maxPromptLength;
     if (typeof sdkLimit === 'number' && Number.isFinite(sdkLimit) && sdkLimit > 0) {
       return sdkLimit;
     }

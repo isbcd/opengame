@@ -52,7 +52,6 @@ import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
-import { formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
 import { newCampaignEntryId } from './campaignAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
@@ -1070,18 +1069,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
-  const mergedEstimateParameters = useMemo(
-    () => ({ ...activeDefaultValues, ...parameters.values }),
-    [activeDefaultValues, parameters.values],
-  );
-  const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
-    active: active && !hostedGuest && !accountNotIncluded && Boolean(selected),
-    model: selected,
-    parameters: mergedEstimateParameters,
-    prompt: draft.prompt,
-    referenceCount: draft.references.length,
-  });
-  const estimatedCreditsBadge = formatEstimatedCreditsBadge(sdkEstimate, showStudioBatch ? batchCount : 1);
   const generate = hostedGuest ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
     disabled={busy || uploadingReferences} onClick={() => void signInToGenerate()}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(featureRule?.actionLabel ?? kind.action)}
@@ -1089,7 +1076,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </Button> : !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    data-estimated-credits={estimatedCreditsBadge}
     disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
     {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}

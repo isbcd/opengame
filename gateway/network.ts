@@ -250,10 +250,20 @@ export function isTransientNetworkError(error: unknown): boolean {
   const status = (error as { status?: number })?.status;
   if (status !== undefined) return false;
   const cause = (error as { cause?: { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } })?.cause;
-  const code = String((error as { code?: unknown })?.code ?? cause?.code ?? cause?.cause?.code ?? '');
-  if (code === 'WORKSPACE_LOCK_TIMEOUT' || code === 'PROCESS_LOCK_TIMEOUT') return false;
-  if (TRANSIENT_NETWORK_CODE.test(code) || TRANSIENT_TLS_CODE.test(code)) return true;
-  if (code && PERMANENT_TRANSPORT_CODE.test(code)) return false;
+  const codes = [
+    (error as { code?: unknown })?.code,
+    cause?.code,
+    cause?.cause?.code,
+  ].filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+  if (codes.some(code => code === 'WORKSPACE_LOCK_TIMEOUT' || code === 'PROCESS_LOCK_TIMEOUT')) return false;
+  if (codes.some(code => TRANSIENT_NETWORK_CODE.test(code) || TRANSIENT_TLS_CODE.test(code))) return true;
+  if (codes.some(code => PERMANENT_TRANSPORT_CODE.test(code))) return false;
+  if (
+    (error as { code?: unknown })?.code === 'network_error' &&
+    (error as { retryable?: unknown })?.retryable === true
+  ) {
+    return true;
+  }
   const messages = [(error as Error)?.message, cause?.message, cause?.cause?.message];
   const combined = messages.map(m => String(m ?? '')).join(' ');
   return (error as Error)?.name === 'TimeoutError'

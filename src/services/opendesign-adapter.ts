@@ -498,7 +498,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     // Bridge fetcher: internal API calls use `this.fetcher` (with `wrapFetcher` tracing + SSRF pinning);
     // presigned storage PUTs use `this.rawFetcher` (ZERO correlation/auth headers);
     // cross-origin credential-free media GETs use `this.mediaStreamer`.
-    const sdkFetcher: typeof fetch = async (input, init = {}) => {
+    const sdkFetcher: typeof fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const method = (init.method ?? 'GET').toUpperCase();
       if (method === 'PUT') {

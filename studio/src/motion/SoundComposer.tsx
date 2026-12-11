@@ -42,7 +42,6 @@ import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPi
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { formatEstimatedCreditsBadge, useOpenGameMediaEstimate } from './mediaSdkClient';
 import { modelPromptMaxLength } from './parameterLinkage';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -273,14 +272,6 @@ export function SoundComposer({
   const promptReady = Boolean(draft.prompt.trim()) || !promptRequired;
   const referencesReady = draft.references.length >= minReferences && (maxReferences === 0 || draft.references.length <= maxReferences);
   const canSubmit = !busy && (cloudGuestSubmit || cloudFreeUpgradeSubmit || Boolean(selected && promptReady && referencesReady));
-  const { estimate: sdkEstimate } = useOpenGameMediaEstimate({
-    active: active && !cloudGuestSubmit && !cloudFreeUpgradeSubmit && !accountNotIncluded && Boolean(selected),
-    model: selected,
-    parameters: parameters.values,
-    prompt: draft.prompt,
-    referenceCount: draft.references.length,
-  });
-  const estimatedCreditsBadge = formatEstimatedCreditsBadge(sdkEstimate);
 
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
@@ -975,7 +966,6 @@ export function SoundComposer({
           variant="plain"
           className="om-button om-creation-submit-button"
           data-primary
-          data-estimated-credits={estimatedCreditsBadge}
           disabled={!canSubmit}
           onClick={() => void submitOrSignIn()}
         >

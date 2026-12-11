@@ -153,11 +153,10 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
 
     function Probe() {
       const { estimate } = useOpenGameMediaEstimate({
-        active: true,
+        enabled: true,
         model: seedreamModel,
         parameters: { aspect_ratio: '1:1', resolution: '1K' },
         client,
-        forceEnable: true,
       });
       return <span data-testid="badge">{formatEstimatedCreditsBadge(estimate, 2) ?? ''}</span>;
     }
@@ -186,11 +185,10 @@ describe('mediaSdkClient full-stack frontend bridge', () => {
 
     function InactiveProbe() {
       const { estimate } = useOpenGameMediaEstimate({
-        active: false,
+        enabled: false,
         model: seedreamModel,
         parameters: { aspect_ratio: '1:1', resolution: '1K' },
         client,
-        forceEnable: true,
       });
       return <span data-testid="badge">{formatEstimatedCreditsBadge(estimate) ?? ''}</span>;
     }

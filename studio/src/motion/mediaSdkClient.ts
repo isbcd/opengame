@@ -120,15 +120,17 @@ export function formatEstimatedCreditsBadge(estimate: MediaFrontendEstimateRespo
 }
 
 export function useOpenGameMediaEstimate(input: {
-  readonly active: boolean;
+  /**
+   * Callers must explicitly enable pre-flight credit estimation only when running against
+   * a Cloud BFF that mounts `/motion-api/media-sdk/estimate` and when an estimate UI is visible.
+   */
+  readonly enabled: boolean;
   readonly model?: Model;
   readonly parameters?: Record<string, unknown>;
   readonly prompt?: string;
   readonly referenceCount?: number;
   readonly client?: MediaFrontendClient;
-  readonly forceEnable?: boolean;
 }) {
-  const isVitest = Boolean((import.meta as { env?: { VITEST?: unknown } }).env?.VITEST);
   const request = useMemo(
     () => buildOpenGameEstimateRequest({
       model: input.model,
@@ -138,7 +140,7 @@ export function useOpenGameMediaEstimate(input: {
     }),
     [input.model, input.parameters, input.prompt, input.referenceCount],
   );
-  const enabled = Boolean(input.active && request && (input.forceEnable || !isVitest));
+  const enabled = Boolean(input.enabled && request);
   const client = input.client ?? getOpenGameMediaSdkClient();
   return useMediaEstimate({
     client,

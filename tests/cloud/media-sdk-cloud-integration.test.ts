@@ -651,15 +651,65 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
     );
   });
 
-  it('Hono /motion-api/media-sdk BFF mount forwards multi-tenant estimate fields and enforces multi-pod fail-closed workspace isolation', async () => {
+  it('retries wrapped transient transport drops (ECONNRESET / ETIMEDOUT) across catalog reads and task polling', async () => {
+    let listAttempts = 0;
+    let pollAttempts = 0;
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 's2s-secret',
+      retryBaseDelayMs: 1,
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.includes('/api/v1/media/models')) {
+          listAttempts += 1;
+          if (listAttempts === 1) {
+            throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+          }
+          return Response.json({
+            models: [{ model: 'seedream-5.5', label: 'Seedream 5.5', kind: 'image', enabled: true }],
+          });
+        }
+        if (url.includes('/api/v1/media/images/tasks/mit_retry_1')) {
+          pollAttempts += 1;
+          if (pollAttempts === 1) {
+            throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+          }
+          return Response.json({ task_id: 'mit_retry_1', status: 'running' });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    const ctx = { workspaceId: 'ws-retry', externalWorkspaceId: 'ext-ws-retry' };
+    const models = await gateway.listMediaModels(ctx);
+    assert.equal(listAttempts, 2);
+    assert.equal(models.length, 1);
+    assert.equal(models[0].modelId, 'seedream-5.5');
+
+    const polled = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_retry_1' });
+    assert.equal(pollAttempts, 2);
+    assert.equal(polled.status, 'running');
+  });
+
+  it('Hono /motion-api/media-sdk BFF mount exposes only read-only query routes with assets:read scope and blocks mutation bypasses', async () => {
     const sharedCache = createMemoryCache();
     const estimateBodies: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = [];
+    let taskSubmitHits = 0;
     const fetcher: typeof fetch = async (input, init = {}) => {
       const url = String(input);
       const headers: Record<string, string> = {};
       new Headers(init.headers).forEach((v, k) => {
         headers[k.toLowerCase()] = v;
       });
+      if (url.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [{ model: 'seedream-5.5', label: 'Seedream 5.5', kind: 'image', enabled: true }],
+        });
+      }
+      if (url.includes('/api/v1/media/voices')) {
+        return Response.json({ voices: [{ voice_id: 'v1', name: 'V1' }] });
+      }
       if (url.endsWith('/api/v1/media/pricing/estimate')) {
         estimateBodies.push({
           body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>,
@@ -668,15 +718,13 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
         return Response.json({ credits: 200, exact: true, is_estimate: false });
       }
       if (url.endsWith('/api/v1/media/images/generations')) {
-        return Response.json({ task_id: 'mit_cloud_bff_1' }, { status: 202 });
-      }
-      if (url.endsWith('/api/v1/media/images/tasks/mit_cloud_bff_1')) {
-        return Response.json({ task_id: 'mit_cloud_bff_1', status: 'running' });
+        taskSubmitHits += 1;
+        return Response.json({ task_id: 'mit_should_never_happen' }, { status: 202 });
       }
       return new Response(null, { status: 404 });
     };
 
-    const makePodApp = (getWorkspace: () => string) => {
+    const makePodApp = (getAuth: () => { workspaceId: string; scopes: string[] }) => {
       const gw = new OpenDesignModelGateway({
         apiUrl: 'https://amr.example.test',
         linkUrl: 'https://link.example.test',
@@ -686,14 +734,14 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
       });
       const app = new Hono<AuthEnv>();
       app.use('/motion-api/media-sdk/*', async (c, next) => {
-        const ws = getWorkspace();
+        const { workspaceId: ws, scopes } = getAuth();
         c.set('auth', {
           userId: `user-${ws}`,
           workspaceId: ws,
           externalWorkspaceId: `ext-${ws}`,
           externalUserId: `ext-u-${ws}`,
-          role: 'owner',
-          scopes: ['media:write', 'media:read'],
+          role: 'viewer',
+          scopes,
         } as unknown as AuthEnv['Variables']['auth']);
         await next();
       });
@@ -704,10 +752,10 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
       return app;
     };
 
-    let activeWorkspace = 'ws-tenant-a';
-    const podA = makePodApp(() => activeWorkspace);
-    const podB = makePodApp(() => activeWorkspace);
+    let currentAuth = { workspaceId: 'ws-tenant-a', scopes: ['assets:read'] };
+    const podA = makePodApp(() => currentAuth);
 
+    // 1. Read-only /estimate, /models, /voices succeed with assets:read and set private no-store cache headers
     const estRes = await podA.request('https://cloud.test/motion-api/media-sdk/estimate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -719,6 +767,8 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
       }),
     });
     assert.equal(estRes.status, 200);
+    assert.equal(estRes.headers.get('cache-control'), 'private, no-store');
+    assert.equal(estRes.headers.get('vary'), 'Cookie, Authorization');
     assert.deepEqual(await estRes.json(), { credits: 200, exact: true, isEstimate: false, range: false });
     assert.equal(estimateBodies[0].body.operation, 'edits');
     assert.equal(estimateBodies[0].body.size, '2K');
@@ -728,35 +778,49 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
     assert.equal(estimateBodies[0].headers['x-vela-workspace-id'], 'ext-ws-tenant-a');
     assert.equal(estimateBodies[0].headers['authorization'], undefined);
 
-    // 1. Submit as tenant A on Pod A (persists ownership into shared Redis cache)
+    const modelsRes = await podA.request('https://cloud.test/motion-api/media-sdk/models');
+    assert.equal(modelsRes.status, 200);
+    assert.equal(modelsRes.headers.get('cache-control'), 'private, no-store');
+
+    const voicesRes = await podA.request('https://cloud.test/motion-api/media-sdk/voices');
+    assert.equal(voicesRes.status, 200);
+
+    // 2. Missing assets:read scope (e.g. projects:read only PAT) is rejected with 403 FORBIDDEN
+    currentAuth = { workspaceId: 'ws-tenant-a', scopes: ['projects:read'] };
+    const noScopeEst = await podA.request('https://cloud.test/motion-api/media-sdk/estimate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'seedream-5.5', size: '1K' }),
+    });
+    assert.equal(noScopeEst.status, 403);
+    const noScopeModels = await podA.request('https://cloud.test/motion-api/media-sdk/models');
+    assert.equal(noScopeModels.status, 403);
+
+    // 3. Direct task / upload mutation routes are disabled (404) so paid generation cannot bypass /motion-api/models/generate
+    currentAuth = { workspaceId: 'ws-tenant-a', scopes: ['assets:read', 'media:generate'] };
     const submitRes = await podA.request('https://cloud.test/motion-api/media-sdk/tasks', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ modality: 'image', model: 'seedream-5.5', prompt: 'hello' }),
+      body: JSON.stringify({ modality: 'image', model: 'seedream-5.5', prompt: 'bypass attempt' }),
     });
-    assert.equal(submitRes.status, 202);
+    assert.equal(submitRes.status, 404);
+    assert.equal(taskSubmitHits, 0);
 
-    // 2. Peer Pod B allows tenant A via shared Redis cache
-    const sameTenantPeerRes = await podB.request(
-      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_cloud_bff_1',
-    );
-    assert.equal(sameTenantPeerRes.status, 200);
+    const uploadRes = await podA.request('https://cloud.test/motion-api/media-sdk/uploads', {
+      method: 'POST',
+      body: new FormData(),
+    });
+    assert.equal(uploadRes.status, 404);
 
-    // 3. Peer Pod B rejects tenant B with 403 forbidden
-    activeWorkspace = 'ws-tenant-b';
-    const crossTenantRes = await podB.request(
-      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_cloud_bff_1',
-    );
-    assert.equal(crossTenantRes.status, 403);
+    const pollRes = await podA.request('https://cloud.test/motion-api/media-sdk/tasks/image/mit_any');
+    assert.equal(pollRes.status, 404);
 
-    // 4. Fail-closed: unknown / unregistered taskId is rejected with 403 forbidden
-    activeWorkspace = 'ws-tenant-a';
-    const unknownTaskRes = await podB.request(
-      'https://cloud.test/motion-api/media-sdk/tasks/image/mit_never_registered',
-    );
-    assert.equal(unknownTaskRes.status, 403);
+    const cancelRes = await podA.request('https://cloud.test/motion-api/media-sdk/tasks/image/mit_any', {
+      method: 'DELETE',
+    });
+    assert.equal(cancelRes.status, 404);
 
-    // 5. Dev Bearer mode: must NOT inject internal workspaceId into X-Vela-Workspace-Id
+    // 4. Dev Bearer mode: must NOT inject internal workspaceId into X-Vela-Workspace-Id
     const bearerHeadersSeen: Array<Record<string, string>> = [];
     const bearerGw = new OpenDesignModelGateway({
       apiUrl: 'https://amr.example.test',
@@ -778,7 +842,7 @@ describe('Cloud OpenDesignModelGateway (@powerformer-internal/media-sdk integrat
         userId: 'dev-user-1',
         workspaceId: 'local-internal-db-uuid',
         role: 'owner',
-        scopes: ['media:write', 'media:read'],
+        scopes: ['assets:read'],
       } as unknown as AuthEnv['Variables']['auth']);
       await next();
     });

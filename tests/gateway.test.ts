@@ -16,7 +16,7 @@ import { transport } from './http.ts';
 import { ModelGateway, DEFAULT_MAX_QUEUE_DEPTH, gatewayFor } from '../gateway/service.ts';
 import { compatibleProvider, COMPATIBLE_IMAGE_TIMEOUT_MS } from '../gateway/compatible.ts';
 import { classifyModel, discoverModels, normalizeModels } from '../gateway/catalog.ts';
-import { apiJson, downloadMedia, isPublicAddress, mediaType, providerOrigin, publicProviderFetch, resolvePublicAddresses, resolveSafeMediaRedirectUrl, streamMedia, type Fetcher } from '../gateway/network.ts';
+import { apiJson, downloadMedia, isPublicAddress, isTransientNetworkError, mediaType, providerOrigin, publicProviderFetch, resolvePublicAddresses, resolveSafeMediaRedirectUrl, streamMedia, type Fetcher } from '../gateway/network.ts';
 import { publicBrandAddress, brandWebsite } from '../gateway/brand-network.ts';
 import { callTool } from '../mcp.ts';
 import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
@@ -525,6 +525,36 @@ test('publicProviderFetch streams Web ReadableStream, Blob, and ArrayBuffer requ
     /client upload aborted/,
   );
   assert.ok(destroyedErrors.some(err => /client upload aborted/.test(err.message)));
+});
+
+test('isTransientNetworkError inspects wrapped cause codes (e.g. MediaSdkError wrapping ECONNRESET) without retrying permanent TLS errors', () => {
+  const wrappedReset = Object.assign(new Error('OpenDesign Media API network error: read ECONNRESET'), {
+    code: 'network_error',
+    retryable: true,
+    cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+  });
+  assert.equal(isTransientNetworkError(wrappedReset), true);
+
+  const wrappedDns = Object.assign(new Error('OpenDesign Media API network error: getaddrinfo EAI_AGAIN'), {
+    code: 'network_error',
+    retryable: false,
+    cause: Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' }),
+  });
+  assert.equal(isTransientNetworkError(wrappedDns), true);
+
+  const wrappedTlsCert = Object.assign(new Error('OpenDesign Media API network error: certificate has expired'), {
+    code: 'network_error',
+    retryable: true,
+    cause: Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }),
+  });
+  assert.equal(isTransientNetworkError(wrappedTlsCert), false);
+
+  const wrappedTlsAltname = Object.assign(new Error('OpenDesign Media API network error: hostname mismatch'), {
+    code: 'network_error',
+    retryable: false,
+    cause: Object.assign(new Error('hostname mismatch'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }),
+  });
+  assert.equal(isTransientNetworkError(wrappedTlsAltname), false);
 });
 
 test('JSON reader honors per-request size limits', async () => {
