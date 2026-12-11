@@ -393,7 +393,7 @@ describe('GameRemixPanel', () => {
     const onMakeMine = vi.fn();
     show({ onMakeMine, drawWithAgent: true });
     await askForHero();
-    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /), 'hero');
     expect(getRemixState().agentEdits['gold-miner']).toBeUndefined();
     click(q('remix-make-mine'));
     expect(onMakeMine).toHaveBeenLastCalledWith();
@@ -406,13 +406,13 @@ describe('GameRemixPanel', () => {
     expect((q('remix-theme-generate') as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { q('remix-theme-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
     expect(onMakeMine).toHaveBeenCalledTimes(1);
-    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new theme for this game with AI.');
+    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new theme for this game with AI.', 'theme');
 
     await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
     expect((q('remix-hero-generate') as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
     expect(onMakeMine).toHaveBeenCalledTimes(2);
-    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new hero for this game with AI.');
+    expect(onMakeMine).toHaveBeenLastCalledWith('Draw a new hero for this game with AI.', 'hero');
   });
 
   it.each([
@@ -428,7 +428,7 @@ describe('GameRemixPanel', () => {
     if (described) click(all(`remix-${kind}-example`)[0]);
     await act(async () => q(`remix-${kind}-generate`)!.click());
     const prompt = `Draw a new ${kind} for this game with AI${described ? `: ${description}` : '.'}`;
-    expect(onMakeMine).toHaveBeenCalledExactlyOnceWith(prompt);
+    expect(onMakeMine).toHaveBeenCalledExactlyOnceWith(prompt, kind);
     expect(vi.mocked(reportGameRemixClick).mock.calls.filter(([event]) => event === `${kind}_ai_generate`))
       .toEqual([[`${kind}_ai_generate`, base.gameId, described ? 'agent_described' : 'agent']]);
   });

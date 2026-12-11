@@ -12,10 +12,10 @@ import { useI18n } from '../i18n/I18n';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { gameApi, isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalog';
 import {
-  allParams, baseSkinId, buildRemixCustomization, defaultSelection, flushPendingRemixSaves, hasPendingRemixSaves,
+  agentDrawSelection, allParams, baseSkinId, buildRemixCustomization, defaultSelection, flushPendingRemixSaves, hasPendingRemixSaves,
   getRemixState, hydrateGameCopyFromServer, isOriginalSelection, lookFor, persistGameCopy, playQuery, readRemixSpec, remixEditRevision,
   remixSaveAttempt, remixTemplateFor, setAiThemeThumb, setPendingMakeMine, setSkinSelection, updateGameCopy,
-  useRemixState, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
+  useRemixState, type GameRemixEvent, type RemixDrawKind, type GameSkinSelection, type GameSkinTemplate,
 } from '../motion/game/gameSkins';
 import { REMIX_HOST_QUERY_PARAM } from '../../../shared/game-remix-inject';
 import { partFit } from '../motion/game/themeDrawing';
@@ -390,12 +390,12 @@ export function GameRemixHost({
   }, [cloud, copy, gameId, metadata, template]);
 
   // `firstPrompt`: a request for the copy's Agent (AI drawing from the trial); across sign-in it waits with the pick.
-  const runMakeMine = useCallback(async (firstPrompt?: string) => {
+  const runMakeMine = useCallback(async (firstPrompt?: string, draw?: RemixDrawKind | null) => {
     if (!template || !selection || !onMakeMine || replayBlocked) return;
     setMakeState('busy');
     setPendingMakeMine(null);
     try {
-      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt);
+      const created = await onMakeMine(buildRemixCustomization(template, firstPrompt ? agentDrawSelection(template, selection, draw) : selection), firstPrompt);
       setMakeState(created === null ? 'error' : 'idle');
     } catch {
       setMakeState('error');
@@ -407,18 +407,18 @@ export function GameRemixHost({
     if (!pendingHere || makeState === 'busy' || replayBlocked || replayGuard.discovering) return;
     if (signedIn) {
       setResumed(true);
-      void runMakeMine(remix.pendingFirstPrompt ?? undefined);
+      void runMakeMine(remix.pendingFirstPrompt ?? undefined, remix.pendingDrawKind);
       return;
     }
     const timer = window.setInterval(() => {
       if (!forcedSignedOut && (getCachedCloudDisklessMode() ? getCloudAuthHint() === 'authenticated' : getMotionSignedIn() === true)) {
         window.clearInterval(timer);
         setResumed(true);
-        void runMakeMine(getRemixState().pendingFirstPrompt ?? undefined);
+        void runMakeMine(getRemixState().pendingFirstPrompt ?? undefined, getRemixState().pendingDrawKind);
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [forcedSignedOut, makeState, pendingHere, remix.pendingFirstPrompt, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
+  }, [forcedSignedOut, makeState, pendingHere, remix.pendingDrawKind, remix.pendingFirstPrompt, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
 
   const touchedNow = Boolean(mode && template && selection && !isOriginalSelection(template, selection));
   useEffect(() => { if (touchedNow) setEngagedFor(gameId); }, [gameId, touchedNow]);
@@ -503,14 +503,14 @@ export function GameRemixHost({
       />
   ) : null;
 
-  const handleMakeMine = (firstPrompt?: string) => {
+  const handleMakeMine = (firstPrompt?: string, draw?: RemixDrawKind) => {
     if (!template || makeState === 'busy' || replayBlocked) return;
     reportGameRemixClick('make_mine', templateGame ?? gameId, selection?.skinId);
     if (!signedIn) {
-      setPendingMakeMine(template.id, firstPrompt);
+      setPendingMakeMine(template.id, firstPrompt, draw);
       return;
     }
-    void runMakeMine(firstPrompt);
+    void runMakeMine(firstPrompt, draw);
   };
 
   const reskinToggle = inFeed && template && !handedToAgent

@@ -162,6 +162,19 @@ describe('editing an owned Shelf Remix', () => {
         `Draw a new ${kind} for this game with AI${described ? `: ${description}` : '.'}`);
     });
 
+  it('starts a theme drawing from the template look but keeps the pick for a hero drawing', async () => {
+    const onMakeMine = vi.fn();
+    await openTrial(onMakeMine);
+    await click('[data-skin="sea"].om-remix-skin');
+    await click('[data-testid="remix-theme-ai"]');
+    await click('[data-testid="remix-theme-generate"]');
+    expect(onMakeMine).toHaveBeenLastCalledWith({ skinId: 'original' }, 'Draw a new theme for this game with AI.');
+    await click('[data-testid="remix-hero-ai"]');
+    await click('[data-testid="remix-hero-generate"]');
+    expect(onMakeMine).toHaveBeenLastCalledWith({ skinId: 'sea' }, 'Draw a new hero for this game with AI.');
+    expect(onMakeMine).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['theme', 'hero'] as const)('resumes a guest trial %s AI request once after sign-in with the same first prompt', async kind => {
     setPrivateSwrIdentity(null);
     setCloudAuthHint('guest');
@@ -173,7 +186,7 @@ describe('editing an owned Shelf Remix', () => {
     const prompt = `Draw a new ${kind} for this game with AI: ${description}`;
     await click(`[data-testid="remix-${kind}-generate"]`);
     expect(onMakeMine).not.toHaveBeenCalled();
-    expect(getRemixState()).toMatchObject({ pendingMakeMine: 'gold-miner', pendingFirstPrompt: prompt });
+    expect(getRemixState()).toMatchObject({ pendingMakeMine: 'gold-miner', pendingFirstPrompt: prompt, pendingDrawKind: kind });
     await act(async () => {
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'workspace' });
       setCloudAuthHint('authenticated');
