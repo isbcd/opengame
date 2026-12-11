@@ -12351,10 +12351,14 @@ export class SuperAgentConversations {
           ? active.chat.messages.findIndex(message => message.id === active.turnUserMessageId)
           : -1;
         const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : active.chat.messages;
+        const turnDesignCardIds = new Set<string>(
+          [...(active.turnArtifactIds ?? []), ...(active.presentedArtifactIds ?? [])]
+            .filter(id => id.startsWith('design:')),
+        );
         if (shouldNotifyPilotPresentFailure({
           turnMessages,
           deliveredGameCount: gameReadyAfterTurn ? 1 : 0,
-          deliveredDesignCount: active.touchedDesignIds?.size ?? 0,
+          deliveredDesignCount: turnDesignCardIds.size,
           presentedArtifactIds: active.presentedArtifactIds,
         })) {
           active.chat.messages.push({

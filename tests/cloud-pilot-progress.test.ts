@@ -891,3 +891,37 @@ test('pilot delivery: falls back to error summary when resumed tool lost inputPr
     deliveredDesignCount: 0,
   }), true);
 });
+
+test('pilot delivery: export-only workspace-file artifact does not suppress failed design present notice (OPEND-6890)', () => {
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      {
+        role: 'tool',
+        text: 'opendesign_studio_action: completed',
+        toolEvent: {
+          callId: 'c-export',
+          tool: 'opendesign_studio_action',
+          label: 'Export design',
+          status: 'completed',
+          artifactId: 'workspace-file:export-1',
+          startedAt: 1,
+        },
+      },
+      {
+        role: 'tool',
+        text: 'opendesign_present: failed',
+        toolEvent: {
+          callId: 'c-present-design',
+          tool: 'opendesign_present',
+          label: 'opendesign_present',
+          status: 'failed',
+          inputPreview: JSON.stringify({ target: 'artifact', studio: 'design', projectId: '_outputs' }),
+          startedAt: 2,
+        },
+      },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+    presentedArtifactIds: new Set(['workspace-file:export-1']),
+  }), true);
+});
