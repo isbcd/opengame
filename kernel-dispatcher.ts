@@ -42,8 +42,8 @@ import { projectArchive } from './project-archive.ts';
 import { explorePreview, providerSettingsPreview, templateLibraryPreview } from './shared/workspace-url.ts';
 import { describeStudio, getStudioSpec, summarizeStudioSpecs } from './shared/registries/studio-registry.ts';
 import { dispatchCatalogQuery } from './catalog-service.ts';
-import { getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
-import { normalizePlaytestScripts } from './shared/game-tools.ts';
+import { assertProjectWriteMetaFieldScope, getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
+import { gameTools, normalizePlaytestScripts } from './shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
 import { ToolInputError, parseDryRunFlag } from './shared/tool-input-error.ts';
 
@@ -692,17 +692,11 @@ export async function dispatchKernelTool(
       if (action === 'delete') {
         throw schemaRecoveryError('Hard delete is disallowed via MCP; use reversible action="archive" instead.', 'DESTRUCTIVE_DELETE_NOT_ALLOWED');
       }
+      assertProjectWriteMetaFieldScope(args);
       const params = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, any>;
 
       if (action === 'create') {
         const studio = requireExplicitStudio(args.studio, 'opendesign_project_write(action=create)');
-        if (args.description !== undefined || args.controls !== undefined) {
-          throw schemaRecoveryError(
-            'description and controls belong to action="update_meta"; pass create fields first, then call action="update_meta" to set description, controls, or i18n.',
-            'INVALID_CREATE_PARAMS',
-            { expectedSchema: getStudioSpec(studio)!.createConfigSchema },
-          );
-        }
         const spec = getStudioSpec(studio)!;
         const flatCreate: Record<string, unknown> = {};
         for (const key of FLAT_CREATE_FIELDS_BY_STUDIO[studio]) {
@@ -753,12 +747,6 @@ export async function dispatchKernelTool(
 
       if (!args.projectId) throw new ToolInputError(`projectId is required for action=${action}`, 'projectId', 'missing');
       const studio = requireExplicitStudio(args.studio, `opendesign_project_write(action=${action})`);
-      if (!(studio === 'game' && action === 'update_meta') && (args.description !== undefined || args.controls !== undefined)) {
-        throw schemaRecoveryError(
-          'description and controls are only supported on studio="game" action="update_meta".',
-          'INVALID_ARGUMENT',
-        );
-      }
 
       if (action === 'set_status') {
         if (studio !== 'game') throw schemaRecoveryError(`set_status is only supported for game studio (got "${studio}")`, 'INVALID_ARGUMENT');
@@ -790,14 +778,9 @@ export async function dispatchKernelTool(
 
       if (action === 'update_meta') {
         if (studio === 'game') {
-          if (args.description !== undefined || args.controls !== undefined) {
-            throw schemaRecoveryError(
-              'Conflicting top-level and params values for description/controls on opendesign_project_write(action=update_meta, studio=game).',
-              'INVALID_ARGUMENT',
-            );
-          }
           const safeParams = rejectControlParams(params, 'opendesign_project_write(action=update_meta, studio=game)');
-          return phase1.runSerialized(() => dispatchGameTool('motion_game_update_meta', {
+          const gameUpdateMetaSchema = gameTools.find(tool => tool.name === 'openmotion_game_update_meta')!.inputSchema;
+          const mergedMeta = normalizeToolInput(gameUpdateMetaSchema, {
             ...safeParams,
             id: args.projectId,
             ...(args.title !== undefined ? { title: args.title } : {}),
@@ -806,7 +789,8 @@ export async function dispatchKernelTool(
             ...(args.setting !== undefined ? { setting: args.setting } : {}),
             ...(args.orientation !== undefined ? { orientation: args.orientation } : {}),
             ...(args.playableAd !== undefined ? { playableAd: args.playableAd } : {}),
-          }, store.directory, phase1.runtimeRoot));
+          });
+          return phase1.runSerialized(() => dispatchGameTool('motion_game_update_meta', mergedMeta, store.directory, phase1.runtimeRoot));
         }
         if (studio === 'design') {
           return phase1.runSerialized(() => dispatchDesignTool('motion_design_project', { action: 'rename', projectId: args.projectId, requestId: args.requestId, title: args.title ?? params.title, expectedTitle: params.expectedTitle }, store.directory, origin));

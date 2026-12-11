@@ -12,6 +12,7 @@ import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { readGameRuntimeKit } from '../../shared/game-runtime-kit.ts';
+import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -964,14 +965,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
 
     case 'opendesign_project_write': {
       const action = String(input.action ?? '');
-      if (input.description !== undefined || input.controls !== undefined) {
-        const field = input.description !== undefined ? 'description' : 'controls';
-        throw new ToolInputError(
-          'description and controls are only supported on studio="game" action="update_meta".',
-          field,
-          'invalid_combination',
-        );
-      }
+      assertProjectWriteMetaFieldScope(input);
       const safeParams = assertNoNestedIdentityOrControls(params, {
         context: `opendesign_project_write(studio="motion", action="${action}")`,
       });

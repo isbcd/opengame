@@ -25,6 +25,7 @@ import {
   OPENDESIGN_SHOW_VIDEO_TOOL_NAME,
   OPENDESIGN_TEMPLATE_APP_NAME,
 } from './opendesign-kernel-tool-names.ts';
+import { ToolInputError } from './tool-input-error.ts';
 export { OPENDESIGN_TEMPLATE_APP_NAME } from './opendesign-kernel-tool-names.ts';
 
 export type KernelToolAnnotations = {
@@ -618,13 +619,17 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function normalizeGameMetaI18nInParams(out: Record<string, unknown>): void {
   if (!isPlainRecord(out.params) || !Object.hasOwn(out.params, 'i18n')) return;
   const rawI18n = out.params.i18n;
-  if (!isPlainRecord(rawI18n) || !Object.hasOwn(rawI18n, 'default') || typeof rawI18n.default !== 'string') return;
+  if (!isPlainRecord(rawI18n)) return;
+  const entries = Object.entries(rawI18n);
+  const hasStringDefaultHint = entries.some(([locale, entry]) => locale.toLowerCase() === 'default' && typeof entry === 'string');
+  if (!hasStringDefaultHint) return;
   // LLMs occasionally include a string default-locale marker (e.g. `{ default: "en", "zh-CN": {...} }`).
-  // Drop only the string `default` hint so valid locale entries succeed in one hop without hiding object/type errors.
+  // Drop only string `default` hints (case-insensitively) and preserve every other own key—including
+  // `__proto__` and object-valued `DEFAULT`—via `Object.defineProperty` so downstream validation stays strict.
   const cleanedI18n: Record<string, unknown> = {};
-  for (const [locale, entry] of Object.entries(rawI18n)) {
-    if (locale === 'default') continue;
-    cleanedI18n[locale] = entry;
+  for (const [locale, entry] of entries) {
+    if (locale.toLowerCase() === 'default' && typeof entry === 'string') continue;
+    Object.defineProperty(cleanedI18n, locale, { value: entry, enumerable: true, writable: true, configurable: true });
   }
   const nextParams: Record<string, unknown> = { ...out.params };
   if (Object.keys(cleanedI18n).length > 0) {
@@ -635,12 +640,51 @@ function normalizeGameMetaI18nInParams(out: Record<string, unknown>): void {
   out.params = nextParams;
 }
 
+/**
+ * Enforce that top-level `description`/`controls` on `opendesign_project_write` are only used
+ * for `studio="game" action="update_meta"` and never conflict with `params`.
+ * Must be called after `normalizeGameKernelArgs`.
+ */
+export function assertProjectWriteMetaFieldScope(input: Record<string, unknown>): void {
+  if (input.description === undefined && input.controls === undefined) return;
+  const field = input.description !== undefined ? 'description' : 'controls';
+  if (input.studio === 'game' && input.action === 'update_meta') {
+    if (isPlainRecord(input.params)) {
+      throw new ToolInputError(
+        'Conflicting top-level and params values for description/controls on opendesign_project_write(action=update_meta, studio=game).',
+        field,
+        'invalid_combination',
+      );
+    }
+    return;
+  }
+  if (input.studio === 'game' && input.action === 'create') {
+    throw new ToolInputError(
+      'description and controls are not used in action="create"; create the game with prompt/title first, then call action="update_meta" to set description, controls, or i18n.',
+      field,
+      'invalid_combination',
+    );
+  }
+  if (input.studio === 'game' && input.action === 'duplicate') {
+    throw new ToolInputError(
+      'description and controls are not used in action="duplicate"; duplicate the game with projectId/requestId first, then call action="update_meta" to set description, controls, or i18n.',
+      field,
+      'invalid_combination',
+    );
+  }
+  throw new ToolInputError(
+    'description and controls are only supported on studio="game" action="update_meta".',
+    field,
+    'invalid_combination',
+  );
+}
+
 function hoistTopLevelIntoParams(
   out: Record<string, unknown>,
   keys: readonly string[],
 ): void {
   const rawParams = out.params;
-  if (rawParams !== undefined && !isPlainRecord(rawParams)) return;
+  if (rawParams !== undefined && rawParams !== null && !isPlainRecord(rawParams)) return;
   const baseParams = isPlainRecord(rawParams) ? rawParams : undefined;
   let nextParams: Record<string, unknown> | undefined;
   for (const key of keys) {

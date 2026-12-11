@@ -1280,12 +1280,12 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       },
     });
 
-    // i18n containing only a string `default` hint is stripped cleanly without failing the metadata write.
+    // i18n containing only a string `default` hint (including mixed-case `Default`) is stripped cleanly without failing.
     const metaDefaultOnly = await callTool(app, token, 'opendesign_project_write', {
       ...project,
       action: 'update_meta',
       title: 'Neon Tap',
-      params: { description: 'Tap circles fast.', i18n: { default: 'en' } },
+      params: { description: 'Tap circles fast.', i18n: { Default: 'en' } },
     }, null);
     assert.notEqual(metaDefaultOnly.result.isError, true, JSON.stringify(metaDefaultOnly));
     assert.equal(bridgeCalls.length, 2);
@@ -1293,6 +1293,24 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       id: GAME_ID,
       title: 'Neon Tap',
       description: 'Tap circles fast.',
+    });
+
+    // Explicit `params: null` alongside top-level description/controls hoists cleanly instead of failing.
+    const metaNullParams = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      description: 'Tap circles with null params.',
+      controls: 'Click or tap.',
+      params: null,
+    }, null);
+    assert.notEqual(metaNullParams.result.isError, true, JSON.stringify(metaNullParams));
+    assert.equal(bridgeCalls.length, 3);
+    assert.deepEqual(bridgeCalls[2].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Tap circles with null params.',
+      controls: 'Click or tap.',
     });
 
     // Malformed i18n value still fails with an explicit BCP-47 locale-map example.
@@ -1305,7 +1323,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(badI18n.result.structuredContent.error?.status, 400);
     assert.match(JSON.stringify(badI18n.result.structuredContent), /BCP-47 locale map/);
 
-    // Conflicting top-level and params description still fails strictly.
+    // Conflicting top-level and params description fails with an explicit conflict message (not unknown field).
     const conflict = await callTool(app, token, 'opendesign_project_write', {
       ...project,
       action: 'update_meta',
@@ -1314,6 +1332,31 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     }, null);
     assert.equal(conflict.result.isError, true);
     assert.equal(conflict.result.structuredContent.error?.status, 400);
+    assert.match(String((conflict.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /Conflicting top-level and params values/i);
+
+    // Passing description/controls to set_status or duplicate rejects with accurate scope guidance.
+    const setStatusWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'set_status',
+      status: 'ready',
+      description: 'Invalid on set_status',
+    }, null);
+    assert.equal(setStatusWithDesc.result.isError, true);
+    assert.equal(setStatusWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((setStatusWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /only supported on studio="game" action="update_meta"/);
+
+    const dupWithControls = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'duplicate',
+      requestId: 'req-dup-controls',
+      controls: 'Invalid on duplicate',
+    }, null);
+    assert.equal(dupWithControls.result.isError, true);
+    assert.equal(dupWithControls.result.structuredContent.error?.status, 400);
+    const dupMsg = String((dupWithControls.result.structuredContent.error as { message?: string } | undefined)?.message ?? '');
+    assert.match(dupMsg, /action="duplicate"/);
+    assert.match(dupMsg, /duplicate the game/i);
+    assert.doesNotMatch(dupMsg, /create the game/i);
 
     // Passing description/controls to create rejects with actionable guidance pointing to update_meta.
     const createWithDesc = await callTool(app, token, 'opendesign_project_write', {

@@ -2,6 +2,7 @@ import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/des
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
+  assertProjectWriteMetaFieldScope,
   getKernelTool,
   inferGameTuneSubAction,
   normalizeGameKernelArgs,
@@ -310,14 +311,7 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
     return undefined;
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
-  if (input.description !== undefined || input.controls !== undefined) {
-    const field = input.description !== undefined ? 'description' : 'controls';
-    throw new ToolInputError(
-      `description and controls are not used in action="${String(raw.action)}"; create the game with prompt/title first, then call action="update_meta" to set description, controls, or i18n.`,
-      field,
-      'invalid_combination',
-    );
-  }
+  assertProjectWriteMetaFieldScope(input);
   validateInput(gameToolsByName.get(name)!.inputSchema, input);
   const { studio: _studio, projectId, action, requestId, params, status, ...fields } = input;
   if (typeof requestId !== 'string') throw new ToolInputError(`requestId is required to ${action} a game.`, 'requestId', 'missing');
@@ -383,6 +377,9 @@ export function pilotGameOperation(name: string, raw: Args) {
     throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}`, { status: 404, applied: false });
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  if (name === 'opendesign_project_write') {
+    assertProjectWriteMetaFieldScope(input);
+  }
   if (name === 'opendesign_verify' && typeof input.verifier === 'string' && Object.hasOwn(retiredVerifiers, input.verifier)) {
     throw new ToolInputError(`verifier="${input.verifier}" is not available in OpenGame cloud. ${retiredVerifiers[input.verifier]}`, 'verifier', 'invalid_enum');
   }
