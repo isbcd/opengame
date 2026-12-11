@@ -22,7 +22,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
-import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
+import { imageModelBadge, isFreeAfterSignInVideoModel, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
 import videoVfxLiquid from './scene-art/video-vfx-liquid.jpg';
@@ -190,9 +190,12 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'plus', label: 'Plus', locked: true };
       }
     }
+    // HappyWan Lite, the sign-in perk's video model, is free like the free image models: a plain Free tag on the Free plan.
+    const freeVideo = accountBilled && isFreeAfterSignInVideoModel(model);
+    if (freeVideo && isFreePlanUser && freeTrialActive) return { kind: 'free', label: 'Free', locked: false };
     // Signed out, the free models carry the same Free tag as on the Free plan rather than the Plus lock, matching the
-    // sign-in perk the Generate button states.
-    if (accountPrompt === 'sign-in' && !signedInAccount && imageTier === 'free') return { kind: 'free', label: 'Free', locked: false };
+    // sign-in perk the Generate button states; choosing one leaves sign-in to the Generate button.
+    if (accountPrompt === 'sign-in' && !signedInAccount && (imageTier === 'free' || freeVideo)) return { kind: 'free', label: 'Free', locked: false };
     if (accountPrompt && model.provider === 'account' && !isModelRunnableOnProvider(model, providers) && lockedLabel) {
       return { kind: 'legacy-locked', label: lockedLabel, locked: true };
     }

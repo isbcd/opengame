@@ -90,6 +90,17 @@ export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'pro
   return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label) || /nano banana 3 lite/i.test(label);
 }
 
+/**
+ * HappyWan Lite, the video model the "10 HappyWan videos" sign-in perk names (`signInPerks`). Like the free image models
+ * it shows a plain Free tag and stays selectable signed out and on the Free plan; options beyond Lite stay marked Plus
+ * by the parameter popovers (hw_07).
+ */
+export function isFreeAfterSignInVideoModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
+  if (model.modality !== 'video' || !isOpenDesignProvider(model.provider)) return false;
+  if (normalize(model.modelId) === 'happywan-lite') return true;
+  return /happy\s*wan[\s-]*lite/i.test(modelFamilyLabel(model as Model));
+}
+
 export type ImageModelTier = 'free' | 'plus' | 'pro';
 
 /** Entitlement tier for OpenDesign image models: free trial models, Plus-covered models, and Pro-only models. */
