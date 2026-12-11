@@ -193,7 +193,12 @@ export type PilotTurnDeps = {
   log?: (message: string, detail?: Record<string, unknown>) => void;
 };
 
-export type PilotTurnInput = { requestId: string; text: string; mediaPolicy?: PilotMediaPolicy };
+export type PilotTurnInput = {
+  requestId: string;
+  text: string;
+  mediaPolicy?: PilotMediaPolicy;
+  failFastOnApproval?: boolean;
+};
 
 type PilotTurnFailure = { state: 'failed'; error: string; pilotFailure?: SuperAgentPilotFailure };
 
@@ -1143,6 +1148,7 @@ export async function runPilotTurn(
         hasAttachments: Boolean(turnUserMessage?.attachments?.length),
         hasPublishSelection: Boolean(publish),
         hasCompactedHistory,
+        failFastOnApproval: input.failFastOnApproval === true,
         supportsChoiceCard:
           turnUserMessage?.supportsChoiceCard === true
           && turnUserMessage?.interactionTrack === 'creative-align',
