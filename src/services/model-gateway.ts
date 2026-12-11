@@ -75,6 +75,8 @@ export interface GatewayTaskError {
   readonly retryable?: boolean;
   readonly outcomeUnknown?: boolean;
   readonly category?: MediaErrorCategory;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 }
 
 export interface GatewayTaskPollResult {
@@ -213,6 +215,8 @@ export class GatewayError extends Error {
   readonly retryable: boolean;
   readonly outcomeUnknown: boolean;
   readonly category?: MediaErrorCategory;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 
   constructor(
     code: string,
@@ -222,6 +226,7 @@ export class GatewayError extends Error {
       retryable?: boolean;
       outcomeUnknown?: boolean;
       category?: MediaErrorCategory;
+      upstreamCode?: string;
     } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
@@ -231,6 +236,7 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.category = options.category;
+    this.upstreamCode = options.upstreamCode;
   }
 }
 

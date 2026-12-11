@@ -385,6 +385,23 @@ function mapSdkErrorToGatewayError(error: unknown): GatewayError {
       code === 'unsupported_media_type' ||
       (code === 'invalid_request' && !rawCode.startsWith('http_') && Boolean(error.message));
 
+    const upstreamCode =
+      rawCode.startsWith('http_') || rawCode.startsWith('storage_http_')
+        ? (status !== undefined ? `http_${status}` : undefined)
+        : error.source !== 'local' &&
+            rawCode !== 'network_error' &&
+            rawCode !== 'timeout' &&
+            rawCode !== 'aborted' &&
+            rawCode !== 'invalid_catalog_response' &&
+            rawCode !== 'invalid_upload_target' &&
+            rawCode !== 'empty_media_output' &&
+            rawCode !== 'invalid_json_response' &&
+            /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode)
+          ? rawCode
+          : status !== undefined
+            ? `http_${status}`
+            : undefined;
+
     return new GatewayError(
       code,
       preserveMessage ? error.message : normalizeGatewayErrorMessage(code, status, error.category),
@@ -393,6 +410,7 @@ function mapSdkErrorToGatewayError(error: unknown): GatewayError {
         retryable,
         outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
         category: error.category,
+        ...(upstreamCode ? { upstreamCode } : {}),
       },
     );
   }
@@ -408,10 +426,12 @@ function mapSdkErrorToGatewayError(error: unknown): GatewayError {
             : status === 429
               ? 'rate_limited'
               : 'provider_error';
+    const upstreamCode = error.upstreamCode ?? (status !== undefined ? `http_${status}` : undefined);
     return new GatewayError(code, normalizeGatewayErrorMessage(code, status), {
       status,
       retryable: status === 408 || status === 429 || (status !== undefined && status >= 500),
       category: classifyMediaErrorCategory({ code, status, source: 'api' }),
+      ...(upstreamCode ? { upstreamCode } : {}),
     });
   }
   const message = error instanceof Error ? error.message : String(error);
@@ -639,6 +659,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
+      const upstreamCode = parsedErr.code ?? `http_${response.status}`;
       const code =
         parsedErr.code ??
         (response.status === 401
@@ -654,6 +675,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
                   : 'invalid_request');
       throw new GatewayError(code, normalizeGatewayErrorMessage(code, response.status), {
         status: response.status,
+        upstreamCode,
         retryable:
           parsedErr.retryable ??
           (response.status === 408 || response.status === 429 || response.status >= 500),
@@ -954,6 +976,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             status,
             retryable,
             category: classifyMediaErrorCategory({ code, status, source: 'api' }),
+            upstreamCode: `http_${status}`,
           });
         }
         const retryable = isTransientNetworkError(error) || isTimeoutErrorLike(error);
@@ -1269,16 +1292,26 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         state.raw.error && typeof state.raw.error === 'object' && !Array.isArray(state.raw.error)
           ? (state.raw.error as Record<string, unknown>)
           : undefined;
-      const errStatus = typeof rawErrObj?.status === 'number' ? rawErrObj.status : undefined;
+      const errStatus =
+        typeof rawErrObj?.status === 'number' &&
+        Number.isInteger(rawErrObj.status) &&
+        rawErrObj.status >= 100 &&
+        rawErrObj.status <= 599
+          ? rawErrObj.status
+          : undefined;
       const rawCode = state.error?.code;
-      const code =
+      const rawAmrCode =
         typeof rawCode === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode)
           ? normalizeGatewayErrorCode(rawCode)
-          : status === 'failed'
-            ? 'provider_error'
-            : status === 'expired'
-              ? 'expired'
-              : 'cancelled';
+          : undefined;
+      const code =
+        rawAmrCode ??
+        (status === 'failed'
+          ? 'provider_error'
+          : status === 'expired'
+            ? 'expired'
+            : 'cancelled');
+      const upstreamCode = rawAmrCode ?? (errStatus !== undefined ? `http_${errStatus}` : undefined);
       const retryable = Boolean(state.error?.retryable);
       const category = classifyMediaErrorCategory({ code, status: errStatus, source: 'provider' });
       return {
@@ -1290,6 +1323,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           retryable,
           outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
           category,
+          ...(upstreamCode ? { upstreamCode } : {}),
         },
       };
     }

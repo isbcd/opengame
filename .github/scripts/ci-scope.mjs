@@ -28,7 +28,7 @@ const dockerSmokePath = file => (
 );
 
 export function classifyChanges(files) {
-  const productFiles = files.filter(file => !file.startsWith('templates/games/'));
+  const productFiles = files.filter(file => !file.startsWith('templates/games/') && file !== 'templates/game-sdk-baseline.json');
   const full = files.length === 0 || productFiles.some(file => !presentationDocs.has(file));
   return {
     full,

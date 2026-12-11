@@ -1646,6 +1646,13 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:@/-]+$"
         },
+        "upstream_error_code": {
+          "type": "string",
+          "required": false,
+          "nullable": false,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+        },
         "work_id": {
           "type": "string",
           "required": false,

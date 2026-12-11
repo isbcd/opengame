@@ -35,6 +35,7 @@
     "export:adapters": "node --experimental-strip-types scripts/export-adapters.ts",
     "storage:check": "node --experimental-strip-types scripts/check-repository-storage.ts",
     "templates:check": "node --experimental-strip-types scripts/check-template-library.ts",
+    "templates:sdk:check": "node --experimental-strip-types scripts/check-game-template-sdk.ts",
     "templates:export": "node --experimental-strip-types scripts/template-library.ts export",
     "templates:manifest": "node --experimental-strip-types scripts/template-library.ts manifest",
     "media:pull": "node --experimental-strip-types scripts/repository-media.ts",
