@@ -78,7 +78,8 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
         } catch { return route.fulfill({ status: 404 }); }
       }
       if (pathname === assetRedirectPath) return route.continue();
-      if (pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/')) {
+      if ((pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/'))
+        && (request.resourceType() === 'fetch' || request.resourceType() === 'xhr')) {
         apiRequests.push({ pathname, headers: await request.allHeaders() });
       }
       const json = data => route.fulfill({ json: data });
