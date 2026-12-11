@@ -10068,8 +10068,8 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(videoTabsText).not.toContain('TOP 100 brands');
   expect(videoTabsText).not.toContain('Motion graphics');
 
-  // 4) Motion Studio hides the standalone hero close button; clearing the active mode returns home
-  expect(container.querySelector('.om-sa-mode-hero-close')).toBeNull();
+  // 4) Motion Studio exposes the same parent navigation; clearing the active mode still returns home
+  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Motion Video');
   const clearModeBtn = container.querySelector('button[aria-label="Clear mode"]') as HTMLButtonElement;
   await act(async () => clearModeBtn.click());
   await flush();

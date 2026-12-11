@@ -2546,22 +2546,26 @@ export function ModeResourceShowcase({
     </div>
   );
 
+  const pageLabel = mode.id === 'design'
+    ? (modeOptions?.designFormat === 'image'
+      ? 'Image design'
+      : designScenarios.find(scenario => scenario.id === (modeOptions?.designScenario ?? 'prototype'))?.label ?? mode.label)
+    : mode.id === 'image' ? 'Image design'
+      : mode.id === 'audio' ? 'Create audio'
+        : mode.label;
+
   return (
     <div className="om-sa-mode-showcase">
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && mode.id !== 'motion' && mode.id !== 'design' && (
-          <div className="om-sa-mode-hero-close">
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button"
-              aria-label={t('Close')}
-              onClick={onClose}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
-          </div>
+        {mode.id !== 'game' && (
+          <nav className="om-workspace-breadcrumb om-breadcrumb om-sa-mode-breadcrumb" aria-label={t('Breadcrumb')}>
+            <Button type="button" variant="ghost" size="md" onClick={onClose}>{t('New task')}</Button>
+            <RemixIcon name="arrow-right-s-line" size={14} aria-hidden="true" />
+            <span aria-current="page">{t(pageLabel)}</span>
+          </nav>
         )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>
