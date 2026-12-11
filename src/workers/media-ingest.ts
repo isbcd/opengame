@@ -1267,14 +1267,26 @@ async function promoteFileToLibraryOrProject(
         status: 400,
       });
     }
-    libraryLocation = await requireLibrary(deps).put({
-      workspaceId: params.workspaceId,
-      assetId: libraryAssetId!,
-      versionId: libraryVersionId!,
-      filename: `media.${probed.extension}`,
-      body: await readFile(params.filePath),
-      contentType: mimeType,
-    });
+    const library = requireLibrary(deps);
+    libraryLocation = library.putFile
+      ? await library.putFile({
+          workspaceId: params.workspaceId,
+          assetId: libraryAssetId!,
+          versionId: libraryVersionId!,
+          filename: `media.${probed.extension}`,
+          filePath: params.filePath,
+          sha256,
+          sizeBytes,
+          contentType: mimeType,
+        })
+      : await library.put({
+          workspaceId: params.workspaceId,
+          assetId: libraryAssetId!,
+          versionId: libraryVersionId!,
+          filename: `media.${probed.extension}`,
+          body: await readFile(params.filePath),
+          contentType: mimeType,
+        });
   } else {
     await uploadCasBlobs();
   }
@@ -3968,15 +3980,25 @@ export async function handleLibraryCopyJob(
 
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
-    // Like a library upload, Shelf takes the whole file in one request.
-    const location = await library.put({
-      workspaceId: payload.workspaceId,
-      assetId,
-      versionId,
-      filename: `media.${probed.extension}`,
-      body: await readFile(localFile),
-      contentType: probed.mimeType,
-    });
+    const location = library.putFile
+      ? await library.putFile({
+          workspaceId: payload.workspaceId,
+          assetId,
+          versionId,
+          filename: `media.${probed.extension}`,
+          filePath: localFile,
+          sha256: payload.sha256,
+          sizeBytes: streamed.bytes,
+          contentType: probed.mimeType,
+        })
+      : await library.put({
+          workspaceId: payload.workspaceId,
+          assetId,
+          versionId,
+          filename: `media.${probed.extension}`,
+          body: await readFile(localFile),
+          contentType: probed.mimeType,
+        });
     // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
