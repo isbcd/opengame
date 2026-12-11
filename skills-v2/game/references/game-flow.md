@@ -10,7 +10,7 @@ Create a new game project with a concise `prompt`, a supported `genre`, an optio
 
 - Supported `genre` values: `shooter`, `platformer`, `story` (visual novel), `casual`, `racing`, `horror` (defaults to `casual`). Preserve the exact sub-genre and concept in `prompt`.
 - Leave `style` omitted or `null` unless the user requested one of `pixel`, `minimal`, `ascii`, `voxel`, `anime`, `3d`. **Always pass `style: "3d"` on 3D briefs** so vendored Three.js and the five shared 3D runtime kits (`vendor/HumanoidRigController.js`, `vendor/VisualKit.js`, `vendor/VfxKit.js`, `vendor/CollisionProbe.js`, `vendor/GameFeel.js`) are scaffolded.
-- Replace the neutral starter scaffold's palette, copy, and rules completely.
+- A new single-player project starts with a blank `index.html`. Implement the requested rules, controls, and presentation in this project.
 
 | Path | Responsibility | Editable directly in mounted workspace? |
 |---|---|---|
