@@ -225,7 +225,14 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       assert.equal(result.structuredContent?.content,
         readFileSync(new URL(`../../skills-v2/game/${file}`, import.meta.url), 'utf8'));
     }
-    for (const referencePath of ['../media/SKILL.md', 'references/missing.md']) {
+    for (const name of ['OneHandInput', 'SafeAudioKit', 'PlayableShell']) {
+      const referencePath = `kits/${name}.js`;
+      const result = await catalog({ action: 'get', id: 'game', referencePath });
+      assert.notEqual(result.isError, true);
+      assert.equal(result.structuredContent?.content,
+        readFileSync(new URL(`../../templates/game-kits/arcade-2d/${referencePath}`, import.meta.url), 'utf8'));
+    }
+    for (const referencePath of ['../media/SKILL.md', 'references/missing.md', 'kits/unknown.js']) {
       const result = await catalog({ action: 'get', id: 'game', referencePath });
       assert.equal(result.isError, true);
     }

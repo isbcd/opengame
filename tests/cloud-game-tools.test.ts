@@ -115,7 +115,7 @@ function fakeShelf() {
     commits += 1;
     return `r${revisions.length}`;
   };
-  return { client, commit, revisionWaits, commits: () => commits };
+  return { client, commit, revisionWaits, commits: () => commits, snapshot: at };
 }
 
 /** A canvas game whose square moves right while `d` is held. */
@@ -494,6 +494,28 @@ describe('cloud game tools', () => {
     // The new game is the conversation's own: its tools may write it.
     const ready = await creator.callGameTool(claims({ chatId }), gameCall(created.projectId, 'openmotion_game_set_status', { status: 'ready' }, 'r1')) as any;
     assert.equal(ready.status, 'ready');
+  });
+
+  test('Pilot mounts a blank first Shelf revision for solo games, including 3D racing', async () => {
+    const mounted: string[] = [];
+    const creator = createCloudGameTools({
+      storeFor, shelf: shelf.client, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
+      mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> => {
+        mounted.push(project.shelfProjectId!);
+        return { name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true };
+      },
+    });
+    for (const genre of ['casual', 'racing'] as const) {
+      const fields = genre === 'racing'
+        ? { prompt: 'Build a 3D racing game', genre, style: '3d' as const }
+        : { prompt: 'Catch coins for 30 seconds in portrait', genre, orientation: 'portrait' as const };
+      const created = await creator.createGame(claims({ chatId: `blank-${genre}` }), { action: 'create', requestId: genre, fields });
+      const { files } = shelf.snapshot(mounted.at(-1)!, 'r1');
+      assert.equal(created.mount.writable, true);
+      assert.deepEqual([...files.keys()].filter(name => !name.startsWith('vendor/')), ['index.html']);
+      assert.equal(files.has('vendor/three.module.min.js'), genre === 'racing');
+      assert.doesNotMatch(files.get('index.html')!.toString(), /<script|<canvas/i);
+    }
   });
 
   test('create allows at most one new game per turn across different requestIds, preserves same-requestId replay, and allows next turn / duplicate / design (OPEND-6677)', async () => {
