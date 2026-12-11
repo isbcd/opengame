@@ -11693,6 +11693,23 @@ export class SuperAgentConversations {
       || name === 'openmotion_assets'
       || name === 'openmotion_asset_manage'
     ) {
+      if (
+        (args.action === 'acquire_catalog' || args.action === 'acquire_model')
+        && isGameRuntimeKitCatalogId(value.catalogId)
+        && typeof value.projectId === 'string'
+        && value.projectId.trim()
+      ) {
+        const gameId = value.projectId.trim();
+        (active.touchedGameIds ??= new Set()).add(gameId);
+        if (Array.isArray(value.installed) && value.installed.length > 0) {
+          (active.mutatedGameIds ??= new Set()).add(gameId);
+          (active.wroteGameFilesIds ??= new Set()).add(gameId);
+        }
+        if (typeof value.revision === 'string' && value.revision.trim()) {
+          (active.deliveredGameRevisions ??= new Map()).set(gameId, value.revision.trim());
+        }
+        return null;
+      }
       if ((args.action === 'import' || args.action === 'acquire_catalog') && value.asset?.id) {
         const asset = value.asset;
         const versionId = asset.currentVersionId;

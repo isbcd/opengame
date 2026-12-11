@@ -3800,13 +3800,15 @@ export class GameProjects {
     const nextStarterKits = brief.runtimeKits?.length
       ? [...new Set([...(stored.starterKits ?? []), ...brief.runtimeKits])]
       : stored.starterKits;
-    if (brief.runtimeKits?.length) {
-      for (const file of await this.loadRuntimeKitFiles(brief.runtimeKits)) {
-        const target = path.join(dir, file.path);
-        await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, file.body);
-      }
-    }
+    const kitFiles = brief.runtimeKits?.length ? await this.loadRuntimeKitFiles(brief.runtimeKits) : [];
+    const kitTargets = await Promise.all(kitFiles.map(async file => {
+      const target = await safeFile(dir, file.path, true);
+      return {
+        file: target,
+        content: Buffer.isBuffer(file.body) ? file.body : Buffer.from(file.body, 'utf8'),
+        previous: Boolean(await lstat(target).catch(() => null)),
+      };
+    }));
     const rawPrompt = formatGameBriefPrompt(brief.prompt, { orientation: nextOrientation, playableAd: nextPlayableAd });
     const now = new Date().toISOString();
     const updated: StoredGame = {
@@ -3825,8 +3827,7 @@ export class GameProjects {
     if (!nextPlayableAd) delete updated.playableAd;
     updated.visualRevision = randomUUID();
     delete updated.visualVerification;
-    await this.save(id, updated, stored);
-    return {
+    const finish = async (): Promise<GameCreated> => ({
       game: await this.get(id),
       agentInstruction: instruction(updated, {
         ...brief,
@@ -3838,7 +3839,12 @@ export class GameProjects {
         playableAd: nextPlayableAd,
         ...(nextStarterKits?.length ? { runtimeKits: nextStarterKits } : {}),
       }),
-    };
+    });
+    if (kitTargets.length > 0) {
+      return this.commitSourceChanges(id, dir, updated, kitTargets, [], finish, stored);
+    }
+    await this.save(id, updated, stored);
+    return finish();
   }); }
   /** Saves a game's metadata; `basis` is the record read for this change, refused if the game changed since. */
   private async save(id: string, game: StoredGame, basis: StoredGame = game) {
@@ -5345,6 +5351,7 @@ server.listen(port, '127.0.0.1', () => {
     id: string, dir: string, stored: StoredGame,
     targets: Array<{ file: string; content: string | Buffer; previous: boolean }>,
     removals: Array<{ rel: string; full: string }>, result: () => Promise<T>,
+    basis: StoredGame = stored,
   ): Promise<T> {
     const previousMetadata = await this.storedGame(id);
     const staging = await mkdtemp(path.join(dir, '.write-')), committed: number[] = [], movedRemovals: number[] = [], directories: string[] = [];
@@ -5372,7 +5379,7 @@ server.listen(port, '127.0.0.1', () => {
       // Metadata is the final commit step; a failure restores the entire source batch.
       metadataAttempted = true;
       // A save refused because the game changed or was deleted elsewhere wrote nothing, so there is nothing to restore.
-      await this.save(id, stored).catch(error => {
+      await this.save(id, stored, basis).catch(error => {
         if (error?.code === GAME_SAVE_CONFLICT || error?.code === 'GAME_NOT_FOUND') metadataAttempted = false;
         throw error;
       });
@@ -7282,6 +7289,15 @@ server.listen(port, '127.0.0.1', () => {
           if (status === 409) throw new GameError((error as Error).message, 409, (error as { code?: string }).code ?? 'RUNTIME_KIT_CONFLICT');
           throw shelfError(error);
         });
+      if (result.installed.length > 0) {
+        const { checkPilotDelivery } = await import('./gateway/cloud/pilot/delivery.ts');
+        await checkPilotDelivery({
+          gameId: resolvedId,
+          revision: result.revision,
+          games: this,
+          shelf,
+        });
+      }
       return {
         catalogId: primaryCatalogId,
         projectId: resolvedId,
@@ -7295,7 +7311,9 @@ server.listen(port, '127.0.0.1', () => {
     }
 
     return this.mutate(async () => {
-      const toWrite: Array<{ target: string; relPath: string; body: Buffer }> = [];
+      const latestStored = await this.storedGame(resolvedId);
+      const targets: Array<{ file: string; content: Buffer; previous: boolean }> = [];
+      const installed: string[] = [];
       const skipped: string[] = [];
       for (const item of kitFiles) {
         const body = Buffer.isBuffer(item.body) ? item.body : Buffer.from(item.body, 'utf8');
@@ -7316,22 +7334,24 @@ server.listen(port, '127.0.0.1', () => {
           }
           skipped.push(item.path);
         } else {
-          toWrite.push({ target, relPath: item.path, body });
+          targets.push({ file: target, content: body, previous: false });
+          installed.push(item.path);
         }
       }
-      for (const entry of toWrite) {
-        await mkdir(path.dirname(entry.target), { recursive: true });
-        await writeFile(entry.target, entry.body);
-      }
-      return {
+      const response = {
         catalogId: primaryCatalogId,
         projectId: resolvedId,
         ...(kitIds.length === 1 ? { kitId: kitIds[0] } : {}),
         kitIds,
         files: kitFiles.map(item => item.path),
-        installed: toWrite.map(entry => entry.relPath),
+        installed,
         ...(skipped.length > 0 ? { skipped } : {}),
       };
+      if (targets.length === 0) return response;
+      latestStored.updatedAt = new Date().toISOString();
+      latestStored.visualRevision = randomUUID();
+      delete latestStored.visualVerification;
+      return this.commitSourceChanges(resolvedId, dir, latestStored, targets, [], async () => response);
     });
   }
 

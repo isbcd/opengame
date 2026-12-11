@@ -557,6 +557,39 @@ describe('cloud game tools', () => {
     const rev2Files = shelf.snapshot(shelf3dId, 'r2').files;
     assert.match(rev2Files.get('kits/OneHandInput.js')!.toString(), /export class OneHandInput/);
     assert.match(rev2Files.get('kits/SafeAudioKit.js')!.toString(), /export class SafeAudioKit/);
+    // Delivery metadata advances to r2 while preserving the immutable creation pin r1.
+    const games = gameProjectsFor((await storeFor(OWNER)).directory);
+    const gameAfterRev2 = await games.get(created3d.projectId);
+    assert.equal(gameAfterRev2.deliveredShelfRevision, 'r2');
+    assert.equal(gameAfterRev2.shelfRevision, 'r1');
+
+    // A second install pinned to the stale r1 revision fails fast with 409 revision_conflict instead of losing r2 kits.
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['playable-shell'] },
+        write: true,
+        revisions: { single: 'r1' },
+      }),
+      (err: any) => err?.status === 409 && err?.code === 'revision_conflict',
+    );
+
+    // Chaining a second install with expectedRevision='r2' (even before header updates) commits r3 preserving all kits.
+    const chainedRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['playable-shell'], expectedRevision: 'r2' },
+      write: true,
+      revisions: { single: 'r1' },
+    }) as Record<string, any>;
+    assert.deepEqual(chainedRes.installed, ['kits/PlayableShell.js']);
+    assert.equal(chainedRes.revision, 'r3');
+    const rev3Files = shelf.snapshot(shelf3dId, 'r3').files;
+    assert.equal(rev3Files.has('kits/OneHandInput.js'), true);
+    assert.equal(rev3Files.has('kits/SafeAudioKit.js'), true);
+    assert.equal(rev3Files.has('kits/PlayableShell.js'), true);
+    assert.equal((await games.get(created3d.projectId)).deliveredShelfRevision, 'r3');
 
     // Re-installing at the new revision is idempotent (no new Shelf commit).
     const repeatRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
@@ -564,21 +597,21 @@ describe('cloud game tools', () => {
       name: 'openmotion_game_install_runtime_kit',
       args: { kitIds: ['one-hand-input'] },
       write: true,
-      revisions: { single: 'r2' },
+      revisions: { single: 'r3' },
     }) as Record<string, any>;
     assert.deepEqual(repeatRes.installed, []);
     assert.deepEqual(repeatRes.skipped, ['kits/OneHandInput.js']);
-    assert.equal(repeatRes.revision, 'r2');
+    assert.equal(repeatRes.revision, 'r3');
 
     // Locally modified kit file fails with 409 instead of clobbering author edits.
-    const r3 = shelf.commit(shelf3dId, { 'index.html': rev2Files.get('index.html')!, 'kits/OneHandInput.js': '// customized by author' });
+    const r4 = shelf.commit(shelf3dId, { 'index.html': rev3Files.get('index.html')!, 'kits/OneHandInput.js': '// customized by author' });
     await assert.rejects(
       creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
         gameId: created3d.projectId,
         name: 'openmotion_game_install_runtime_kit',
         args: { kitIds: ['one-hand-input'] },
         write: true,
-        revisions: { single: r3 },
+        revisions: { single: r4 },
       }),
       (err: any) => err?.status === 409 && err?.code === 'RUNTIME_KIT_CONFLICT',
     );
@@ -591,7 +624,7 @@ describe('cloud game tools', () => {
         name: 'openmotion_game_install_runtime_kit',
         args: { kitIds: ['playable-shell'] },
         write: true,
-        revisions: { single: r3 },
+        revisions: { single: r4 },
       }),
       (err: any) => err?.status === 403 && err?.code === 'project_read_only',
     );

@@ -671,7 +671,9 @@ test('explicit runtimeKits at create, post-create installRuntimeKits, and missin
   assert.match(messages, /game-kit:three-3d/);
   assert.match(messages, /game-kit:characters-cc0/);
 
-  // Install kits directly on disk: returns metadata only (zero raw source code), idempotent on retry, 409 on conflict.
+  // Install kits directly on disk: returns metadata only (zero raw source code), bumps visualRevision atomically,
+  // idempotent on retry, and 409 on conflict.
+  const metaBeforeInstall = await service.readMetadata(game.id);
   const installed = await service.installRuntimeKits(game.id, ['game-kit:one-hand-input', 'three-3d', 'characters-cc0']);
   assert.equal(installed.projectId, game.id);
   assert.equal(installed.catalogId, 'game-kit:one-hand-input');
@@ -680,10 +682,53 @@ test('explicit runtimeKits at create, post-create installRuntimeKits, and missin
   assert.ok(installed.installed.includes('vendor/three.module.min.js'));
   assert.ok(installed.installed.includes('characters/marker.txt'));
   assert.doesNotMatch(JSON.stringify(installed), /touch controls|local three|coop character/);
+  const metaAfterInstall = await service.readMetadata(game.id);
+  assert.notEqual(metaAfterInstall.visualRevision, metaBeforeInstall.visualRevision);
 
   const repeated = await service.installRuntimeKits(game.id, ['one-hand-input']);
   assert.deepEqual(repeated.installed, []);
   assert.deepEqual(repeated.skipped, ['kits/OneHandInput.js']);
+  assert.equal((await service.readMetadata(game.id)).visualRevision, metaAfterInstall.visualRevision);
+
+  // Atomic rollback on local install failure: a metadata commit error rolls back every staged kit file so retry self-heals.
+  const { game: rollbackGame } = await service.create(brief);
+  const storeRef = (service as unknown as { games: { save: (...args: any[]) => Promise<void> } }).games;
+  const origSave = storeRef.save.bind(storeRef);
+  let failNextSave = true;
+  storeRef.save = async (...args: any[]) => {
+    if (failNextSave) {
+      failNextSave = false;
+      throw new Error('simulated metadata commit failure');
+    }
+    return origSave(...args);
+  };
+  try {
+    await assert.rejects(
+      service.installRuntimeKits(rollbackGame.id, ['one-hand-input', 'three-3d']),
+      /simulated metadata commit failure/,
+    );
+    await assert.rejects(service.read(rollbackGame.id, 'kits/OneHandInput.js'), /ENOENT/);
+    await assert.rejects(service.read(rollbackGame.id, 'vendor/three.module.min.js'), /ENOENT/);
+    const healed = await service.installRuntimeKits(rollbackGame.id, ['one-hand-input', 'three-3d']);
+    assert.ok(healed.installed.includes('kits/OneHandInput.js'));
+    assert.ok(healed.installed.includes('vendor/three.module.min.js'));
+
+    // Atomic rollback on reuseDraft with runtimeKits: a metadata commit failure leaves no partial kit files on disk.
+    const { game: reuseRollback } = await service.create(brief);
+    failNextSave = true;
+    await assert.rejects(
+      service.reuseDraft(reuseRollback.id, { ...brief, runtimeKits: ['three-3d', 'one-hand-input'] }),
+      /simulated metadata commit failure/,
+    );
+    await assert.rejects(service.read(reuseRollback.id, 'vendor/three.module.min.js'), /ENOENT/);
+    await assert.rejects(service.read(reuseRollback.id, 'kits/OneHandInput.js'), /ENOENT/);
+    const reused = await service.reuseDraft(reuseRollback.id, { ...brief, runtimeKits: ['three-3d', 'one-hand-input'] });
+    assert.equal(reused?.game.id, reuseRollback.id);
+    assert.equal((await service.read(reuseRollback.id, 'vendor/three.module.min.js')).content, '// local three');
+    assert.equal((await service.read(reuseRollback.id, 'kits/OneHandInput.js')).content, '// touch controls');
+  } finally {
+    storeRef.save = origSave;
+  }
 
   // Editing an installed kit file prevents silent overwrite on reinstall.
   await service.write(game.id, [{ path: 'kits/OneHandInput.js', content: '// author customized' }]);

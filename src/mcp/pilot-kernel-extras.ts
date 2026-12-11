@@ -668,12 +668,22 @@ export async function handlePilotAssetWrite(
     if (!ports.pilotGames) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { status: 503, applied: false });
     }
+    const expectedRevision =
+      typeof params.expectedRevision === 'string' && params.expectedRevision.trim()
+        ? params.expectedRevision.trim()
+        : typeof params.revision === 'string' && params.revision.trim()
+          ? params.revision.trim()
+          : undefined;
     let installed: unknown;
     try {
       installed = await ports.pilotGames.callGameTool(claims, {
         gameId,
         name: 'openmotion_game_install_runtime_kit',
-        args: { id: gameId, kitIds: gameKitRequest.kitIds },
+        args: {
+          id: gameId,
+          kitIds: gameKitRequest.kitIds,
+          ...(expectedRevision ? { expectedRevision } : {}),
+        },
         write: true,
         revisions: ctx.shelfRevisions ?? {},
       });

@@ -643,7 +643,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
 
       const shelfProjectId = mounted.shelfProjectId ?? await games.getShelfBinding(gameId);
       // A per-project map replaces the single revision, which may belong to another mounted project.
-      const revision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const headerRevision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const explicitRevision = tool === 'install_runtime_kit'
+        && typeof call.args.expectedRevision === 'string'
+        && call.args.expectedRevision.trim()
+        ? call.args.expectedRevision.trim()
+        : undefined;
+      const revision = explicitRevision ?? headerRevision;
       if (!revision) throw fail(`No Shelf revision was sent for game ${gameId}.`, 400, 'shelf_revision_required');
       const projectId = await pinRevision(games, gameId, revision);
       const location: GameFileLocation = { id: gameId, workspaceId: owner.workspaceId, ownerUserId: owner.userId, shelfProjectId: projectId };

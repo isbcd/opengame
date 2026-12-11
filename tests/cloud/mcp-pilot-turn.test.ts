@@ -1159,11 +1159,15 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
 
     const kitBatch = await callTool(app, token, 'opendesign_asset_write', {
       action: 'acquire_catalog',
-      params: { projectId: GAME_ID, catalogIds: ['game-kit:one-hand-input', 'game-kit:safe-audio'] },
+      params: { projectId: GAME_ID, catalogIds: ['game-kit:one-hand-input', 'game-kit:safe-audio'], expectedRevision: 'rev-2' },
     });
     assert.notEqual(kitBatch.result.isError, true, JSON.stringify(kitBatch));
     assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_install_runtime_kit');
-    assert.deepEqual(bridgeCalls.at(-1)?.call.args, { id: GAME_ID, kitIds: ['one-hand-input', 'safe-audio'] });
+    assert.deepEqual(bridgeCalls.at(-1)?.call.args, {
+      id: GAME_ID,
+      kitIds: ['one-hand-input', 'safe-audio'],
+      expectedRevision: 'rev-2',
+    });
 
     // Unknown game-kit ID and missing params.projectId reject cleanly with 400
     const badKit = await callTool(app, token, 'opendesign_asset_write', {

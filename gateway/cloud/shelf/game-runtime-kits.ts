@@ -26,7 +26,16 @@ export async function importShelfGameRuntimeKits(
   kitFiles: readonly RuntimeKitFilePayload[],
   pinnedRevision?: string,
 ): Promise<ShelfRuntimeKitInstallResult> {
-  const baseRevision = pinnedRevision ?? (await shelf.getRevision({ projectId })).revision;
+  const latestRevision = (await shelf.getRevision({ projectId })).revision;
+  if (pinnedRevision && pinnedRevision !== latestRevision) {
+    throw Object.assign(
+      new Error(
+        `Game Shelf revision changed since ${pinnedRevision} (current: ${latestRevision}). Pass the latest revision as expectedRevision or refresh X-Shelf-Revision before installing another runtime kit.`,
+      ),
+      { status: 409, code: 'revision_conflict' },
+    );
+  }
+  const baseRevision = pinnedRevision ?? latestRevision;
   const puts: Array<{ path: string; body: Buffer }> = [];
   const skipped: string[] = [];
 
@@ -58,7 +67,17 @@ export async function importShelfGameRuntimeKits(
     const requestId = 'og-kit:' + createHash('sha256')
       .update(JSON.stringify([projectId, baseRevision, kitIds, puts.map(put => put.path)]))
       .digest('hex');
-    revision = (await shelf.commit({ projectId, requestId, baseRevision, puts })).revision;
+    try {
+      revision = (await shelf.commit({ projectId, requestId, baseRevision, puts })).revision;
+    } catch (error) {
+      if ((error as { code?: string; status?: number }).code === 'conflict' || (error as { status?: number }).status === 409) {
+        throw Object.assign(
+          new Error('Game Shelf revision changed while installing the runtime kit. Refresh the revision and retry.'),
+          { status: 409, code: 'revision_conflict' },
+        );
+      }
+      throw error;
+    }
   }
 
   return {
