@@ -4,7 +4,7 @@ import './media-lane-backpressure.cases.ts';
 import './codex-circuit-breaker-and-routing.cases.ts';
 import './settings-storage.cases.ts';
 import https from 'node:https';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { EventEmitter, once } from 'node:events';
 import { mediaBytes } from './media-fixtures.ts';
 import assert from 'node:assert/strict';
@@ -451,6 +451,80 @@ test('production JSON transport stops before buffering oversized bodies and keep
   assert.ok(pulled <= 2048, `transport buffered ${pulled} bytes before rejecting`);
   const media = await publicProviderFetch('https://8.8.8.8/media');
   assert.equal((await media.arrayBuffer()).byteLength, 20 * 1024, 'direct media traffic retains its larger cap');
+});
+
+test('publicProviderFetch streams Web ReadableStream, Blob, and ArrayBuffer request bodies and cleans up on stream error', async t => {
+  const received: Buffer[] = [];
+  let destroyedErrors: Error[] = [];
+  t.mock.method(https, 'request', (_url: URL, _options: unknown, receive: (body: Readable) => void) => {
+    const chunks: Buffer[] = [];
+    const req = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        callback();
+      },
+      final(callback) {
+        received.push(Buffer.concat(chunks));
+        callback();
+        const res = Object.assign(Readable.from([Buffer.from('ok')]), { statusCode: 200, headers: {} });
+        receive(res);
+      },
+      destroy(error, callback) {
+        if (error) destroyedErrors.push(error);
+        callback(error);
+      },
+    }) as Writable & { setTimeout: () => unknown };
+    req.setTimeout = () => req;
+    return req;
+  });
+
+  // 1) Web ReadableStream (used by media-sdk streaming presigned PUT uploads)
+  const streamBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+      controller.enqueue(new Uint8Array([5, 6, 7, 8]));
+      controller.close();
+    },
+  });
+  const streamRes = await publicProviderFetch('https://8.8.8.8/presigned-put', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png', 'Content-Length': '8' },
+    body: streamBody,
+  });
+  assert.equal(streamRes.status, 200);
+  assert.deepEqual(received[0], Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]));
+
+  // 2) Blob and ArrayBuffer bodies
+  const blobRes = await publicProviderFetch('https://8.8.8.8/presigned-blob', {
+    method: 'PUT',
+    body: new Blob([new Uint8Array([9, 10, 11])]),
+  });
+  assert.equal(blobRes.status, 200);
+  assert.deepEqual(received[1], Buffer.from([9, 10, 11]));
+
+  const ab = new Uint8Array([12, 13, 14, 15]).buffer;
+  const abRes = await publicProviderFetch('https://8.8.8.8/presigned-ab', {
+    method: 'PUT',
+    body: ab,
+  });
+  assert.equal(abRes.status, 200);
+  assert.deepEqual(received[2], Buffer.from([12, 13, 14, 15]));
+
+  // 3) Failing ReadableStream destroys the outbound request and rejects cleanly
+  destroyedErrors = [];
+  const brokenStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+    },
+    pull(controller) {
+      controller.error(new Error('client upload aborted'));
+    },
+  });
+  await assert.rejects(
+    publicProviderFetch('https://8.8.8.8/presigned-broken', { method: 'PUT', body: brokenStream }),
+    /client upload aborted/,
+  );
+  assert.ok(destroyedErrors.some(err => /client upload aborted/.test(err.message)));
 });
 
 test('JSON reader honors per-request size limits', async () => {

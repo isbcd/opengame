@@ -544,7 +544,47 @@ export async function publicProviderFetch(
       });
     });
     req.setTimeout(idleTimeoutMs, () => req.destroy(new Error('Provider request timed out'))); req.on('error', reject);
-    if (init.body) req.write(init.body); req.end();
+    const body = init.body;
+    if (body == null) {
+      req.end();
+    } else if (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array) {
+      req.write(body);
+      req.end();
+    } else if (body instanceof ArrayBuffer) {
+      req.write(Buffer.from(body));
+      req.end();
+    } else if (ArrayBuffer.isView(body)) {
+      req.write(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
+      req.end();
+    } else if (body instanceof URLSearchParams) {
+      req.write(body.toString());
+      req.end();
+    } else {
+      const bodyStream: Readable | null =
+        body instanceof Readable
+          ? body
+          : typeof (body as { getReader?: unknown }).getReader === 'function'
+            ? Readable.fromWeb(body as import('node:stream/web').ReadableStream)
+            : typeof (body as { stream?: unknown }).stream === 'function'
+              ? Readable.fromWeb((body as Blob).stream() as import('node:stream/web').ReadableStream)
+              : null;
+      if (bodyStream) {
+        const cleanupBodyStream = () => {
+          if (!bodyStream.destroyed) bodyStream.destroy();
+        };
+        req.once('error', cleanupBodyStream);
+        req.once('close', cleanupBodyStream);
+        bodyStream.on('error', err => {
+          const streamError = err instanceof Error ? err : new Error(String(err));
+          req.destroy(streamError);
+          reject(streamError);
+        });
+        bodyStream.pipe(req);
+      } else {
+        req.write(body);
+        req.end();
+      }
+    }
   });
 }
 export const MAX_MEDIA_BYTES = 256 * 1024 * 1024;
