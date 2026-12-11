@@ -29,14 +29,14 @@ afterEach(() => {
   host = null;
 });
 
-describe('FeedbackPopover', () => {
-  it('opens the form, validates required message, submits payload, and resets after closing', async () => {
+describe('FeedbackPopover modal', () => {
+  it('opens centered modal in zh-CN with domestic channels, validates, submits, and resets', async () => {
     const submitted: FeedbackSubmissionPayload[] = [];
     const onSubmit = vi.fn(async (payload: FeedbackSubmissionPayload) => {
       submitted.push(payload);
     });
 
-    mount(<FeedbackPopover onSubmitFeedback={onSubmit} />);
+    mount(<FeedbackPopover onSubmitFeedback={onSubmit} />, 'zh-CN');
 
     const trigger = document.querySelector<HTMLButtonElement>('.motion-feedback-trigger');
     expect(trigger).not.toBeNull();
@@ -46,34 +46,36 @@ describe('FeedbackPopover', () => {
       trigger!.click();
     });
 
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea');
-    const submitBtn = document.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    expect(dialog).not.toBeNull();
+
+    const textarea = dialog!.querySelector<HTMLTextAreaElement>('textarea');
+    const submitBtn = dialog!.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(textarea).not.toBeNull();
     expect(submitBtn?.disabled).toBe(true);
 
-    // Selecting "其他" reveals the custom source input
-    const otherChip = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')).find(
-      btn => btn.textContent === '其他',
-    );
+    // Verify domestic channel chip ("公众号 / 微信") and "其他" custom input
+    const chips = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
+    expect(chips.some(btn => btn.textContent === '公众号 / 微信')).toBe(true);
+    const otherChip = chips.find(btn => btn.textContent === '其他');
     expect(otherChip).not.toBeUndefined();
     act(() => {
       otherChip!.click();
     });
     expect(otherChip!.getAttribute('aria-pressed')).toBe('true');
 
-    // Fill message, other source detail, and contact
     const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     act(() => {
       nativeTextareaSetter.call(textarea!, '生成预览有点慢');
       textarea!.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    const inputs = Array.from(dialog!.querySelectorAll<HTMLInputElement>('input[type="text"]'));
     expect(inputs.length).toBe(2);
     act(() => {
-      nativeInputSetter.call(inputs[0], '朋友社群');
+      nativeInputSetter.call(inputs[0], '布鲁斯 AI 公众号');
       inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
-      nativeInputSetter.call(inputs[1], 'user@example.com');
+      nativeInputSetter.call(inputs[1], 'wx_creator_01');
       inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
     });
 
@@ -87,26 +89,63 @@ describe('FeedbackPopover', () => {
     expect(submitted[0]).toMatchObject({
       message: '生成预览有点慢',
       source: 'other',
-      sourceDetail: '朋友社群',
-      contact: 'user@example.com',
-      context: { locale: 'zh-CN' },
+      sourceDetail: '布鲁斯 AI 公众号',
+      contact: 'wx_creator_01',
+      context: { locale: 'zh-CN', regionProfile: 'cn' },
     });
 
-    // Submitted state is shown
-    expect(document.body.textContent).toContain('收到啦，感谢你的反馈！');
+    expect(dialog!.textContent).toContain('收到啦，感谢你的反馈！');
 
-    // Clicking "完成" closes and resets form for next open
-    const doneBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+    const doneBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button')).find(
       btn => btn.textContent === '完成',
     );
-    expect(doneBtn).not.toBeUndefined();
     act(() => {
       doneBtn!.click();
     });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // Reopening resets form state
     act(() => {
       trigger!.click();
     });
-    const reopenedTextarea = document.querySelector<HTMLTextAreaElement>('textarea');
-    expect(reopenedTextarea?.value).toBe('');
+    expect(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe('');
+  });
+
+  it('shows overseas acquisition channels and global regionProfile for non-zh locales', async () => {
+    const submitted: FeedbackSubmissionPayload[] = [];
+    const onSubmit = vi.fn(async (payload: FeedbackSubmissionPayload) => {
+      submitted.push(payload);
+    });
+
+    mount(<FeedbackPopover onSubmitFeedback={onSubmit} />, 'en');
+
+    act(() => {
+      document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click();
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+    const chips = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
+    const aiChip = chips.find(btn => btn.textContent === 'ChatGPT / AI');
+    expect(chips.some(btn => btn.textContent === 'GitHub')).toBe(true);
+    expect(aiChip).not.toBeUndefined();
+
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    act(() => {
+      aiChip!.click();
+      nativeTextareaSetter.call(textarea, 'Love the game export flow');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await act(async () => {
+      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    });
+
+    expect(submitted[0]).toMatchObject({
+      message: 'Love the game export flow',
+      source: 'ai_assistant',
+      context: { locale: 'en', regionProfile: 'global' },
+    });
+    expect(dialog.textContent).toContain('Thanks for your feedback!');
   });
 });
