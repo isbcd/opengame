@@ -2279,7 +2279,8 @@ it.each([
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(hero()).toBe(heroVisible);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
+    // Explore home shows the Year-End launch modal during the campaign window (#989).
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).not.toBeNull();
 
     // Workspaces with an expanded desktop sidebar keep the banner at the very top above HomeTopNav.
     await click('Motion Studio');
@@ -2303,6 +2304,7 @@ it.each([
     await click('Explore');
     await click('Image');
     expect(banner()).not.toBeNull();
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
     expect(banner()!.parentElement).toBe(host);
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
@@ -2655,7 +2657,8 @@ it('opens the localized NB3 hub from Explore and the persistent top navigation',
   await click('Explore');
   const exploreUrl = location.href;
   await waitForMount(() => container.querySelector('.om-home-model[data-hub="nano-banana-3"]'), 'Nano Banana 3 card');
-  const card = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"]')!;
+  const card = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"] .om-home-model-featured-trigger')
+    ?? container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="nano-banana-3"]')!;
   await act(async () => card.click());
   expect(location.pathname).toBe('/en/models/nano-banana-3');
   await waitForMount(() => container.querySelector('.om-model-hub[data-hub="nano-banana-3"] h1'), 'Nano Banana 3 hub');

@@ -127,10 +127,14 @@ const UPSCALE_MACRO_URL = 'https://banana3.live/showcase/piano-macro.webp';
 export function NanoBananaModelHubView({
   hub,
   preferredModelId,
+  pinDestinationModel = true,
+  cloudNotice,
   onLaunchDraft,
 }: {
   hub: ModelHub;
   preferredModelId?: string;
+  pinDestinationModel?: boolean;
+  cloudNotice?: { summary: string; gift?: string };
   onLaunchDraft: (destination: StudioDestination, draft: AssetDraft) => void;
 }) {
   const { t, locale } = useI18n();
@@ -246,7 +250,7 @@ export function NanoBananaModelHubView({
   };
 
   const launchRemix = (item: AestheticTemplate, promptOverride?: string) => {
-    const destination = preferredModelId
+    const destination = pinDestinationModel && preferredModelId
       ? sceneDestination(defaultImageDestination.scene, defaultImageDestination, preferredModelId)
       : defaultImageDestination;
     const prompt = (promptOverride ?? item.prompt).trim();
@@ -270,7 +274,7 @@ export function NanoBananaModelHubView({
 
   const launchFeaturePrompt = (prompt: string, title: string, poster: string, sceneId?: string) => {
     const baseDest = sceneId ? studioDestination(design, sceneId) : defaultImageDestination;
-    const destination = preferredModelId
+    const destination = pinDestinationModel && preferredModelId
       ? sceneDestination(baseDest.scene, baseDest, preferredModelId)
       : baseDest;
     const draft: AssetDraft = {
@@ -296,6 +300,12 @@ export function NanoBananaModelHubView({
     <main className="om-explore om-model-hub-page">
       <div className="om-discovery-page om-model-hub om-model-hub-showcase" data-hub={hub.id}>
         <h1 className="sr-only">{hub.latestModel}</h1>
+        {cloudNotice && (
+          <div className="om-muted" role="status">
+            <p>{cloudNotice.summary}</p>
+            {cloudNotice.gift && <p>{cloudNotice.gift}</p>}
+          </div>
+        )}
 
         <section className="om-nb3-core" aria-label={t('Core Features')}>
           <div className="om-nb3-core-head">

@@ -475,19 +475,6 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     setSelectedTag(nextTag);
   };
 
-  if (hub.kind === 'nano-banana-3') {
-    return (
-      <NanoBananaModelHubView
-        hub={hub}
-        preferredModelId={preferredModelId}
-        onLaunchDraft={(destination, draft) => {
-          track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
-          if (onScene) onScene(destination, draft);
-          else onUse();
-        }}
-      />
-    );
-  }
   const eyebrowText = t(hub.eyebrow);
   const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
     !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
@@ -509,6 +496,23 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       : grantState === 'active'
         ? t('This signup gift does not cover Nano Banana 3 Lite.')
         : t('No active signup gift remains.');
+
+  if (hub.kind === 'nano-banana-3') {
+    const nb3PreferredModel = cloudWeb ? `hub:${hub.id}` : primaryMatchedModel?.id;
+    return (
+      <NanoBananaModelHubView
+        hub={hub}
+        preferredModelId={nb3PreferredModel}
+        pinDestinationModel={!cloudWeb}
+        cloudNotice={nb3FreeView ? { summary: summaryText, gift: nb3GrantText } : undefined}
+        onLaunchDraft={(destination, draft) => {
+          track('hub_hero', 'open_in_studio', { model: primaryMatchedModel?.id ?? hub.id });
+          if (onScene) onScene(destination, draft);
+          else onUse();
+        }}
+      />
+    );
+  }
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
