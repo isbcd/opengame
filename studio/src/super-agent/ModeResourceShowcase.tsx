@@ -9,6 +9,7 @@ import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import {
+  designRoutes,
   designScenarios,
   isDesignScenario,
   type DesignSkillSummary,
@@ -934,6 +935,7 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
       item.kind === 'motion-template'
       || item.kind === 'brand-kit'
       || item.kind === 'skill'
+      || item.kind === 'design-skill'
       || (item.kind === 'asset' && item.modality === 'image')
     );
 
@@ -991,6 +993,7 @@ function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceA
     kind: 'design-skill',
     title: skill.title,
     subtitle: skill.description,
+    previewUrl: designRoutes.catalogSkillCover(skill.id),
     scenario: skill.scenario ?? undefined,
     tags: skill.category ? [skill.category] : undefined,
   };
