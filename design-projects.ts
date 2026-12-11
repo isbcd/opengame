@@ -4757,7 +4757,7 @@ export async function dispatchDesignTool(
         const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim()
           ? args.referencePath.trim()
           : undefined;
-        const lookup = buildDesignTemplateMcpDetail(catalog, args.id, referencePath);
+        const lookup = buildDesignTemplateMcpDetail(catalog, args.id, referencePath, { hintStyle: 'phase1' });
         if (lookup.kind === 'not_found') throw new DesignError('NOT_FOUND', `Design template ${args.id} not found`);
         if (lookup.kind === 'reference_not_found') {
           throw new DesignError('NOT_FOUND', `Design template file ${args.id}/${lookup.referencePath} not found`);
@@ -4782,7 +4782,7 @@ export async function dispatchDesignTool(
         const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim()
           ? args.referencePath.trim()
           : undefined;
-        const lookup = buildDesignSystemMcpDetail(catalog, args.id, referencePath);
+        const lookup = buildDesignSystemMcpDetail(catalog, args.id, referencePath, { hintStyle: 'phase1' });
         if (lookup.kind === 'not_found') throw new DesignError('NOT_FOUND', `Design system ${args.id} not found`);
         if (lookup.kind === 'reference_not_found') {
           throw new DesignError('NOT_FOUND', `Design system file ${args.id}/${lookup.referencePath} not found`);
@@ -4812,6 +4812,31 @@ export async function dispatchDesignTool(
       case 'get': {
         if (!args.projectId) throw new DesignError('INVALID_ARGUMENT', 'projectId is required');
         return { project: await service.get(args.projectId, origin) };
+      }
+      case 'apply_design_system': {
+        if (!args.projectId || !args.designSystemId) {
+          throw new DesignError('INVALID_ARGUMENT', 'projectId and designSystemId are required');
+        }
+        const applied = await service.applyDesignSystem(
+          args.projectId,
+          args.designSystemId,
+          {
+            requestId: args.requestId || randomUUID(),
+            ...(typeof args.expectedRevision === 'string' && args.expectedRevision.trim()
+              ? { expectedRevision: args.expectedRevision.trim() }
+              : {}),
+            source: 'agent',
+          },
+          origin,
+        );
+        return {
+          projectId: applied.project.id,
+          designSystemId: applied.designSystemId,
+          files: applied.files,
+          linkedEntry: applied.linkedEntry,
+          revision: applied.revision,
+          versionLabel: applied.version.label,
+        };
       }
       case 'rename': {
         if (!args.projectId || !args.title) throw new DesignError('INVALID_ARGUMENT', 'projectId and title are required');

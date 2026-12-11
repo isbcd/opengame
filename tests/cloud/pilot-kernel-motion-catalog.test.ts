@@ -303,7 +303,11 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
 
     const scenarios = await callLegacy({ action: 'list_scenarios' });
     assert.equal(scenarios.isError, undefined);
-    assert.equal((scenarios.structuredContent as any).scenarios.length, 8);
+    const scenarioList = (scenarios.structuredContent as any).scenarios as Array<{ id: string; guide: string }>;
+    assert.equal(scenarioList.length, 8);
+    for (const s of scenarioList) {
+      assert.doesNotMatch(s.guide, /\.od-frames\//, `scenario guide "${s.id}" must not reference unstaged .od-frames/ files`);
+    }
 
     const templates = await callLegacy({ action: 'list_templates', scenario: 'deck', limit: 5 });
     assert.equal(templates.isError, undefined);
@@ -316,6 +320,8 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.equal('dir' in tplPayload.template, false);
     assert.equal('entryContent' in tplPayload, false, 'legacy get_template must omit raw entryContent by default');
     assert.ok(Array.isArray(tplPayload.files) && tplPayload.files.length > 0);
+    assert.match(tplPayload.hint, /openmotion_design_project/);
+    assert.doesNotMatch(tplPayload.hint, /opendesign_/);
 
     const tplRef = await callLegacy({ action: 'get_template', id: templateItems[0].id, referencePath: tplPayload.entry });
     assert.equal(tplRef.isError, undefined);
@@ -342,6 +348,8 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.equal('tokensCss' in legacySysPayload.system, false, 'legacy get_design_system must omit raw tokensCss by default');
     assert.equal('designMd' in legacySysPayload.system, false, 'legacy get_design_system must omit full designMd by default');
     assert.ok(typeof legacySysPayload.system.guideExcerpt === 'string' && legacySysPayload.system.guideExcerpt.length > 20);
+    assert.match(legacySysPayload.system.installHint, /openmotion_design_project\(action="apply_design_system"/);
+    assert.doesNotMatch(legacySysPayload.system.installHint, /opendesign_/);
 
     const legacySysTokens = await callLegacy({ action: 'get_design_system', id: systemItems[0].id, referencePath: 'tokens.css' });
     assert.equal(legacySysTokens.isError, undefined);

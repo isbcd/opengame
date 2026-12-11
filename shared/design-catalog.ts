@@ -570,7 +570,12 @@ function truncateAtBoundary(text: string, maxChars: number, suffix = '\n…'): s
   return `${cut.trimEnd()}${suffix}`;
 }
 
-export function buildDesignSystemMcpSummary(detail: DesignSystemDetail): DesignSystemMcpSummary {
+export type DesignCatalogHintStyle = 'kernel' | 'phase1';
+
+export function buildDesignSystemMcpSummary(
+  detail: DesignSystemDetail,
+  opts?: { hintStyle?: DesignCatalogHintStyle },
+): DesignSystemMcpSummary {
   const { designMd, tokensCss, ...summary } = detail;
   const files: string[] = ['DESIGN.md'];
   const fileSizes: Record<string, number> = {
@@ -596,11 +601,16 @@ export function buildDesignSystemMcpSummary(detail: DesignSystemDetail): DesignS
     MAX_MCP_DESIGN_GUIDE_EXCERPT_CHARS,
     '\n… (truncated; pass referencePath="DESIGN.md" for full guide)',
   );
-  const installHint =
-    `Pass designSystemId="${detail.id}" on opendesign_project_write(studio="design", action="create", ...) for a new project, `
-    + `or install onto an existing Design project server-side via opendesign_asset_write(action="acquire_catalog", catalogId="design-system:${detail.id}", params={ projectId: "<projectId>" }) `
-    + `(writes DESIGN.md + tokens.css and links ./tokens.css automatically without copying raw CSS). `
-    + `Pass referencePath="DESIGN.md" or referencePath="tokens.css" only when you need raw file contents.`;
+  const hintStyle: DesignCatalogHintStyle = opts?.hintStyle ?? 'kernel';
+  const installHint = hintStyle === 'phase1'
+    ? `Pass designSystemId="${detail.id}" on openmotion_design_project(action="create", ...) for a new project, `
+      + `or install onto an existing Design project server-side via openmotion_design_project(action="apply_design_system", projectId="<projectId>", designSystemId="${detail.id}") `
+      + `(writes DESIGN.md + tokens.css and links ./tokens.css automatically without copying raw CSS). `
+      + `Pass referencePath="DESIGN.md" or referencePath="tokens.css" only when you need raw file contents.`
+    : `Pass designSystemId="${detail.id}" on opendesign_project_write(studio="design", action="create", ...) for a new project, `
+      + `or install onto an existing Design project server-side via opendesign_asset_write(action="acquire_catalog", catalogId="design-system:${detail.id}", params={ projectId: "<projectId>" }) `
+      + `(writes DESIGN.md + tokens.css and links ./tokens.css automatically without copying raw CSS). `
+      + `Pass referencePath="DESIGN.md" or referencePath="tokens.css" only when you need raw file contents.`;
   return {
     ...summary,
     files,
@@ -635,6 +645,7 @@ export function buildDesignTemplateMcpDetail(
   catalog: DesignCatalog,
   id: string,
   referencePath?: string,
+  opts?: { hintStyle?: DesignCatalogHintStyle },
 ): DesignTemplateMcpLookupResult {
   const detail = catalog.template(id);
   if (!detail) return { kind: 'not_found' };
@@ -647,8 +658,12 @@ export function buildDesignTemplateMcpDetail(
     readme: compactReadme,
   };
   const files = catalog.templateFiles(id) ?? detail.files.map(p => ({ path: p, size: 0 }));
+  const hintStyle: DesignCatalogHintStyle = opts?.hintStyle ?? 'kernel';
+  const createCall = hintStyle === 'phase1'
+    ? 'openmotion_design_project(action="create", ...)'
+    : 'opendesign_project_write(studio="design", action="create", ...)';
   const hint =
-    `Pass templateId="${detail.id}" to opendesign_project_write(studio="design", action="create", ...) `
+    `Pass templateId="${detail.id}" to ${createCall} `
     + `to copy all template files server-side without reading raw HTML. `
     + `Pass referencePath="<file>" only when you need to inspect a specific file.`;
   if (referencePath !== undefined) {
@@ -702,10 +717,11 @@ export function buildDesignSystemMcpDetail(
   catalog: DesignCatalog,
   id: string,
   referencePath?: string,
+  opts?: { hintStyle?: DesignCatalogHintStyle },
 ): DesignSystemMcpLookupResult {
   const detail = catalog.system(id);
   if (!detail) return { kind: 'not_found' };
-  const system = buildDesignSystemMcpSummary(detail);
+  const system = buildDesignSystemMcpSummary(detail, opts);
   if (referencePath !== undefined) {
     const ref = catalog.systemReference(id, referencePath);
     if (!ref) return { kind: 'reference_not_found', referencePath };

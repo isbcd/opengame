@@ -1588,11 +1588,13 @@ test('applyDesignSystem writes DESIGN.md + tokens.css + link onto existing proje
     assert.equal((htmlSwitched.match(/tokens\.css/g) ?? []).length, 1);
     assert.ok(htmlSwitched.includes('Hand-crafted UI'));
 
-    // 4. Legacy MCP catalog tool omits entryContent and tokensCss by default, and serves explicit referencePath.
+    // 4. Legacy MCP catalog tool omits entryContent and tokensCss by default, uses phase1 hints, and serves explicit referencePath.
     const tplSlim = await dispatchDesignTool('motion_design_catalog', { action: 'get_template', id: 'dashboard' }, dir, '') as Record<string, any>;
     assert.equal('entryContent' in tplSlim, false);
     assert.equal('dir' in tplSlim.template, false);
     assert.ok(Array.isArray(tplSlim.files) && tplSlim.files.length > 0);
+    assert.match(tplSlim.hint, /openmotion_design_project/);
+    assert.doesNotMatch(tplSlim.hint, /opendesign_/);
     const tplRef = await dispatchDesignTool('motion_design_catalog', { action: 'get_template', id: 'dashboard', referencePath: tplSlim.entry }, dir, '') as Record<string, any>;
     assert.equal('entryContent' in tplRef, false);
     assert.ok(typeof tplRef.referenceContent === 'string' && tplRef.referenceContent.length > 20);
@@ -1601,9 +1603,26 @@ test('applyDesignSystem writes DESIGN.md + tokens.css + link onto existing proje
     assert.equal('tokensCss' in sysSlim.system, false);
     assert.equal('designMd' in sysSlim.system, false);
     assert.deepEqual(sysSlim.system.files, ['DESIGN.md', 'tokens.css']);
+    assert.match(sysSlim.system.installHint, /openmotion_design_project\(action="apply_design_system"/);
+    assert.doesNotMatch(sysSlim.system.installHint, /opendesign_/);
     const sysRef = await dispatchDesignTool('motion_design_catalog', { action: 'get_design_system', id: 'stripe', referencePath: 'tokens.css' }, dir, '') as Record<string, any>;
     assert.equal(sysRef.referencePath, 'tokens.css');
     assert.equal(sysRef.content, tokensAfter);
+
+    // Phase1 MCP project tool action=apply_design_system writes files server-side without echoing raw CSS/markdown.
+    const phase1Applied = await dispatchDesignTool('motion_design_project', {
+      action: 'apply_design_system',
+      projectId: created.id,
+      designSystemId: 'stripe',
+      expectedRevision: switched.revision,
+      requestId: 'phase1-apply-ds-1',
+    }, dir, '') as Record<string, any>;
+    assert.equal(phase1Applied.projectId, created.id);
+    assert.equal(phase1Applied.designSystemId, 'stripe');
+    assert.deepEqual((phase1Applied.files as string[]).sort(), ['DESIGN.md', 'tokens.css']);
+    assert.equal('tokensCss' in phase1Applied, false);
+    assert.equal('designMd' in phase1Applied, false);
+    assert.ok(JSON.stringify(phase1Applied).length < 1_000);
 
     // 5. Studio HTTP catalog routes continue serving full system detail and template preview files directly.
     const httpSys = await fetch(`http://127.0.0.1:${port}/api/design/catalog/systems/stripe`);

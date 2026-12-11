@@ -1167,7 +1167,8 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       params: { projectId: 'design-1' },
     });
     assert.notEqual(appliedDesignSystem.result.isError, true, JSON.stringify(appliedDesignSystem));
-    assert.deepEqual(appliedDesignSystem.result.structuredContent, {
+    const appliedBody = appliedDesignSystem.result.structuredContent as Record<string, unknown>;
+    assert.deepEqual(appliedBody, {
       catalogId: 'design-system:stripe',
       projectId: 'design-1',
       designSystemId: 'stripe',
@@ -1175,6 +1176,10 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       linkedEntry: 'index.html',
       revision: 'rev-d2',
     });
+    assert.equal('tokensCss' in appliedBody, false);
+    assert.equal('designMd' in appliedBody, false);
+    assert.equal('content' in appliedBody, false);
+    assert.ok(JSON.stringify(appliedBody).length < 1_000);
     assert.equal(applyDesignSystemCalls.length, 1);
     assert.deepEqual(applyDesignSystemCalls[0].call, {
       projectId: 'design-1',

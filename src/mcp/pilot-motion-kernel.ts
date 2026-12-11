@@ -117,8 +117,12 @@ function adaptMotionCatalogHintsForKernelV2(record: Args): Args {
   return out;
 }
 
-function readSafeDesignTemplateDetail(id: string, referencePath?: string): Args | null {
-  const lookup = buildDesignTemplateMcpDetail(designCatalog(), id, referencePath);
+function readSafeDesignTemplateDetail(
+  id: string,
+  referencePath?: string,
+  hintStyle: 'kernel' | 'phase1' = 'kernel',
+): Args | null {
+  const lookup = buildDesignTemplateMcpDetail(designCatalog(), id, referencePath, { hintStyle });
   if (lookup.kind === 'not_found') return null;
   if (lookup.kind === 'reference_not_found') {
     throw new CloudError('NOT_FOUND', `Design template file '${id}/${lookup.referencePath}' not found`, {
@@ -129,8 +133,12 @@ function readSafeDesignTemplateDetail(id: string, referencePath?: string): Args 
   return lookup.payload;
 }
 
-function readSafeDesignSystemDetail(id: string, referencePath?: string): Args | null {
-  const lookup = buildDesignSystemMcpDetail(designCatalog(), id, referencePath);
+function readSafeDesignSystemDetail(
+  id: string,
+  referencePath?: string,
+  hintStyle: 'kernel' | 'phase1' = 'kernel',
+): Args | null {
+  const lookup = buildDesignSystemMcpDetail(designCatalog(), id, referencePath, { hintStyle });
   if (lookup.kind === 'not_found') return null;
   if (lookup.kind === 'reference_not_found') {
     throw new CloudError('NOT_FOUND', `Design system file '${id}/${lookup.referencePath}' not found`, {
@@ -174,7 +182,7 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
 
     case 'get_template': {
       if (!id) throw new ToolInputError('id is required for get_template.', 'id', 'missing');
-      const detail = readSafeDesignTemplateDetail(id, referencePath);
+      const detail = readSafeDesignTemplateDetail(id, referencePath, 'phase1');
       if (!detail) {
         throw new CloudError('NOT_FOUND', `Design template '${id}' not found`, { status: 404, applied: false });
       }
@@ -222,7 +230,7 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
 
     case 'get_design_system': {
       if (!id) throw new ToolInputError('id is required for get_design_system.', 'id', 'missing');
-      const detail = readSafeDesignSystemDetail(id, referencePath);
+      const detail = readSafeDesignSystemDetail(id, referencePath, 'phase1');
       if (!detail) {
         throw new CloudError('NOT_FOUND', `Design system '${id}' not found`, { status: 404, applied: false });
       }
