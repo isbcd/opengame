@@ -189,6 +189,7 @@ import {
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
   isHostedPackageTarget,
+  isRawJsonToolSummary,
   type SuperAgentResourceAttachment,
   type SuperAgentToolEvent,
   type SuperAgentTurnActivity,
@@ -8885,9 +8886,7 @@ export class SuperAgentConversations {
           command,
         } = mergeRemoteToolClassification(ev.tool, toolArgs, ev, prevEvent);
         const explicitSummary = ev.summary?.trim();
-        const isRawJsonSummary = Boolean(
-          explicitSummary && (explicitSummary.startsWith('{') || explicitSummary.startsWith('[')),
-        );
+        const isRawJsonSummary = Boolean(explicitSummary && isRawJsonToolSummary(explicitSummary));
         const structuredSummary = summarizeToolResult(ev.tool, ev.output, ev.ok);
         const summary = ev.policyBlocked && explicitSummary
           ? explicitSummary

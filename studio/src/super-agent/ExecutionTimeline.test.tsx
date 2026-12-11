@@ -3314,6 +3314,23 @@ describe('failed turn recovery cards', () => {
             durationMs: 500,
           },
         },
+        {
+          id: 'tool:c3',
+          role: 'tool',
+          text: 'generate_media',
+          createdAt: now - 9_000,
+          toolEvent: {
+            callId: 'c3',
+            tool: 'generate_media',
+            label: 'Generated image',
+            status: 'failed',
+            category: 'media',
+            summary: '[media_error:quota] Out of credit',
+            startedAt: now - 9_000,
+            finishedAt: now - 8_500,
+            durationMs: 500,
+          },
+        },
       ],
       artifacts: [],
       approvals: [],
@@ -3341,7 +3358,7 @@ describe('failed turn recovery cards', () => {
     expect(digest!.textContent).toContain('已更新游戏阶段状态');
     expect(digest!.textContent).toContain('正在思考…');
 
-    // Expanding L2 hides legacy raw JSON and redundant Kernel v2 action summaries
+    // Expanding L2 hides legacy raw JSON and redundant Kernel v2 action summaries, while preserving bracketed errors
     await act(async () => {
       container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
     });
@@ -3349,5 +3366,6 @@ describe('failed turn recovery cards', () => {
     expect(expanded).not.toBeNull();
     expect(expanded!.textContent).not.toContain('legacy-raw-json');
     expect(expanded!.textContent).not.toContain('set_status');
+    expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
   });
 });

@@ -7,6 +7,7 @@ import {
   describeSuperAgentApproval,
   gameValidationPassed,
   hasStreamingChoiceCardFence,
+  isRawJsonToolSummary,
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
@@ -716,7 +717,7 @@ function formatToolSummaryDetail(
   if (options.isConsumerCreativeTurn && event.category === 'mcp' && RAW_UUID_RE.test(raw)) {
     return undefined;
   }
-  if (options.isConsumerCreativeTurn && (raw.startsWith('{') || raw.startsWith('['))) {
+  if (options.isConsumerCreativeTurn && isRawJsonToolSummary(raw)) {
     return undefined;
   }
   const capabilityMatch = /^(\d+)\s+capability\(s\)$/i.exec(raw);

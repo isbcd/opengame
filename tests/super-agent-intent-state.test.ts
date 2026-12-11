@@ -699,6 +699,20 @@ test('Cloud Pilot remote event stream resets thinking phase, upgrades draft tool
     assert.equal(active.chat.messages.find((m: any) => m.id === 'tool:c-bash')?.toolEvent?.command, 'node verify.mjs');
     assert.equal(active.chat.turnActivity?.phase, 'thinking');
 
+    // Bracketed error prefixes must not be mistaken for raw JSON arrays
+    await handle({
+      type: 'tool.finished',
+      callId: 'c-media-err',
+      tool: 'generate_media',
+      ok: false,
+      output: '[media_error:quota] Out of credit',
+      summary: '[media_error:quota] Out of credit',
+    });
+    assert.equal(
+      active.chat.messages.find((m: any) => m.id === 'tool:c-media-err')?.toolEvent?.summary,
+      '[media_error:quota] Out of credit',
+    );
+
     // 4. Cloud Pilot sandbox bash/edit_file must never downgrade a neutral cloud chat into 'coding'
     const neutralPilotChat = await service.create({ engine: 'pilot', runtimeId: 'service:pilot', intent: 'chat' });
     neutralPilotChat.messages.push({ id: 'u-n1', role: 'user', text: 'Create something interactive', createdAt: Date.now() - 1000 });

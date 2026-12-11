@@ -3406,3 +3406,19 @@ export function describeSuperAgentApproval(
     technicalDetail: rawDetail,
   };
 }
+
+/**
+ * Returns true only when `summary` parses as a JSON object or array.
+ * Bracketed non-JSON status/error prefixes (such as `[media_error:quota] Out of credit`)
+ * return false so callers preserve actionable failure text.
+ */
+export function isRawJsonToolSummary(summary: string): boolean {
+  const trimmed = summary.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    return false;
+  }
+}
