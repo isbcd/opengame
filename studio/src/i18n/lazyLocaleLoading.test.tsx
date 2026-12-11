@@ -246,6 +246,16 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
+  it('translates data-driven community model headings and offer badges in Chinese', async () => {
+    const { modelHubs } = await import('../motion/modelHubs');
+    await ensureLocaleNamespaces('zh-CN', ['core', 'model-hub']);
+    for (const hub of modelHubs) {
+      for (const text of [hub.summary, hub.eyebrow, hub.promoBadge, hub.primaryCta, ...(hub.highlights ?? [])]) {
+        if (text) expect(translate('zh-CN', text), `${hub.id}: ${text}`).toMatch(/\p{Script=Han}/u);
+      }
+    }
+  });
+
   it('localizes Nano Banana 3 controls and feedback on a cold model hub route', async () => {
     const routeNamespaces = resolveInitialI18nNamespaces('/model-hub/nano-banana-3', '');
     const copyError = 'Could not copy. Select and copy the text manually.';
