@@ -31,6 +31,36 @@ describe('buildWaitStore', () => {
     }
   });
 
+  it('does not revive an old build record before the remote sign-out storage event arrives', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      localStorage.removeItem('om:swr:v1:private-scope');
+      writeBuildWait(base);
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('retires the in-memory fallback when leaving an account', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      writeBuildWait(base);
+      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      blocked.mockRestore();
+      setPrivateSwrIdentity({ userId: 'other', workspaceId: 'second' });
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      expect(readBuildWait()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('persists the build across reads so a reload still knows about it', () => {
     writeBuildWait(base);
     expect(JSON.parse(window.localStorage.getItem('opengame.build-wait.v1')!).chatId).toBe('chat-1');

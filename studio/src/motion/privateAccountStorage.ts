@@ -12,6 +12,7 @@ const PRIVATE_PREFIXES = [
   'motion.mvp.dock.v1:',
   'om:multipart:v1:',
   'om-studio-agent-task:',
+  'openmotion.template-guide.v1:',
   'opengame.build-wait.v1:',
   'opengame.first-export-upsell.dismissed.v1:',
   'om.game-feed.reactions.v2:',
@@ -22,6 +23,8 @@ const PRIVATE_PREFIXES = [
 const PRIVATE_KEYS = new Set([
   'opengame.share-guide.seen.v1', // Contains private game IDs.
   'opengame.build-wait.v1', // Legacy unscoped record.
+  'openmotion.studio.products.v1', // User-authored product details and workspace asset IDs.
+  'om.game-feed.reactions.v1', // Legacy unscoped game-ID map.
   'om-game-instructions', // Legacy map indexed by game ID.
 ]);
 
@@ -34,7 +37,7 @@ export function clearPrivateAccountStorage(storage: Storage, leavingAccount: boo
     // Guest remix selections support the existing guest-to-sign-in handoff.
     if (key === 'og.remix-flow.copies.v2:cloud:guest' || key === 'og.remix-flow.ai-themes.v1:cloud:guest') continue;
     if (PRIVATE_KEYS.has(key) || PRIVATE_PREFIXES.some(prefix => key.startsWith(prefix))
-      || (leavingAccount && key === 'motion.home.draft.v1')) {
+      || (leavingAccount && (key === 'motion.home.draft.v1' || key === 'opengame.upgradeIntent.v1'))) {
       keysToRemove.push(key);
     }
   }

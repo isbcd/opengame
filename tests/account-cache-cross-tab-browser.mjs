@@ -158,6 +158,16 @@ test('account changes retire private caches and live task streams in another tab
       scope: 'second:workspace', assets: false, history: false, tasks: false, privateSwr: false, publicSwr: true, chat: 'second',
     });
     assert.deepEqual(await second.evaluate(() => window.fixture.readState()), { marker: false, taskRead: false });
+    // A queued notification may outlive the value it originally represented.
+    await second.evaluate(async () => {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'motion.super-agent.read-result.old-chat',
+        storageArea: localStorage,
+        newValue: JSON.stringify({ state: 'idle', messageCount: 1, updatedAt: 1 }),
+      }));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.deepEqual(await second.evaluate(() => window.fixture.readState()), { marker: false, taskRead: false });
     assert.equal(await second.evaluate(() => localStorage.getItem('motion.studio.locale')), 'en');
     assert.ok(opened.includes('second'));
     assert.ok([...connections].every(connection => connection.user !== 'first'));

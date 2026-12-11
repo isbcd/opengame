@@ -1061,8 +1061,7 @@ describe('GameFeedStage', () => {
       expect(document.body.textContent).toContain('Could not save reaction. Please try again.');
       expect(readGameAudioPref()).toEqual({ muted: true, volume: 0.35 });
 
-      // When a reaction returns 401 (which clears activePrivateScope in motionApi), rollback must
-      // still clear the user's scoped localStorage entry and show the sign-in toast.
+      // A 401 retires the former private scope; show sign-in without reviving its reaction.
       vi.stubGlobal(
         'fetch',
         vi.fn(async () =>
@@ -1078,11 +1077,9 @@ describe('GameFeedStage', () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Liked"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Like"]')?.getAttribute('aria-pressed')).toBe('false');
       expect(document.body.textContent).toContain('Sign in to save your reaction.');
-      expect(JSON.parse(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a') ?? '{}')).toEqual({
-        'feed-game-1': 'like',
-      });
+      expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
     } finally {
       setCachedCloudDisklessMode(null);
       setMotionSignedIn(undefined);

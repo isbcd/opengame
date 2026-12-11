@@ -50,6 +50,16 @@ describe('gameReactions account-scoped isolation', () => {
     expect(readGameAudioPref()).toEqual({ muted: true, volume: 0.4 });
   });
 
+  it('does not recreate old scoped reactions before or after a cross-tab boundary is delivered', () => {
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'ws-a' });
+    localStorage.removeItem('om:swr:v1:private-scope');
+    writeStoredGameReaction('private-game', 'like', undefined, 'user-a:ws-a');
+    expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'om:swr:v1:private-scope', storageArea: localStorage }));
+    writeStoredGameReaction('private-game', 'like', undefined, 'user-a:ws-a');
+    expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
+  });
+
   it('falls back to legacy unscoped key when no cloud identity is active', () => {
     writeStoredGameReaction('apex-drift-3d', 'like');
     expect(readStoredGameReaction('apex-drift-3d')).toBe('like');

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readProducts, saveProduct } from '../scenario/productLibrary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearAllSwrCache,
@@ -80,6 +81,11 @@ describe('swrCache', () => {
     'motion.mvp.dock.v1:project-a',
     'om:multipart:v1:project-a:asset',
     'om-studio-agent-task:run-a',
+    'openmotion.studio.products.v1',
+    'openmotion.template-guide.v1:template-a',
+    'openmotion.template-guide.v1:template-a:create',
+    'om.game-feed.reactions.v1',
+    'opengame.upgradeIntent.v1',
     'opengame.build-wait.v1:user-a:workspace-a',
     'opengame.first-export-upsell.dismissed.v1:user-a',
     'om.game-feed.reactions.v2:user-a:workspace-a',
@@ -112,6 +118,26 @@ describe('swrCache', () => {
     expect(privateKeys.filter(key => localStorage.getItem(key) !== null)).toEqual([]);
     expect(retainedKeys.filter(key => localStorage.getItem(key) !== 'fixture')).toEqual([]);
     expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+  });
+
+  it('does not restore the former account’s actual product library', () => {
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    saveProduct({ id: 'product-a', name: 'Private product', url: '', description: 'Example', images: [{ assetId: 'asset-a', versionId: 'version-a', name: 'Photo' }], createdAt: 1 });
+    expect(readProducts()).toHaveLength(1);
+    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    expect(readProducts()).toEqual([]);
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    expect(readProducts()).toEqual([]);
+  });
+
+  it('preserves intentional home draft and upgrade handoff from a guest signing in', () => {
+    setPrivateSwrIdentity(null);
+    localStorage.setItem('motion.home.draft.v1', 'guest request');
+    localStorage.setItem('opengame.upgradeIntent.v1', 'guest upgrade');
+    clearPrivateSwrCache();
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    expect(localStorage.getItem('motion.home.draft.v1')).toBe('guest request');
+    expect(localStorage.getItem('opengame.upgradeIntent.v1')).toBe('guest upgrade');
   });
 
   it('clears legacy read markers on confirmed sign-out even without a known scope', () => {
