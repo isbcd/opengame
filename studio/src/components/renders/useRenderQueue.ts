@@ -17,6 +17,7 @@ import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
 import { blocksNewExport, blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, serverRenderJobs } from "./renderQueueState";
 import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { useRenderProgress } from "./useRenderProgress";
+import { RENDER_ARCHIVE_UPDATED_EVENT } from "./RenderArchiveStatus";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
@@ -252,6 +253,56 @@ export function useRenderQueue(
   }, [projectId, setJobs]);
 
   useEffect(() => { void loadRenders(); }, [loadRenders]);
+
+  // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
+  // and activates the single list-level merged refresh timer below.
+  useEffect(() => {
+    if (!parallelServerExports || !projectId || typeof window === "undefined") return;
+    const onArchiveUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ jobId?: string; archive?: RenderArchive }>).detail;
+      if (!detail?.jobId || !detail.archive) return;
+      setJobs(previous => previous.map(job =>
+        (job.nativeJobId === detail.jobId || job.id === detail.jobId) ? { ...job, archive: detail.archive } : job
+      ));
+    };
+    window.addEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
+    return () => window.removeEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
+  }, [parallelServerExports, projectId, setJobs]);
+
+  // Single merged refresh timer for all completed cloud exports with pending archive saves, replacing per-row polling.
+  const hasPendingArchive = parallelServerExports && jobs.some(job =>
+    !job.browserLocal
+    && job.status === "complete"
+    && (job.archive === undefined || job.archive?.state === "queued" || job.archive?.state === "running")
+  );
+  useEffect(() => {
+    if (!hasPendingArchive || !projectId) return;
+    let cancelled = false;
+    let attempts = 0;
+    const ARCHIVE_POLL_MS = 4_000;
+    const ARCHIVE_POLL_LIMIT = 1_050; // ~70 minutes, matching the ~63m backend retry window + margin
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (cancelled) return;
+      if (typeof document === "undefined" || !document.hidden) {
+        attempts += 1;
+        await loadRenders();
+      }
+      if (!cancelled && attempts < ARCHIVE_POLL_LIMIT) {
+        timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
+      }
+    };
+    const onVisibility = () => {
+      if (!cancelled && typeof document !== "undefined" && !document.hidden) void loadRenders();
+    };
+    timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [hasPendingArchive, projectId, loadRenders]);
 
   const recheckRender = useCallback(async (jobId?: string) => {
     if (!projectId || rechecking.current) return;
