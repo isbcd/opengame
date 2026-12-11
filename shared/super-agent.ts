@@ -2887,7 +2887,8 @@ export function resolveArtifactChatIntent(
 }
 
 export function inferSuperAgentIntent(
-  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
+  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>
+    & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir' | 'runtimeId' | 'engine'>>,
 ): SuperAgentIntent {
   const normalizedChatIntent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   const artifacts = chat.artifacts ?? [];
@@ -2921,6 +2922,9 @@ export function inferSuperAgentIntent(
     return normalizedChatIntent;
   }
 
+  // Cloud Pilot runs creative studio projects inside a Linux sandbox (using bash/read_file/edit_file),
+  // so sandbox tool usage must not downgrade an unlabeled cloud conversation into local coding mode.
+  const isCloudPilot = chat.runtimeId === 'service:pilot' || chat.engine === 'pilot';
   let sawCodingTool = false;
   const messages = chat.messages ?? [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -2932,7 +2936,8 @@ export function inferSuperAgentIntent(
     if (mutatedIntent) return mutatedIntent;
     const rawTool = normalizeOpenMotionToolName(ev.tool);
     if (
-      !rawTool.startsWith('openmotion_')
+      !isCloudPilot
+      && !rawTool.startsWith('openmotion_')
       && !rawTool.startsWith('opendesign_')
       && !rawTool.startsWith('motion_')
       && ev.category
@@ -3400,4 +3405,20 @@ export function describeSuperAgentApproval(
     ...(toolTarget ? { target: toolTarget } : {}),
     technicalDetail: rawDetail,
   };
+}
+
+/**
+ * Returns true only when `summary` parses as a JSON object or array.
+ * Bracketed non-JSON status/error prefixes (such as `[media_error:quota] Out of credit`)
+ * return false so callers preserve actionable failure text.
+ */
+export function isRawJsonToolSummary(summary: string): boolean {
+  const trimmed = summary.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    return false;
+  }
 }
