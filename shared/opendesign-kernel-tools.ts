@@ -196,7 +196,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         versionId: uuid,
         kitId: idStr,
         modality: { enum: ['image', 'video', 'audio', '3d'] },
-        source: { enum: ['upload', 'generated', 'render'] },
+        source: { enum: ['upload', 'generated', 'game', 'render'] },
         query: { type: 'string', maxLength: 200 },
         timestamps: { type: 'array', maxItems: 12, items: { type: 'number', minimum: 0 } },
         offset: { type: 'integer', minimum: 0 },

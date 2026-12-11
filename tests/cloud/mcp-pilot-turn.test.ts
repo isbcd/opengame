@@ -1087,7 +1087,10 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const rendered = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: 'video', source: 'render', query: 'Launch' }, null);
     assert.notEqual(rendered.result.isError, true, JSON.stringify(rendered));
     assert.deepEqual(assetCalls.at(-1)?.args, { action: 'list', modality: 'video', source: 'render', query: 'Launch' });
-    const badSource = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'game' }, null);
+    const fromGames = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'game' }, null);
+    assert.notEqual(fromGames.result.isError, true, JSON.stringify(fromGames));
+    assert.deepEqual(assetCalls.at(-1)?.args, { action: 'list', source: 'game' });
+    const badSource = await callTool(app, token, 'opendesign_asset_read', { action: 'list', source: 'unknown' }, null);
     assert.equal(badSource.result.isError, true);
 
     const listed3d = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: '3d' }, null);
@@ -1128,6 +1131,17 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     });
     assert.notEqual(indexed.result.isError, true, JSON.stringify(indexed));
     assert.deepEqual(indexCalls.at(-1)?.call.paths, ['assets/hero.png']);
+
+    const missingReqId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', assetId: SAMPLE_ASSET_ID, params: { projectId: GAME_ID },
+    }, null);
+    assert.equal(missingReqId.result.isError, true);
+
+    const removedSaveAction = await callTool(app, token, 'opendesign_studio_action', {
+      studio: 'motion', action: 'export', projectId: GAME_ID, requestId: 'req-save-removed',
+      params: { subAction: 'save_to_library', jobId: '11111111-1111-4111-8111-111111111111' },
+    }, null);
+    assert.equal(removedSaveAction.result.isError, true);
 
     const urlImported = await callTool(app, token, 'opendesign_asset_write', {
       action: 'import', requestId: 'req-url-1', name: 'Cloud Sprite', params: { url: 'https://assets.example.test/sprite.png' },
