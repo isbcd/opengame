@@ -148,7 +148,10 @@
   font-size: clamp(var(--motion-text-sm), 1.3cqw, var(--motion-text-body));
   overflow-wrap: anywhere;
 }
-.prompt strong { color: light-dark(var(--motion-button-ink-strong), var(--motion-neutral-n0)); font-weight: 600; }
+.prompt strong {
+  color: light-dark(var(--motion-attribution-link), color-mix(in srgb, var(--motion-attribution-link) 75%, var(--motion-neutral-n0)));
+  font-weight: 700;
+}
 .settings {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -237,17 +240,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--motion-space-8);
   width: fit-content;
   max-width: 100%;
-  min-height: 46px;
+  min-height: var(--motion-space-40);
   margin: clamp(20px, 2.9cqw, 36px) auto 0;
-  padding: 5px 18px;
+  padding: var(--motion-space-4) var(--motion-space-14);
   border: 1px solid var(--guide-action-border);
   border-radius: var(--motion-radius-xl);
   background: var(--guide-action);
   color: var(--motion-button-ink-strong);
-  font-size: clamp(var(--motion-text-md), 1.55cqw, var(--motion-text-heading));
+  font-size: clamp(var(--motion-text-md), 1.4cqw, var(--motion-text-body));
   font-weight: 600;
 }
 .guide .remix:hover { background: var(--guide-action-hover); }
