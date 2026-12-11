@@ -33,14 +33,21 @@ test('pilot progress: drafts stream into one message, tools get cards, settled e
   ];
   for (const update of updates) await translator.apply(update);
   assert.deepEqual(events.map(event => event.type), [
-    'message.delta', 'message.delta', 'tool.started', 'message.complete', 'usage.update',
+    'message.delta', 'message.delta', 'tool.started', 'message.complete', 'tool.started', 'usage.update',
     'tool.finished', 'message.delta', 'message.complete', 'usage.update',
   ]);
   const deltas = events.filter(event => event.type === 'message.delta') as Extract<AgentRunEvent, { type: 'message.delta' }>[];
   assert.deepEqual(deltas.slice(0, 2).map(event => [event.messageId, event.delta]), [['pilot:turn-1:0', 'Buil'], ['pilot:turn-1:0', 'ding']]);
   const completes = events.filter(event => event.type === 'message.complete') as Extract<AgentRunEvent, { type: 'message.complete' }>[];
-  assert.deepEqual(completes.map(event => [event.messageId, event.text]), [['pilot:turn-1:0', 'Building the game.'], ['pilot:turn-1:1', 'Done. Try it.']]);
-  assert.deepEqual(events.find(event => event.type === 'tool.started'), { type: 'tool.started', callId: 'c1', tool: 'edit_file', title: 'Editing index.html' });
+  assert.deepEqual(completes.map(event => [event.messageId, event.text, event.phase]), [
+    ['pilot:turn-1:0', 'Building the game.', 'commentary'],
+    ['pilot:turn-1:1', 'Done. Try it.', undefined],
+  ]);
+  const started = events.filter(event => event.type === 'tool.started') as Extract<AgentRunEvent, { type: 'tool.started' }>[];
+  assert.deepEqual(started, [
+    { type: 'tool.started', callId: 'c1', tool: 'edit_file', title: 'Editing index.html' },
+    { type: 'tool.started', callId: 'c1', tool: 'edit_file', args: { path: 'index.html' } },
+  ]);
   assert.deepEqual(events.find(event => event.type === 'tool.finished'), {
     type: 'tool.finished', callId: 'c1', tool: 'edit_file', args: { path: 'index.html' }, ok: true, output: 'edited c1', summary: 'edited c1',
   });
@@ -76,7 +83,43 @@ test('pilot progress: a JSON result reaches the card as data, other text stays t
   ] as StreamUpdate[]) await translator.apply(update);
   const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished[0].output, presented);
+  assert.equal(finished[0].summary, undefined, 'structured JSON results omit raw JSON summary strings');
   assert.equal(finished[1].output, '{not json} yet');
+  assert.equal(finished[1].summary, '{not json} yet');
+});
+
+test('pilot progress: filters shell and multi-line draft stdout from tool titles and hydrates args once settled (OPEND-6920)', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-titles');
+  await translator.apply({
+    kind: 'draft',
+    text: 'Starting setup',
+    tools: [
+      { callId: 'c-bash', name: 'bash', status: 'running', text: 'Listening on http://127.0.0.1:4173' },
+      { callId: 'c-multi', name: 'edit_file', status: 'running', text: 'line 1\nline 2' },
+      { callId: 'c-create', name: 'opendesign_project_write', status: 'running', text: '' },
+    ],
+    reset: false,
+  });
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('1', 'Starting setup', [
+      { id: 'c-bash', name: 'bash', arguments: { command: 'node check.mjs' } },
+      { id: 'c-multi', name: 'edit_file', arguments: { path: 'index.html' } },
+      { id: 'c-create', name: 'opendesign_project_write', arguments: { studio: 'game', action: 'create', prompt: 'Tile match' } },
+    ]),
+  });
+
+  const started = events.filter(event => event.type === 'tool.started') as Extract<AgentRunEvent, { type: 'tool.started' }>[];
+  assert.equal(started.find(ev => ev.callId === 'c-bash' && !ev.args)?.title, undefined);
+  assert.equal(started.find(ev => ev.callId === 'c-multi' && !ev.args)?.title, undefined);
+  assert.deepEqual(started.find(ev => ev.callId === 'c-create' && ev.args)?.args, {
+    studio: 'game',
+    action: 'create',
+    prompt: 'Tile match',
+  });
+  const complete = events.find(event => event.type === 'message.complete') as Extract<AgentRunEvent, { type: 'message.complete' }>;
+  assert.equal(complete.phase, 'commentary');
 });
 
 test('pilot progress: media the Agent generated into the game is listed as a created file with a picture preview', async () => {
