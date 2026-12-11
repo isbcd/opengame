@@ -255,8 +255,7 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--motion-overlay-ink);
-  background: color-mix(in srgb, var(--motion-neutral-n11) 72%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--motion-neutral-n11) 88%, transparent);
 }
 
 .om-nb3-stage-pill-left { left: 14px; }
