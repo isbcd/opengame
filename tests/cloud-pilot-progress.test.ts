@@ -837,4 +837,57 @@ test('pilot delivery: notifies once when opendesign_present(artifact) fails with
     deliveredGameCount: 0,
     deliveredDesignCount: 0,
   }), false);
+
+  // Do not stack presentFailed on top of an existing no-entry or unreadable delivery notice
+  for (const existing of [PILOT_DELIVERY_NOTICES['no-entry'], PILOT_DELIVERY_NOTICES.unreadable]) {
+    assert.equal(shouldNotifyPilotPresentFailure({
+      turnMessages: [
+        presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+        { role: 'assistant', text: existing },
+      ],
+      deliveredGameCount: 0,
+      deliveredDesignCount: 0,
+    }), false);
+  }
+
+  // Persisted artifactId on a completed tool message suppresses presentFailed even after process restart
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'design', projectId: '_outputs' }),
+      {
+        role: 'tool',
+        text: 'opendesign_project_write: completed',
+        toolEvent: {
+          callId: 'c-create-design',
+          tool: 'opendesign_project_write',
+          label: 'opendesign_project_write',
+          status: 'completed',
+          artifactId: 'design:d-1',
+          startedAt: 2,
+        },
+      },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+});
+
+test('pilot delivery: falls back to error summary when resumed tool lost inputPreview args (OPEND-6890)', () => {
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [{
+      role: 'tool',
+      text: 'opendesign_present: failed',
+      toolEvent: {
+        callId: 'c-resumed',
+        tool: 'opendesign_present',
+        label: 'opendesign_present',
+        status: 'failed',
+        inputPreview: '{}',
+        summary: 'Game _outputs is not mounted in this conversation.',
+        startedAt: 1,
+      },
+    }],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
 });

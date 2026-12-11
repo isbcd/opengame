@@ -8053,24 +8053,6 @@ export class SuperAgentConversations {
         }
       }
       await this.deliverPilotDesigns(active, outcome);
-      const turnStartIdx = active.turnUserMessageId
-        ? active.chat.messages.findIndex(message => message.id === active.turnUserMessageId)
-        : -1;
-      const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : active.chat.messages;
-      if (shouldNotifyPilotPresentFailure({
-        turnMessages,
-        deliveredGameCount: active.writtenGameCodeIds?.size ?? 0,
-        deliveredDesignCount: active.touchedDesignIds?.size ?? 0,
-        presentedArtifactIds: active.presentedArtifactIds,
-      })) {
-        this.pushMessage(active, {
-          id: randomUUID(),
-          role: 'assistant',
-          text: PILOT_DELIVERY_NOTICES.presentFailed,
-          createdAt: Date.now(),
-          status: 'completed',
-        }, true);
-      }
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
@@ -12363,6 +12345,26 @@ export class SuperAgentConversations {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });
+      }
+      if (active.runtimeId === PILOT_RUNTIME_ID) {
+        const turnStartIdx = active.turnUserMessageId
+          ? active.chat.messages.findIndex(message => message.id === active.turnUserMessageId)
+          : -1;
+        const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : active.chat.messages;
+        if (shouldNotifyPilotPresentFailure({
+          turnMessages,
+          deliveredGameCount: gameReadyAfterTurn ? 1 : 0,
+          deliveredDesignCount: active.touchedDesignIds?.size ?? 0,
+          presentedArtifactIds: active.presentedArtifactIds,
+        })) {
+          active.chat.messages.push({
+            id: randomUUID(),
+            role: 'assistant',
+            text: PILOT_DELIVERY_NOTICES.presentFailed,
+            createdAt: Date.now(),
+            status: 'completed',
+          });
+        }
       }
     } else if (!active.deleted) {
       // A turn the user stopped or that failed does not check its deliveries, so a game it leaves not ready keeps this

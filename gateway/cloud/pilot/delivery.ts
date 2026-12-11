@@ -55,15 +55,26 @@ function isPresentToolName(rawName: unknown): boolean {
   return trimmed === 'opendesign_present' || trimmed.endsWith('__opendesign_present');
 }
 
-function parsePresentArtifactStudio(inputPreview: unknown): PresentArtifactStudio | undefined {
-  if (typeof inputPreview !== 'string' || !inputPreview.trim()) return undefined;
-  try {
-    const parsed = JSON.parse(inputPreview) as Record<string, unknown>;
-    if (parsed?.target !== 'artifact') return undefined;
-    return parsed.studio === 'game' || parsed.studio === 'design' ? parsed.studio : undefined;
-  } catch {
-    return undefined;
+function parsePresentArtifactStudio(
+  inputPreview: unknown,
+  fallbackText?: unknown,
+): PresentArtifactStudio | undefined {
+  if (typeof inputPreview === 'string' && inputPreview.trim()) {
+    try {
+      const parsed = JSON.parse(inputPreview) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+        if (parsed.target !== 'artifact') return undefined;
+        return parsed.studio === 'game' || parsed.studio === 'design' ? parsed.studio : undefined;
+      }
+    } catch {
+      // Fall through to output/summary fallback when preview JSON was truncated.
+    }
   }
+  if (typeof fallbackText === 'string' && fallbackText.trim()) {
+    if (/\bDesign project\b|studio["'=:\s]+design\b/i.test(fallbackText)) return 'design';
+    if (/\bGame\b|studio["'=:\s]+game\b|project_not_mounted/i.test(fallbackText)) return 'game';
+  }
+  return undefined;
 }
 
 /**
@@ -76,15 +87,25 @@ export function shouldNotifyPilotPresentFailure(input: {
   deliveredDesignCount: number;
   presentedArtifactIds?: ReadonlySet<string>;
 }): boolean {
-  if (input.turnMessages.some(msg => msg.role === 'assistant' && msg.text === PILOT_DELIVERY_NOTICES.presentFailed)) {
+  const existingDeliveryNotices = new Set<string>([
+    PILOT_DELIVERY_NOTICES.presentFailed,
+    PILOT_DELIVERY_NOTICES['no-entry'],
+    PILOT_DELIVERY_NOTICES.unreadable,
+  ]);
+  if (input.turnMessages.some(msg => msg.role === 'assistant' && existingDeliveryNotices.has(msg.text))) {
     return false;
   }
   const failedStudios = new Set<PresentArtifactStudio>();
   const succeededStudios = new Set<PresentArtifactStudio>();
+  const persistedArtifactIds = new Set<string>(input.presentedArtifactIds ?? []);
   for (const msg of input.turnMessages) {
     const ev = msg.role === 'tool' ? msg.toolEvent : undefined;
-    if (!ev || !isPresentToolName(ev.tool)) continue;
-    const studio = parsePresentArtifactStudio(ev.inputPreview);
+    if (!ev) continue;
+    if (ev.status === 'completed' && typeof ev.artifactId === 'string' && ev.artifactId.trim()) {
+      persistedArtifactIds.add(ev.artifactId.trim());
+    }
+    if (!isPresentToolName(ev.tool)) continue;
+    const studio = parsePresentArtifactStudio(ev.inputPreview, ev.summary || ev.outputPreview);
     if (!studio) continue;
     if (ev.status === 'failed' || ev.status === 'blocked') {
       failedStudios.add(studio);
@@ -97,11 +118,11 @@ export function shouldNotifyPilotPresentFailure(input: {
     if (succeededStudios.has(studio)) continue;
     if (studio === 'game') {
       const hasGameCard = input.deliveredGameCount > 0
-        || [...(input.presentedArtifactIds ?? [])].some(id => id.startsWith('game:'));
+        || [...persistedArtifactIds].some(id => id.startsWith('game:'));
       if (!hasGameCard) return true;
     } else if (studio === 'design') {
       const hasDesignCard = input.deliveredDesignCount > 0
-        || [...(input.presentedArtifactIds ?? [])].some(id => id.startsWith('design:'));
+        || [...persistedArtifactIds].some(id => id.startsWith('design:'));
       if (!hasDesignCard) return true;
     }
   }
