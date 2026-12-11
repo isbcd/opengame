@@ -21,7 +21,7 @@ function locked(error?: unknown) {
     applied: false, details: { retryAfterSeconds: Math.max(1, Math.ceil((ms ?? 3000) / 1000)) },
   });
 }
-export function publicationRecord(row: GamePublication, kind: 'game' | 'motion', origin: string, projectId = row.gameId): WebPublicationRecord {
+export function publicationRecord(row: GamePublication, kind: 'game' | 'motion' | 'design', origin: string, projectId = row.gameId): WebPublicationRecord {
   return {
     schemaVersion: 1, targetKind: kind, targetId: projectId, projectId, cloudProjectId: row.id,
     name: row.title, filePath: 'index.html', entryPath: 'index.html', workspaceId: row.workspaceId,
