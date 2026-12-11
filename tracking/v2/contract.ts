@@ -337,6 +337,7 @@ export interface V2GenerationFinishedProps {
   failure_stage?: V2GenerationFailureStage;
   failure_code?: V2GenerationFailureCode;
   failure_category?: V2FailureCategory;
+  upstream_error_code?: string;
   duration_ms: number;
   queue_ms?: number;
   work_id?: string;
@@ -811,6 +812,7 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       failure_stage: { type: 'enum', enumValues: V2_GENERATION_FAILURE_STAGES, enumGroup: 'generation_failure_stage' },
       failure_code: { type: 'enum', enumValues: V2_GENERATION_FAILURE_CODES, enumGroup: 'generation_failure_code' },
       failure_category: { type: 'enum', enumValues: V2_FAILURE_CATEGORIES, enumGroup: 'failure_category' },
+      upstream_error_code: { type: 'string', maxLength: 64, pattern: V2_SNAKE_ENUM_RE },
       duration_ms: REQ_NONNEG_INT,
       queue_ms: NONNEG_INT,
       work_id: ID_FIELD,
@@ -1112,6 +1114,13 @@ export function sanitizeSnakeEnum(raw: string | null | undefined): string | unde
   return V2_SNAKE_ENUM_RE.test(normalized) && !containsSensitiveCredentialOrCard(normalized)
     ? normalized
     : undefined;
+}
+
+/** Normalizes bounded upstream error codes (or `http_<status>` fallbacks) to <=64-char snake_case. */
+export function sanitizeV2UpstreamErrorCode(raw: string | null | undefined): string | undefined {
+  const normalized = sanitizeSnakeEnum(raw);
+  if (!normalized || normalized.length > 64) return undefined;
+  return normalized;
 }
 
 export function canonicalV2TurnId(raw: string | null | undefined): string | undefined {
