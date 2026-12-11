@@ -378,10 +378,33 @@ export function gameFileRoutes(
       }
       const mode = url.searchParams.get('bundle') ?? 'default';
       if (mode !== 'default' && mode !== 'es2017') throw new CloudError('INVALID_ARGUMENT', 'Unsupported bundle mode.');
-      const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+      if (typeof service.files.exportWithMeta !== 'function') {
+        const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+        emitGameExport('success');
+        return new Response(new Uint8Array(data), { headers: {
+          'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
+        } });
+      }
+      const { data, etag } = await service.files.exportWithMeta(actor, game, c.req.query('revision'), mode);
+      const cacheHeaders = {
+        'Cache-Control': 'private, max-age=30, must-revalidate',
+        'ETag': etag,
+        'Vary': 'Authorization, Cookie',
+      };
+      const ifNoneMatch = c.req.header('if-none-match');
+      if (ifNoneMatch) {
+        const candidates = ifNoneMatch.split(',').map(tag => tag.trim().replace(/^W\//i, ''));
+        const normalizedEtag = etag.replace(/^W\//i, '');
+        if (candidates.includes('*') || candidates.includes(normalizedEtag)) {
+          emitGameExport('success');
+          return new Response(null, { status: 304, headers: cacheHeaders });
+        }
+      }
       emitGameExport('success');
-      return new Response(data, { headers: {
-        'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      return new Response(new Uint8Array(data), { headers: {
+        ...cacheHeaders,
+        'Content-Type': 'application/zip', 'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
       } });
     } catch (error) {

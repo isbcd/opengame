@@ -6,6 +6,7 @@ import {
   conversationEntryMode,
   formatTurnContext,
   pilotPublishInstructions,
+  resolveCloudTurnClarification,
   resolveDesignProjectCategory,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
@@ -28,7 +29,14 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import type { PilotMediaPolicy, SuperAgentChat } from '../shared/super-agent.ts';
+import {
+  inferSuperAgentIntent,
+  resolveSuperAgentTurnTrack,
+  resolveTurnChatIntent,
+  resolveTurnContextClarification,
+  type PilotMediaPolicy,
+  type SuperAgentChat,
+} from '../shared/super-agent.ts';
 
 class FakeSdkError extends Error {
   readonly code: string;
@@ -598,13 +606,16 @@ test('pilot turn: a fresh session carries the summary; a chat without a game nam
 test('pilot turn: a new game conversation without a game names its mode and the options sent with the turn', async () => {
   const { pilot, turn, deps } = setup({ session: { game: undefined } });
   turn.chat.intent = 'game';
-  turn.chat.messages.push({ id: 'u-1', role: 'user', text: 'Make a runner', createdAt: 1, contextTags: [
-    { kind: 'mode', label: 'Game' }, { kind: 'param', label: 'Platformer' }, { kind: 'param', label: '9:16' },
+  turn.chat.messages.push({ id: 'u-1', role: 'user', text: 'Make a runner', mode: 'game', createdAt: 1, contextTags: [
+    { kind: 'mode', label: 'Game', source: 'explicit' },
+    { kind: 'param', label: 'Platformer', optionKey: 'gameGenre', source: 'explicit' },
+    { kind: 'param', label: '9:16', optionKey: 'gameOrientation', source: 'default' },
+    { kind: 'param', label: 'Legacy setting' },
   ] });
   (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-1';
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option key="mode">game<\/option><option key="gameGenre">Platformer<\/option><\/requested_options><default_options><option key="gameOrientation">9:16<\/option><option>Legacy setting<\/option><\/default_options><\/opendesign_turn_context>/);
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 
@@ -642,6 +653,139 @@ test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-u
   assert.match(
     evalTurn.pilot.sends[0].text,
     /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+});
+
+test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode super-agent and direct/failFast emit forbid (OPEND-6880)', async () => {
+  // 1) Cross-modality, bugfix, and classic-title non-game prompts in neutral super-agent never pollute <entry_mode> or lock to coding/classic forbid.
+  const crossModalityPrompts = [
+    '帮我做一个游戏宣传片',
+    '做一份游戏商业计划书 PPT',
+    '帮我做一个独立游戏官网',
+    '给游戏配 BGM',
+    '修复小游戏里的报错',
+    '改 game.js bug',
+    '围棋文化介绍 PPT',
+  ];
+  for (const [idx, prompt] of crossModalityPrompts.entries()) {
+    const run = setup({ session: { game: undefined } });
+    run.turn.chat.intent = resolveTurnChatIntent({
+      currentIntent: run.turn.chat.intent,
+      text: prompt,
+      messages: run.turn.chat.messages,
+    });
+    const track = resolveSuperAgentTurnTrack({
+      requestedSupportsChoiceCard: true,
+      isFollowUpTurn: false,
+      hasExternalHandoff: false,
+      isTemplateOrRemix: false,
+      hasAttachments: false,
+      hasExistingArtifacts: false,
+      isCoding: run.turn.chat.intent === 'coding',
+      resolvedIntent: run.turn.chat.intent,
+      promptText: prompt,
+    });
+    const turnClarification = resolveTurnContextClarification(track);
+    const msgId = `u-neutral-${idx}`;
+    run.turn.chat.messages.push({
+      id: msgId,
+      role: 'user',
+      text: prompt,
+      createdAt: idx + 1,
+      interactionTrack: track.interactionTrack,
+      supportsChoiceCard: track.supportsChoiceCard,
+      ...(turnClarification ? { clarification: turnClarification } : {}),
+    });
+    (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
+    await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
+    assert.equal(
+      run.pilot.sends[0].text,
+      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+
+    // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
+    run.turn.chat.intent = inferSuperAgentIntent(run.turn.chat);
+    assert.equal(run.turn.chat.intent, 'chat', `inferSuperAgentIntent must stay chat after Turn 1: ${prompt}`);
+    assert.equal(conversationEntryMode(run.turn.chat), 'super-agent', `Turn 2 entry_mode must stay super-agent: ${prompt}`);
+  }
+
+  // 2) Explicit direct track emits <clarification>forbid</clarification> rather than degrading to no_card.
+  const directRun = setup({ session: { game: undefined } });
+  directRun.turn.chat.interactionTrack = 'direct';
+  directRun.turn.chat.messages.push({
+    id: 'u-direct-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
+  });
+  (directRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-direct-1';
+  await runPilotTurn(directRun.turn, { requestId: 'req-direct-1', text: 'Make a cozy game' }, directRun.deps);
+  assert.match(
+    directRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 3) failFastOnApproval without evalSkillsVersion emits <clarification>forbid</clarification> even when supportsChoiceCard is true.
+  const failFastRun = setup({ session: { game: undefined } });
+  failFastRun.turn.chat.messages.push({
+    id: 'u-ff-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (failFastRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-ff-1';
+  await runPilotTurn(
+    failFastRun.turn,
+    { requestId: 'req-ff-1', text: 'Make a cozy game', failFastOnApproval: true },
+    failFastRun.deps,
+  );
+  assert.match(
+    failFastRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 4) Non-card client resolved via resolveTurnContextClarification ('no_card') still emits no_card (not forbid).
+  const noCardTrack = resolveSuperAgentTurnTrack({
+    requestedSupportsChoiceCard: false,
+    isFollowUpTurn: false,
+    hasExternalHandoff: false,
+    isTemplateOrRemix: false,
+    hasAttachments: false,
+    hasExistingArtifacts: false,
+    isCoding: false,
+    resolvedIntent: 'chat',
+    promptText: 'something about cats',
+  });
+  const noCardRun = setup({ session: { game: undefined } });
+  noCardRun.turn.chat.interactionTrack = noCardTrack.interactionTrack;
+  noCardRun.turn.chat.messages.push({
+    id: 'u-nocard-1',
+    role: 'user',
+    text: 'something about cats',
+    createdAt: 1,
+    interactionTrack: noCardTrack.interactionTrack,
+    supportsChoiceCard: noCardTrack.supportsChoiceCard,
+    clarification: resolveTurnContextClarification(noCardTrack),
+  });
+  (noCardRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-nocard-1';
+  assert.equal(
+    resolveCloudTurnClarification(noCardRun.turn, {
+      hasActiveOrReferencedProjects: false,
+      hasAttachments: false,
+      hasPublishSelection: false,
+      supportsChoiceCard: false,
+    }),
+    'no_card',
+  );
+  await runPilotTurn(noCardRun.turn, { requestId: 'req-nocard-1', text: 'something about cats' }, noCardRun.deps);
+  assert.match(
+    noCardRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>no_card<\/clarification><\/opendesign_turn_context>/,
   );
 });
 
@@ -954,15 +1098,16 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
 }
 
 test('pilot turn: a session or game failure fails the turn before anything is recorded or sent', async () => {
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['model_unavailable', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['skills_unavailable', PILOT_MESSAGES.temporarilyUnavailable],
   ] as const) {
     const sessionFailure = setup({ ensureError: Object.assign(new Error('x'), { code }) });
     assert.deepEqual(
       await runPilotTurn(sessionFailure.turn, turnInput, sessionFailure.deps),
-      { state: 'failed', error: message },
+      { state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }) },
       code,
     );
     assert.equal(sessionFailure.pilot.sends.length, 0, code);
@@ -989,17 +1134,19 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(rejected.record.remote?.activeInput, undefined);
 
   // Codes Pilot answers a send with; the SDK passes each of them through.
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['unsupported_attachment', PILOT_MESSAGES.attachmentUnsupported],
-    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['workspace_forbidden', PILOT_MESSAGES.noWorkspaceAccess],
     ['authorization_unavailable', PILOT_MESSAGES.unavailable],
     ['unknown_model', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
-    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
 
@@ -1135,7 +1282,11 @@ test('pilot turn: a failed or cancelled input fails the turn and clears the send
     requestId: '', state: 'failed', finalCursor: null, reason: 'quota_exceeded',
     error: { code: 'quota_exceeded', message: '余额或订阅额度不足，请充值后重试。', retryable: false },
   };
-  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), {
+    state: 'failed',
+    error: PILOT_MESSAGES.quotaExceeded,
+    pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+  });
 
   const notRetryable = setup();
   notRetryable.pilot.final = {
@@ -1258,9 +1409,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
   assert.equal(switched.pilot.sends[1].model, undefined);
 
   // If Pilot rejects a switched model with unknown_model or model_not_entitled, the session record stays on the previous model.
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['unknown_model', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const rejected = setup({
       chat: chat({
@@ -1277,7 +1428,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
       }),
     });
     rejected.pilot.steps = [code];
-    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
     assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
     assert.equal(rejected.record.remote?.session?.modelId, 'claude-haiku-5.5');
@@ -1413,7 +1566,7 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   await runPilotTurn(docRun.turn, { requestId: 'req-doc-1', text: 'Q3 review' }, docRun.deps);
   assert.equal(
     docRun.pilot.sends[0].text,
-    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><requested_options><option>Document</option></requested_options></opendesign_turn_context>',
+    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
   );
 
   // Brief prompt in Slides mode ("two pages A and B") sends <entry_mode>slides</entry_mode>.
@@ -1434,7 +1587,7 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   await runPilotTurn(slidesRun.turn, { requestId: 'req-slides-1', text: 'two pages A and B' }, slidesRun.deps);
   assert.equal(
     slidesRun.pilot.sends[0].text,
-    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><requested_options><option>16:9 Slides</option></requested_options></opendesign_turn_context>',
+    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
   );
 
   // Active document design project renders category="document" instead of falling back to prototype.

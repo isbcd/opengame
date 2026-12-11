@@ -47,7 +47,8 @@ type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   readMounts: (session: Created) => Mount[] | undefined = mountsOf,
-  turnItems: (requestId: string) => TurnItem[] = () => []) {
+  turnItems: (requestId: string) => TurnItem[] = () => [],
+  failureReason: (requestId: string) => string | undefined = () => undefined) {
   const requests: Array<{ path: string; method: string; authorization?: string }> = [];
   const sessions = new Map<string, Map<string, string>>();
   const created = new Map<string, Created & { sessionId: string }>();
@@ -134,6 +135,8 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (!inputs.has(requestId)) return reply(res, 404, { error: { code: 'not_found' } });
     const completed = isComplete();
     const finalCursor = completed ? timeline(inputs).finals.get(requestId) ?? null : null;
+    const reason = completed && failureReason(requestId);
+    if (reason) return reply(res, 200, { requestId, state: 'failed', finalCursor, reason });
     return reply(res, 200, { requestId, state: completed ? 'completed' : 'processing', finalCursor, reason: null });
   });
   return { server, sessions, created, received, requests };
@@ -791,6 +794,67 @@ async function observeChatStream(service: SuperAgentConversations, chatId: strin
     fakeRes.emit('close');
   };
 }
+
+test('Pilot turn failures carry billing and model guidance through the live stream, reload and reconnect', () => fixture(async store => {
+  const saved = { ...process.env };
+  const pilot = startPilot(async () => null, undefined, undefined, undefined, id => {
+    const requestId = id.split(':').at(-1);
+    return requestId?.startsWith('retry-') ? undefined : requestId;
+  });
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  process.env.APP_DEPLOYMENT_MODE = 'cloud';
+  process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+  process.env.PILOT_TICKET = 'test-ticket';
+  const service = new SuperAgentConversations(store);
+  const reader = new SuperAgentConversations(store);
+  try {
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    } as any;
+    const { id } = await service.create({});
+    for (const [code, guidance, category] of [
+      ['quota_exceeded', 'top_up', 'TURN_FAILED'],
+      ['model_not_entitled', 'upgrade', 'MODEL_ERROR'],
+      ['network', undefined, undefined],
+      ['provider_error', undefined, undefined],
+    ] as const) {
+      const snapshots: SuperAgentChat[] = [];
+      const unsub = await observeChatStream(service, id, chat => snapshots.push(chat));
+      let finished: SuperAgentChat;
+      try {
+        await service.start(id, { requestId: code, text: 'Add a new stage' }, runtime);
+        finished = await service.waitForChat(id);
+        assert.equal(finished.state, 'failed');
+        const expected = guidance && { code, canContinue: false, guidance };
+        assert.deepEqual(finished.pilotFailure, expected);
+        if (category) assert.equal(finished.errorCode, category);
+        assert.equal(snapshots.at(-1)?.state, 'failed');
+        assert.deepEqual(snapshots.at(-1)?.pilotFailure, expected);
+      } finally {
+        unsub();
+      }
+      const reloaded = await reader.get(id);
+      assert.deepEqual([reloaded.state, reloaded.error, reloaded.pilotFailure],
+        [finished.state, finished.error, finished.pilotFailure]);
+      const reconnected: SuperAgentChat[] = [];
+      const disconnect = await observeChatStream(reader, id, chat => reconnected.push(chat));
+      disconnect();
+      assert.deepEqual([reconnected[0]?.state, reconnected[0]?.error, reconnected[0]?.pilotFailure],
+        [finished.state, finished.error, finished.pilotFailure]);
+      await service.start(id, { requestId: `retry-${code}`, text: 'Continue after recovery' }, runtime);
+      const resumed = await service.waitForChat(id);
+      assert.equal(resumed.state, 'idle', resumed.error);
+      assert.equal(resumed.pilotFailure, undefined);
+    }
+  } finally {
+    await reader.close();
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
 
 test('cloud turn: mediaPolicy reaches Pilot via compat client and PAID_GENERATION_FORBIDDEN yields no action card or stuck media job', () => fixture(async store => {
   const saved = { ...process.env };

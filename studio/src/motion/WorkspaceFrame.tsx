@@ -74,7 +74,7 @@ import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref,
 import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
-import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { clickMethod, searchStarted, trackStudioClick } from './editorTracking';
@@ -222,7 +222,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (isSettingsCenter(target)) {
       settingsSource = isSettingsCenter(current) ? workspaceSettingsSource() : origin;
     }
-    writeWorkspaceHistory(target, replace, { page: nextSource, settings: settingsSource });
+    const selectedAgentMode = patch.selectedAgentMode ?? (changesWorkspaceDestination(patch) ? null : workspaceSelectedAgentMode());
+    writeWorkspaceHistory(target, replace, { page: nextSource, settings: settingsSource, selectedAgentMode });
   }, []);
   useEffect(() => {
     if (readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities).notFound && !(pendingCreateScene && !dynamicRouteCatalog.catalog && !dynamicRouteCatalog.failed)) {
@@ -855,12 +856,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openStudioFromPage = (studio: StudioDestination, seed?: string | AssetDraft) => openStudio(studio, seed, true);
   const chooseStudio = (entry: CreativeStudio, kind?: Modality, fromPage = false) => {
     if ((entry.id === 'ads' && !workflowsEnabled) || (entry.id === 'game' && !gameStudioEnabled)) return;
-    if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current });
+    if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current, ...(entry.id === 'game' ? { selectedAgentMode: 'game' } : {}) });
     // Motion Studio opens Super Agent in its motion mode directly (scenes + composer on top, templates below).
-    else if (entry.surface === 'editor') navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', settings: null, templates: false }, false, fromPage ? 'from-page' : undefined);
+    else if (entry.surface === 'editor') navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', settings: null, templates: false }, false, fromPage ? 'from-page' : undefined);
     // Design Studio opens Super Agent in its design mode (prompt box on top, templates below), falling back to image studio when disabled.
     else if (entry.id === 'design' && !kind) {
-      if (designStudioEnabled) navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'design', superAgentDesignModule: defaultDesignScene, settings: null, templates: false }, false, fromPage ? 'from-page' : undefined);
+      if (designStudioEnabled) navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'design', selectedAgentMode: 'design', superAgentDesignModule: defaultDesignScene, settings: null, templates: false }, false, fromPage ? 'from-page' : undefined);
       else openStudio(studioDestination(entry, 'text-to-image'), undefined, fromPage);
     }
     else if (entry.id === 'cinema' && !kind) navigatePage({ cinemaLanding: true, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
@@ -890,7 +891,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openScenario = useCallback((scenario: ScenarioId, runId?: string, fromPage = false, scenarioEntry?: WorkspacePage['scenarioEntry']) => {
     navigatePage({ scenario, scenarioEntry, scenarioRun: runId ?? null, scenarioStep: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
-  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : null;
+  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : (page.plugins && !settings && !templatesPage) ? 'plugins' : null;
   // Count arrivals to template and discovery pages. Media forms report their own scene views.
   const routeView = resolveRouteArrival(page, templatesPage);
   useEffect(() => {
@@ -983,8 +984,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }) },
       false, fromPage ? 'from-page' : undefined);
   };
-  const openPage = (target: 'explore' | 'mcp' | 'agent', client?: McpClient, example?: string) => {
+  const openPage = (target: 'explore' | 'mcp' | 'plugins' | 'agent', client?: McpClient, example?: string) => {
     if (target === 'explore') { openHome(); return; }
+    if (target === 'plugins') {
+      navigatePage({ plugins: true, skill: null, settings: null, templates: false, template: null });
+      return;
+    }
     if (target === 'agent') {
       if (!navSuperAgentActive && lastAgentChat.current) {
         navigatePage({ superAgent: true, superAgentChat: lastAgentChat.current, superAgentMode: null, settings: null, templates: false, template: null });
@@ -997,7 +1002,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     openMcp(client, example);
   };
   const openAgentStart = (mode: SuperAgentRouteMode | null) => {
-    navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: mode, settings: null, templates: false });
+    navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: mode, selectedAgentMode: mode ?? undefined, settings: null, templates: false });
   };
   const desktopMenuHandlerRef = useRef<(action: DesktopMenuAction) => void>(() => {});
   desktopMenuHandlerRef.current = action => {
@@ -1073,7 +1078,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : navSuperAgentActive ? 'agent' : null;
+  const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
@@ -1091,6 +1096,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (navPage.modelOverview) return t('Models');
     if (navCurrentPage === 'explore') return t('Explore');
     if (navCurrentPage === 'mcp') return 'MCP';
+    if (navCurrentPage === 'plugins') return t('Plugins');
     if (navDesignWorkflow) return t('Design Studio');
     if (navPage.scenario || navPage.scenarioHub) return t('Workflows');
     if (navPage.specialty) return t(navPage.specialty.title);
@@ -1138,6 +1144,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       && ((navPage.explore && !navPage.community && !navPage.medium && !navSettings)
         || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings)
         || navCurrentPage === 'mcp'
+        || navCurrentPage === 'plugins'
         || (navPage.skills && !navSettings)
         || isMediaToolPage));
   const dockWorkspaceRail = unifiedTopNav && !isBrowseFullWidth;
@@ -1268,6 +1275,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               <AppSidebar
                 {...appNavProps}
                 workspaceOnly
+                visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
               />
@@ -1369,6 +1377,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         connectionEntry={connectionEntry.current}
         studioVisit={studioVisit}
         agentHomeVisit={agentHomeVisit}
+        selectedAgentMode={routerLocation.state?.selectedAgentMode}
         studioDrafts={studioDrafts}
         skillBriefs={skillBriefs}
         libraryTrigger={libraryTrigger}

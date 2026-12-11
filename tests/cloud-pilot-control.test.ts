@@ -616,7 +616,11 @@ test('pilot turn: a terminal quota rejection at the startup check wins over the 
   await until(() => pilot.inputs.has(sendId), 'accepted input');
   // The status endpoint can see the refusal before the long poll returns it.
   pilot.inputs.set(sendId, { state: 'failed', reason: 'quota_exceeded', finalCursor: null });
-  assert.deepEqual(await running, { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.deepEqual(await running, {
+    state: 'failed',
+    error: PILOT_MESSAGES.quotaExceeded,
+    pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+  });
   assert.equal(chat.remote?.activeInput, undefined);
   assert.equal(pilot.cancels, 0);
 });

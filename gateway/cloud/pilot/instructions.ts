@@ -22,13 +22,13 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 23;
+export const PILOT_INSTRUCTIONS_VERSION = 24;
 
 /** Pilot accepts up to 32768 bytes; stay well below it. */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
 
 const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills>\` are served in memory via this session's \`read_skill\` tool (\`read_skill({ name, reference? })\`), never from \`/workspace\` filesystem paths. Match the skill to the requested deliverable. A game used as the subject or reference for a video, poster, or standalone image does not activate game production. If the game skill is needed and unavailable in the session catalog, fetch it with \`opendesign_catalog(studio="game", kind="skills", action="get", id="game", referencePath=...)\` (omit \`referencePath\` for the entry).
-- **Sandbox mounts**: Editable projects are mounted read-write at ${SANDBOX_PROJECTS_DIR}/<projectId>/, and references are mounted read-only at ${SANDBOX_REFS_DIR}/<projectId>/: read references for material and never write there. Write exports (\`.pptx\`, \`.pdf\`, rendered images) under ${SANDBOX_EXPORTS_DIR}/.
+- **Sandbox mounts**: Editable projects are mounted read-write at ${SANDBOX_PROJECTS_DIR}/<projectId>/, and references are mounted read-only at ${SANDBOX_REFS_DIR}/<projectId>/: read references for material and never write there. Never promise local-only \`.pptx\`/\`.pdf\` exports for cloud design projects or share raw \`/workspace/...\` sandbox paths (including \`${SANDBOX_EXPORTS_DIR}/\`) as user download links—direct users to the deliverable card preview and cloud-supported HTML/ZIP exports, and surface real downloadable deliverables only via \`opendesign_present\`.
 - **Mounted HTML projects**: Edit games, slide decks, documents, prototypes, and HTML posters directly in their mounted directory with root \`index.html\` and local files under \`assets/\` via relative paths (\`./assets/hero.png\`). Copied user uploads live under \`.openmotion/attachments/\` as reference material (tell the user if an upload lacks a \`path\`).
 - **Cloud MCP**: Use only the \`opendesign_*\` tools and actions listed for this turn, passing explicit \`studio\` (\`"game"\`, \`"design"\`, or \`"motion"\`) and \`projectId\`.
   - Create a new project with \`opendesign_project_write(action="create", requestId=<unique ID>, studio=..., prompt=<idea>)\` (or \`action="duplicate"\` with \`projectId\` and \`requestId\`); reuse the exact \`requestId\` on retry and never overwrite another project's directory.

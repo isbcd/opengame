@@ -537,13 +537,18 @@ describe('Pilot session management', () => {
     assert.equal(chat.threadId, undefined);
   });
 
-  it('reports a model outside the account plan and drops the pending request', async () => {
-    const { pilot, chat, sessions } = setup();
-    pilot.failures.push('model_not_entitled');
-    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), 'model_not_entitled');
-    assert.equal(chat.remote?.session?.pendingRequestId, undefined);
-    assert.equal(chat.threadId, undefined);
-  });
+  for (const code of ['model_not_entitled', 'quota_exceeded'] as const) {
+    it(`reports a create refusal with ${code} and persists the cleared pending request`, async () => {
+      const { pilot, chat, sessions, persisted } = setup();
+      pilot.failures.push(code);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code);
+      assert.equal(chat.remote?.session?.pendingRequestId, undefined);
+      assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, undefined);
+      assert.equal(chat.threadId, undefined);
+      await sessions.ensureSession(userTurn(chat, 'm2', 'Try again after recovery'));
+      assert.deepEqual(pilot.calls.map(call => call.requestId), ['og-chat:chat-1:1', 'og-chat:chat-1:2']);
+    });
+  }
 
   it('reports Skills Pilot cannot load as retryable and keeps the pending request', async () => {
     const { pilot, chat, sessions } = setup();
