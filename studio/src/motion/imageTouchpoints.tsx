@@ -25,8 +25,14 @@ type TouchpointPlace = {
  */
 export async function startTouchpointSignIn(attribution: EntryAttribution) {
   try {
-    const started = await gatewayRequest<{ state?: string; errorCode?: string }>('settings/account/login', 'POST', attribution);
+    const started = await gatewayRequest<{ state?: string; errorCode?: string; browserOpened?: boolean; authorizationUrl?: unknown }>('settings/account/login', 'POST', attribution);
     if (started?.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') throw new Error(started.errorCode);
+    // The service could not open the browser: open the authorization page here, or let the caller fall back to Settings.
+    if (started?.state === 'authorizing' && started.browserOpened === false) {
+      const activationUrl = typeof started.authorizationUrl === 'string' ? started.authorizationUrl.trim() : '';
+      if (!activationUrl) throw new Error('OpenDesign sign-in browser did not open');
+      window.open(activationUrl, '_blank', 'noopener,noreferrer');
+    }
   } finally {
     notifyProvidersChanged();
     window.dispatchEvent(new Event('motion:account-changed'));
