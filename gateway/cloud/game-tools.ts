@@ -40,6 +40,7 @@ import { playableFilesDigest } from './pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from './pilot/sessions.ts';
 import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from './shelf/client.ts';
 import { gameMediaFiles, libraryAccessFor } from './shelf/library-index.ts';
+import { chatOutputsShelfProject, OUTPUTS_MOUNT } from './shelf/outputs.ts';
 
 export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_get',
@@ -196,6 +197,49 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
   const bundles = shelf ? new GameBundleFiles(tmpdir(), shelf) : undefined;
 
   const ownerOf = (claims: PilotTurnClaims) => ({ workspaceId: claims.workspaceId, userId: claims.userId });
+
+  /**
+   * Builds an actionable 403 `project_not_mounted` error so the model can recover immediately when it passes
+   * `_outputs`, the conversation's outputs Shelf project ID, or any unmounted ID instead of creating a real project.
+   */
+  async function notMountedError(
+    owner: CloudDataOwner,
+    chatId: string,
+    studio: 'game' | 'design',
+    requestedId: string,
+    mountedProjects: readonly ChatProjectRecord[],
+  ): Promise<GameError> {
+    const label = studio === 'game' ? 'Game' : 'Design project';
+    const createHint = studio === 'game'
+      ? 'opendesign_project_write(action="create", studio="game", requestId=..., prompt=...)'
+      : 'opendesign_project_write(action="create", studio="design", requestId=..., title=..., scenario=...)';
+    let isOutputsId = requestedId === OUTPUTS_MOUNT;
+    if (!isOutputsId && requestedId) {
+      const store = await storeFor(owner).catch(() => null);
+      const chat = store ? await superAgentConversations(store).get(chatId).catch(() => null) : null;
+      if (chatOutputsShelfProject(chat) === requestedId) isOutputsId = true;
+    }
+    if (isOutputsId) {
+      return fail(
+        `${label} ${requestedId} is not mounted in this conversation: it refers to the conversation outputs folder (${OUTPUTS_MOUNT}), which is only for standalone media and loose files, not a ${studio} project. Call ${createHint} first to create and mount a real ${studio} project, copy or write your files into the returned mount path, then retry.`,
+        403,
+        'project_not_mounted',
+      );
+    }
+    const mountedCount = mountedProjects.filter(project => project.studio === studio).length;
+    if (mountedCount === 0) {
+      return fail(
+        `${label} ${requestedId} is not mounted in this conversation (0 ${studio} projects are currently mounted). Call ${createHint} first to create and mount a real ${studio} project, write your files into the returned mount path, then retry.`,
+        403,
+        'project_not_mounted',
+      );
+    }
+    return fail(
+      `${label} ${requestedId} is not mounted in this conversation. Call opendesign_project_read(action="list", studio="${studio}") to see mounted ${studio} project IDs, or create a new one with ${createHint}.`,
+      403,
+      'project_not_mounted',
+    );
+  }
 
   /**
    * Records a project the Agent created as one its conversation edits and mounts it into the running session. A
@@ -412,8 +456,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         // Scoped to the conversation, so a request ID repeated in another conversation never returns this game.
         const requestId = `og-agent:${claims.chatId}:${call.requestId}`;
         const sourceId = String(call.sourceGameId ?? '');
-        const source = (await table.list(claims.chatId)).find(project => project.studio === 'game' && project.projectId === sourceId);
-        if (!source) throw fail(`Game ${sourceId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+        const mountedList = await table.list(claims.chatId);
+        const source = mountedList.find(project => project.studio === 'game' && project.projectId === sourceId);
+        if (!source) throw await notMountedError(owner, claims.chatId, 'game', sourceId, mountedList);
         created = await games.remix(sourceId, { requestId });
       } else {
         if (!claims.chatId || !claims.turnId) throw fail('Invalid turn claims', 400, 'INVALID_TURN');
@@ -507,9 +552,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'game' && project.projectId === call.gameId);
-      if (!mounted) throw fail(`Game ${call.gameId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
       const store = await storeFor(owner);
       const games = gameProjectsFor(store.directory);
       const shelfProjectId = mounted.shelfProjectId ?? await games.getShelfBinding(call.gameId);
@@ -536,9 +581,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'design' && project.projectId === projectId);
-      if (!mounted) throw fail(`Design project ${projectId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'design' && project.projectId === projectId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', projectId, mountedList);
       const store = await storeFor(owner);
       const detail = await designProjectsFor(store.directory).get(projectId);
       return {
@@ -561,9 +606,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'game' && project.projectId === call.gameId);
-      if (!mounted) throw fail(`Game ${call.gameId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
       const store = await storeFor(owner);
       const library = libraryAccessFor(store.directory);
       if (!library) throw fail('Workspace asset indexing is unavailable.', 503, 'library_unavailable');
@@ -618,9 +663,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!(CLOUD_GAME_TOOL_NAMES as readonly string[]).includes(call.name)) throw fail(`Unknown game tool: ${call.name}`, 404, 'unknown_tool');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
       const { gameId } = call;
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'game' && project.projectId === gameId);
-      if (!mounted) throw fail(`Game ${gameId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === gameId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', gameId, mountedList);
       if (call.write && mounted.access !== 'rw') throw fail(`Game ${gameId} is mounted read-only.`, 403, 'project_read_only');
       const store = await storeFor(owner);
       const games = gameProjectsFor(store.directory);

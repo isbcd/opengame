@@ -262,7 +262,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
-import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
+import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
@@ -8053,6 +8053,24 @@ export class SuperAgentConversations {
         }
       }
       await this.deliverPilotDesigns(active, outcome);
+      const turnStartIdx = active.turnUserMessageId
+        ? active.chat.messages.findIndex(message => message.id === active.turnUserMessageId)
+        : -1;
+      const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : active.chat.messages;
+      if (shouldNotifyPilotPresentFailure({
+        turnMessages,
+        deliveredGameCount: active.writtenGameCodeIds?.size ?? 0,
+        deliveredDesignCount: active.touchedDesignIds?.size ?? 0,
+        presentedArtifactIds: active.presentedArtifactIds,
+      })) {
+        this.pushMessage(active, {
+          id: randomUUID(),
+          role: 'assistant',
+          text: PILOT_DELIVERY_NOTICES.presentFailed,
+          createdAt: Date.now(),
+          status: 'completed',
+        }, true);
+      }
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;

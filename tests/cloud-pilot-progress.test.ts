@@ -8,7 +8,7 @@ import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 import { createPilotEventTranslator, type PilotMediaJobUpdate } from '../gateway/cloud/pilot/events.ts';
 import { previewJson } from '../gateway/super-agent.ts';
 import { followPilotTurn, type PilotInputClient } from '../gateway/cloud/pilot/run.ts';
-import { checkPilotDelivery, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
+import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shelfFilesDigest, shouldNotifyPilotPresentFailure } from '../gateway/cloud/pilot/delivery.ts';
 import { SHELF_ATTACHMENTS_DIR } from '../gateway/cloud/shelf/client.ts';
 
 const usage = { input: 10, output: 5, total: 15, cost: 0 };
@@ -765,4 +765,76 @@ test('pilot progress: maps Pilot 3D rigging, retargeting, and 3d-world phases on
       ['j-mesh', '3d', 'base'],
     ],
   );
+});
+
+test('pilot delivery: notifies once when opendesign_present(artifact) fails with no delivered card (OPEND-6890)', () => {
+  const presentTool = (status: 'failed' | 'completed', args: Record<string, unknown>, tool = 'opendesign_present') => ({
+    role: 'tool' as const,
+    text: `${tool}: ${status}`,
+    toolEvent: {
+      callId: `c-${status}`,
+      tool,
+      label: tool,
+      status,
+      inputPreview: JSON.stringify(args),
+      startedAt: 1,
+    },
+  });
+
+  // Failed game present with 0 delivered cards -> notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
+
+  // MCP-prefixed tool name also triggers
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }, 'mcp__opendesign__opendesign_present'),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
+
+  // Multiple failed present calls in one turn still return true once; once notice is already present, returns false
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: 'shelf-out-1' }),
+      { role: 'assistant', text: PILOT_DELIVERY_NOTICES.presentFailed },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed then self-healed (succeeded later in the same turn) -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+      presentTool('completed', { target: 'artifact', studio: 'game', projectId: 'game-1' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed present but deliverPilotGame delivered a game card -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+    ],
+    deliveredGameCount: 1,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed workspace_surface present (not an artifact) -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'workspace_surface', surface: 'providers' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
 });

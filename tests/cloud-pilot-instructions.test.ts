@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 24);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 25);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -192,5 +192,17 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     ] as const) {
       assert.doesNotMatch(doc, /Little Prince|Beardie Craft|小王子|胡子大叔/i, `${label} must stay general without hardcoded game titles`);
     }
+  });
+
+  it('isolates _outputs from game/design projects and forbids claiming delivery ready after opendesign_present fails (OPEND-6890)', () => {
+    const l2 = buildCloudHostEnvironment();
+    const gameSkillV2 = readFileSync(
+      path.resolve(import.meta.dirname, '../skills-v2/game/SKILL.md'),
+      'utf8',
+    );
+    assert.match(l2, /_outputs.*not a game or design project|never treat `_outputs` or its Shelf ID as a game or design project/i);
+    assert.match(l2, /when no `<active_project>` is mounted.*call `action="create"` first/i);
+    assert.match(l2, /If `opendesign_present` fails and no playable or previewable deliverable card was produced, never tell the user the game or deliverable is ready/i);
+    assert.match(gameSkillV2, /never write game files into a conversation outputs folder \(`_outputs`\)/i);
   });
 });
