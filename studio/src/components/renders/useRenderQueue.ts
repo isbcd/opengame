@@ -158,6 +158,7 @@ export function useRenderQueue(
   const [checking, setChecking] = useState(false);
   const [archivePollEpoch, setArchivePollEpoch] = useState(0);
   const historyRequest = useRef(0);
+  const visibleChecksRef = useRef(0);
   const rechecking = useRef(false);
   // History fetch failure — distinguished from "no renders yet" so the panel
   // never shows a false empty state.
@@ -213,6 +214,7 @@ export function useRenderQueue(
     trackedExports.current.clear();
     setLoadError(null);
     setActionError(null);
+    visibleChecksRef.current = 0;
     setChecking(false);
   }, [projectId]);
 
@@ -227,7 +229,10 @@ export function useRenderQueue(
     if (!projectId) return;
     const silent = opts?.silent === true;
     const request = ++historyRequest.current;
-    if (!silent) setChecking(true);
+    if (!silent) {
+      visibleChecksRef.current += 1;
+      setChecking(true);
+    }
     try {
       const res = await studioApiFetch(buildProjectApiPath(projectId, `/renders`));
       if (currentProject.current !== projectId || request !== historyRequest.current) return;
@@ -252,7 +257,10 @@ export function useRenderQueue(
         setLoadError(error instanceof Error ? error.message : "Couldn't load render history. Is the studio server running?");
       }
     } finally {
-      if (!silent && currentProject.current === projectId && request === historyRequest.current) setChecking(false);
+      if (!silent) {
+        visibleChecksRef.current = Math.max(0, visibleChecksRef.current - 1);
+        if (visibleChecksRef.current === 0 && currentProject.current === projectId) setChecking(false);
+      }
     }
   }, [projectId, setJobs]);
 
