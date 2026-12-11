@@ -738,8 +738,10 @@ it('offers only OpenDesign providers for feature entries and keeps the prompt wh
   expect(names()).toEqual(['Seedream 5.5']);
   await render('relight', [flux], [{ id: 'opendesign', label: 'OpenDesign Cloud', available: false }, { id: 'fal', label: 'fal.ai', available: true }, { id: 'account', label: 'OpenDesign', available: false }]);
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  // Touchpoint ig_03: a signed-out image page turns the generate button into the sign-in entry.
-  expect(submit.textContent).toBe('Sign in to generate');
+  // Touchpoint ig_03: a signed-out image page turns the generate button into the sign-in entry. Neither a Nano nor a
+  // HappyWan model is chosen, so it says "free" and names both perks on hover.
+  expect(submit.textContent).toBe('Sign in to generate for free');
+  expect(submit.title).toBe('Sign in to generate {images} Nano images or {videos} HappyWan videos free');
   expect(submit.disabled).toBe(false);
   await act(async () => submit.click());
   expect(chrome.openProviderSettings).not.toHaveBeenCalled();

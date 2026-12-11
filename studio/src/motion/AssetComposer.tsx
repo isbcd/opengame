@@ -34,6 +34,7 @@ import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
+import { hasLiveSignInPerk, signInPerkFocus, signInPerkText } from './signInPerks';
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
@@ -42,7 +43,6 @@ import { detectMonetizationGateFromError, handleMonetizationGateError, openResol
 import { useLastAccountSummary } from './AccountSettings';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
-import { isFreeAfterSignInModel } from './imageMenuModels';
 import { yearEndFields } from './yearEndTracking';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
@@ -870,7 +870,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const touchpointModality = scene?.modality === 'video' ? 'video' as const : 'image' as const;
   const touchpointPlace = { area: 'asset_create' as const, modality: touchpointModality, studioId: effectiveStudioId };
   const guestGenerate = Boolean(studio && (scene?.modality === 'image' || scene?.modality === 'video')) && accountGuide === 'sign-in';
-  const guestGenerateFree = Boolean(guestGenerate && preferred && isFreeAfterSignInModel(preferred));
+  // ig_03 follows the chosen model: Nano names its images, HappyWan its videos, any other model says "free" and names both on hover.
+  const guestPerkFocus = signInPerkFocus(preferred ? modelFamilyLabel(preferred) : undefined, preferred?.modelId);
+  const guestPerkLive = guestGenerate && hasLiveSignInPerk(guestPerkFocus);
+  const guestPerk = guestPerkLive ? signInPerkText(guestPerkFocus, t) : undefined;
+  const guestGenerateLabel = !guestPerkLive ? t('Sign in to generate') : guestPerkFocus === 'both' ? t('Sign in to generate for free') : guestPerk!;
   const [guestGenerateEntryId, setGuestGenerateEntryId] = useState(newCampaignEntryId);
   const guestFields = yearEndFields('ig_03', { account, campaign });
   const setup = <>
@@ -958,7 +962,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       referenceCount: draft.references.length, prompt: draft.prompt, batchCount: showStudioBatch ? batchCount : undefined, modality: draft.modality, method: generationTracking.interactionMethod(event) });
   };
   const generate = guestGenerate ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    data-testid="guest-generate" disabled={busy}
+    data-testid="guest-generate" data-perk={guestPerkLive ? guestPerkFocus : undefined} title={guestPerk} disabled={busy}
     onClick={event => {
       const entryId = guestGenerateEntryId;
       // Counted with every other Generate click (#880), so guest sign-in clicks compare with submitted generations.
@@ -967,8 +971,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       signInFromTouchpoint(event, touchpointPlace, guestFields, entryId, () => (openAccountSettings ?? openModelSettings)());
       window.setTimeout(() => setGuestGenerateEntryId(newCampaignEntryId()), 0);
     }}>
-    <TouchpointExposure fields={guestFields} place={touchpointPlace} element="sign_in" hookId="studio_generate" entryId={guestGenerateEntryId} variant={guestGenerateFree ? 'free' : 'standard'} />
-    <RemixIcon name="login-box-line" size={emeraldPrimary ? 16 : 19} />{t(guestGenerateFree ? 'Sign in to generate for free' : 'Sign in to generate')}
+    <TouchpointExposure fields={guestFields} place={touchpointPlace} element="sign_in" hookId="studio_generate" entryId={guestGenerateEntryId} variant={guestPerkLive ? guestPerkFocus : 'standard'} />
+    <RemixIcon name="login-box-line" size={emeraldPrimary ? 16 : 19} />{guestGenerateLabel}
   </Button> : !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary

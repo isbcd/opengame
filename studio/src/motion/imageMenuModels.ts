@@ -5,7 +5,6 @@ import { providerRegistry, registeredProvider } from '../../../shared/provider-r
 import { openDesignImageReferenceCap, openDesignModelLabel, openDesignModels } from '../../../shared/opendesign-models';
 import { openDesignVideoModels, videoModelBadge, videoModelLabel } from '../../../shared/video-features';
 import { supportsScene, studioScenes, type StudioScene } from './creativeStudios';
-import { isLiveSignInFreeLabel } from './signInPerks';
 
 export const imageScene = studioScenes.find(scene => scene.id === 'text-to-image')!;
 export const editImageScene = studioScenes.find(scene => scene.id === 'image-edit')!;
@@ -86,12 +85,6 @@ export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'pro
   if (id === 'gpt-image-2.6-flare' || id === 'seedream-5.0-flash') return true;
   const label = modelFamilyLabel(model as Model);
   return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label);
-}
-
-/** Any OpenDesign model, image or video, that a live `signInPerks` entry makes free after sign-in (the Generate button's perk, ig_03). */
-export function isFreeAfterSignInModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
-  if (!isOpenDesignProvider(model.provider)) return false;
-  return isLiveSignInFreeLabel(modelFamilyLabel(model as Model), model.modality) || isLiveSignInFreeLabel(model.modelId, model.modality);
 }
 
 export type ImageModelTier = 'free' | 'plus' | 'pro';

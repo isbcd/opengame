@@ -28,20 +28,26 @@ export const SIGN_IN_FREE_MODEL_CONFIG: readonly SignInFreeModel[] = [
   { name: 'HappyWan Lite', modality: 'video', pattern: /happywan[- ]lite/i, status: 'live' },
 ];
 
-/** Whether a model family label is a live free-after-sign-in model of this modality. */
-export function isLiveSignInFreeLabel(label: string, modality: string): boolean {
-  return SIGN_IN_FREE_MODEL_CONFIG.some(perk => perk.status === 'live' && perk.modality === modality && perk.pattern.test(label));
-}
-
-/** Whether the perk a touchpoint states is live: the Nano entry for images, the HappyWan entry for videos. */
+/** Whether the perk a touchpoint states is live: the Nano entry for images, the HappyWan entry for videos, both for 'both'. */
 export function hasLiveSignInPerk(focus: SignInPerkFocus): boolean {
   const live = (pattern: RegExp) => SIGN_IN_FREE_MODEL_CONFIG.some(perk => perk.status === 'live' && pattern.test(perk.name));
   const images = live(/nano banana/i), videos = live(/happywan/i);
   return focus === 'image' ? images : focus === 'video' ? videos : images && videos;
 }
 
-/** Which perk a signed-out touchpoint states: the image page leads with Nano images, general entries name both. */
+/** Which perk a signed-out touchpoint states: Nano pages name the images, HappyWan pages the videos, general entries both. */
 export type SignInPerkFocus = 'image' | 'video' | 'both';
+
+/**
+ * The perk a model's own touchpoint states: the Nano family names the Nano images, HappyWan the HappyWan videos, and
+ * any other model both. Matched on the family label or the model id.
+ */
+export function signInPerkFocus(...names: Array<string | undefined>): SignInPerkFocus {
+  const text = names.filter(Boolean).join(' ');
+  if (/nano[- ]banana/i.test(text)) return 'image';
+  if (/happywan/i.test(text)) return 'video';
+  return 'both';
+}
 
 type Translate = (key: string, values?: Record<string, string>) => string;
 
