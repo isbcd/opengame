@@ -151,11 +151,21 @@ export interface CloudPrismGameFile {
   readonly revision: string;
 }
 
+export type PrismGamePublicationObserver = (event: {
+  readonly environment: 'dev' | 'prod';
+  readonly publicationId: string;
+}) => void | Promise<void>;
+
 let activeObjectStore: PrismGameObjectStore | undefined;
+let publicationObserver: PrismGamePublicationObserver | undefined;
 
 export function setPrismGameObjectStore(store: PrismGameObjectStore | undefined): void {
   activeObjectStore = store;
   resetPrismGameCloudStateForTests();
+}
+
+export function setPrismGamePublicationObserver(observer: PrismGamePublicationObserver | undefined): void {
+  publicationObserver = observer;
 }
 
 export function getPrismGameObjectStore(): PrismGameObjectStore | undefined {
@@ -586,12 +596,16 @@ async function fetchActiveCloudPublication(environment: string, state: EnvCatalo
       return preserved;
     }
 
+    const previousPublicationId = state.active?.publicationId;
     if (state.active && state.active.publicationId !== built.publicationId) {
       rememberPinnedPublication(state, state.active);
     }
     state.active = built;
     const release = toPrismGameRelease(built);
     state.activeRelease = release;
+    if (publicationObserver && previousPublicationId !== built.publicationId && (environment === 'dev' || environment === 'prod')) {
+      void Promise.resolve(publicationObserver({ environment, publicationId: built.publicationId })).catch(() => {});
+    }
     return release;
   } catch (error) {
     if (state.active) {

@@ -18,6 +18,7 @@ import {
   readCloudPrismRemixSource,
   resetPrismGameCloudStateForTests,
   setPrismGameObjectStore,
+  setPrismGamePublicationObserver,
   type PrismGameObjectStore,
 } from '../../shared/prism-game-cloud-store.ts';
 import {
@@ -27,11 +28,14 @@ import {
 import { GameProjects } from '../../game-projects.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { createLogger } from '../../src/infra/logger.ts';
+import { buildPrismGameSyncJobId, validateMediaIngestPayload } from '../../src/infra/queues.ts';
 import {
   catalogGameBundleManifestKey,
   isCatalogCasKey,
   isImmutableCasKey,
 } from '../../src/infra/storage.ts';
+import { processMediaIngestJob, type MediaIngestDeps } from '../../src/workers/media-ingest.ts';
 import { createApiApp, type CreateApiAppDeps } from '../../src/entrypoints/api.ts';
 
 class InMemoryPrismObjectStore implements PrismGameObjectStore {
@@ -125,6 +129,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     const originalEnv = process.env;
     t.after(async () => {
       process.env = originalEnv;
+      setPrismGamePublicationObserver(undefined);
       setPrismGameObjectStore(undefined);
       setPrismPublicationIndex(undefined);
       resetPrismGameCloudStateForTests();
@@ -347,11 +352,17 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
       DATABASE_URL: 'postgres://localhost/test',
       REDIS_URL: 'redis://localhost',
     });
+    const enqueuedSyncJobs: Array<{ name: string; payload: unknown }> = [];
     const { app } = createApiApp({
       config,
       db: {} as CreateApiAppDeps['db'],
       storage: {} as CreateApiAppDeps['storage'],
-      queues: {} as CreateApiAppDeps['queues'],
+      queues: {
+        enqueueMediaIngest: async (name: string, payload: unknown) => {
+          enqueuedSyncJobs.push({ name, payload });
+          return { id: 'mock-job' };
+        },
+      } as unknown as CreateApiAppDeps['queues'],
       eventBus: {} as CreateApiAppDeps['eventBus'],
       authStore: new InMemoryAuthStore(),
       disableWelcomeBootstrap: true,
@@ -361,6 +372,41 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     // 5. Catalog listing uses direct public CDN URL for public covers and proxy URL only for internal covers.
     const listRes = await app.request(`${appOrigin}/cloud-api/games`);
     assert.equal(listRes.status, 200);
+    // Loading a new Prism publication automatically enqueues one deduplicated low-priority background S3 sync job.
+    assert.deepEqual(enqueuedSyncJobs, [
+      { name: 'sync_prism_game_bundles', payload: { environment: 'dev', publicationId: pubAId } },
+    ]);
+    assert.equal(buildPrismGameSyncJobId('dev', pubAId), `prismsync__dev__${pubAId}`);
+    assert.deepEqual(
+      validateMediaIngestPayload('sync_prism_game_bundles', { environment: 'dev', publicationId: pubAId }),
+      { environment: 'dev', publicationId: pubAId },
+    );
+
+    // Worker-side execution of sync_prism_game_bundles skips already-present bundles idempotently and unpacks any new ones.
+    const workerStorage = {
+      getObjectBuffer: async (key: string, maxBytes?: number) => {
+        const buf = await store.getObjectBuffer(key, maxBytes);
+        if (!buf) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
+        return buf;
+      },
+      putObject: async (key: string, body: Buffer, contentType: string) => store.putObject(key, body, contentType),
+      putBlobIfAbsent: async (key: string, body: Buffer, contentType: string) => store.putBlobIfAbsent(key, body, contentType),
+      headObject: async (key: string) => store.headObject(key),
+    } as unknown as MediaIngestDeps['storage'];
+    const workerSummary = await processMediaIngestJob(
+      {
+        db: {} as MediaIngestDeps['db'],
+        storage: workerStorage,
+        eventBus: {} as MediaIngestDeps['eventBus'],
+        logger: createLogger({ level: 'error' }),
+        workerId: 'test-media-worker',
+      },
+      'sync_prism_game_bundles',
+      { environment: 'dev', publicationId: pubAId },
+    ) as { alreadyInS3: number; unpacked: number; failures: unknown[] };
+    assert.equal(workerSummary.alreadyInS3, 2);
+    assert.equal(workerSummary.unpacked, 0);
+    assert.equal(workerSummary.failures.length, 0);
     const listBody = await listRes.json() as { templateSource: string; games: Array<{ id: string; cover: string | null }> };
     assert.equal(listBody.templateSource, 'prism');
     const sortCard = listBody.games.find(g => g.id === 'sort-stack')!;
