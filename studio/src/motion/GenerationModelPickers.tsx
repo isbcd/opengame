@@ -190,7 +190,10 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   }, [models, providers, accountPrompt]);
   const currentProvider = selected?.provider ?? providerIds[0];
   const signedInAccount = Boolean(
-    account?.state === 'signed-in' || accountPrompt === 'upgrade' || providers.some(provider => provider.id === 'account' && provider.available),
+    account?.state === 'signed-in'
+    || accountPrompt === 'upgrade'
+    || providers.some(provider => provider.id === 'account' && provider.available)
+    || (isUnifiedCloudGateway(providers) && providers.some(provider => provider.available && Boolean(provider.plan))),
   );
   const accountProviderPlan = providers.find(provider => isOpenDesignProvider(provider.id) && provider.plan)?.plan;
   const normalizedTier = normalizePlanTier(account?.plan ?? accountProviderPlan);
