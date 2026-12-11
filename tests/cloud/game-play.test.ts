@@ -1007,9 +1007,13 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.equal(first.headers.get('cloudflare-cdn-cache-control'), null);
     assert.equal(readCount, 1);
 
-    // 2. Second request hits the in-memory hot cache without touching the underlying source again.
+    // 2. Second request (including distinct untrusted ?rev= query params) hits the in-memory hot cache without touching the source again.
     const second = await app.request(`${APP_ORIGIN}/motion-api/games/dream-kitchen-chef/play/cover.webp`);
     assert.equal(second.status, 200);
+    const withClientRevA = await app.request(`${APP_ORIGIN}/motion-api/games/dream-kitchen-chef/play/cover.webp?rev=random-a`);
+    assert.equal(withClientRevA.status, 200);
+    const withClientRevB = await app.request(`${APP_ORIGIN}/motion-api/games/dream-kitchen-chef/play/cover.webp?rev=random-b`);
+    assert.equal(withClientRevB.status, 200);
     assert.equal(readCount, 1);
 
     // 3. Entry HTML on the same template still stays no-store + edge no-store.

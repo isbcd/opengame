@@ -33,9 +33,10 @@ export function consumeCommunityTabRequest(now = Date.now()): boolean {
   return now - communityTabRequestedAt < 8000;
 }
 
-/** Forget an answered request once the game page is put away, so a later plain visit opens on its default tab. */
+/** Forget an answered or pending request once the game page is put away, so a later plain visit opens on its default tab. */
 export function clearCommunityTabRequest(): void {
   communityTabRequestedAt = Number.NEGATIVE_INFINITY;
+  try { globalThis.sessionStorage?.removeItem(PENDING_TAB_KEY); } catch { /* Nothing stored without storage. */ }
 }
 
 function announceCommunityEntry(): void {

@@ -917,7 +917,7 @@ export class GamePlayService {
       && !isEntry
       && !input.previewToken
       && !input.isolatedPreview;
-    const readRevision = input.templatePublicationId || resolved.entry.kind === 'share'
+    const readRevision = input.templatePublicationId || resolved.entry.kind === 'share' || isPublicTemplateAsset
       ? resolved.entry.revision
       : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined));
     const publicAssetCacheKey = isPublicTemplateAsset

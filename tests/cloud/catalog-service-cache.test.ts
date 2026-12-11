@@ -68,10 +68,16 @@ test('CatalogService caches PG template index, projects summary columns only, co
   assert.equal(getLastProjectionKeys().includes('instructionsMd'), false);
   assert.equal(getLastProjectionKeys().includes('motionMd'), false);
 
-  // Subsequent reads within the 30s TTL reuse the in-memory PG index cache.
+  // Subsequent reads within the 30s TTL reuse the in-memory PG row cache across arbitrary locales.
   const third = await service.listTemplates({});
   assert.equal(getSelectCalls(), 1);
   assert.equal(third.items.length, 1);
+
+  for (let i = 0; i < 50; i += 1) {
+    const localized = await service.listTemplates({ locale: `untrusted-locale-${i}` });
+    assert.equal(localized.items.length, 1);
+  }
+  assert.equal(getSelectCalls(), 1);
 
   // Explicit invalidation forces a fresh PostgreSQL query.
   service.invalidateTemplateIndexCache();

@@ -55,9 +55,22 @@ export function evaluateDesktopPerformance(input) {
     if (samples.length < expectedRounds || medianScore === null) {
       status = enforced ? 'missing' : 'observe-missing';
       reasons.push(`expected ${expectedRounds} rounds, got ${samples.length}`);
-    } else if (medianScore < minScore) {
-      status = enforced ? 'regression' : 'observe-below-target';
-      reasons.push(`median score ${medianScore} < ${minScore}`);
+    } else {
+      if (medianScore < minScore) {
+        reasons.push(`median score ${medianScore} < ${minScore}`);
+      }
+      if (typeof page.maxLcpMs === 'number' && medianLcpMs !== null && medianLcpMs > page.maxLcpMs) {
+        reasons.push(`median LCP ${medianLcpMs}ms > ${page.maxLcpMs}ms`);
+      }
+      if (typeof page.maxTbtMs === 'number' && medianTbtMs !== null && medianTbtMs > page.maxTbtMs) {
+        reasons.push(`median TBT ${medianTbtMs}ms > ${page.maxTbtMs}ms`);
+      }
+      if (typeof page.maxCls === 'number' && medianCls !== null && medianCls > page.maxCls) {
+        reasons.push(`median CLS ${medianCls} > ${page.maxCls}`);
+      }
+      if (reasons.length > 0) {
+        status = enforced ? 'regression' : 'observe-below-target';
+      }
     }
 
     const result = {

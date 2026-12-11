@@ -82,6 +82,26 @@ test('desktop performance evaluator fails on enforced regression or missing roun
   assert.equal(DESKTOP_THROTTLING_PROFILE.downloadThroughputKbps, 10240);
 });
 
+test('desktop performance evaluator enforces configured LCP, TBT, and CLS budgets even when score passes', () => {
+  const report = evaluateDesktopPerformance({
+    expectedRounds: 3,
+    pages: [
+      { path: '/explore', enforced: true, minScore: 90, maxLcpMs: 2500, maxTbtMs: 200, maxCls: 0.1 },
+    ],
+    samplesByPath: {
+      '/explore': [
+        { score: 95, lcpMs: 5800, tbtMs: 120, cls: 0.02 },
+        { score: 96, lcpMs: 6000, tbtMs: 110, cls: 0.02 },
+        { score: 94, lcpMs: 6200, tbtMs: 130, cls: 0.02 },
+      ],
+    },
+  });
+
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.regressions.map(p => p.path), ['/explore']);
+  assert.match(report.pages[0]!.reasons.join('; '), /median LCP 6000ms > 2500ms/);
+});
+
 test('pages.json defines /explore as enforced with a 3-round median budget', () => {
   const raw = readFileSync(path.join(repoRoot, 'scripts/ci/desktop-performance/pages.json'), 'utf8');
   const parsed = JSON.parse(raw) as { rounds: number; pages: Array<{ path: string; enforced: boolean; minScore: number }> };

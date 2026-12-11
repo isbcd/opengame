@@ -538,8 +538,8 @@ export class CatalogService implements CatalogPort {
   private readonly pgIndexCacheTtlMs: number;
 
   private readonly publishedCards = new WeakMap<readonly PreparedCatalogTemplate[], Map<string, GalleryTemplate[]>>();
-  private readonly pgIndexCache = new Map<string, { items: GalleryTemplate[]; catalogVersion: string; expiresAt: number }>();
-  private readonly pgIndexInflight = new Map<string, Promise<{ items: GalleryTemplate[]; catalogVersion: string; catalogReady: boolean }>>();
+  private readonly pgRowsCache = new Map<string, { ordered: CatalogTemplateSummaryRow[]; catalogVersion: string; expiresAt: number }>();
+  private readonly pgRowsInflight = new Map<string, Promise<{ ordered: CatalogTemplateSummaryRow[]; catalogVersion: string }>>();
   private readonly prismCatalog?: CatalogServiceDeps['prismCatalog'];
   private readonly runtimeAssets: RuntimeTemplateAssets;
 
@@ -556,7 +556,7 @@ export class CatalogService implements CatalogPort {
   }
 
   invalidateTemplateIndexCache(): void {
-    this.pgIndexCache.clear();
+    this.pgRowsCache.clear();
   }
 
   private async loadTemplateIndex(options: Pick<CatalogListOptions, 'kind' | 'locale'>) {
@@ -579,52 +579,67 @@ export class CatalogService implements CatalogPort {
       return { items, catalogVersion: first?.catalogVersion ?? 'builtin', catalogReady: !includePrism || publication !== undefined };
     }
     const locale = options.locale ?? this.defaultLocale;
-    const cacheKey = `${options.kind ?? 'all'}/${locale}`;
+    // Key the PG row cache strictly by `kind` ('all' | 'prism' | 'builtin') so untrusted
+    // query `locale` values can never create unbounded cache entries or trigger extra DB scans.
+    const cacheKey = options.kind ?? 'all';
     const now = Date.now();
-    const cached = this.pgIndexCacheTtlMs > 0 ? this.pgIndexCache.get(cacheKey) : undefined;
+    const cached = this.pgIndexCacheTtlMs > 0 ? this.pgRowsCache.get(cacheKey) : undefined;
     if (cached && cached.expiresAt > now) {
-      return { items: cached.items, catalogVersion: cached.catalogVersion, catalogReady: true };
+      return {
+        items: cached.ordered.map((row) => projectRowToGalleryTemplate(row, locale)),
+        catalogVersion: cached.catalogVersion,
+        catalogReady: true,
+      };
     }
-    const pending = this.pgIndexInflight.get(cacheKey);
-    if (pending) return pending;
+    if (cached) {
+      this.pgRowsCache.delete(cacheKey);
+    }
 
-    const load = (async () => {
-      const baseQuery = this.db.select({
-        id: catalogTemplates.id,
-        kind: catalogTemplates.kind,
-        catalogVersion: catalogTemplates.catalogVersion,
-        sortOrder: catalogTemplates.sortOrder,
-        featuredOrder: catalogTemplates.featuredOrder,
-        hasHtmlProject: catalogTemplates.hasHtmlProject,
-        metadata: catalogTemplates.metadata,
-      }).from(catalogTemplates);
-      const rows = options.kind
-        ? await baseQuery
-            .where(eq(catalogTemplates.kind, options.kind))
-            .orderBy(asc(catalogTemplates.kind), asc(catalogTemplates.sortOrder), asc(catalogTemplates.id))
-        : await baseQuery.orderBy(
-            asc(catalogTemplates.kind),
-            asc(catalogTemplates.sortOrder),
-            asc(catalogTemplates.id),
-          );
+    let load = this.pgRowsInflight.get(cacheKey);
+    if (!load) {
+      load = (async () => {
+        const baseQuery = this.db.select({
+          id: catalogTemplates.id,
+          kind: catalogTemplates.kind,
+          catalogVersion: catalogTemplates.catalogVersion,
+          sortOrder: catalogTemplates.sortOrder,
+          featuredOrder: catalogTemplates.featuredOrder,
+          hasHtmlProject: catalogTemplates.hasHtmlProject,
+          metadata: catalogTemplates.metadata,
+        }).from(catalogTemplates);
+        const rows = options.kind
+          ? await baseQuery
+              .where(eq(catalogTemplates.kind, options.kind))
+              .orderBy(asc(catalogTemplates.kind), asc(catalogTemplates.sortOrder), asc(catalogTemplates.id))
+          : await baseQuery.orderBy(
+              asc(catalogTemplates.kind),
+              asc(catalogTemplates.sortOrder),
+              asc(catalogTemplates.id),
+            );
 
-      // Match legacy ordering: prism templates sorted by sortOrder, followed by built-ins sorted by sortOrder.
-      const prismRows = rows.filter((row) => row.kind === 'prism').sort((a, b) => a.sortOrder - b.sortOrder);
-      const builtinRows = rows.filter((row) => row.kind === 'builtin').sort((a, b) => a.sortOrder - b.sortOrder);
-      const ordered = [...prismRows, ...builtinRows];
-      const items = ordered.map((row) => projectRowToGalleryTemplate(row, locale));
-      const catalogVersion = ordered[0]?.catalogVersion ?? 'empty';
-      if (this.pgIndexCacheTtlMs > 0) {
-        this.pgIndexCache.set(cacheKey, { items, catalogVersion, expiresAt: Date.now() + this.pgIndexCacheTtlMs });
-      }
-      return { items, catalogVersion, catalogReady: true };
-    })().finally(() => {
-      if (this.pgIndexInflight.get(cacheKey) === load) {
-        this.pgIndexInflight.delete(cacheKey);
-      }
-    });
-    this.pgIndexInflight.set(cacheKey, load);
-    return load;
+        // Match legacy ordering: prism templates sorted by sortOrder, followed by built-ins sorted by sortOrder.
+        const prismRows = rows.filter((row) => row.kind === 'prism').sort((a, b) => a.sortOrder - b.sortOrder);
+        const builtinRows = rows.filter((row) => row.kind === 'builtin').sort((a, b) => a.sortOrder - b.sortOrder);
+        const ordered = [...prismRows, ...builtinRows];
+        const catalogVersion = ordered[0]?.catalogVersion ?? 'empty';
+        if (this.pgIndexCacheTtlMs > 0) {
+          this.pgRowsCache.set(cacheKey, { ordered, catalogVersion, expiresAt: Date.now() + this.pgIndexCacheTtlMs });
+        }
+        return { ordered, catalogVersion };
+      })().finally(() => {
+        if (this.pgRowsInflight.get(cacheKey) === load) {
+          this.pgRowsInflight.delete(cacheKey);
+        }
+      });
+      this.pgRowsInflight.set(cacheKey, load);
+    }
+
+    const { ordered, catalogVersion } = await load;
+    return {
+      items: ordered.map((row) => projectRowToGalleryTemplate(row, locale)),
+      catalogVersion,
+      catalogReady: true,
+    };
   }
 
   async listAllTemplates() {
