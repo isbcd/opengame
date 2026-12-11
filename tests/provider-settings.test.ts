@@ -562,6 +562,22 @@ test('account media failures report the service reason without leaking private u
   assert.equal(new AccountRequestError('spawn failed').status, undefined);
 }));
 
+test('the connector version, dependency lock and all supported platform packages agree', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const { packages } = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.dependencies[connectorPackage], connectorVersion);
+  assert.equal(packages[''].dependencies[connectorPackage], connectorVersion);
+  const connector = packages['node_modules/' + connectorPackage];
+  assert.equal(connector.version, connectorVersion);
+  const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'];
+  const optional = Object.fromEntries(platforms.map(platform => [connectorPackage + '-' + platform, connectorVersion]));
+  assert.deepEqual(connector.optionalDependencies, optional);
+  for (const name of Object.keys(optional)) {
+    assert.equal(packages['node_modules/' + name]?.version, connectorVersion, name);
+    assert.match(packages['node_modules/' + name]?.integrity ?? '', /^sha512-/, name);
+  }
+});
+
 test('source installations use the connector locked with their dependencies instead of installing one at runtime', async t => {
   const packaged = createRequire(import.meta.url)('@powerformer/vela-cli').resolveVelaCliBin() as string | null;
   if (!packaged) return t.skip('The connector has no binary for this platform');
