@@ -2436,6 +2436,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onChooseModel,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
   agentRecovery,
@@ -2470,6 +2471,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onChooseModel?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
@@ -3134,7 +3136,7 @@ export function ExecutionTimeline({
         />
       )}
 
-      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} />}
+      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} onChooseModel={onChooseModel} />}
 
       {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
@@ -3202,11 +3204,18 @@ export function ExecutionTimeline({
   );
 }
 
-function PilotFailureCard({ failure, message }: { failure: SuperAgentPilotFailure; message?: string }) {
+function PilotFailureCard({ failure, message, onChooseModel }: {
+  failure: SuperAgentPilotFailure;
+  message?: string;
+  onChooseModel?: () => void;
+}) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const topUp = failure.guidance === 'top_up';
   const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
+  const primaryAction = topUp
+    ? () => openBalanceGate({ reason: 'insufficient_balance', hookId: 'failure_card_topup' })
+    : onChooseModel;
   return (
     <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
       <div className="om-sa-action-card-head">
@@ -3220,23 +3229,16 @@ function PilotFailureCard({ failure, message }: { failure: SuperAgentPilotFailur
       {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
       <div className="om-sa-action-card-foot">
         <div className="om-sa-action-card-actions">
-          {topUp && chrome?.openSubscriptionSettings && (
+          {chrome?.openSubscriptionSettings && (
             <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={chrome.openSubscriptionSettings}>
-              {t('Subscription & usage')}
+              {topUp ? t('Subscription & usage') : t('Upgrade plan')}
             </Button>
           )}
-          <Button
-            variant="plain"
-            type="button"
-            className="om-sa-deliverable-btn om-sa-action-card-btn"
-            data-primary
-            onClick={() => openBalanceGate({
-              reason: topUp ? 'insufficient_balance' : 'plan_not_included',
-              hookId: topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade',
-            })}
-          >
-            {topUp ? t('Top up credits') : t('Upgrade plan')}
-          </Button>
+          {primaryAction && (
+            <Button variant="plain" type="button" className="om-sa-deliverable-btn om-sa-action-card-btn" data-primary onClick={primaryAction}>
+              {topUp ? t('Top up credits') : t('Choose model')}
+            </Button>
+          )}
         </div>
       </div>
     </div>

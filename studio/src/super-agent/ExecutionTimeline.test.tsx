@@ -73,9 +73,9 @@ const timelineCallbacks = {
 };
 
 it.each([
-  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', cta: 'Top up credits', gate: 'insufficient_balance' },
-  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', cta: 'Upgrade plan', gate: 'plan_not_included' },
-] as const)('renders the $code card with its recovery action and hides Continue', async ({ cta, gate, ...pilotFailure }) => {
+  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: 'Subscription & usage' },
+  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
+] as const)('renders the $code card with its recovery actions and hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
   const chat = {
     ...chatWithCards([]),
     state: 'failed' as const,
@@ -83,6 +83,7 @@ it.each([
     pilotFailure,
   };
   const openSubscriptionSettings = vi.fn();
+  const onChooseModel = vi.fn();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -90,7 +91,7 @@ it.each([
     root!.render(
       <I18nProvider initialLocale="en">
         <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
-          <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} />
+          <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} onChooseModel={onChooseModel} />
         </WorkspaceChromeContext.Provider>
       </I18nProvider>,
     );
@@ -99,13 +100,13 @@ it.each([
   expect(card?.textContent).toContain('An opaque failure message');
   expect(container.querySelector('.om-sa-error-card')).toBeNull();
   const buttons = [...card!.querySelectorAll('button')];
-  expect(buttons.map(button => button.textContent)).toEqual(
-    pilotFailure.guidance === 'top_up' ? ['Subscription & usage', cta] : [cta],
-  );
-  buttons.find(button => button.textContent === 'Subscription & usage')?.click();
-  expect(openSubscriptionSettings).toHaveBeenCalledTimes(pilotFailure.guidance === 'top_up' ? 1 : 0);
-  buttons.find(button => button.textContent === cta)?.click();
-  expect(getMonetizationGateSnapshot()?.reason).toBe(gate);
+  expect(buttons.map(button => button.textContent)).toEqual([secondary, primary]);
+  buttons[0]!.click();
+  expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+  buttons[1]!.click();
+  const topUp = pilotFailure.guidance === 'top_up';
+  expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
+  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
   expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
 });
 
