@@ -190,6 +190,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'plus', label: 'Plus', locked: true };
       }
     }
+    // Signed out, the free models carry the same Free tag as on the Free plan rather than the Plus lock, matching the
+    // sign-in perk the Generate button states.
+    if (accountPrompt === 'sign-in' && !signedInAccount && imageTier === 'free') return { kind: 'free', label: 'Free', locked: false };
     if (accountPrompt && model.provider === 'account' && !isModelRunnableOnProvider(model, providers) && lockedLabel) {
       return { kind: 'legacy-locked', label: lockedLabel, locked: true };
     }
