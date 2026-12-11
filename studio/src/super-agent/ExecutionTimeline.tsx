@@ -15,6 +15,7 @@ import {
   type SuperAgentApproval,
   type SuperAgentArtifact,
   type SuperAgentChat,
+  type SuperAgentPilotFailure,
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentFileOperation,
@@ -42,6 +43,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -2435,6 +2437,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onChooseModel,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
   agentRecovery,
@@ -2469,6 +2472,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onChooseModel?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
@@ -2613,6 +2617,9 @@ export function ExecutionTimeline({
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
   const lastTurnActionCards = lastTurn?.actionCards ?? [];
+  const pilotFailure = chat.state === 'failed' && chat.pilotFailure?.canContinue === false
+    ? chat.pilotFailure
+    : undefined;
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3130,7 +3137,9 @@ export function ExecutionTimeline({
         />
       )}
 
-      {chat.error && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
+      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} onChooseModel={onChooseModel} />}
+
+      {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">
@@ -3193,6 +3202,47 @@ export function ExecutionTimeline({
       ))}
     </div>
     </PreviewLinkContext.Provider>
+  );
+}
+
+function PilotFailureCard({ failure, message, onChooseModel }: {
+  failure: SuperAgentPilotFailure;
+  message?: string;
+  onChooseModel?: () => void;
+}) {
+  const { t } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const topUp = failure.guidance === 'top_up';
+  const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
+  const primaryAction = topUp
+    ? () => openBalanceGate({ reason: 'insufficient_balance', hookId: 'failure_card_topup' })
+    : onChooseModel;
+  return (
+    <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
+      <div className="om-sa-action-card-head">
+        <div className="om-sa-action-card-title">
+          <span className="om-sa-action-card-icon" aria-hidden="true">
+            <RemixIcon name={topUp ? 'error-warning-line' : 'flashlight-line'} size={15} />
+          </span>
+          <strong>{title}</strong>
+        </div>
+      </div>
+      {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
+      <div className="om-sa-action-card-foot">
+        <div className="om-sa-action-card-actions">
+          {chrome?.openSubscriptionSettings && (
+            <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={chrome.openSubscriptionSettings}>
+              {topUp ? t('Subscription & usage') : t('Upgrade plan')}
+            </Button>
+          )}
+          {primaryAction && (
+            <Button variant="plain" type="button" className="om-sa-deliverable-btn om-sa-action-card-btn" data-primary onClick={primaryAction}>
+              {topUp ? t('Top up credits') : t('Choose model')}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
