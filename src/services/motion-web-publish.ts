@@ -12,7 +12,7 @@ import { CloudError } from '../contracts/errors.ts';
 import type { GamePublication, GamePublicationStore, PublicationOwnerScope } from './game-publication-store.ts';
 import { publicationRecord } from './game-web-publish.ts';
 import { buildMotionSnapshot, type MotionShareSource } from './motion-share-source.ts';
-import type { MotionShareStorage } from './motion-share-storage.ts';
+import type { MotionShareStorage, SnapshotShareMeta } from './motion-share-storage.ts';
 
 const forbidden = () => new CloudError('FORBIDDEN', 'Only the project owner can manage this preview.');
 
@@ -34,6 +34,7 @@ export interface SnapshotPublishTargetSpec<TSource extends { title: string }> {
   readonly ownerScoped: boolean;
   publicationKey(auth: AuthContext, id: string): string;
   publicWorkId(storedKey: string): string;
+  entryPath?(source: TSource): string;
   workType(source: TSource): V2WorkType;
   buildSnapshot(id: string, source: TSource): Promise<PublishBundle>;
 }
@@ -73,7 +74,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     }
   }
 
-  private project(auth: AuthContext, id: string, write = false, allowPilotTurn = false) {
+  private assertAccess(auth: AuthContext, write = false, allowPilotTurn = false) {
     if (!auth) throw new CloudError('UNAUTHORIZED', 'Sign in to manage this preview.');
     if (
       auth.authMethod === 'preview_token'
@@ -85,7 +86,16 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     if (write && (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess && auth.effectiveWriteAccess !== 'writable'))) {
       throw forbidden();
     }
+  }
+
+  private project(auth: AuthContext, id: string, write = false, allowPilotTurn = false) {
+    this.assertAccess(auth, write, allowPilotTurn);
     return this.deps.source(auth, isUuid(id) ? id.toLowerCase() : id);
+  }
+
+  private async frozenMeta(row: GamePublication | null): Promise<SnapshotShareMeta> {
+    if (!row || typeof this.deps.storage.readMeta !== 'function') return {};
+    return (await this.deps.storage.readMeta(row.frozenRevision).catch(() => null)) ?? {};
   }
 
   async status(
@@ -98,7 +108,10 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
     const row = await this.deps.store.byGame(this.spec.publicationKey(auth, id), this.ownerScope(auth));
     this.checkOwner(row, auth);
-    const active = row && publicationRecord(row, this.spec.kind, this.origin, id);
+    const savedMeta = await this.frozenMeta(row);
+    const liveEntryPath = this.spec.entryPath?.(project) ?? 'index.html';
+    const activeEntryPath = row ? (savedMeta.entryPath ?? liveEntryPath) : liveEntryPath;
+    const active = row && publicationRecord(row, this.spec.kind, this.origin, id, activeEntryPath);
     const publications = active ? [active] : [];
     let freshness: WebPublishStatusResponse['freshness'] = 'unknown';
     let refreshFailed = false;
@@ -114,7 +127,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
       }
     }
     return {
-      targetKind: this.spec.kind, targetId: id, projectId: id, title: project.title, entryPath: 'index.html',
+      targetKind: this.spec.kind, targetId: id, projectId: id, title: project.title, entryPath: activeEntryPath,
       accountState: 'signed-in', accountSignedIn: true, active, publications, deployments: publications,
       freshness, fileCount: row?.fileCount, totalBytes: row?.totalBytes,
       ...(refreshFailed && { refreshFailed, refreshError: `Could not check the current ${this.spec.label} preview.` }),
@@ -122,17 +135,34 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
   }
 
   async approvalSelection(auth: AuthContext, id: string, mode: WebPublishMode | 'stop', _pinnedRevision?: string) {
-    const project = await this.project(auth, id, true);
+    this.assertAccess(auth, true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
-    const row = await this.deps.store.byGame(this.spec.publicationKey(auth, id), this.ownerScope(auth));
+    const key = this.spec.publicationKey(auth, id);
+    const owner = this.ownerScope(auth);
+    const row = await this.deps.store.byGame(key, owner);
     this.checkOwner(row, auth);
-    const revision = mode === 'publish' || mode === 'new_link'
-      ? (await this.spec.buildSnapshot(normalizedId, project)).contentFingerprint
-      : undefined;
+    if (mode === 'stop') {
+      if (!row) {
+        await this.deps.source(auth, normalizedId);
+      }
+      const savedMeta = await this.frozenMeta(row);
+      const entryPath = savedMeta.entryPath ?? 'index.html';
+      return {
+        digest: cloudPublicationDigest(row),
+        revision: undefined,
+        publication: row ? publicationRecord({ ...row, status: 'published' }, this.spec.kind, this.origin, id, entryPath).url ?? undefined : undefined,
+      };
+    }
+    const project = await this.deps.source(auth, normalizedId);
+    const bundle = mode === 'publish' || mode === 'new_link'
+      ? await this.spec.buildSnapshot(normalizedId, project)
+      : null;
+    const savedMeta = await this.frozenMeta(row);
+    const entryPath = bundle?.entryPath ?? savedMeta.entryPath ?? this.spec.entryPath?.(project) ?? 'index.html';
     return {
       digest: cloudPublicationDigest(row),
-      revision,
-      publication: row ? publicationRecord({ ...row, status: 'published' }, this.spec.kind, this.origin, id).url ?? undefined : undefined,
+      revision: bundle?.contentFingerprint,
+      publication: row ? publicationRecord({ ...row, status: 'published' }, this.spec.kind, this.origin, id, entryPath).url ?? undefined : undefined,
     };
   }
 
@@ -144,19 +174,35 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     expectedPublication?: string,
     _options?: { pinRevision?: boolean },
   ) {
-    const project = await this.project(auth, id, true);
+    this.assertAccess(auth, true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
     const key = this.spec.publicationKey(auth, id);
     const owner = this.ownerScope(auth);
     const freeze = mode === 'publish' || mode === 'new_link';
+
+    // Stopping an owned live share link must still succeed after the source project is trashed/deleted or while Shelf is degraded.
+    let project: TSource | null = null;
+    if (mode === 'stop') {
+      const existing = await this.deps.store.byGame(key, owner);
+      this.checkOwner(existing, auth);
+      if (!existing) {
+        await this.deps.source(auth, normalizedId);
+      }
+    } else {
+      project = await this.deps.source(auth, normalizedId);
+    }
+
     const before = freeze ? await this.deps.store.byGame(key, owner) : null;
     this.checkOwner(before, auth);
-    const bundle = freeze ? await this.spec.buildSnapshot(normalizedId, project) : null;
-    if (bundle) {
+    const bundle = freeze && project ? await this.spec.buildSnapshot(normalizedId, project) : null;
+    if (bundle && project) {
       if (expectedRevision && expectedRevision !== bundle.contentFingerprint) {
         throw new CloudError('REVISION_CONFLICT', `The ${this.spec.label} preview changed before publication.`);
       }
-      await this.deps.storage.save(bundle);
+      await this.deps.storage.save(bundle, {
+        entryPath: bundle.entryPath,
+        workType: this.spec.workType(project),
+      });
     }
     let updated = false;
     const row = await this.deps.store.mutate(key, async previous => {
@@ -178,15 +224,17 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
         return { ...previous, status: mode === 'stop' ? 'stopped' : 'published', updatedAt: now };
       }
       return {
-        id: previous?.id ?? randomUUID(), targetKind: this.spec.kind, gameId: key, title: project.title,
+        id: previous?.id ?? randomUUID(), targetKind: this.spec.kind, gameId: key, title: project!.title,
         workspaceId: auth.workspaceId, ownerId: auth.userId, shelfProjectId: null, webSdkFallback: null,
         slug: mode === 'new_link' ? randomUUID() : previous?.slug ?? randomUUID(),
         status: 'published', frozenRevision: bundle.contentFingerprint, version: (previous?.version ?? 0) + 1,
         fileCount: bundle.fileCount, totalBytes: bundle.totalBytes, publishedAt: now, updatedAt: now,
       };
     }, owner);
-    const publication = publicationRecord(row, this.spec.kind, this.origin, id);
-    if ((mode === 'publish' && !updated) || mode === 'new_link') {
+    const savedMeta = bundle ? { entryPath: bundle.entryPath } : await this.frozenMeta(row);
+    const entryPath = savedMeta.entryPath ?? (project ? (this.spec.entryPath?.(project) ?? 'index.html') : 'index.html');
+    const publication = publicationRecord(row, this.spec.kind, this.origin, id, entryPath);
+    if (project && ((mode === 'publish' && !updated) || mode === 'new_link')) {
       const caller: V2Caller =
         auth.authMethod === 'pilot_turn'
           ? 'own_agent'
@@ -210,7 +258,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
         },
         {
           share_id: row.slug,
-          work_id: id,
+          work_id: this.spec.publicWorkId(key),
           share_target: 'cloud_link',
           is_regenerated: mode === 'new_link',
           caller,
@@ -221,16 +269,29 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     return { publication, deployment: publication, url: publication.url, updated };
   }
 
+  async resolveShareEntryPath(slug: string): Promise<string> {
+    const row = isUuid(slug) ? await this.deps.store.bySlug(slug) : null;
+    if (row?.targetKind !== this.spec.kind || row.status !== 'published') throw this.missing();
+    const meta = await this.frozenMeta(row);
+    return meta.entryPath ?? 'index.html';
+  }
+
   async readShare(slug: string, name: string) {
     const row = isUuid(slug) ? await this.deps.store.bySlug(slug) : null;
     if (row?.targetKind !== this.spec.kind || row.status !== 'published') throw this.missing();
     return this.deps.storage.read(row.frozenRevision, name);
   }
 
-  async getShareTrackingMeta(slug: string): Promise<{ workId: string; ownerId: string } | null> {
+  async getShareTrackingMeta(slug: string): Promise<{ workId: string; ownerId: string; entryPath?: string; workType?: V2WorkType } | null> {
     const row = isUuid(slug) ? await this.deps.store.bySlug(slug) : null;
     if (row?.targetKind !== this.spec.kind || row.status !== 'published') return null;
-    return { workId: this.spec.publicWorkId(row.gameId), ownerId: row.ownerId };
+    const meta = await this.frozenMeta(row);
+    return {
+      workId: this.spec.publicWorkId(row.gameId),
+      ownerId: row.ownerId,
+      entryPath: meta.entryPath ?? 'index.html',
+      ...(meta.workType ? { workType: meta.workType } : {}),
+    };
   }
 }
 

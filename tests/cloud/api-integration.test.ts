@@ -8312,10 +8312,120 @@ describe('Cloud Design preview publication (OPEND-6932)', () => {
     });
     assert.equal(pubRes.status, 200);
     const { url } = (await pubRes.json()) as { url: string };
-    const rootHtml = await (await f.app.request(url)).text();
-    assert.match(rootHtml, /\.\/slides\/deck\.html/);
-    const deckHtml = await (await f.app.request(new URL('slides/deck.html', url).href)).text();
+    assert.match(url, /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+    const deckHtml = await (await f.app.request(url)).text();
     assert.match(deckHtml, /Q4 Deck/);
+    const rootHtml = await (await f.app.request(new URL('../index.html', url).href)).text();
+    assert.match(rootHtml, /\.\/slides\/deck\.html/);
+  });
+
+  it('scrubs previewBase root paths, protocol-relative URLs, cross-project preview tokens, and secondary text files, preserves sibling index.html with custom entry, and allows unpublishing after trashing/deletion (OPEND-6932 review)', async t => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'design-review-regressions-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const origin = 'http://127.0.0.1:4173';
+    const preview = 'https://preview.example.test';
+    const shelfProjectId = 'shelf-review-' + randomUUID();
+    const otherProjectId = randomUUID();
+    const files = new Map<string, Buffer>([
+      [
+        'slides/deck.html',
+        Buffer.from(
+          `<!doctype html><html><head>`
+          + `<base href="${preview}/motion-api/design/raw/__ID__/~t/om_dpt_root_base_secret/">`
+          + `<link rel="stylesheet" href="//preview.example.test/motion-api/design/raw/__ID__/~t/om_dpt_proto_rel_secret/slides/deck.css">`
+          + `</head><body><h1>Main Deck Entry</h1>`
+          + `<img src="${preview}/motion-api/design/raw/${otherProjectId}/~t/om_dpt_cross_proj_secret/hero.png">`
+          + `</body></html>`,
+        ),
+      ],
+      ['slides/deck.css', Buffer.from('h1 { color: #38bdf8; }')],
+      ['index.html', Buffer.from('<!doctype html><html><body><h1>Sibling Appendix Index</h1></body></html>')],
+      ['notes.md', Buffer.from(`Reference: ${preview}/motion-api/design/raw/__ID__/~t/om_dpt_markdown_secret/slides/deck.html`)],
+    ]);
+    const id = randomUUID();
+    for (const [k, v] of files) {
+      files.set(k, Buffer.from(v.toString('utf8').replaceAll('__ID__', id), 'utf8'));
+    }
+
+    const fakeShelf = {
+      async getRevision() { return { revision: '1' }; },
+      async list() {
+        return {
+          revision: '1',
+          entries: [...files.entries()].map(([filePath, body]) => ({
+            kind: 'file' as const,
+            path: filePath,
+            size: body.byteLength,
+            etag: `e-${filePath}`,
+          })),
+        };
+      },
+      async read(options: { path: string }) {
+        const body = files.get(options.path);
+        return body
+          ? { status: 'ok' as const, revision: '1', body: new Uint8Array(body), etag: `e-${options.path}` }
+          : { status: 'not_found' as const, revision: '1' };
+      },
+    } as unknown as import('../../gateway/cloud/shelf/client.ts').ShelfClient;
+
+    const f = createApiFixture({
+      config: { APP_PUBLIC_ORIGIN: origin, WEB_PUBLISH_PUBLIC_ORIGIN: preview, APP_DATA_DIR: dataDir, AUTH_MODE: 'oidc', S3_BUCKET: 'test-bucket' },
+      deps: { shelf: fakeShelf },
+    });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    f.authStore.seedWorkspace({ ...owner, email: 'review@example.test' });
+    const sessionRow = await createBrowserSession(f.authStore, owner);
+    const headers = { Cookie: 'om_session=' + sessionRow.token, Origin: origin, 'Content-Type': 'application/json' };
+
+    f.pgClient.seed('design_projects', {
+      workspace_id: owner.workspaceId,
+      user_id: owner.userId,
+      project_id: id,
+      data: { id, title: 'Review Deck', scenario: 'deck', entry: 'slides/deck.html', trashedAt: null, shelfProjectId },
+    });
+
+    const route = `${origin}/motion-api/web-publish/design/${id}`;
+    const pubRes = await f.app.request(route, {
+      headers,
+      method: 'POST',
+      body: JSON.stringify({ deployMode: 'publish' }),
+    });
+    assert.equal(pubRes.status, 200, await pubRes.clone().text());
+    const published = (await pubRes.json()) as { url: string; publication: { slug: string; entryPath: string; filePath: string } };
+
+    // 1. Custom entry alongside an existing index.html points directly to slides/deck.html and preserves sibling index.html.
+    assert.match(published.url, /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+    assert.equal(published.publication.entryPath, 'slides/deck.html');
+    assert.equal(published.publication.filePath, 'slides/deck.html');
+    const bareRes = await f.app.request(`${preview}/share/design/${published.publication.slug}`);
+    assert.equal(bareRes.status, 302);
+    assert.match(bareRes.headers.get('location') ?? '', /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+
+    const entryRes = await f.app.request(published.url);
+    assert.equal(entryRes.status, 200);
+    const entryText = await entryRes.text();
+    assert.match(entryText, /Main Deck Entry/);
+
+    const siblingIndexRes = await f.app.request(`${preview}/share/design/${published.publication.slug}/index.html`);
+    assert.equal(siblingIndexRes.status, 200);
+    assert.match(await siblingIndexRes.text(), /Sibling Appendix Index/);
+
+    // 2. Zero om_dpt_ signed preview tokens survive anywhere in published HTML or secondary text files.
+    assert.doesNotMatch(entryText, /om_dpt_/);
+    assert.match(entryText, /<base href="\.\.\/">/);
+    assert.match(entryText, /<link rel="stylesheet" href="\.\/deck\.css">/);
+    assert.doesNotMatch(entryText, new RegExp(`/motion-api/design/raw/${id}`, 'i'));
+    const notesRes = await f.app.request(`${preview}/share/design/${published.publication.slug}/notes.md`);
+    assert.equal(notesRes.status, 200);
+    assert.doesNotMatch(await notesRes.text(), /om_dpt_/);
+
+    // 3. Moving the Design project to trash (or permanently removing its record) still allows the owner to stop the live public link.
+    const designRow = f.pgClient.rows('design_projects').find(r => r.project_id === id)!;
+    designRow.data = { ...(designRow.data as Record<string, unknown>), trashedAt: Date.now() };
+
+    const stopTrashedRes = await f.app.request(route, { headers, method: 'DELETE' });
+    assert.equal(stopTrashedRes.status, 200, await stopTrashedRes.clone().text());
+    assert.equal((await f.app.request(published.url, { headers: { Accept: 'application/json' } })).status, 404);
   });
 });
 

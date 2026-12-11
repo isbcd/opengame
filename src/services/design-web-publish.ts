@@ -12,6 +12,7 @@ const DESIGN_SPEC: SnapshotPublishTargetSpec<DesignShareSource> = {
   ownerScoped: true,
   publicationKey: (_auth, id) => id.toLowerCase(),
   publicWorkId: storedKey => storedKey,
+  entryPath: source => source.entryPath || 'index.html',
   workType: source => source.workType,
   buildSnapshot: buildDesignSnapshot,
 };

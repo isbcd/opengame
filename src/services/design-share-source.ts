@@ -1,9 +1,15 @@
+import { createHash } from 'node:crypto';
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { AssetLibrary } from '../../gateway/asset-library.ts';
 import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
-import { buildPublishBundle, MAX_PUBLISH_BYTES, MAX_PUBLISH_FILES } from '../../gateway/web-publish-bundle.ts';
+import {
+  buildPublishBundle,
+  isDesignPublishFilePath,
+  MAX_PUBLISH_BYTES,
+  MAX_PUBLISH_FILES,
+} from '../../gateway/web-publish-bundle.ts';
 import { cloudDataDir, cloudDataKey, listCloudDataOwners } from '../../shared/cloud-data-dir.ts';
 import { designScenarioToV2WorkType } from '../../shared/cloud-tracking-bridge.ts';
 import { isUuid } from '../../shared/project-validation.ts';
@@ -15,6 +21,8 @@ import type { Database } from '../db/client.ts';
 import { designProjects } from '../db/schema/design-projects.ts';
 import type { AssetLibraryService } from './asset-library-service.ts';
 import { resolveSafeDiskFile } from './game-play-service.ts';
+
+export { isDesignPublishFilePath as isDesignShareFilePath };
 
 type DesignAsset = { data: Buffer; filename: string; mimeType: string };
 type DesignFileEntry = { path: string; size: number; read(): Promise<Buffer> };
@@ -28,52 +36,15 @@ export interface DesignShareSource {
   resolveAsset(assetId: string, versionId: string): Promise<DesignAsset>;
 }
 
-const IGNORED_DESIGN_SEGMENTS = new Set([
-  'node_modules',
-  '.git',
-  '__MACOSX',
-  'dist',
-  'build',
-  '.next',
-  '.file-versions',
-  '.live-artifacts',
-  '.npmrc',
-  '.yarnrc',
-  '.yarnrc.yml',
-  '.aws',
-  '.ssh',
-  '.azure',
-  '.docker',
-  '.gnupg',
-  '.kube',
-  '.pulumi',
-  '.terraform',
-  '.git-credentials',
-  '.netrc',
-  '.pypirc',
-]);
-
 const missing = () => new CloudError('PROJECT_NOT_FOUND', 'Design project was not found.');
 const forbidden = () => new CloudError('FORBIDDEN', 'Only the project owner can manage this preview.');
 const tooLarge = () => new CloudError('INVALID_ARGUMENT', 'The Design preview exceeds the publication size limit.');
 const storageUnavailable = () => new CloudError('SERVICE_UNAVAILABLE', 'Design project storage is unavailable.');
 
-export function isDesignShareFilePath(filePath: string): boolean {
-  if (!filePath || filePath.length > 240 || /[\\:\x00-\x1f\x7f]/.test(filePath)) return false;
-  return filePath.split('/').every(part =>
-    Boolean(part)
-    && part !== '.'
-    && part !== '..'
-    && !part.startsWith('.')
-    && !part.startsWith('.env')
-    && !IGNORED_DESIGN_SEGMENTS.has(part),
-  );
-}
-
 function normalizeEntryPath(rawEntry: unknown): string {
   if (typeof rawEntry !== 'string') return 'index.html';
   const trimmed = rawEntry.trim().replace(/^\/+/, '');
-  if (!trimmed || !isDesignShareFilePath(trimmed) || !/\.html?$/i.test(trimmed)) return 'index.html';
+  if (!trimmed || !isDesignPublishFilePath(trimmed) || !/\.html?$/i.test(trimmed)) return 'index.html';
   return trimmed;
 }
 
@@ -98,11 +69,18 @@ type DiskDesignCatalog = {
 async function readDiskDesignCatalog(dataDir: string, ownerKey: string): Promise<Array<Record<string, unknown>>> {
   const catalogFile = await resolveSafeDiskFile(dataDir, `${ownerKey}/design/projects.json`);
   if (!catalogFile) return [];
+  let raw: string;
   try {
-    const parsed = JSON.parse(await readFile(catalogFile, 'utf8')) as DiskDesignCatalog;
+    raw = await readFile(catalogFile, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+    throw new CloudError('STORAGE_ERROR', 'Could not read local Design project catalog.');
+  }
+  try {
+    const parsed = JSON.parse(raw) as DiskDesignCatalog;
     return Array.isArray(parsed?.projects) ? parsed.projects : [];
   } catch {
-    return [];
+    throw new CloudError('STORAGE_ERROR', 'Local Design project catalog is corrupted.');
   }
 }
 
@@ -115,12 +93,9 @@ async function listDiskDesignFiles(projectDir: string): Promise<DesignFileEntry[
     const absDir = relDir ? path.join(projectDir, relDir) : projectDir;
     const children = (await readdir(absDir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
     for (const child of children) {
-      if (child.name.startsWith('.') || child.name.startsWith('.env') || IGNORED_DESIGN_SEGMENTS.has(child.name)) {
-        continue;
-      }
       if (child.isSymbolicLink()) continue;
       const relPosix = relDir ? `${relDir}/${child.name}` : child.name;
-      if (!isDesignShareFilePath(relPosix)) continue;
+      if (!isDesignPublishFilePath(relPosix)) continue;
       const absPath = path.join(projectDir, relPosix);
       if (child.isDirectory()) {
         await walk(relPosix);
@@ -131,7 +106,16 @@ async function listDiskDesignFiles(projectDir: string): Promise<DesignFileEntry[
         entries.push({
           path: relPosix,
           size: fileStat.size,
-          read: () => readFile(absPath),
+          read: async () => {
+            try {
+              return await readFile(absPath);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+                throw new CloudError('NOT_FOUND', 'Design project file was not found.');
+              }
+              throw error;
+            }
+          },
         });
       }
     }
@@ -192,7 +176,7 @@ export function createDesignSourceLoader(deps: {
             }
             const pinnedRevision = listed.revision;
             return listed.files
-              .filter(file => isDesignShareFilePath(file.path))
+              .filter(file => isDesignPublishFilePath(file.path))
               .map(file => ({
                 path: file.path,
                 size: file.size,
@@ -308,7 +292,7 @@ export async function buildDesignSnapshot(id: string, source: DesignShareSource)
   const entryPath = source.entryPath || 'index.html';
   const manifest = new Map(
     (await source.files())
-      .filter(file => isDesignShareFilePath(file.path))
+      .filter(file => isDesignPublishFilePath(file.path))
       .sort((a, b) => a.path.localeCompare(b.path))
       .map(file => [file.path, file]),
   );
@@ -335,13 +319,24 @@ export async function buildDesignSnapshot(id: string, source: DesignShareSource)
   }
 
   try {
-    return await buildPublishBundle({
+    const bundle = await buildPublishBundle({
       kind: 'design',
       targetId: id,
       title: source.title,
       entryPath,
       motionSource: { files, appOrigin: source.appOrigin, resolveAsset: source.resolveAsset },
     });
+    // Include entryPath and workType in the content-addressed snapshot digest so changing project.entry
+    // (when multiple HTML files exist) or scenario marks freshness outdated and avoids snapshot collisions.
+    const contentFingerprint =
+      entryPath === 'index.html' && source.workType === 'design'
+        ? bundle.contentFingerprint
+        : createHash('sha256')
+            .update(`${bundle.contentFingerprint}\nentry:${entryPath}\nworkType:${source.workType}`)
+            .digest('hex');
+    return contentFingerprint === bundle.contentFingerprint
+      ? bundle
+      : { ...bundle, contentFingerprint };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('INVALID_ARGUMENT: ')) {
       throw new CloudError('INVALID_ARGUMENT', error.message.slice('INVALID_ARGUMENT: '.length));

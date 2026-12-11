@@ -842,12 +842,14 @@ export async function handlePilotPublishCloudWeb(
     if (!ports.designPublication) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Design publication service is unavailable.', { status: 503, applied: false });
     }
-    if (ports.pilotGames?.getDesign) {
-      try {
-        await ports.pilotGames.getDesign(claims, projectId);
-      } catch (error) {
-        throw mapGameError(error);
-      }
+    const getDesign = ports.pilotGames?.getDesign;
+    if (!getDesign) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+    }
+    try {
+      await getDesign(claims, projectId);
+    } catch (error) {
+      throw mapGameError(error);
     }
     const status = await ports.designPublication.status(ctx.auth, projectId, undefined, { allowPilotTurn: true });
     return {
