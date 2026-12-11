@@ -150,7 +150,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_read',
-    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets (source=render lists exported videos saved to the library); action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
+    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets (source=upload|generated|game|render); action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
     ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'],
     { action: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
     { includeProjectId: false },
@@ -205,14 +205,14 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace assets or install catalog packs onto a project without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import registers mounted game assets (params.projectId + optional params.path/paths) or public HTTPS media (params.url + requestId); action=acquire_catalog installs opengame-kits 3D props (catalogId + params.projectId, optional palette), applies a design system to an existing Design project (catalogId="design-system:<id>", params.projectId), or imports CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId); action=acquire_catalog installs opengame-kits 3D props (catalogId + params.projectId, optional params.palette), applies a design system to a Design project (catalogId="design-system:<id>", params.projectId), or imports CC0 catalog items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette); trailer (params.subAction: start|status, optional params.mode; start runs in the background, poll status). Motion: export (MP4 request|record_review|cancel|save_to_library), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
+    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette); trailer (params.subAction: start|status, optional params.mode; start runs in the background, poll status). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
     ['requestId'],
     {
       action: [

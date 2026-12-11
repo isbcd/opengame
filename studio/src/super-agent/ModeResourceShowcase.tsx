@@ -102,7 +102,7 @@ import epicOriArt from '../motion/game/hero-art/ori.webp';
 import epicSeaOfStarsArt from '../motion/game/hero-art/sea-of-stars.webp';
 import epicSilksongArt from '../motion/game/hero-art/silksong.webp';
 import epicZeldaArt from '../motion/game/hero-art/zelda.webp';
-import lunarRef from '../motion/scene-art/apollo-11.jpg';
+import lunarRef from '../motion/scene-art/apollo-11.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
@@ -699,7 +699,7 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
     optionsPatch: { imageScene: 'image-blend' },
     referenceImage: {
       url: lunarRef,
-      filename: 'apollo-11.jpg',
+      filename: 'apollo-11.webp',
       title: 'Astronaut reference',
     },
   }));
@@ -1931,14 +1931,14 @@ export function ModeResourceShowcase({
       if (modeOptions?.designFormat !== 'image') {
         void ensure('design-template');
         void ensure('design-project');
-        if (activeFilter === 'design-skill') void ensure('design-skill');
+        void ensure('design-skill');
       }
     } else if (mode.id === 'website' || mode.id === 'deck' || mode.id === 'research' || mode.id === 'visualization') {
       void ensure('design-template');
       if (mode.id === 'research' || mode.id === 'visualization') {
         void ensure('design-project');
       }
-      if (activeFilter === 'design-skill') void ensure('design-skill');
+      void ensure('design-skill');
     } else if (mode.id === 'game' && (!pagedGames || needsGameCatalog)) {
       void gameApi.catalog().then(res => {
         if (!cancelled && Array.isArray(res?.games)) {

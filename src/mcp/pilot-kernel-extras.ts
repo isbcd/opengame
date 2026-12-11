@@ -552,6 +552,12 @@ export async function handlePilotAssetWrite(
   }
 
   if (action === 'import') {
+    const assetId =
+      typeof rawArgs.assetId === 'string' && rawArgs.assetId.trim()
+        ? rawArgs.assetId.trim()
+        : typeof params.assetId === 'string' && params.assetId.trim()
+          ? params.assetId.trim()
+          : undefined;
     const projectId =
       typeof params.projectId === 'string' && params.projectId.trim()
         ? params.projectId.trim()
@@ -564,6 +570,57 @@ export async function handlePilotAssetWrite(
         : typeof params.sourceUrl === 'string' && params.sourceUrl.trim()
           ? params.sourceUrl.trim()
           : undefined;
+
+    // Import an existing workspace library asset (e.g. a saved rendered video) into a Motion project.
+    if (assetId && projectId) {
+      requireScopes(ctx.auth, ['assets:read', 'projects:write']);
+      assertPilotWritable(ctx.auth);
+      const requestId = typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim() ? rawArgs.requestId.trim() : undefined;
+      if (!requestId) {
+        throw new ToolInputError('requestId is required when importing a library asset into a Motion project.', 'requestId', 'missing');
+      }
+      if (!ports.importAssets || !ports.assets) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Motion project asset import is unavailable.', { status: 503, applied: false });
+      }
+      let versionId =
+        typeof params.versionId === 'string' && params.versionId.trim() ? params.versionId.trim() : undefined;
+      const detail = await ports.assets.handleAssetsUse(
+        ctx.auth,
+        { action: 'get', assetId, ...(versionId ? { versionId } : {}) },
+        { compatAlias: false, entrySurface: 'studio' },
+      );
+      const asset = isPlainRecord(detail.asset) ? detail.asset : undefined;
+      if (!asset || asset.trashed === true || typeof asset.trashedAt === 'number') {
+        throw new CloudError('NOT_FOUND', `Asset '${assetId}' is not available for import.`, { status: 404, applied: false });
+      }
+      if (!versionId) {
+        versionId =
+          typeof asset.currentVersionId === 'string' && asset.currentVersionId.trim()
+            ? asset.currentVersionId.trim()
+            : undefined;
+      }
+      if (!versionId) {
+        throw new CloudError('NOT_FOUND', `Asset '${assetId}' has no importable version.`, { status: 404, applied: false });
+      }
+      const name =
+        typeof rawArgs.name === 'string' && rawArgs.name.trim()
+          ? rawArgs.name.trim()
+          : typeof params.name === 'string' && params.name.trim()
+            ? params.name.trim()
+            : undefined;
+      const imported = await ports.importAssets.importItems(ctx.auth, {
+        projectId,
+        requestId,
+        items: [
+          {
+            itemId: `library-${assetId}-${versionId}`,
+            source: { kind: 'library_asset', assetId, versionId },
+            ...(name ? { name } : {}),
+          },
+        ],
+      });
+      return { result: imported as unknown as Args, workId: projectId };
+    }
 
     if (projectId) {
       requireScopes(ctx.auth, ['assets:write', 'projects:read']);
@@ -635,7 +692,7 @@ export async function handlePilotAssetWrite(
     }
 
     throw new ToolInputError(
-      'Cloud asset import requires params.projectId (with optional params.path/paths under assets/) or params.url (public HTTPS URL + requestId).',
+      'Cloud asset import requires assetId + params.projectId + requestId (import a library asset into a Motion project), params.projectId (with optional params.path/paths under assets/ to register mounted game assets), or params.url (public HTTPS URL + requestId).',
       'params',
       'missing',
     );

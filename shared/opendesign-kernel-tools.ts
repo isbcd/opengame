@@ -196,7 +196,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         versionId: uuid,
         kitId: idStr,
         modality: { enum: ['image', 'video', 'audio', '3d'] },
-        source: { enum: ['upload', 'generated', 'render'] },
+        source: { enum: ['upload', 'generated', 'game', 'render'] },
         query: { type: 'string', maxLength: 200 },
         timestamps: { type: 'array', maxItems: 12, items: { type: 'number', minimum: 0 } },
         offset: { type: 'integer', minimum: 0 },
@@ -342,7 +342,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_write',
     title: 'OpenDesign · Asset Write',
     description:
-      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D/CC0 textures (outside Studio chat, pass params.conversationId) or to apply a design system to an existing Design project (catalogId="design-system:<id>", params.projectId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
+      'Import/update assets or brand_kit_write (operation, kitId). Use acquire_catalog for 2D/3D/CC0 assets (pass params.conversationId outside Studio chat) or design systems (catalogId="design-system:<id>", params.projectId); sourceUrl for audio packs. Reuse requestId on retry.',
     inputSchema: obj(
       {
         action: { enum: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
