@@ -35,17 +35,14 @@ import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
 import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
-import { createOfferVisit } from './offerTracking';
-import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
-import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
+import { ProviderSetupNotice } from './ProviderSetupNotice';
+import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { useLastAccountSummary } from './AccountSettings';
-import { quotaShare } from './BalanceEntry';
-import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
-import { TouchpointExposure, TouchpointHint, freeAfterSignInModelNames, signInFromTouchpoint, upgradeFromTouchpoint } from './imageTouchpoints';
+import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
+import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
 import { isFreeAfterSignInModel } from './imageMenuModels';
-import { normalizePlanTier } from './yearEndFlagships';
-import { reportYearEndClick, yearEndFields } from './yearEndTracking';
+import { yearEndFields } from './yearEndTracking';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import * as generationTracking from './generationTracking';
@@ -78,9 +75,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
-  const offerStudio = active && offerWorkspace ? studio?.destination.studio.id : undefined;
-  const sceneId = scene?.id;
-  const offerVisit = useMemo(() => offerStudio && sceneId ? createOfferVisit({ studio: offerStudio, scene: sceneId }) : undefined, [offerStudio, sceneId]);
   const videoLanding = Boolean(studio?.destination.landing && scene?.modality === 'video');
   const mediaWorkspace = imageWorkspace || videoLanding || videoWorkspace;
   const isDock = composerLayout === 'dock' || (composerLayout === undefined && imageWorkspace);
@@ -147,7 +141,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const { available, selected, choices, compatible, preferred, accountPrompt } = resolvedModels;
   // Studio forms report composer clicks with the Studio, scene and the model currently shown in the picker.
   const generationContext: generationTracking.GenerationContext | undefined = studio
-    ? { studio: studioId, scene: sceneId, model: selected?.id ?? preferred?.id ?? modelId ?? null, entryId: trackingEntryId, modality: draft.modality }
+    ? { studio: studioId, scene: scene?.id, model: selected?.id ?? preferred?.id ?? modelId ?? null, entryId: trackingEntryId, modality: draft.modality }
     : undefined;
   const resolvedModelId = selected?.id ?? preferred?.id ?? modelId ?? null;
   // Tracked aspect/resolution defaults follow the option set in use: the edit options once a reference is attached.
@@ -831,12 +825,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const openDesignSetup = imageWorkspace
     ? <ProviderSetupNotice message={openDesignSetupMessage}>{configureOpenDesign}</ProviderSetupNotice>
     : <div className="om-creation-setup" role="status"><RemixIcon name="plug-line" size={20} /><p className="om-muted">{openDesignSetupMessage}</p><div className="om-control-row">{configureOpenDesign}</div></div>;
-  const subscriptionNotice = <StudioFreeGateCard
+  const rememberAccountModel = () => {
+    if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
+  };
+  const showInlineSubscriptionNotice = !mediaWorkspace;
+  const subscriptionNotice = showInlineSubscriptionNotice ? <StudioFreeGateCard
     pageName={trackingPage}
     studioId={effectiveStudioId}
     modality={draft.modality}
+    onUpgrade={rememberAccountModel}
     onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-  />;
+  /> : null;
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
     : 'No compatible OpenDesign models are currently available for this feature. Check Model gateway or sync models.')}>
@@ -864,53 +863,16 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         onInfo?.(t('Switched to {to}.', { to: modelFamilyLabel(multiRatioCandidate) }));
       }
     : undefined;
-  const rememberAccountModel = () => {
-    if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
-  };
-  let providerNotice;
-  let setup;
   const accountGuide = preferred?.provider === 'account' && !selected ? accountPrompt : undefined;
-  // Generation page touchpoints (ig_*): sign-in perks for visitors (01, 03; the button also on video) and a low-quota
-  // nudge for paying image accounts (05).
-  const imageTouchpoints = Boolean(studio && scene?.modality === 'image');
+  // Generation page touchpoint ig_03: visitors on the image and video pages get a Generate button that starts sign-in.
   const touchpointModality = scene?.modality === 'video' ? 'video' as const : 'image' as const;
   const touchpointPlace = { area: 'asset_create' as const, modality: touchpointModality, studioId: effectiveStudioId };
-  const freeModelNames = useMemo(() => freeAfterSignInModelNames(compatible), [compatible]);
   const guestGenerate = Boolean(studio && (scene?.modality === 'image' || scene?.modality === 'video')) && accountGuide === 'sign-in';
   const guestGenerateFree = Boolean(guestGenerate && preferred && isFreeAfterSignInModel(preferred));
   const [guestGenerateEntryId, setGuestGenerateEntryId] = useState(newCampaignEntryId);
-  const lowQuotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
-  const viewerTier = account?.state === 'signed-in' ? normalizePlanTier(account.plan) : undefined;
-  const lowQuota = imageTouchpoints && !accountNotIncluded && viewerTier !== undefined && viewerTier !== 'ultra'
-    && lowQuotaPercent !== null && lowQuotaPercent <= 0.25;
-  const [lowQuotaEntryId, setLowQuotaEntryId] = useState(newCampaignEntryId);
   const guestFields = yearEndFields('ig_03', { account, campaign });
-  const lowQuotaFields = { ...yearEndFields('ig_05', { account, campaign }), offer_variant: 'low_quota' as const };
-  const lowQuotaContext = { studioId: effectiveStudioId, modality: 'image' as const };
-  const markLowQuotaCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'balance_gate_topup', lowQuotaContext);
-  const lowQuotaHint = lowQuota ? <TouchpointHint testId="image-low-quota-hint"
-    href={campaignPricingUrl(locale, 'opengame_balance_gate', lowQuotaEntryId, lowQuotaContext)}
-    text={campaign
-      ? t('Only {percent}% of your quota left · Year-End annual plans up to 60% off', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })
-      : t('Only {percent}% of your quota left · Upgrade to keep generating', { percent: Math.round((lowQuotaPercent ?? 0) * 100) })}
-    cta={t('Upgrade')}
-    onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-      const entryId = lowQuotaEntryId;
-      markLowQuotaCheckoutReturn(entryId);
-      // Same landing as the header and account-menu upgrades: the console plans page, Pricing as the fallback.
-      upgradeFromTouchpoint(event, locale, 'opengame_balance_gate', entryId, lowQuotaContext, (destination, method) =>
-        reportYearEndClick(trackingPage, 'asset_create', 'open_upgrade', { ...lowQuotaFields, hook_id: 'balance_gate_topup', entry_id: entryId,
-          destination, interaction_method: method, modality: 'image', studio_id: effectiveStudioId }));
-      window.setTimeout(() => setLowQuotaEntryId(newCampaignEntryId()), 0);
-    }}>
-    <TouchpointExposure fields={lowQuotaFields} place={touchpointPlace} element="upgrade" hookId="balance_gate_topup" entryId={lowQuotaEntryId} />
-  </TouchpointHint> : null;
-  if (studio && accountGuide === 'sign-in') {
-    providerNotice = <GenerationSignInNotice visit={offerVisit} destination={studio.destination} onSignIn={rememberAccountModel} freeModels={imageTouchpoints ? freeModelNames : undefined} />;
-  } else if (studio && accountGuide === 'upgrade') {
-    setup = <GenerationUpgradeNotice visit={offerVisit} destination={studio.destination} onError={onError} onUpgrade={rememberAccountModel} />;
-  } else setup = <>
-      {unconfiguredPreferred && (imageWorkspace
+  const setup = <>
+      {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
           <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
             {preferred!.provider === 'account' ? t('Sign in with OpenDesign') : t('Configure {provider}', { provider: providerLabel })}
@@ -920,7 +882,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Configure a provider or sign in to use media models.')}</Button>)}
-      {accountNotIncluded && subscriptionNotice}
+      {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
@@ -933,8 +895,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
-      hideProvider={unifiedCloudOnly}
-      accountPrompt={accountPrompt} providerNotice={isDock ? undefined : providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
+      hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
+      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider}
       onOpenModels={generationContext ? () => generationTracking.reportModelPickerOpen(generationContext) : undefined} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
@@ -954,6 +916,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
+    suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
     onLockedResolutionClick={(value, labelText, entryId) => {
       if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
@@ -997,7 +960,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }}>
     <TouchpointExposure fields={guestFields} place={touchpointPlace} element="sign_in" hookId="studio_generate" entryId={guestGenerateEntryId} variant={guestGenerateFree ? 'free' : 'standard'} />
     <RemixIcon name="login-box-line" size={emeraldPrimary ? 16 : 19} />{t(guestGenerateFree ? 'Sign in to generate for free' : 'Sign in to generate')}
-  </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  </Button> : !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
     disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={event => {
@@ -1364,15 +1327,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const showDockAddButton = Boolean(showReferenceSection && attachableReferences > 0);
     const hasDockCapabilityControls = Boolean(feature === 'relight' || (!feature && !videoFeatureRule && capabilityControls.length > 0));
     const hasSetupContent = Boolean(
-      (studio && accountGuide === 'upgrade')
-      || (!(studio && (accountGuide === 'sign-in' || accountGuide === 'upgrade')) && (
-        unconfiguredPreferred
-        || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
-        || accountNotIncluded
-        || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable)
-      )),
+      unconfiguredPreferred
+      || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
+      || (showInlineSubscriptionNotice && accountNotIncluded)
+      || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable),
     );
-    const hasDockNotices = Boolean(providerNotice || lowQuotaHint || hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
+    const hasDockNotices = Boolean(hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);
     const hasDockAboveTray = Boolean(hasDockNotices || hasDockCapabilityControls || showDockReferenceStrip);
     const showCollapseHandle = Boolean(canCollapseDock && onDockCollapsedChange);
     return <aside ref={dockComposerRef} className="om-asset-composer om-creation-surface om-image-dock-composer" data-active={active} data-mode={mode} data-layout="dock"
@@ -1401,8 +1361,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <div className="om-dock-above-tray">
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
           {showDockReferenceStrip && renderReferenceSection()}
-          {providerNotice}
-          {lowQuotaHint}
           {modelPickerNotice && <div className="om-creation-model om-dock-model-notice">{modelPickerNotice}</div>}
           {hasSetupContent && setup}
           {(unknownReferences || cloudModelMissing) && modelNotice}

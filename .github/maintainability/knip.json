@@ -2,8 +2,11 @@
   "entry": [
     "server.ts",
     "mcp.ts",
+    "eslint.config.mjs",
+    "stylelint.config.mjs",
     "studio/src/main.tsx",
     "packages/open-design-ui/site/main.tsx",
+    "packages/open-design-lint/cli.mjs",
     "web/{connect,template-gallery}.ts",
     "tracking/{browser,core,events,node}.ts",
     "scripts/{resolve-installed,smoke-test-package,test-package}.mjs",

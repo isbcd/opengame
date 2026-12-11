@@ -1,6 +1,6 @@
 /**
- * What signing in unlocks, as one list. Only `live` entries are shown (header, sidebar, Explore, the image page, the
- * composer card, the model picker badge and the guest generate button) and only they count as free in
+ * What signing in unlocks, as one list. Only `live` entries are shown (the header, the image page strip, the model
+ * picker badges and the guest generate button) and only they count as free in
  * `openDesignImageModelTier`. `pending` entries are perks the client cannot confirm yet: turn one on by setting its
  * status to 'live' once the account service grants it.
  *
@@ -38,6 +38,12 @@ export const SIGN_IN_FREE_MODELS: readonly string[] = SIGN_IN_FREE_MODEL_CONFIG.
 /** Whether a model family label is a live free-after-sign-in model of this modality. */
 export function isLiveSignInFreeLabel(label: string, modality: string): boolean {
   return SIGN_IN_FREE_MODEL_CONFIG.some(perk => perk.status === 'live' && perk.modality === modality && perk.pattern.test(label));
+}
+
+/** Whether a model family label or id is the Nano entry, whose free allowance is {@link SIGN_IN_NANO_IMAGES} images. */
+export function isSignInNanoLabel(label: string | undefined): boolean {
+  const nano = SIGN_IN_FREE_MODEL_CONFIG[0];
+  return Boolean(label) && nano.status === 'live' && nano.pattern.test(label!);
 }
 
 /** Whether the perk a touchpoint states is live: the Nano entry for images, the HappyWan entry for videos. */

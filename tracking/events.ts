@@ -39,6 +39,7 @@ import {
   toolFailureDimensions,
 } from './tool-field-enums.ts';
 import type { Entry, Registry } from './core.ts';
+import { pricingExperimentHooks, pricingExperimentId } from '../shared/pricing-experiment.ts';
 import { studioUsageEvents } from './studio-events.ts';
 import { templateEntries } from '../shared/template-attribution.ts';
 import { OPENDESIGN_KERNEL_ALL_TOOL_NAMES } from '../shared/opendesign-kernel-tool-names.ts';
@@ -224,15 +225,17 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
 // Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
-// Image generation page touchpoints (ig_01–ig_06): sign-in perks shown to visitors and upgrade nudges along the way, on the
-// same exposure → click → outcome funnel as Year-End; they report `campaign_id` only inside the campaign window.
-export const imageTouchpointIds = ['ig_01', 'ig_02', 'ig_03', 'ig_04', 'ig_05', 'ig_06', 'ig_07', 'ig_08', 'ig_09', 'ig_10'] as const;
+// Image generation page touchpoints: sign-in perks shown to visitors (ig_02 picker badge, ig_03 Generate, ig_04 page strip,
+// ig_07 header) and the annual offer on the same strip once signed in, on the same exposure → click → outcome funnel as
+// Year-End; they report `campaign_id` only inside the campaign window. Retired ids (ig_01, ig_05, ig_06, ig_08–ig_10) stay
+// unused so their numbers are not reassigned.
+export const imageTouchpointIds = ['ig_02', 'ig_03', 'ig_04', 'ig_07'] as const;
 export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12', ...imageTouchpointIds] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
   plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],
   // Which copy variant the touchpoint showed: the account-menu low-quota nudge, or the sidebar card's annual-first strategy.
-  offer_variant: ['promo', 'standard', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max'] } as const;
+  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max'] } as const;
 // Workspace assets: which shelf the library shows and what kind of media an action is about.
 const assetKind = ['all', 'image', 'video', 'audio', 'trash'] as const;
 const modality = ['image', 'video', 'audio'] as const;
@@ -397,6 +400,18 @@ export const omEvents = {
     runtime_source: nativeRuntimeSources,
   }, required: ['modality', 'job_id', 'job_state', 'asset_count'] },
   export_result: { producers: ['worker'], fields: { job_id: 'uuid', job_state: ['completed', 'failed', 'cancelled'], duration_ms: 'integer', technical_check: ['passed', 'failed', 'unknown'], diagnostics_version: 'integer', check_code: 'code', rule_count: 'integer', verification_reason: verifyFailureReasons, verification_exit_code: 'integer', interruption_reason: exportInterruptionReasons, system_error: exportSystemErrorCodes, terminal_signal: ['SIGKILL', 'SIGTERM', 'SIGINT', 'SIGABRT', 'SIGSEGV', 'other'], render_reason: renderFailureReasons, renderer_exit_code: 'integer', stage_duration_ms: 'integer', queue_duration_ms: 'integer', failure_stage: exportFailureStages, error_code: exportFailureCodes }, required: ['job_id', 'job_state', 'duration_ms', 'technical_check'] },
+  pricing_entry_attribution: { producers: ['mcp'], fields: {
+    experiment_id: [pricingExperimentId], experiment_phase: ['baseline', 'aa'],
+    experiment_arm: ['control', 'treatment', 'unassigned'], hook_id: pricingExperimentHooks,
+    entry_id: 'uuid', entry_occurred_at: 'timestamp',
+  }, required: ['experiment_id', 'experiment_phase', 'experiment_arm', 'hook_id', 'entry_id', 'entry_occurred_at'] },
+  // Local OpenGame attempt creation, before connector preparation or authorization.
+  account_sign_in_started: { producers: ['mcp'], fields: {
+    attempt_id: 'uuid', predecessor_attempt_id: 'uuid',
+    source_product: ['opengame'], source_detail: ['opengame_editor_login', ...entitlementHookIds],
+    hook_id: entitlementHookIds, entry_id: 'uuid', entry_occurred_at: 'timestamp',
+    entry_from: providerSetupEntries, studio_id: 'slug', modality: attributionModality,
+  }, required: ['attempt_id', 'source_product', 'source_detail', 'entry_id', 'entry_occurred_at'] },
   // One per finished OpenDesign sign-in attempt. `replaced` is an interrupted attempt the service refused; the same
   // sign-in continues with a new attempt. Times are milliseconds since the click. Stage values come from the connector
   // protocol; only confirmed account IDs are allowed, never links, authorization codes or credentials.
@@ -599,7 +614,7 @@ export const omEvents = {
   // A surface that became visible: the library, a template card, one template's detail, or the instruction to copy.
   // A card counts once it is at least half visible for a second, once per result set.
   surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'explore_spotlight', 'game_market', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_community', 'game_remix', 'hub_header', 'provider_detail', 'ads_recreate', 'ads_workbench',
-      'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait', 'asset_detail'],
+      'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait'],
     element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'prompt', 'pricing_entry', 'upgrade', 'tier_badge', 'sign_in', 'composer'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
     studio_id: creative.studio_id, modality: attributionModality, ...game, ...gameLeaderboard, ...gameNews, publish_target: webPublishTargets, hub_id: modelHub.hub_id, signed_in: modelHub.signed_in,

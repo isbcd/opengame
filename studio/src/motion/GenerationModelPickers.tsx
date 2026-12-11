@@ -22,7 +22,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { TouchpointExposure, signInFromTouchpoint } from './imageTouchpoints';
-import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
+import { SIGN_IN_NANO_IMAGES, isSignInNanoLabel } from './signInPerks';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
@@ -131,13 +131,13 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
+  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
   /** Called each time the model list opens (reporting only). */ onOpenModels?: () => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
-  const campaign = useBlackFridayActive();
+  const campaign = useBlackFridayActive() && !suppressCampaign;
   const { account: liveAccount } = useAccountSummary({ eager: false });
   const account = accountProp !== undefined ? accountProp : liveAccount;
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
@@ -188,7 +188,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'none', locked: false };
       }
       if (isFreePlanUser) {
-        if (imageTier === 'free' && freeTrialActive) return { kind: 'free', label: 'Free', locked: false };
+        // The Nano entry is a fixed allowance, not unlimited: it names the count from `signInPerks`.
+        if (imageTier === 'free' && freeTrialActive) return { kind: 'free', locked: false,
+          label: isSignInNanoLabel(modelFamilyLabel(model)) || isSignInNanoLabel(model.modelId) ? t('{images} free images', { images: String(SIGN_IN_NANO_IMAGES) }) : 'Free' };
         if (imageTier === 'pro') return { kind: 'pro', label: 'Pro / Max', locked: true };
         return { kind: 'plus', label: 'Plus', locked: true };
       }
@@ -351,26 +353,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
-  // Signed out, the footer states the sign-in perk (ig_02) instead of the annual offer, and starts sign-in.
-  // The real account state decides, not provider setup: a signed-out visitor with an API key still sees the sign-in perk.
-  const guestPicker = account?.state === 'signed-out' || (accountPrompt === 'sign-in' && !signedInAccount);
-  const guestPerkFocus = pickerModality === 'video' ? 'video' as const : pickerModality === 'image' ? 'image' as const : null;
-  const signInFooter = guestPicker && guestPerkFocus && hasLiveSignInPerk(guestPerkFocus) ? (
-    <footer className="om-picker-footer om-picker-yearend-footer" data-testid="picker-sign-in-footer">
-      {open && <TouchpointExposure fields={signInFields} place={{ area: 'model_picker', modality: guestPerkFocus }} element="sign_in" hookId="studio_generate" entryId={signInEntryId} />}
-      <Button variant="plain" type="button" className="om-picker-yearend-link om-picker-sign-in-link" onClick={event => {
-        const entryId = signInEntryId;
-        close();
-        signInFromTouchpoint(event, { area: 'model_picker', modality: guestPerkFocus }, signInFields, entryId, () => onConfigureProvider?.('account'));
-        window.setTimeout(() => setSignInEntryId(newCampaignEntryId()), 0);
-      }}>
-        <RemixIcon name="login-box-line" size={11} />
-        <span className="om-picker-yearend-copy">{signInPerkText(guestPerkFocus, t)}</span>
-        <span className="om-picker-yearend-cta">{t('Sign in')}</span>
-      </Button>
-    </footer>
-  ) : null;
-  const yearEndFooter = guestPicker ? signInFooter : campaign && !isUltraPlanUser ? (
+  const yearEndFooter = campaign && !isUltraPlanUser ? (
     <footer className="om-picker-footer om-picker-yearend-footer">
       {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `footer|${campaignEntryId}`)} report={() =>
         reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, modality: pickerModality })} />}

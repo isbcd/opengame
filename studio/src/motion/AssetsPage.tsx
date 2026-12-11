@@ -47,7 +47,7 @@ import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTar
 import type { ShowcaseCaseEntry } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
 import { isSupportedReferenceMime, OPEN_DESIGN_MAX_REFERENCE_BYTES, prepareReferenceImage, ReferenceImageError } from './compressReferenceImage';
-import { imageModelLabel, isOpenDesignProvider } from './imageMenuModels';
+import { isOpenDesignProvider, modelFamilyLabel } from './imageMenuModels';
 import { AssetGalleryToolbar } from './AssetGalleryToolbar';
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
@@ -977,7 +977,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   }, [canCollapseDock]);
   const studioEmpty = studio && (layout === 'canvas' || isImageDockStudio ? <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
-    modelName={studioModels?.selected && imageModelLabel(studioModels.selected)}
+    modelName={studioModels?.selected && modelFamilyLabel(studioModels.selected)}
     notice={isImageDockStudio && studio.destination.scene.modality === 'image' ? <ImagePerksLine studioId={studio.destination.studio.id} /> : undefined} /> : <p className="om-muted">{t('No assets yet')}</p>);
   const history = { tasks, selectedKey, loading: historyLoading, error: historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;

@@ -22,7 +22,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -69,30 +69,6 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
   const clicks = calls.filter(([name]) => name === 'ui_click');
   expect(clicks).toHaveLength(1);
   expect(clicks[0][1]).toMatchObject({ area: 'sidebar', element: 'open_pricing', touchpoint_id: 'ye_04', billing_cycle: 'yearly', hook_id: 'header_pricing' });
-});
-
-it('shows signed-out visitors the sign-in perk instead of the annual offer (ig_10)', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
-  await render(<SidebarUpgradeCard trackingPage="explore" />);
-
-  expect(container.querySelector('section[data-strategy]')).toBeNull();
-  const card = container.querySelector<HTMLButtonElement>('[data-testid="sidebar-sign-in-card"]')!;
-  expect(card.textContent).toContain('登录 / 注册');
-  expect(card.textContent).toContain('免费体验');
-  expect(card.textContent).toContain('登录免费生成 100 张 Nano 图片或 10 条 HappyWan 视频');
-  expect(card.textContent).not.toContain('折');
-
-  await act(async () => { card.click(); });
-  await act(async () => { await Promise.resolve(); });
-  const calls = vi.mocked(trackMotion).mock.calls;
-  for (const [eventName, props] of calls) expect(validProperties(studioEvents, eventName, props as Record<string, unknown>)).toBe(true);
-  const view = calls.find(([name, props]) => name === 'surface_view' && (props as { touchpoint_id?: string }).touchpoint_id === 'ig_10')?.[1] as Record<string, unknown>;
-  expect(view).toMatchObject({ area: 'sidebar', element: 'sign_in', hook_id: 'header_signin', plan_tier: 'guest' });
-  expect(calls.filter(([name]) => name === 'surface_view').some(([, props]) => (props as { touchpoint_id?: string }).touchpoint_id === 'ye_04')).toBe(false);
-  const click = calls.find(([name]) => name === 'ui_click')?.[1];
-  expect(click).toMatchObject({ area: 'sidebar', element: 'sign_in', touchpoint_id: 'ig_10', destination: 'sign_in', entry_id: view.entry_id });
-  const login = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes('settings/account/login'));
-  expect(JSON.parse(String(login?.[1]?.body))).toMatchObject({ hookId: 'header_signin', entryId: view.entry_id });
 });
 
 it('renders standard annual pricing card outside the campaign window', async () => {

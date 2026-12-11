@@ -1,5 +1,4 @@
 import './assets.css';
-import { HighResUpgradeHint } from './imageTouchpoints';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -295,7 +294,6 @@ function GenerationLightbox({
         <footer className="om-gen-lightbox-footer">
           <div className="om-gen-lightbox-meta">
             {promptText ? <p>{promptText}</p> : <p className="om-muted">{asset.name}</p>}
-            {asset.modality === 'image' && <HighResUpgradeHint />}
             {orderedVersions.length > 1 && (
               <div className="om-asset-version-list om-gen-lightbox-versions" role="group" aria-label={t('Version')}>
                 {orderedVersions.map(item => {

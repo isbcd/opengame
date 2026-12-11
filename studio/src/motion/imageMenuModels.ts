@@ -64,9 +64,20 @@ export const providerReady = (providers: ProviderState[], providerId: string) =>
 
 /** The same model served by several providers is one choice; providers are picked after the model. */
 export type ModelFamily = { key: string; label: string; variants: Model[]; representative: Model; ready: boolean };
-export const modelFamilyLabel = (model: Model) => (isOpenDesignProvider(model.provider) && openDesignModelLabel(model.modelId))
-  || (model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label);
-export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(modelFamilyLabel(model));
+export const modelFamilyLabel = (model: Model) => {
+  if (isOpenDesignProvider(model.provider)) {
+    const label = model.label.trim();
+    if (label && label !== model.modelId.trim()) return label;
+    const known = openDesignModelLabel(model.modelId);
+    if (known) return known;
+  }
+  return model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label;
+};
+export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(
+  model.modality === 'image' && familyIndex(model) < flagshipFamilies.length
+    ? imageModelLabel(model)
+    : modelFamilyLabel(model),
+);
 
 /** Preset OpenDesign image models highlighted as free-available after sign-in (the live entries of `signInPerks`). */
 export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
@@ -85,6 +96,8 @@ export type ImageModelTier = 'free' | 'plus' | 'pro';
 export function openDesignImageModelTier(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): ImageModelTier | null {
   if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return null;
   if (isFreeAfterSignInImageModel(model)) return 'free';
+  const id = normalize(model.modelId);
+  if (id === 'seedream-5.5') return 'pro';
   const label = modelFamilyLabel(model as Model);
   if (/seedream 5\.5/i.test(label)) return 'pro';
   return 'plus';
