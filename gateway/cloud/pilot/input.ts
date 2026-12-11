@@ -25,6 +25,7 @@ import {
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
 import {
+  composerTurnOptions,
   renderTurnContext,
   resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_REFERENCES,
@@ -200,9 +201,9 @@ export function conversationEntryMode(chat: EntryModeChat): EntryMode {
 }
 
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */
-export function turnOptions(turn: PilotTurn): string[] {
+export function turnOptions(turn: PilotTurn): SuperAgentContextTag[] {
   const message = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
-  return (message?.contextTags ?? []).filter(tag => tag.kind === 'param').map(tag => tag.label);
+  return composerTurnOptions(message);
 }
 
 /** One conversation project as the turn context lists it; `game` is its card, when it could be read. */
@@ -310,8 +311,10 @@ function contextProject(item: PilotContextProject): TurnContextProject {
 
 /**
  * Resolves the optional L4 `<clarification>` guard for a cloud Pilot turn.
- * Emits `forbid` on evals, coding, publish turns, active/referenced projects, attachments, or follow-up turns;
- * emits `no_card` when the client cannot render Choice Cards; omits the tag (`undefined`) on card-capable Turn 1.
+ * Emits `forbid` on evals, failFastOnApproval, hard-locked direct turns, coding, publish turns,
+ * active/referenced projects, attachments, compaction, or follow-up turns;
+ * emits `no_card` when the client cannot render Choice Cards (with no hard-forbid lock);
+ * omits the tag (`undefined`) on card-capable Turn 1.
  */
 export function resolveCloudTurnClarification(
   turn: PilotTurn,
@@ -320,6 +323,7 @@ export function resolveCloudTurnClarification(
     hasAttachments: boolean;
     hasPublishSelection: boolean;
     hasCompactedHistory?: boolean;
+    failFastOnApproval?: boolean;
     supportsChoiceCard?: boolean;
   },
 ): TurnContextClarification | undefined {
@@ -327,18 +331,37 @@ export function resolveCloudTurnClarification(
   const turnIdx = turn.turnUserMessageId
     ? messages.findIndex(item => item.role === 'user' && item.id === turn.turnUserMessageId)
     : -1;
+  const turnUserMessage = turnIdx >= 0
+    ? messages[turnIdx]
+    : [...messages].reverse().find(item => item.role === 'user');
   const priorMessages = turnIdx >= 0
     ? messages.slice(0, turnIdx)
     : messages.slice(0, Math.max(0, messages.length - 1));
+  const isDirectTrack =
+    turnUserMessage?.clarification === 'forbid'
+    || (
+      turnUserMessage?.clarification !== 'no_card'
+      && (
+        turnUserMessage?.interactionTrack === 'direct'
+        || (!turnUserMessage?.interactionTrack && turn.chat.interactionTrack === 'direct')
+      )
+    );
+  const supportsChoiceCard =
+    options.supportsChoiceCard !== undefined
+      ? options.supportsChoiceCard
+      : turnUserMessage?.supportsChoiceCard === true
+        && turnUserMessage?.interactionTrack === 'creative-align';
   return resolveTurnClarificationGuard({
     isEval: Boolean(turn.chat.remote?.evalSkillsVersion),
-    isCoding: turn.chat.intent === 'coding',
+    failFastOnApproval: Boolean(options.failFastOnApproval),
+    isDirectTrack,
+    isCoding: turn.chat.intent === 'coding' || turnUserMessage?.mode === 'coding',
     isPublishTurn: options.hasPublishSelection,
     hasActiveOrReferencedProjects: options.hasActiveOrReferencedProjects,
     hasAttachments: options.hasAttachments,
     hasCompactedHistory: Boolean(options.hasCompactedHistory || turn.chat.compactedSummary?.trim()),
     isFollowUpTurn: priorMessages.some(item => item.role === 'assistant' || item.role === 'user'),
-    supportsChoiceCard: options.supportsChoiceCard,
+    supportsChoiceCard,
   });
 }
 
@@ -350,7 +373,7 @@ export function formatTurnContext(
   entryMode: EntryMode,
   active: PilotContextProject | undefined,
   others: readonly PilotContextProject[],
-  options: readonly string[] = [],
+  options: readonly SuperAgentContextTag[] = [],
   clarification?: TurnContextClarification,
   /** The sandbox folder of the conversation's outputs project and how it is mounted (OPEND-6755). */
   outputs?: TurnContext['outputs'],

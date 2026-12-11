@@ -437,6 +437,42 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(result.remoteTaskId, 'custom-task');
   });
 
+  it('pollTask populates upstreamCode only from AMR error.code or error.status, never from synthesized defaults', async () => {
+    const responses: Array<Record<string, unknown>> = [
+      { status: 'failed', error: { message: 'Provider crashed without code' } },
+      { status: 'cancelled' },
+      { status: 'failed', error: { status: 503, message: 'Service unavailable' } },
+      { status: 'failed', error: { code: 'provider_concurrency_exceeded', status: 429 } },
+    ];
+    let idx = 0;
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      fetcher: async () => Response.json(responses[idx++]!),
+    });
+    const ctx = { workspaceId: 'ws-poll-test' };
+
+    const synthFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_1' });
+    assert.equal(synthFailed.status, 'failed');
+    assert.equal(synthFailed.error?.code, 'provider_error');
+    assert.equal(synthFailed.error?.upstreamCode, undefined);
+
+    const synthCancelled = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_2' });
+    assert.equal(synthCancelled.status, 'cancelled');
+    assert.equal(synthCancelled.error?.code, 'cancelled');
+    assert.equal(synthCancelled.error?.upstreamCode, undefined);
+
+    const statusOnlyFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_3' });
+    assert.equal(statusOnlyFailed.status, 'failed');
+    assert.equal(statusOnlyFailed.error?.code, 'provider_error');
+    assert.equal(statusOnlyFailed.error?.upstreamCode, 'http_503');
+
+    const codedFailed = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'mit_4' });
+    assert.equal(codedFailed.status, 'failed');
+    assert.equal(codedFailed.error?.code, 'provider_concurrency_exceeded');
+    assert.equal(codedFailed.error?.upstreamCode, 'provider_concurrency_exceeded');
+  });
+
   it('fetches the media catalog without expand=schema, preserves actor scope, and surfaces HTTP errors', async () => {
     const calls: string[] = [];
     let status = 200;
@@ -2151,4 +2187,30 @@ it('keeps Go Lite access, rejects its flagship, and permits live models during a
   const publicStatus = buildGatewayStatus([flagship, lite], {}, null).providers;
   assert.equal(isModelRunnableOnProvider(flagship, publicStatus), false);
   assert.equal(isModelRunnableOnProvider(lite, publicStatus), false);
+});
+
+it('prefers AMR display_name over raw model slug when mapping Cloud media catalog models', async () => {
+  const longName = `Custom Model ${'X'.repeat(160)}`;
+  const gw = new OpenDesignModelGateway({
+    apiUrl: 'https://amr.test',
+    linkUrl: 'https://link.test',
+    fetcher: async () =>
+      new Response(
+        JSON.stringify({
+          models: [
+            { model: 'custom-image-v9', display_name: 'Custom Image V9', label: 'Legacy Label', kind: 'image', capabilities: {} },
+            { model: 'custom-video-v2', display_name: `  ${longName}  `, kind: 'video', capabilities: {} },
+            { model: 'custom-tts-v1', label: 'Fallback Label', kind: 'audio_speech', capabilities: {} },
+            { model: 'custom-raw-v1', kind: 'image', capabilities: {} },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const models = await gw.listMediaModels({ workspaceId: randomUUID() });
+  const byId = new Map(models.map(m => [m.modelId, m.label]));
+  assert.equal(byId.get('custom-image-v9'), 'Custom Image V9');
+  assert.equal(byId.get('custom-video-v2'), longName.slice(0, 120));
+  assert.equal(byId.get('custom-tts-v1'), 'Fallback Label');
+  assert.equal(byId.get('custom-raw-v1'), 'custom-raw-v1');
 });

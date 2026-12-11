@@ -13,7 +13,11 @@ import {
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
 } from '../../../shared/cloud-tracking-bridge.ts';
-import { sanitizeV2EntityId, sanitizeV2ShortText } from '../../../tracking/v2/contract.ts';
+import {
+  sanitizeV2EntityId,
+  sanitizeV2ShortText,
+  sanitizeV2UpstreamErrorCode,
+} from '../../../tracking/v2/contract.ts';
 import type {
   V2FailureCategory,
   V2GenerationFailureCode,
@@ -200,6 +204,45 @@ function splitPilotModelIdentity(rawModel: string | undefined): {
   return { modelProvider: 'amr_media', modelId: safe };
 }
 
+const PILOT_INTERNAL_ERROR_CODES = new Set([
+  'capability_run_failed',
+  'job_read_failed',
+  'job_write_failed',
+  'outbound_host_denied',
+  'paid_generation_forbidden',
+  'paid_media_forbidden',
+  'storage_failed',
+  'write_failed',
+  'media_api_disabled',
+  'aborted',
+  'cancelled',
+  'canceled',
+]);
+
+function readHttpStatus(obj: Record<string, unknown> | null): number | undefined {
+  if (!obj) return undefined;
+  const raw = obj.httpStatus ?? obj.status;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 100 && raw <= 599
+    ? raw
+    : undefined;
+}
+
+function extractPilotUpstreamErrorCode(
+  record: Record<string, unknown> | null,
+  httpStatus?: number,
+): string | undefined {
+  const rawCode = readString(record, 'errorCode') ?? readString(record, 'code');
+  const sanitized = sanitizeV2UpstreamErrorCode(rawCode);
+  if (sanitized && !PILOT_INTERNAL_ERROR_CODES.has(sanitized)) {
+    return sanitized;
+  }
+  const status = httpStatus ?? readHttpStatus(record);
+  if (status !== undefined) {
+    return sanitizeV2UpstreamErrorCode(`http_${status}`);
+  }
+  return undefined;
+}
+
 function classifyPilotMediaFailure(
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
@@ -210,6 +253,7 @@ function classifyPilotMediaFailure(
   failureCategory?: V2FailureCategory;
 } {
   const lower = rawErrorText.toLowerCase();
+  const httpStatus = readHttpStatus(outputObj);
   const explicitCategory = (
     readString(outputObj, 'errorCategory') ??
     readString(outputObj, 'category') ??
@@ -297,6 +341,8 @@ function classifyPilotMediaFailure(
 
   if (
     explicitCategory === 'invalid_parameters' ||
+    explicitCode === 'invalid_request' ||
+    explicitCode === 'invalid_parameters' ||
     lower.includes('invalid_parameters') ||
     lower.includes('parameter validation failed')
   ) {
@@ -309,16 +355,37 @@ function classifyPilotMediaFailure(
   }
 
   if (
-    lower.includes('rate_limit') ||
-    lower.includes('tier_limit') ||
-    lower.includes('too many requests') ||
-    lower.includes('429')
+    explicitCode === 'tier_limit_exceeded' ||
+    explicitCode === 'video_concurrency_limit_exceeded' ||
+    explicitCode === 'tenant_concurrency' ||
+    explicitCode === 'concurrency_limit' ||
+    explicitCode === 'concurrency_limit_exceeded' ||
+    explicitCode.includes('tier_limit') ||
+    lower.includes('tier_limit')
   ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
       failureCode: 'rate_limited',
       failureCategory: 'user',
+    };
+  }
+
+  if (
+    explicitCode === 'provider_concurrency_exceeded' ||
+    explicitCode === 'upstream_rate_limited' ||
+    explicitCode === 'rate_limited' ||
+    explicitCode === 'too_many_requests' ||
+    httpStatus === 429 ||
+    lower.includes('provider_concurrency') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'rate_limited',
+      failureCategory: 'upstream',
     };
   }
 
@@ -336,11 +403,28 @@ function classifyPilotMediaFailure(
       outcome: 'failure',
       failureStage: 'download',
       failureCode: 'download_failed',
-      failureCategory: 'upstream',
+      failureCategory: 'infra',
     };
   }
 
-  if (explicitCategory === 'model_unavailable' || explicitCategory === 'media_api_disabled') {
+  if (explicitCategory === 'media_api_disabled' || explicitCode === 'media_api_disabled') {
+    return {
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'internal_error',
+      failureCategory: 'infra',
+    };
+  }
+
+  if (
+    explicitCategory === 'model_unavailable' ||
+    explicitCategory === 'provider_error' ||
+    explicitCategory === 'upstream_error' ||
+    explicitCode === 'provider_error' ||
+    explicitCode === 'model_unavailable' ||
+    explicitCode === 'remote_task_failed' ||
+    (httpStatus !== undefined && httpStatus >= 500)
+  ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
@@ -353,7 +437,7 @@ function classifyPilotMediaFailure(
     outcome: 'failure',
     failureStage: 'upstream',
     failureCode: 'unknown_error',
-    failureCategory: 'upstream',
+    failureCategory: 'product',
   };
 }
 
@@ -521,6 +605,10 @@ function buildGenerationFinishedEvent(
   const durationMs = Number.isFinite(params.durationMs)
     ? Math.min(86_400_000, Math.max(0, Math.round(params.durationMs)))
     : 0;
+  const upstreamErrorCode =
+    params.outcomeInfo.outcome !== 'success'
+      ? extractPilotUpstreamErrorCode(params.record)
+      : undefined;
 
   return {
     generationId,
@@ -535,6 +623,7 @@ function buildGenerationFinishedEvent(
     ...(params.outcomeInfo.failureStage ? { failureStage: params.outcomeInfo.failureStage } : {}),
     ...(params.outcomeInfo.failureCode ? { failureCode: params.outcomeInfo.failureCode } : {}),
     ...(params.outcomeInfo.failureCategory ? { failureCategory: params.outcomeInfo.failureCategory } : {}),
+    ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
     durationMs,
     ...(safeWorkId ? { workId: safeWorkId } : {}),
     workType: safeWorkId ? workCtx.workType : 'none',

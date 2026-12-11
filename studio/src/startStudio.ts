@@ -3,7 +3,7 @@ import { installTrackingContextFetch } from './utils/trackingContextFetch';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { readLocale } from './i18n/localePreference';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
-import { bindVitePreloadErrorReload, warmModule } from './utils/chunkLoadRecovery';
+import { attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError, warmModule } from './utils/chunkLoadRecovery';
 import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
@@ -21,12 +21,17 @@ import.meta.hot?.dispose(unbindPreloadErrorReload);
 const locale = parseLocalizedModelHubPath(location.pathname)?.locale ?? readLocale();
 const initialShell = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('#root > .motion-loading');
 void import('./main').catch(error => {
-  // Vite already attempts a bounded reload for stale chunks. If the required
-  // import still rejects, expose recovery instead of leaving the static spinner.
-  // A speculative warm import defers Vite's required-chunk retry to the next
-  // task. Let that decision finish before replacing the loading surface.
+  // Vite attempts a bounded reload for vite:preloadError, and a speculative
+  // warm import defers that decision to the next task. Let it run first; if
+  // the required main chunk still failed without triggering a reload (for
+  // example a native dynamic import failure), attempt a single bounded chunk
+  // reload before exposing manual recovery (OPEND-6657).
   setTimeout(() => {
     if (reloadInitiated) return;
+    if (isChunkLoadError(error) && attemptChunkReload()) {
+      reloadInitiated = true;
+      return;
+    }
     showStartupFailure(initialShell, locale);
     console.error('[Studio] Startup failed:', error);
   }, 0);

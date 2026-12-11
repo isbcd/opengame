@@ -111,9 +111,13 @@ function buildShareQrDataUrl(url: string): string | null {
   }
 }
 
-function formatPublishError(err: unknown, fallback: string, t: (key: string) => string): string {
+function formatPublishError(err: unknown, fallback: string, t: (key: string) => string, hosted: boolean): string {
   if (err instanceof WebPublishApiError && err.code === 'NETWORK_ERROR') {
-    return t('Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.');
+    return t(
+      hosted
+        ? 'Could not reach the cloud service. Check your connection and try again.'
+        : 'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
+    );
   }
   return err instanceof Error ? err.message : fallback;
 }
@@ -296,7 +300,7 @@ export function WebPublishPopover({
       if (requestGeneration !== statusGenerationRef.current) return;
       setSessionExpired(err instanceof WebPublishApiError && err.status === 401);
       if (!options.silent) {
-        const msg = formatPublishError(err, t('Could not check share status'), t);
+        const msg = formatPublishError(err, t('Could not check share status'), t, hosted);
         if (refreshRemote) onNotifyRef.current?.(msg, 'error');
         else setError(msg);
       }
@@ -305,7 +309,7 @@ export function WebPublishPopover({
         setLoading(false);
       }
     }
-  }, [embedUrl, filePath, pinRevision, revision, showPlayStats, sourcePath, t, targetId, targetKind, title]);
+  }, [embedUrl, filePath, hosted, pinRevision, revision, showPlayStats, sourcePath, t, targetId, targetKind, title]);
 
   useEffect(() => {
     if (!open) {
@@ -412,7 +416,7 @@ export function WebPublishPopover({
         onNotify?.(t('Cloud preview link updated'), 'info');
       }
     } catch (err) {
-      const msg = formatPublishError(err, t('Cloud share operation failed'), t);
+      const msg = formatPublishError(err, t('Cloud share operation failed'), t, hosted);
       setError(msg);
       const errorKind = webPublishErrorKind(err);
       reportPublish(op, 'failure', { error_kind: errorKind });
@@ -426,7 +430,7 @@ export function WebPublishPopover({
     } finally {
       setActiveOp(null);
     }
-  }, [usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
+  }, [hosted, usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
 
   // Automatically continue deploying as soon as an in-popover OpenDesign sign-in completes for this exact target.
   useEffect(() => {

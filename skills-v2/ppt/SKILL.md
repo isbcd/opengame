@@ -44,4 +44,4 @@ Read the matching reference **before authoring** whenever a condition below appl
 | Authoring a new deck from scratch, deck host protocol, or speaker-notes structure | [Deck Protocol & Narrative](references/deck-protocol.md) |
 | Editorial, keynote, or typography-heavy executive pitch deck | [Typography Hierarchy](references/typography-hierarchy.md), [Editorial Typography](references/typography-editorial.md) |
 | Custom palette construction, dark-mode theme swap, or rejecting generic AI slide clichés | [Color Craft](references/color.md), [Anti-AI-Slop Standards](references/anti-ai-slop.md) |
-| Exporting `.pptx` / `.pdf` / `.png` / Open Design archive, or resolving preview annotations | [Export & Iteration](references/export-and-iterate.md) |
+| Exporting `.pptx` / `.pdf` / `.png`, or resolving preview annotations | [Export & Iteration](references/export-and-iterate.md) |

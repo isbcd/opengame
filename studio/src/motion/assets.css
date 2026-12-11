@@ -3211,6 +3211,12 @@ video.om-step-output-art {
   overflow: visible;
   align-items: center;
 }
+:root[data-motion-ui][data-motion-studio] .om-asset-inspector-pane .om-image-dock-composer {
+  width: 100%;
+  padding: var(--motion-space-12);
+  overflow-y: auto;
+  align-items: stretch;
+}
 :root[data-motion-ui][data-motion-studio] .om-image-dock-composer[data-collapsed="true"] {
   width: auto;
 }
@@ -3422,6 +3428,7 @@ video.om-step-output-art {
 
 /* Main Solid Image Console Card (Boxless Interior: Auto-Growing Open Prompt + Individual Compact Function Pills + Bottom-Anchored CTA) */
 .om-image-dock-card {
+  container: image-dock / inline-size;
   width: 100%;
   border-radius: var(--motion-radius-step-18);
   background: var(--ea-canvas, var(--motion-bg));
@@ -3547,7 +3554,8 @@ video.om-step-output-art {
 /* Per-Function Compact Control Pill Row (No Outer Wrapper Box — Each Function Has Its Own Crisp Small Box!) */
 .om-dock-controls-row {
   display: flex;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
   min-width: 0;
@@ -3560,22 +3568,25 @@ video.om-step-output-art {
   grid-template-columns: none;
   container-type: normal;
   width: auto;
+  max-width: 100%;
   flex: none;
 }
 .om-dock-model-pickers {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
   min-width: 0;
+  max-width: 100%;
 }
 .om-dock-params {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 :root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill,
 :root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-form-control="boxed"] {
@@ -3856,6 +3867,9 @@ video.om-step-output-art {
   .om-image-dock-shell {
     padding: 0 var(--motion-space-10) var(--motion-space-10);
   }
+}
+
+@container image-dock (max-width: 640px) {
   .om-dock-body {
     flex-direction: column;
     align-items: stretch;
@@ -3880,10 +3894,11 @@ video.om-step-output-art {
   }
   .om-dock-actions {
     width: 100%;
+    align-self: stretch;
     height: auto;
   }
   [data-motion-studio] .om-dock-actions .om-emerald-cta {
-    width: auto;
+    width: 100%;
     min-width: 0;
     height: 44px;
     flex: 1;

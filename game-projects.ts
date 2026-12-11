@@ -1251,6 +1251,19 @@ export function assertGameCoverSize(
 }
 
 export const BLANK_SCREEN_UNIFORMITY_THRESHOLD = 0.995;
+const LOSSY_BLANK_SCREEN_CHANNEL_TOLERANCE = 4;
+const MAX_BLANK_CHECK_INPUT_PIXELS = 4096 * 4096;
+const MAX_BLANK_CHECK_DIMENSION = 1024;
+
+type SharpModule = (typeof import('sharp'))['default'];
+let blankCheckSharpPromise: Promise<SharpModule | null> | undefined;
+
+function loadBlankCheckSharp(): Promise<SharpModule | null> {
+  blankCheckSharpPromise ??= import('sharp')
+    .then(mod => (mod.default ?? mod) as SharpModule)
+    .catch(() => null);
+  return blankCheckSharpPromise;
+}
 
 export { decodePngPixels, type DecodedPngPixels };
 
@@ -1281,21 +1294,27 @@ function formatPackedColor(key: number): string {
   return a === 255 ? `#${hex(r)}${hex(g)}${hex(b)}` : `#${hex(r)}${hex(g)}${hex(b)}${hex(a)}`;
 }
 
-/** Analyze a decoded or raw PNG frame for monochrome blank screens (>99.5% single uniform color). */
-export function analyzePngFrame(
-  input: Buffer | DecodedPngPixels,
-  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+function analyzeRgbaPixels(
+  decoded: DecodedPngPixels,
+  options: { threshold?: number; channelTolerance?: number } = {},
 ): PngFrameAnalysis | null {
-  const decoded = Buffer.isBuffer(input) ? decodePngPixels(input) : input;
-  if (!decoded) return null;
+  const threshold = options.threshold ?? BLANK_SCREEN_UNIFORMITY_THRESHOLD;
+  const channelTolerance = options.channelTolerance ?? 0;
   const { width, height, rgba } = decoded;
   const totalPixels = width * height;
-  if (totalPixels <= 0) return null;
+  if (totalPixels <= 0 || rgba.length < totalPixels * 4) return null;
+  const byteLength = totalPixels * 4;
 
-  // Boyer-Moore majority vote guarantees finding any color exceeding 50% (and thus >99.5%) in O(1) memory.
+  // Boyer-Moore majority vote guarantees finding any exact color exceeding 50% (and thus >99.5%) in O(1) memory.
   let candidate = 0;
   let votes = 0;
-  for (let i = 0; i < rgba.length; i += 4) {
+  let transparentCount = 0;
+  let opaqueCount = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let sumA = 0;
+  for (let i = 0; i < byteLength; i += 4) {
     const key = packRgbaPixel(rgba, i);
     if (votes === 0) {
       candidate = key;
@@ -1305,19 +1324,115 @@ export function analyzePngFrame(
     } else {
       votes--;
     }
+    if (channelTolerance > 0) {
+      const a = rgba[i + 3];
+      if (a === 0) {
+        transparentCount++;
+      } else {
+        opaqueCount++;
+        sumR += rgba[i];
+        sumG += rgba[i + 1];
+        sumB += rgba[i + 2];
+        sumA += a;
+      }
+    }
   }
 
-  let dominantCount = 0;
-  for (let i = 0; i < rgba.length; i += 4) {
-    if (packRgbaPixel(rgba, i) === candidate) dominantCount++;
+  let exactCount = 0;
+  for (let i = 0; i < byteLength; i += 4) {
+    if (packRgbaPixel(rgba, i) === candidate) exactCount++;
   }
-  const dominantRatio = dominantCount / totalPixels;
+  let dominantRatio = exactCount / totalPixels;
+  let dominantColor = formatPackedColor(candidate);
+
+  if (channelTolerance > 0) {
+    // Lossy codecs (JPEG/WebP/AVIF) introduce +/-1..3 chroma dithering even on flat monochrome canvases.
+    // When >99.5% of pixels sit near one uniform color, their mean lies within ~1.3 of that color, so counting
+    // pixels within channelTolerance of the mean catches lossy monochrome frames without bucket-boundary splits.
+    const transparentRatio = transparentCount / totalPixels;
+    if (transparentRatio > dominantRatio) {
+      dominantRatio = transparentRatio;
+      dominantColor = '#00000000';
+    }
+    if (opaqueCount > 0) {
+      const refR = Math.round(sumR / opaqueCount);
+      const refG = Math.round(sumG / opaqueCount);
+      const refB = Math.round(sumB / opaqueCount);
+      const refA = Math.round(sumA / opaqueCount);
+      let nearCount = 0;
+      for (let i = 0; i < byteLength; i += 4) {
+        const a = rgba[i + 3];
+        if (a === 0) continue;
+        if (
+          Math.abs(rgba[i] - refR) <= channelTolerance
+          && Math.abs(rgba[i + 1] - refG) <= channelTolerance
+          && Math.abs(rgba[i + 2] - refB) <= channelTolerance
+          && Math.abs(a - refA) <= channelTolerance
+        ) {
+          nearCount++;
+        }
+      }
+      const nearRatio = nearCount / totalPixels;
+      if (nearRatio > dominantRatio) {
+        dominantRatio = nearRatio;
+        dominantColor = formatPackedColor((((refR << 24) | (refG << 16) | (refB << 8) | refA) >>> 0));
+      }
+    }
+  }
 
   return {
     dominantRatio,
-    dominantColor: formatPackedColor(candidate),
+    dominantColor,
     isBlank: dominantRatio > threshold,
   };
+}
+
+/** Analyze a decoded or raw PNG frame for monochrome blank screens (>99.5% single uniform color). */
+export function analyzePngFrame(
+  input: Buffer | DecodedPngPixels,
+  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+): PngFrameAnalysis | null {
+  const decoded = Buffer.isBuffer(input) ? decodePngPixels(input) : input;
+  if (!decoded) return null;
+  return analyzeRgbaPixels(decoded, { threshold, channelTolerance: 0 });
+}
+
+/**
+ * Analyze a raw image buffer (PNG, JPEG, WebP, AVIF, GIF) for monochrome blank screens.
+ * Uses the synchronous pure-Node PNG decoder as a fast path and falls back to bounded `sharp` decoding
+ * for non-PNG formats (and interlaced/high-bit-depth PNGs) with tight tolerance for lossy chroma dithering.
+ */
+export async function analyzeImageFrame(
+  bytes: Buffer,
+  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+): Promise<PngFrameAnalysis | null> {
+  if (bytes.length === 0) return null;
+  const decodedPng = decodePngPixels(bytes);
+  if (decodedPng) {
+    return analyzeRgbaPixels(decodedPng, { threshold, channelTolerance: 0 });
+  }
+  const sharp = await loadBlankCheckSharp();
+  if (!sharp) return null;
+  try {
+    const pipeline = sharp(bytes, { limitInputPixels: MAX_BLANK_CHECK_INPUT_PIXELS, failOn: 'error' });
+    const meta = await pipeline.metadata();
+    if (!meta.width || !meta.height) return null;
+    if (meta.width > MAX_BLANK_CHECK_DIMENSION || meta.height > MAX_BLANK_CHECK_DIMENSION) {
+      pipeline.resize(MAX_BLANK_CHECK_DIMENSION, MAX_BLANK_CHECK_DIMENSION, {
+        fit: 'inside',
+        withoutEnlargement: true,
+        kernel: 'nearest',
+      });
+    }
+    const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const lossy = meta.format === 'jpeg' || meta.format === 'webp' || meta.format === 'heif';
+    return analyzeRgbaPixels(
+      { width: info.width, height: info.height, rgba: data },
+      { threshold, channelTolerance: lossy ? LOSSY_BLANK_SCREEN_CHANNEL_TOLERANCE : 0 },
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** Compare two PNG frames pixel-by-pixel to verify real visual rendering/input activity. */
@@ -3896,7 +4011,11 @@ export class GameProjects {
         async name => shelfFiles ? shelfFiles.get(name) : readFile(await safeFile(target, name)),
       )),
     );
-    const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: scaffoldKit, editableKind, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: sourceId, createdAt: now, updatedAt: now };
+    const inheritedAds = !overrides.cleanScaffold && !playableAd
+      ? (readGameAdsManifest(originalMeta) ?? readGameAdsManifest(original) ?? undefined)
+      : undefined;
+    const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, ...(inheritedAds ? { ads: inheritedAds } : {}), titleCustomized: undefined, tags: undefined, kit: scaffoldKit, editableKind, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: sourceId, createdAt: now, updatedAt: now };
+    if (!inheritedAds) delete game.ads;
     delete game.mcpOrigin;
     delete game.originSurface;
     delete game.sidebarHidden;
@@ -5263,10 +5382,8 @@ server.listen(port, '127.0.0.1', () => {
         if (screenshots.length) game.gameplayScreenshots = screenshots;
         else delete game.gameplayScreenshots;
       }
-      const gate = localSelfTestGateOf(game);
-      if (gate && parsed.outcome === 'verified') {
-        game.localSelfTestGate = { ...gate, passed: true };
-      }
+      // Do not unlock localSelfTestGate from a self-reported JSON payload: the local headless-Chromium
+      // enforcement gate must only pass after an actual playtest(requireSelfTests: true) run succeeds.
       game.updatedAt = now;
       await this.save(id, game);
       return this.get(id);

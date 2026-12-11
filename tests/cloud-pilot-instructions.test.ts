@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 23);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 24);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -97,6 +97,10 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.ok(l2.includes(`read-write at ${SANDBOX_PROJECTS_DIR}/<projectId>/`));
     assert.ok(l2.includes(`read-only at ${SANDBOX_REFS_DIR}/<projectId>/`));
     assert.ok(l2.includes(`${SANDBOX_EXPORTS_DIR}/`));
+    assert.doesNotMatch(l2, /Write exports \(`\.pptx`, `\.pdf`/);
+    assert.match(l2, /Never promise local-only `\.pptx`\/`\.pdf` exports for cloud design projects/);
+    assert.match(l2, /share raw `\/workspace\/\.\.\.` sandbox paths/);
+    assert.match(l2, /deliverable card preview and cloud-supported HTML\/ZIP exports/);
     assert.match(l2, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(l2, /3D assets/);
     assert.match(l2, /video clips/);
@@ -150,10 +154,11 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
 
     // Brief/ambiguous prompt inherits any selected non-super-agent entry mode as default prior
     assert.match(l1, /inherit any non-`super-agent` `<entry_mode>` as the default prior/i);
-    assert.match(l1, /Treat `<entry_mode>` and UI selections.*default prior for brief\/ambiguous prompts/i);
+    assert.match(l1, /<default_options>.*fill relevant gaps/i);
     // Explicit cross-mode request in user prompt takes precedence over <entry_mode> (never a hard lock)
     assert.match(l1, /explicit category in the prompt wins immediately—even over `<entry_mode>`/i);
-    assert.match(l1, /never a hard lock over an explicit request for another category/i);
+    assert.match(l1, /<requested_options>.*same priority as the user.s words/i);
+    assert.match(l1, /conflict.*correction.*ask one focused question/i);
     // Documents and design scenarios are first-class across L1 and Cloud L2
     assert.match(l1, /documents, interactive prototypes/);
     assert.match(l2, /slide decks, documents, prototypes, and HTML posters/);

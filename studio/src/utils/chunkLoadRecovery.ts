@@ -5,8 +5,15 @@ const RELOAD_STORAGE_KEY = 'openmotion.chunk-reload';
 const RELOAD_COOLDOWN_MS = 15_000;
 
 export function isChunkLoadError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return CHUNK_ERROR_PATTERN.test(message);
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const message = current instanceof Error ? current.message : String(current);
+    if (CHUNK_ERROR_PATTERN.test(message)) return true;
+    current = current instanceof Error ? (current as Error & { cause?: unknown }).cause : undefined;
+  }
+  return false;
 }
 
 export type ReloadDeps = {

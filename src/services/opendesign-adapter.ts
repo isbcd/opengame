@@ -37,6 +37,7 @@ import {
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
+const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
@@ -348,6 +349,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
 
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
+      const upstreamCode = parsedErr.code ?? `http_${response.status}`;
       const code =
         parsedErr.code ??
         (response.status === 401
@@ -363,6 +365,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
                   : 'invalid_request');
       throw new GatewayError(code, normalizeGatewayErrorMessage(code, response.status), {
         status: response.status,
+        upstreamCode,
         retryable:
           parsedErr.retryable ??
           (response.status === 408 || response.status === 429 || response.status >= 500),
@@ -454,11 +457,18 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'text-to-speech'
               : `text-to-${row.kind}`;
 
+        const rawDisplayName =
+          typeof row.display_name === 'string' && row.display_name.trim()
+            ? row.display_name.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+            : typeof row.label === 'string' && row.label.trim()
+              ? row.label.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+              : row.model;
+
         const model: Model = {
           id,
           provider: 'opendesign',
           modelId: row.model,
-          label: typeof row.label === 'string' && row.label.trim() ? row.label.trim() : row.model,
+          label: rawDisplayName,
           modality,
           mode,
           source: 'live',
@@ -588,7 +598,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw new GatewayError(
         'provider_error',
         `OpenDesign reference upload storage HTTP ${putResponse.status}; generation was not submitted`,
-        { status: putResponse.status },
+        { status: putResponse.status, upstreamCode: `http_${putResponse.status}` },
       );
     }
 
@@ -664,6 +674,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           throw new GatewayError(code, normalizeGatewayErrorMessage(code, status), {
             status,
             retryable,
+            upstreamCode: `http_${status}`,
           });
         }
         const retryable = isTransientNetworkError(error) || isTimeoutErrorLike(error);
@@ -922,20 +933,28 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         result.error && typeof result.error === 'object' && !Array.isArray(result.error)
           ? (result.error as Record<string, unknown>)
           : undefined;
-      const code =
+      const rawAmrCode =
         typeof errObj?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(errObj.code)
           ? normalizeGatewayErrorCode(errObj.code)
-          : status === 'failed'
-            ? 'provider_error'
-            : 'cancelled';
+          : undefined;
+      const errStatus =
+        typeof errObj?.status === 'number' &&
+        Number.isInteger(errObj.status) &&
+        errObj.status >= 100 &&
+        errObj.status <= 599
+          ? errObj.status
+          : undefined;
+      const code = rawAmrCode ?? (status === 'failed' ? 'provider_error' : 'cancelled');
+      const upstreamCode = rawAmrCode ?? (errStatus !== undefined ? `http_${errStatus}` : undefined);
       return {
         remoteTaskId: input.remoteTaskId,
         status: status === 'failed' ? 'failed' : 'cancelled',
         error: {
           code,
-          message: normalizeGatewayErrorMessage(code, typeof errObj?.status === 'number' ? errObj.status : undefined),
+          message: normalizeGatewayErrorMessage(code, errStatus),
           retryable: typeof errObj?.retryable === 'boolean' ? errObj.retryable : false,
           outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
+          ...(upstreamCode ? { upstreamCode } : {}),
         },
       };
     }
@@ -995,7 +1014,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         throw new GatewayError(
           'provider_error',
           `OpenDesign media download HTTP ${mediaRes.status}`,
-          { status: mediaRes.status },
+          { status: mediaRes.status, upstreamCode: `http_${mediaRes.status}` },
         );
       }
       return mediaRes.body;
@@ -1010,7 +1029,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         throw new GatewayError(
           'provider_error',
           `OpenDesign media download HTTP ${mediaRes.status}`,
-          { status: mediaRes.status },
+          { status: mediaRes.status, upstreamCode: `http_${mediaRes.status}` },
         );
       }
       return mediaRes.body;
