@@ -30,7 +30,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       let signedIn = false;
       const writes = [];
       let passwordAttempts = 0, otpAttempts = 0;
-      let returnTo = routePath + '?od_bf_seen=1';
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
@@ -105,21 +105,18 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const page = await context.newPage();
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
-        const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
-        const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
-        if (await promo.isVisible()) await promo.click();
+        const homeInputSelector = '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]';
+        const input = home ? page.locator(homeInputSelector).first() : page.locator('.om-sa-composer-editor');
         await input.fill(prompt);
-        // The lazily mounted campaign modal consumes this one-shot fixture flag.
-        // Capture the authentication return URL only after that history update.
-        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
-        const current = new URL(page.url());
-        returnTo = current.pathname + current.search + current.hash;
         const originalDocument = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
         await cdp.send('Page.enable');
         let navigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) navigations++; });
-        await page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first().click();
+        const submitButton = home
+          ? page.locator('.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]').first()
+          : page.getByRole('button', { name: 'Sign in to send', exact: true }).first();
+        await submitButton.click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
         await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
@@ -174,10 +171,10 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
           assert.equal(navigations, 0);
         }
-        await page.waitForFunction(({ home, prompt }) => {
-          const input = document.querySelector(home ? '.om-home-agent-input' : '.om-sa-composer-editor');
+        await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
+          const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');
           return (home ? input?.value : input?.textContent) === prompt;
-        }, { home, prompt });
+        }, { home, homeInputSelector, prompt });
         assert.equal(page.url(), origin + returnTo);
         assert.equal(context.pages().length, 1);
         assert.equal(writes.length, 0);

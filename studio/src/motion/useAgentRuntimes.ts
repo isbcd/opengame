@@ -61,18 +61,21 @@ function loadAgentRuntimes(cloudGuest: boolean): Promise<AgentRuntimeDirectory |
     return inflightRuntimes.promise;
   }
   const epoch = runtimesEpoch;
-  const run = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes').then(value => {
-    if (!value || !Array.isArray(value.runtimes)) return null;
-    if (epoch === runtimesEpoch) {
-      cachedRuntimes = { data: value, at: Date.now(), cloudGuest };
-    }
-    return value;
-  });
-  const entry = { promise: run, cloudGuest };
+  let entry: { promise: Promise<AgentRuntimeDirectory | null>; cloudGuest: boolean } | null = null;
+  const promise = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes')
+    .then(value => {
+      if (!value || !Array.isArray(value.runtimes)) return null;
+      if (epoch === runtimesEpoch) {
+        cachedRuntimes = { data: value, at: Date.now(), cloudGuest };
+      }
+      return value;
+    })
+    .finally(() => {
+      if (inflightRuntimes === entry) inflightRuntimes = null;
+    });
+  entry = { promise, cloudGuest };
   inflightRuntimes = entry;
-  return run.finally(() => {
-    if (inflightRuntimes === entry) inflightRuntimes = null;
-  });
+  return promise;
 }
 
 export const notifyRuntimesChanged = () => {
@@ -103,8 +106,37 @@ export function useAgentRuntimes() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const hasDataRef = useRef(false);
-  const refresh = useCallback(() => {
-    invalidateAgentRuntimesCache();
+  const dataRef = useRef<AgentRuntimeDirectory | null>(null);
+  const pendingPromiseRef = useRef<Promise<AgentRuntimeDirectory | null> | null>(null);
+  const cloudGuestRef = useRef(cloudGuest);
+  cloudGuestRef.current = cloudGuest;
+  const refresh = useCallback((options?: { force?: boolean }) => {
+    const force = options?.force !== false;
+    if (force) {
+      invalidateAgentRuntimesCache();
+      setRevision(value => value + 1);
+      return;
+    }
+    const guest = cloudGuestRef.current;
+    if (inflightRuntimes && inflightRuntimes.cloudGuest === guest) {
+      if (pendingPromiseRef.current === inflightRuntimes.promise) return;
+      setRevision(value => value + 1);
+      return;
+    }
+    if (
+      cachedRuntimes
+      && cachedRuntimes.cloudGuest === guest
+      && Date.now() - cachedRuntimes.at < RUNTIMES_FRESH_MS
+    ) {
+      if (dataRef.current !== cachedRuntimes.data) {
+        hasDataRef.current = true;
+        dataRef.current = cachedRuntimes.data;
+        setData(cachedRuntimes.data);
+        setError(false);
+        setLoading(false);
+      }
+      return;
+    }
     setRevision(value => value + 1);
   }, []);
 
@@ -115,11 +147,14 @@ export function useAgentRuntimes() {
     setLoading(true);
 
     const runFetch = (allowRetry: boolean) => {
-      void loadAgentRuntimes(cloudGuest)
+      const request = loadAgentRuntimes(cloudGuest);
+      pendingPromiseRef.current = request;
+      void request
         .then(value => {
           if (!active) return;
           if (value) {
             hasDataRef.current = true;
+            dataRef.current = value;
             setData(value);
           }
           setError(false);
@@ -136,12 +171,16 @@ export function useAgentRuntimes() {
           }
           if (!hasDataRef.current) setError(true);
           setLoading(false);
+        })
+        .finally(() => {
+          if (pendingPromiseRef.current === request) pendingPromiseRef.current = null;
         });
     };
 
     runFetch(true);
     return () => {
       active = false;
+      pendingPromiseRef.current = null;
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [cloudGuest, revision]);
@@ -166,7 +205,15 @@ export function useAgentRuntimes() {
     const handleAccountChanged = (event: Event) => {
       // Cold initial hydration of an already-authenticated session uses the same cookies;
       // skip re-fetching when this tab already loaded or requested runtimes.
-      if (isInitialAccountHydrationEvent(event) && (hasDataRef.current || inflightRuntimes !== null)) {
+      const guest = cloudGuestRef.current;
+      if (
+        isInitialAccountHydrationEvent(event)
+        && (
+          hasDataRef.current
+          || inflightRuntimes?.cloudGuest === guest
+          || (cachedRuntimes !== null && cachedRuntimes.cloudGuest === guest)
+        )
+      ) {
         return;
       }
       handleEventRefresh(event);

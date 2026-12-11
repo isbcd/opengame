@@ -1432,7 +1432,7 @@ export function ModeResourceShowcase({
   composerText?: string;
   modeOptions?: ModeComposerOptions;
   playingGameId?: string | null;
-  onChangeModeOptions?: (patch: Partial<ModeComposerOptions>) => void;
+  onChangeModeOptions?: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onToggleAttachment: (item: SuperAgentResourceAttachment) => boolean | void;
   onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
   onDeployGame?: (game: GameCard) => void;
@@ -1570,9 +1570,12 @@ export function ModeResourceShowcase({
     // An attached built-in template blocks the money-making option while the hero keeps showing it, so
     // picking the shown mode still applies and drops that template.
     const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
-    if (next === gameTheme && !templateBlocksMode) return;
+    if (next === gameTheme && !templateBlocksMode) {
+      onChangeModeOptions({ gamePlayableAd: next === 'money' });
+      return;
+    }
     // Picking a mode also drops a template from the other batch.
-    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null });
+    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null }, ['gamePlayableAd']);
   };
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1603,7 +1606,6 @@ export function ModeResourceShowcase({
           count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
         })),
         { id: 'ai-technology', label: aiTechnologyIndustry, count: hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined },
-        { id: 'black-friday', label: 'Black Friday collection' },
         { id: 'skills', label: 'Skill library', count: motionSkills.length },
         { id: 'brand-kit', label: 'Brand Kits' },
       ];
@@ -2669,7 +2671,7 @@ export function ModeResourceShowcase({
                     aria-pressed={selected}
                     data-active={selected || undefined}
                     onClick={() => {
-                      onChangeModeOptions?.(visualizationOptionsPatch(choice.id));
+                      onChangeModeOptions?.(visualizationOptionsPatch(choice.id), ['vizType']);
                       setActiveFilter(vizTypeToFilter(choice.id));
                     }}
                   >
@@ -2695,7 +2697,7 @@ export function ModeResourceShowcase({
               setActiveFilter('all-image');
             }}
             onSelectScenario={scenario => {
-              onChangeModeOptions?.(designScenarioOptionsPatch(scenario));
+              onChangeModeOptions?.(designScenarioOptionsPatch(scenario), ['designScenario']);
               setActiveFilter(scenario);
             }}
           />
@@ -2842,7 +2844,7 @@ export function ModeResourceShowcase({
                         onChangeModeOptions?.({ imageScene: id });
                       }
                     } else if (isDesignScenario(id)) {
-                      onChangeModeOptions?.(designScenarioOptionsPatch(id));
+                      onChangeModeOptions?.(designScenarioOptionsPatch(id), ['designScenario']);
                     }
                   } else if (mode.id === 'image') {
                     if (
@@ -2856,9 +2858,9 @@ export function ModeResourceShowcase({
                     }
                   } else if (mode.id === 'audio') {
                     if (id === 'music') {
-                      onChangeModeOptions?.({ audioType: 'music', audioModelId: 'auto' });
+                      onChangeModeOptions?.({ audioType: 'music', audioModelId: 'auto' }, ['audioType']);
                     } else if (id === 'speech') {
-                      onChangeModeOptions?.({ audioType: 'voiceover', audioModelId: 'auto' });
+                      onChangeModeOptions?.({ audioType: 'voiceover', audioModelId: 'auto' }, ['audioType']);
                     }
                   }
                 }}

@@ -73,6 +73,10 @@ describe('game community feed', () => {
       // Index entries only: a summary long enough to stand in for the original is a copy, not a pointer.
       expect(entry.summary.en.length, entry.id).toBeLessThanOrEqual(320);
       expect(entry.summary['zh-CN'].length, entry.id).toBeLessThanOrEqual(160);
+      if (entry.lang === 'en') {
+        // English posts appear on Explore in every locale; their source labels must not embed Chinese editorial suffixes.
+        expect(entry.sourceName, entry.id).not.toMatch(/[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/);
+      }
     }
   });
 

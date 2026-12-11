@@ -6,6 +6,8 @@ import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST } from '../router/lazyPages';
+import { ConversationRowContent, TASK_STATUS_LABELS } from '../super-agent/ConversationSidebar';
+import { repositorySupportLinks } from '../motion/githubRepository';
 import { gameGenreLabels } from '../../../shared/game-contract';
 import { HOME_COMMUNITY_I18N_NAMESPACES } from '../motion/homeRoutes';
 import navigationCopy from './studio-navigation-ui.json';
@@ -120,12 +122,14 @@ describe('per-locale lazy i18n loading', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="to-ja"]')!.click());
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ja');
     expect(readLocale()).toBe('ja');
+    await vi.waitFor(() => {
+      expect(isLocaleLoaded('ja')).toBe(true);
+      expect(host.querySelector('[data-testid="locale"]')?.textContent).toBe('ja');
+    });
     await flushAsync();
 
-    expect(isLocaleLoaded('ja')).toBe(true);
     expect(isLocaleLoaded('de')).toBe(false);
     expect(isLocaleLoaded('fr')).toBe(false);
-    expect(host.querySelector('[data-testid="locale"]')?.textContent).toBe('ja');
     expect(host.querySelector('[data-testid="heading"]')?.textContent).toBe('プレビュー');
     expect(host.querySelector('input')).toBe(input);
     expect(input.value).toBe('keep-me');
@@ -149,9 +153,10 @@ describe('per-locale lazy i18n loading', () => {
       return <p>{t('Undo')}</p>;
     }
     act(() => root.render(<I18nProvider initialLocale="de"><View /></I18nProvider>));
-    await flushAsync();
-    expect(isLocaleLoaded('de')).toBe(true);
-    expect(host.querySelector('p')?.textContent).toBe('Rückgängig');
+    await vi.waitFor(() => {
+      expect(isLocaleLoaded('de')).toBe(true);
+      expect(host.querySelector('p')?.textContent).toBe('Rückgängig');
+    });
   });
 
   it('loads only the requested namespaces on startup and merges feature namespaces incrementally', async () => {
@@ -179,6 +184,66 @@ describe('per-locale lazy i18n loading', () => {
         ? designMod.default[sampleDesignKey]
         : designMod.default[sampleDesignKey].other,
     );
+  });
+
+  it('localizes global sidebar task status badges, account menu labels, Explore footer Documentation, and PAT copy with only core loaded', async () => {
+    await ensureLocaleNamespaces('zh-CN', ['core']);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'super-agent')).toBe(false);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'settings')).toBe(false);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'mcp')).toBe(false);
+
+    // Every sidebar task status label must translate in zh-CN on routes that never load `super-agent` (e.g. /studios/motion, /explore).
+    expect(translate('zh-CN', TASK_STATUS_LABELS.failed)).toBe('已停止');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.cancelled)).toBe('已取消');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.waiting)).toBe('等待确认');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.running)).not.toBe(TASK_STATUS_LABELS.running);
+    expect(translate('zh-CN', TASK_STATUS_LABELS.completed)).not.toBe(TASK_STATUS_LABELS.completed);
+
+    // Account menu lookup tables and Explore footer links also stay localized without loading `settings` or `mcp`.
+    for (const label of ['Light', 'Dark', 'System', ...repositorySupportLinks.map(link => link.label)]) {
+      expect(translate('zh-CN', label), label).not.toBe(label);
+    }
+    expect(translate('zh-CN', 'Dark')).toBe('深色');
+    expect(translate('zh-CN', "What's new")).toBe('更新内容');
+    expect(translate('zh-CN', 'Documentation')).toBe('文档');
+    for (const label of ['About', 'Documentation', 'Privacy Policy', 'Terms of Service', 'Refund Policy', 'Report an issue']) {
+      expect(translate('zh-CN', label), label).not.toBe(label);
+    }
+
+    // PAT description sentence translates in zh-CN and every other non-English locale from core.
+    const patDescription = 'Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.';
+    expect(translate('zh-CN', patDescription)).not.toBe(patDescription);
+    expect(translate('zh-CN', patDescription)).toMatch(/Bearer|令牌/);
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core']);
+      expect(translate(locale, patDescription), locale).not.toBe(patDescription);
+      if (locale !== 'fr') {
+        expect(translate(locale, 'Documentation'), locale).not.toBe('Documentation');
+      }
+    }
+
+    const makeChat = (id: string, state: 'failed' | 'cancelled' | 'waiting') => ({
+      id,
+      title: `Task ${id}`,
+      state,
+      messageCount: 1,
+      updatedAt: 1,
+      createdAt: 1,
+      pinned: false,
+    }) as never;
+
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <div>
+          <ConversationRowContent item={makeChat('1', 'failed')} resultRead />
+          <ConversationRowContent item={makeChat('2', 'cancelled')} resultRead />
+          <ConversationRowContent item={makeChat('3', 'waiting')} resultRead />
+        </div>
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="failed"]')?.textContent).toBe('已停止');
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="cancelled"]')?.textContent).toBe('已取消');
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="waiting"]')?.textContent).toBe('等待确认');
   });
 
   it('loads the featured model descriptions and Design shelf labels with Explore in every language', async () => {

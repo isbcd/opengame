@@ -300,7 +300,7 @@ describe('tracertClient adapter', () => {
       }),
     );
 
-    const realMod = await import('@powerformer/tracert');
+    const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
     setTracertSdkLoaderForTests(async () => realMod as unknown as { Tracert: new () => TracertClientLike });
 
     configureTracert(
@@ -376,7 +376,7 @@ describe('tracertClient adapter', () => {
       }),
     );
 
-    const realMod = await import('@powerformer/tracert');
+    const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
     const config = {
       spmA: 3,
       endpoint: 'http://127.0.0.1:4173/t/events',
@@ -559,7 +559,7 @@ describe('tracertClient adapter', () => {
         sdk: fakeSentry,
       });
 
-      const realMod = await import('@powerformer/tracert');
+      const realMod = (await import('@powerformer/lens/plugins/tracert/sync')).bundledTracertModule;
       setTracertSdkLoaderForTests(async () => realMod as unknown as TracertModuleLike);
       configureTracert(
         {
@@ -707,5 +707,54 @@ describe('tracertClient adapter', () => {
       script.remove();
       resetMotionTrackingForTests();
     }
+  });
+
+  it('activates @powerformer/tracert Option B webPerformance.resources by default via @powerformer/lens@0.1.7', async () => {
+    const { calls, mod } = createFakeTracertModule();
+    const webPerformanceSpy = vi.fn((opts: unknown) => ({ name: 'web-performance', opts }));
+    setTracertSdkLoaderForTests(async () => ({
+      ...mod,
+      webPerformance: webPerformanceSpy,
+    }) as unknown as TracertModuleLike);
+
+    configureTracert(
+      {
+        spmA: 42,
+        endpoint: 'http://127.0.0.1:4173/t/events',
+        environment: 'test',
+        appVersion: '0.2.0',
+      },
+      true,
+    );
+    await flushTracert();
+
+    expect(webPerformanceSpy).toHaveBeenCalledTimes(1);
+    expect(webPerformanceSpy).toHaveBeenCalledWith({
+      resources: {
+        enabled: true,
+        mode: 'entries',
+        slowThresholdMs: 1000,
+        maxEntries: 150,
+        sampleRate: 1,
+      },
+    });
+    expect(calls.init).toHaveLength(1);
+    const initCfg = calls.init[0] as { plugins?: Array<{ name?: string; opts?: unknown }> };
+    expect(initCfg.plugins).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'web-performance',
+          opts: {
+            resources: {
+              enabled: true,
+              mode: 'entries',
+              slowThresholdMs: 1000,
+              maxEntries: 150,
+              sampleRate: 1,
+            },
+          },
+        }),
+      ]),
+    );
   });
 });

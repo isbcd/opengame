@@ -9,6 +9,7 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
@@ -91,6 +92,8 @@ import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from
 import { GameFeedStage } from '../motion/game/GameFeedStage';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { useCloudWebMode as useBuildWaitCloudWebMode } from '../motion/entitlementModalBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
@@ -544,7 +547,11 @@ function ProjectPreviewCodeView({
       // Startup failure responses (503/404) use `CSP: sandbox allow-scripts` without `allow-same-origin`,
       // resulting in opaque origin `'null'`. Permit `'null'` alongside the exact isolated origin while
       // keeping `event.source` strictly bound to this iframe's `contentWindow`.
-      if (expectedOrigin && event.origin && event.origin !== 'null' && event.origin !== expectedOrigin) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const state = event.data.state;
       if (state === 'loading' || state === 'ready' || state === 'failed') setStartup({ frame: frameIdentity, state });
     };
@@ -815,6 +822,7 @@ function ProjectPreviewCodeView({
       title={title}
       {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
       sandbox={sandbox}
+      referrerPolicy="no-referrer"
       {...(allow ? { allow } : {})}
       onLoad={() => {
         if (!sourceReady) return;
@@ -1430,6 +1438,10 @@ function GameProjectArtifactView({
   onPlayWhileBuilding?: (artifact: SuperAgentArtifact, intent?: 'play' | 'follow') => void;
 }) {
   const { t } = useI18n();
+  // Touchpoint 09 outcome: the build-wait strip unmounts when the build finishes, often while the visitor is at checkout.
+  const buildWaitCloudWeb = useBuildWaitCloudWebMode();
+  // Cloud Web follows the hosted checkout through markExternalCheckoutPending in the strip instead.
+  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: !buildWaitCloudWeb });
   const { account: feedAccount } = useAccountSummary({
     eager: isTrial && Boolean(gameFeed) && getMotionSignedIn() === undefined,
   });
@@ -1901,7 +1913,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }}
@@ -1985,6 +1997,7 @@ function GameProjectArtifactView({
       <GameBuildWaitStage
         startedAt={buildStartedAt}
         followKey={{ chatId, artifactId: artifact.id }}
+        onCheckout={markBuildWaitCheckoutReturn}
         onPlayWhileWaiting={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'play_while_waiting', gameMeta);
           onPlayWhileBuilding(artifact, 'play');
@@ -2098,7 +2111,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }
@@ -2433,6 +2446,9 @@ function WorkspaceFileArtifactView({
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
   const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
+  // `assets_name.png` (OPEND-6755).
+  const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
 
   const handleCopyText = async (value: string, markCopied = false) => {
     try {
@@ -2509,7 +2525,7 @@ function WorkspaceFileArtifactView({
               <a
                 className="motion-icon-button"
                 href={downloadHref}
-                download={artifact.title}
+                download={downloadName}
                 aria-label={t('Download')}
               >
                 <RemixIcon name="download-2-line" size={14} />
@@ -2585,7 +2601,7 @@ function WorkspaceFileArtifactView({
               {[data?.mimeType || artifact.mimeType, sizeLabel].filter(Boolean).join(' · ')}
             </p>
             {downloadHref && (
-              <a className="om-button" href={downloadHref} download={artifact.title}>
+              <a className="om-button" href={downloadHref} download={downloadName}>
                 {t('Download')}
               </a>
             )}
@@ -3774,16 +3790,22 @@ export function ArtifactBrowserPane({
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
     : undefined;
-  const downloadHref = activeArtifact?.downloadUrl
-    ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+  const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportPlayUrl(activeArtifact, cloud)
+    : undefined;
+  const downloadHref = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
+    : activeArtifact?.downloadUrl
+      ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
 
   const isGameStudio = studioMode === 'game';
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))
+    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)))
+    // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
+    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -4169,7 +4191,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
     <Button
       variant="plain"
       type="button"
@@ -5410,6 +5432,7 @@ export function ArtifactBrowserPane({
             artifact={activeArtifact}
             chatId={chatId}
             reloadKey={reloadKey}
+            generating={Boolean(chatRunning)}
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
             onSnapshotChange={setMotionSnapshot}
@@ -5418,9 +5441,9 @@ export function ArtifactBrowserPane({
               : undefined}
             onNotify={onNotify}
           />
-        ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
+        ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.downloadUrl} />
+            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ModelAssetPreview

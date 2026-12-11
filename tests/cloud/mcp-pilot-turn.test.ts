@@ -527,6 +527,28 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.length, 0);
   });
 
+  it('finds community game templates by localized title and reads their briefs on Pilot turns', async () => {
+    const { app, token } = setup();
+    for (const scope of [{ studio: 'game' }, {}]) {
+      const search = await callTool(app, token, 'opendesign_catalog', {
+        ...scope, kind: 'templates', action: 'search', query: '小王子', limit: 1,
+      }, null);
+      assert.equal(search.result.isError, undefined);
+      const result = search.result.structuredContent;
+      const page = (scope.studio ? result : result.game) as { templates: Array<{ id: string }> };
+      assert.equal(page.templates[0]?.id, 'community-little-prince');
+
+      const detail = await callTool(app, token, 'opendesign_catalog', {
+        ...scope, kind: 'templates', action: 'get', id: page.templates[0].id,
+      }, null);
+      assert.equal(detail.result.isError, undefined);
+      assert.equal(detail.result.structuredContent.studio, 'game');
+      const card = detail.result.structuredContent.template as { source: string; remixBrief?: unknown };
+      assert.equal(card.source, 'community');
+      assert.ok(card.remixBrief);
+    }
+  });
+
   it('routes Motion catalog, project, file, work_round, verify and export calls through opendesign_* Kernel v2', async () => {
     const { app, token, bridgeCalls, motionCalls } = setup();
     const motionProjectId = '00000000-0000-4000-8000-000000000001';

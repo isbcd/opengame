@@ -577,7 +577,7 @@ describe('Write authz negative matrix and /share/game header contract', () => {
         method: 'DELETE',
         headers,
       });
-      assert.notEqual(deleteRes.status, 500, `Unexpected 500 for ${label} DELETE`);
+      assert.equal(deleteRes.status, 404, `Expected 404 for ${label} DELETE, got ${deleteRes.status}`);
     }
 
     const ownerChatCheck = await fetch(`${base}/cloud-api/super-agent/chats/${chatId}`, {
@@ -640,7 +640,9 @@ describe('Write authz negative matrix and /share/game header contract', () => {
       headers: { Cookie: ownerA.cookie },
     });
     assert.equal(shareRes.status, 200);
-    assert.equal(shareRes.headers.get('cache-control'), 'no-store');
+    assert.equal(shareRes.headers.get('cache-control'), 'public, max-age=30, stale-while-revalidate=60');
+    assert.equal(shareRes.headers.get('cdn-cache-control'), 'public, max-age=60, stale-while-revalidate=120');
+    assert.match(shareRes.headers.get('etag') ?? '', /^"sha256:[a-f0-9]{64}"$/);
     assert.equal(shareRes.headers.get('set-cookie'), null);
     assert.equal(shareRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(shareRes.headers.get('referrer-policy'), 'no-referrer');

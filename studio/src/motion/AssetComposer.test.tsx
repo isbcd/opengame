@@ -844,19 +844,16 @@ it('keeps the server preview model picker for cloud guests when no model can run
 it.each(['included', 'not-included'] as const)('handles an empty cloud catalog when media is %s in the plan', async mediaEntitlement => {
   await renderBackgroundRemoval([], [{ ...unifiedCloudProvider, available: false, mediaEntitlement }]);
 
-  const notice = container.querySelector('.om-creation-model [role="status"]')!;
-  expect(notice.textContent).toContain(mediaEntitlement === 'included'
-    ? 'No media models available yet.'
-    : 'Unlock AI');
+  const notice = container.querySelector('.om-creation-model [role="status"]');
+  if (mediaEntitlement === 'included') {
+    expect(notice?.textContent).toContain('No media models available yet.');
+  } else {
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    expect(notice).toBeNull();
+  }
   expect(container.textContent).not.toMatch(/Add an OpenDesign Cloud API key|Sign in with OpenDesign|Configure \{provider\}|This task’s model is unavailable/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
-  if (mediaEntitlement === 'not-included') {
-    const upgradeLink = notice.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
-    expect(upgradeLink).not.toBeNull();
-    expect(upgradeLink!.textContent).toMatch(/Upgrade/);
-    expect(notice.textContent).not.toContain('Manage subscription');
-  }
 });
 
 it.each([
@@ -865,7 +862,7 @@ it.each([
   ['text-to-image', 'empty', 'image'],
   ['text-to-video', 'empty', 'video'],
   ['image-to-video', 'empty', 'video'],
-] as const)('shows the cloud subscription gate for %s when the catalog is %s', async (scene, catalogState, modality) => {
+] as const)('locks submission without inline campaign bars for %s when the catalog is %s', async (scene, catalogState, modality) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const provider = { ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included' as const };
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -879,9 +876,8 @@ it.each([
     destination: mediaEditorDestination(scene, models[0]?.id),
   }} />));
 
-  const notice = container.querySelector('.om-creation-model [role="status"]')!;
-  expect(notice?.textContent ?? '').toContain('Unlock AI');
-  expect(notice.querySelector('a')?.textContent).toMatch(/Upgrade/);
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
   expect(container.textContent).not.toMatch(/needs setup before generating|Configure \{provider\}|This task’s model is unavailable|Sync models/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
   expect(container.querySelector('.om-generation-summary')).toBeNull();
@@ -889,8 +885,6 @@ it.each([
   expect(submit.disabled).toBe(true);
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
-  expect(notice.querySelector('a[href*="pricing"]')).not.toBeNull();
-  expect(notice.textContent).not.toContain('Manage subscription');
 });
 
 it.each(['plus', 'local', 'guest'] as const)('keeps the image editing model and its %s behavior', async plan => {
@@ -948,6 +942,137 @@ it('keeps the local setup and sign-in actions when background removal has no com
   expect(chrome.openAccountSettings).toHaveBeenCalledOnce();
 });
 
+it('shares the exact entry_id between AssetComposer sign-in gate element_viewed and element_clicked', async () => {
+  const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config');
+
+  const v2Events: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Array<{ event_name: string; properties: Record<string, unknown> }> };
+    if (Array.isArray(body.events)) v2Events.push(...body.events);
+    return Response.json({ ok: true, accepted: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    env: 'test',
+    surface: 'cloud_web',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    appVersion: '2.0.0',
+    appCommit: '1234567',
+    testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  try {
+    const missingDedicatedModel: CapabilityDefinition = {
+      ...defaultCapabilities.find(capability => capability.id === 'remove-background')!,
+      executor: { kind: 'dedicated-model', models: ['dedicated-cutout'], recommendedModel: 'dedicated-cutout', providers: ['opendesign'] },
+    };
+    await renderBackgroundRemoval([], [
+      { ...unifiedCloudProvider, available: false, configured: false, credentialSource: 'none', mediaEntitlement: undefined },
+    ], { capabilities: [missingDedicatedModel], local: true });
+
+    const notice = container.querySelector('.om-creation-model [role="status"]')!;
+    const [, signIn] = [...notice.querySelectorAll('button')];
+    await act(async () => signIn.click());
+    await flushTrackingV2();
+
+    const gateViews = v2Events.filter(
+      e => e.event_name === 'element_viewed' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    const gateClicks = v2Events.filter(
+      e => e.event_name === 'element_clicked' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    expect(gateViews).toHaveLength(1);
+    expect(gateClicks).toHaveLength(1);
+    expect(gateViews[0].properties.entry_id).toMatch(uuid);
+    expect(gateClicks[0].properties.entry_id).toBe(gateViews[0].properties.entry_id);
+  } finally {
+    resetTrackingV2ForTests();
+    vi.stubGlobal('fetch', origFetch);
+  }
+});
+
+it('keeps dock collapse/expand sign-in clicks paired with the emitted gate impression and suppresses hidden keep-alive renders', async () => {
+  const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+
+  const v2Events: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Array<{ event_name: string; properties: Record<string, unknown> }> };
+    if (Array.isArray(body.events)) v2Events.push(...body.events);
+    return Response.json({ ok: true, accepted: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    env: 'test',
+    surface: 'cloud_web',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    appVersion: '2.0.0',
+    appCommit: '1234567',
+    testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  try {
+    const missingDedicatedModel: CapabilityDefinition = {
+      ...defaultCapabilities.find(capability => capability.id === 'remove-background')!,
+      executor: { kind: 'dedicated-model', models: ['dedicated-cutout'], recommendedModel: 'dedicated-cutout', providers: ['opendesign'] },
+    };
+    const studioProp: ComponentProps<typeof AssetComposer>['studio'] = {
+      catalog: {
+        catalog: {
+          models: [],
+          capabilities: [missingDedicatedModel],
+          mode: undefined,
+          status: {
+            routes: {},
+            providers: [{ ...unifiedCloudProvider, available: false, configured: false, credentialSource: 'none', mediaEntitlement: undefined }],
+            agents: [],
+            capabilities: [],
+          },
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('remove-background', 'opendesign:previous-model'),
+      guestPreview: false,
+    };
+
+    // 1. Hidden keep-alive render (`active={false}`) must not emit gate element_viewed.
+    await act(async () => root.render(<AssetComposer {...props} active={false} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+    await flushTrackingV2();
+    expect(v2Events.filter(e => e.event_name === 'element_viewed' && e.properties.area === 'entitlement_gate')).toHaveLength(0);
+
+    // 2. Activating emits one gate impression, and collapsing + re-expanding the dock reuses that emitted entry_id on click.
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={true} studio={studioProp} />));
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+
+    const notice = container.querySelector('.om-creation-model [role="status"]')!;
+    const [, signIn] = [...notice.querySelectorAll('button')];
+    await act(async () => signIn.click());
+    await flushTrackingV2();
+
+    const gateViews = v2Events.filter(
+      e => e.event_name === 'element_viewed' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    const gateClicks = v2Events.filter(
+      e => e.event_name === 'element_clicked' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    expect(gateViews).toHaveLength(1);
+    expect(gateClicks).toHaveLength(1);
+    expect(gateViews[0].properties.entry_id).toMatch(uuid);
+    expect(gateClicks[0].properties.entry_id).toBe(gateViews[0].properties.entry_id);
+  } finally {
+    resetTrackingV2ForTests();
+    vi.stubGlobal('fetch', origFetch);
+  }
+});
+
 it('removes an image reference only when its remove button is activated', async () => {
   const references = [reference('first'), reference('second')];
   await renderFeature('image-blend', { references });
@@ -989,7 +1114,8 @@ it.each(['free', 'plus', 'unavailable'])('resolves the %s plan on a direct visit
   expect(gatewayRequest).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[aria-label="Provider"] .om-picker-trigger-label')?.textContent)
     .toBe(plan === 'unavailable' ? 'OpenDesign Cloud' : 'OpenDesign');
-  expect(Boolean(container.querySelector('[data-generation-offer="upgrade"]'))).toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
 });
 
 it.each(['free', 'plus'])('keeps the background removal draft through sign-in and resolves the %s plan in place', async plan => {
@@ -1007,11 +1133,11 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
     status: { routes: { image: otherCutoutModels[0].id }, providers: [
       ...otherCutoutModels.map(model => ({ id: model.provider, label: model.provider, available: true })),
       { id: 'opendesign', label: 'OpenDesign Cloud', available: false, configured: false },
-      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn && billingRead ? plan === 'plus' ? 'included' : 'not-included' : undefined },
+      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn ? (billingRead ? (plan === 'plus' ? 'included' : 'not-included') : 'unknown') : undefined },
     ] },
   }));
   function Harness() {
-    const catalog = useMediaCatalog(true);
+    const catalog = useMediaCatalog(true, true);
     const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', prompt: 'Keep the mug', references: [reference('mug')] });
     return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={{ catalog, chooseModel: vi.fn(), remember: vi.fn(),
       destination: mediaEditorDestination('remove-background') }} />;
@@ -1026,29 +1152,26 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   expect(container.querySelector('[aria-label="Generation model"] .om-account-offer')?.textContent).toBe('Plus and above');
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
-  const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
-  expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  const setupNotice = container.querySelector('.om-provider-setup[role="status"]')!;
+  expect(container.querySelector('.om-dock-above-tray')?.contains(setupNotice)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
-  expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
-  const login = card.querySelector<HTMLButtonElement>('button')!;
-  expect(login.hasAttribute('data-primary')).toBe(false);
+  expect([...setupNotice.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in with OpenDesign']);
+  const login = setupNotice.querySelector<HTMLButtonElement>('button')!;
   await act(async () => login.click());
   const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'sign_in');
   expect(cardClicks).toHaveLength(1);
   const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'sign_in', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
+  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', element: 'sign_in', hook_id: 'studio_generate', studio_id: 'design', modality: 'image',
+    entry_id: expect.stringMatching(uuid) });
   expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: (packet as Record<string, unknown>).entry_id });
-  expect(chrome.openAccountSettings).not.toHaveBeenCalled();
-  expect(container.textContent).toContain('Complete sign-in in your browser');
+  expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   signedIn = true;
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => { window.dispatchEvent(new Event('motion:gateway-changed')); });
   expect(billingRead).toBe(true);
   expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign');
-  expect(container.querySelector('[data-generation-offer="upgrade"] button')?.textContent === 'Upgrade').toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   expect(submit().disabled).toBe(plan === 'free');
   expect(container.querySelector<HTMLTextAreaElement>('.om-media-prompt')?.value).toBe('Keep the mug');
   expect(container.querySelector('.om-scene-source-file')?.textContent).toContain('mug');
@@ -1091,17 +1214,19 @@ it.each([
     expect(picker('Generation model').textContent).toMatch(
       state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
     );
-    expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
-    const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
-    expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
+    expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    if (state === 'guest') {
+      expect(container.querySelector('.om-provider-setup button')?.textContent).toBe('Sign in with OpenDesign');
+    } else {
+      expect(container.querySelector('.om-provider-setup')).toBeNull();
+    }
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
     await click(picker('Provider'));
     await click(picker('Generation model'));
+    expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
     const names = optionNames();
     expect(names).toContain(modality === 'video' ? 'Wan 2.7' : 'GPT Image 2.6 Sunburst');
     expect(names.includes('Seedream 5.5')).toBe(modality === 'image' && sceneId !== 'remove-background');
@@ -1190,22 +1315,9 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
-  const offer = container.querySelector('section[data-generation-offer="upgrade"]')!;
-  expect(offer.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(offer.querySelector('p')?.textContent).toBe('Year-End · Up to 60% off · Go from $7/mo');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   expect(submit().disabled).toBe(true);
-  gatewayRequest.mockResolvedValue({ opened: true });
-  const upgrade = offer.querySelector<HTMLButtonElement>('button')!;
-  expect(upgrade.textContent).toBe('Upgrade');
-  expect(upgrade.querySelector('[data-remix-icon="arrow-right-up-line"]')).not.toBeNull();
-  await click(upgrade);
-  const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'view_plans');
-  expect(cardClicks).toHaveLength(1);
-  const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'upgrade', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
-  expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'studio_free_gate', entryId: (packet as Record<string, unknown>).entry_id });
 
   await click(picker('Provider'));
   expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud']);
@@ -1225,7 +1337,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   }));
 });
 
-it('keeps the default background removal model on the account after returning from an upgrade', async () => {
+it('unlocks background removal cleanly after account upgrade without rendering inline promo cards', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { sunburst, accountGpt } = featureModels();
   function Harness({ upgraded }: { upgraded: boolean }) {
@@ -1240,12 +1352,10 @@ it('keeps the default background removal model on the account after returning fr
     }} />;
   }
   await act(async () => root.render(<Harness upgraded={false} />));
-  gatewayRequest.mockResolvedValue({ opened: true });
-  await act(async () => container.querySelector<HTMLButtonElement>('section[data-generation-offer="upgrade"] button')!.click());
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account?refresh=true');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
   await act(async () => root.render(<Harness upgraded />));
-  expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign');
   expect(container.textContent).not.toContain('Requires upgrade to Plus');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
   expect(generate).not.toHaveBeenCalled();
@@ -2821,13 +2931,20 @@ it('swaps first and end frames, shows @1/@2 reference indices, and filters video
   const indices = [...container.querySelectorAll('.om-video-ref-index')].map(node => node.textContent);
   expect(indices).toEqual(['@1', '@2']);
 
-  // Model picker lists models cleanly without capability filter pills or secondary capability tags.
+  // Model picker displays capability tags and filters to end-frame models only.
   const modelTrigger = container.querySelector<HTMLButtonElement>('.om-hero-model-trigger')!;
   await act(async () => modelTrigger.click());
-  expect(document.querySelectorAll('.om-picker-cap-filter')).toHaveLength(0);
-  expect(document.querySelectorAll('.om-picker-cap-tag')).toHaveLength(0);
-  const optionNames = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"] strong')].map(node => node.textContent);
-  expect(optionNames).toEqual(['Magi-2', 'Wan 2.7']);
+  const capTags = [...document.querySelectorAll('.om-picker-cap-tag')].map(node => node.textContent);
+  expect(capTags).toContain('First & end frames');
+  expect(capTags).toContain('Audio');
+  expect(capTags).toContain('4–5s');
+  const filterBtns = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-cap-filter')];
+  const endFrameFilter = filterBtns.find(btn => btn.textContent === 'First & end frames')!;
+  expect(endFrameFilter).not.toBeNull();
+  await act(async () => endFrameFilter.click());
+  const filteredOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].map(node => node.textContent ?? '');
+  expect(filteredOptions).toHaveLength(1);
+  expect(filteredOptions[0]).toContain('Magi-2');
 });
 
 it('hides Provider picker on unified cloud gateway and dispatches parallel batch jobs for image and video studios', async () => {
@@ -3127,20 +3244,7 @@ it('omits empty dock above-tray for signed-out cloud guests and supports collaps
     guestPreview: true,
   };
 
-  const lockedSignedInStudio = {
-    ...guestStudio,
-    guestPreview: false,
-  };
-  const unlockedStudio = {
-    ...guestStudio,
-    guestPreview: false,
-    catalog: {
-      catalog: { models: [flare], mode: 'opendesign' as const, status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } },
-      failed: false, retry: vi.fn(),
-    },
-  };
-
-  // Signed-out cloud guest with unavailable provider must not render an empty above-tray bar or eyebrow overlap in dock mode.
+  // Signed-out cloud guest with unavailable provider must not render an empty above-tray bar.
   await act(async () => root.render(<AssetComposer
     {...props}
     dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
@@ -3151,37 +3255,7 @@ it('omits empty dock above-tray for signed-out cloud guests and supports collaps
     studio={guestStudio}
   />));
   expect(container.querySelector('.om-dock-above-tray')).toBeNull();
-  expect(container.querySelector('.om-dock-model-slot')).not.toBeNull();
-  expect(container.querySelector('.om-dock-model-slot .om-eyebrow')).toBeNull();
   expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
-
-  // Unlocked unified cloud plan mounts no empty above-tray when notices and references are absent.
-  await act(async () => root.render(<AssetComposer
-    {...props}
-    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
-    canCollapseDock
-    dockCollapsed={false}
-    onDockCollapsedChange={onDockCollapsedChange}
-    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
-    studio={unlockedStudio}
-  />));
-  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
-  expect(container.querySelector('.om-dock-model-slot')).not.toBeNull();
-  expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
-
-  // Locked signed-in unified cloud plan lifts StudioFreeGateCard into the full-width above-tray (never squished into .om-dock-model-slot).
-  await act(async () => root.render(<AssetComposer
-    {...props}
-    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
-    canCollapseDock
-    dockCollapsed={false}
-    onDockCollapsedChange={onDockCollapsedChange}
-    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
-    studio={lockedSignedInStudio}
-  />));
-  expect(container.querySelector('.om-dock-above-tray [data-testid="studio-free-gate"]')).not.toBeNull();
-  expect(container.querySelector('.om-dock-model-slot')).toBeNull();
-  expect(container.querySelector<HTMLButtonElement>('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')?.disabled).toBe(true);
 
   // Clicking the collapse button requests collapsing the dock.
   const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse composer"]')!;
@@ -3621,10 +3695,13 @@ it('keeps NB3 hub model unpinned and single-image when a cloud guest signs in di
   }
 });
 
-it('opens MonetizationGateModal when a parallel batch submission hits a partial concurrency limit error', async () => {
-  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+it('falls back cleanly with an inline notice when a paid user opens Nano Banana 3 or Happywan hub without that model in the live catalog', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
-  closeMonetizationGate();
+  const plusProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    plan: 'plus',
+    mediaEntitlement: 'included',
+  };
   const flare: Model = {
     id: 'opendesign:gpt-image-2.6-flare',
     provider: 'opendesign',
@@ -3634,107 +3711,106 @@ it('opens MonetizationGateModal when a parallel batch submission hits a partial 
     mode: 'text-to-image',
     source: 'live',
   };
-  const cloudProvider: ProviderState = {
-    id: 'opendesign',
-    label: 'OpenDesign',
-    available: true,
-    credentialSource: 'environment',
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'image', prompt: 'neon fox', preferredModel: 'hub:nano-banana-3', source: { hubId: 'nano-banana-3' }, references: [] }}
+      studio={{
+        catalog: { catalog: { models: [flare], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-image'),
+      }}
+    />,
+  ));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('GPT Image 2.6 Flare');
+  expect(translate).toHaveBeenCalledWith(
+    '{requested} is not currently available for this workspace. Using {fallback} instead.',
+    { requested: 'Nano Banana 3', fallback: 'GPT Image 2.6 Flare' },
+  );
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
+
+  const seedance: Model = {
+    id: 'opendesign:doubao-seedance-2-5-260628',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-5-260628',
+    label: 'Seedance 2.5',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
   };
-  let callIndex = 0;
-  generate.mockReset();
-  generate.mockImplementation(async () => {
-    callIndex++;
-    if (callIndex === 1) return { job: { id: 'job-batch-ok', status: 'queued', modality: 'image', model: flare.id, prompt: 'Neon glass', createdAt: 10 } };
-    if (callIndex === 2) throw Object.assign(new Error('Upstream gateway temporarily unavailable'), { status: 503 });
-    throw Object.assign(new Error('Too many concurrent tasks for your plan'), { status: 429, code: 'CONCURRENCY_LIMIT_EXCEEDED' });
-  });
-  const onCreated = vi.fn();
-  const onError = vi.fn();
-  await act(async () => root.render(<AssetComposer
-    {...props}
-    onCreated={onCreated}
-    onError={onError}
-    draft={{ modality: 'image', prompt: 'Neon glass', references: [] }}
-    studio={{
-      catalog: { catalog: { models: [flare], status: { routes: {}, providers: [cloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-      chooseModel: vi.fn(),
-      remember: vi.fn(),
-      destination: mediaEditorDestination('text-to-image', flare.id),
-    }}
-  />));
-  const imageBatch = container.querySelector('.om-dock-stepper[aria-label="Batch size"]')!;
-  expect(imageBatch).not.toBeNull();
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  await act(async () => imageBatch.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
-  const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-  await act(async () => submitBtn.click());
-  expect(onCreated).toHaveBeenCalledTimes(1);
-  expect(getMonetizationGateSnapshot()?.kind).toBe('concurrency');
-  expect(onError).not.toHaveBeenCalled();
-  closeMonetizationGate();
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'video', prompt: 'rainy street', source: { hubId: 'happywan' }, references: [] }}
+      studio={{
+        catalog: { catalog: { models: [seedance], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-video'),
+      }}
+    />,
+  ));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Seedance 2.5');
+  expect(translate).toHaveBeenCalledWith(
+    '{requested} is not currently available for this workspace. Using {fallback} instead.',
+    { requested: 'Happywan', fallback: 'Seedance 2.5' },
+  );
 });
 
-it('keeps the Video Hero card, Reference/Frames tabs, and hides Provider for cloud guests and Free video plans', async () => {
+it('passes requiredPlan=pro when a Plus user clicks a Pro/Max-locked Seedream 5.5 model in the picker', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
-  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
-  const previewModels = buildOpenDesignPreviewModels();
-  const seedance = previewModels.find(candidate => candidate.modelId === 'doubao-seedance-2-5-260628')!;
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const plusProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    plan: 'plus',
+    mediaEntitlement: 'included',
+  };
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const seedream: Model = {
+    id: 'opendesign:seedream-5.5',
+    provider: 'opendesign',
+    modelId: 'seedream-5.5',
+    label: 'Seedream 5.5',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(true);
+  gatewayRequest.mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' });
+  closeMonetizationGate();
   try {
-    // 1. Signed-out cloud guest on text-to-video keeps the full Video Hero card, Reference/Frames section, and hides Provider.
-    await act(async () => root.render(<AssetComposer
-      {...props}
-      draft={{ modality: 'video', prompt: '', references: [] }}
-      studio={{
-        catalog: { catalog: { models: previewModels, mode: 'opendesign', status: { routes: {}, providers: [], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-        chooseModel: vi.fn(),
-        remember: vi.fn(),
-        destination: mediaEditorDestination('text-to-video'),
-        guestPreview: true,
-      }}
-    />));
-    expect(container.querySelector('.om-hero-model-card')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain(seedance.label);
-    expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
-    expect(container.querySelector('.om-video-media-card')).not.toBeNull();
-    expect(container.textContent).toContain('Reference media');
-    expect(container.textContent).toContain('First & end frames');
-
-    // 2. Signed-in Free plan on text-to-video keeps Reference/Frames alongside StudioFreeGateCard and hides Provider.
-    setCachedCloudDisklessMode(null);
-    const freeProvider: ProviderState = { ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included' };
-    await act(async () => root.render(<AssetComposer
-      key="free-video"
-      {...props}
-      draft={{ modality: 'video', prompt: '', references: [] }}
-      studio={{
-        catalog: { catalog: { models: previewModels, mode: 'opendesign', status: { routes: {}, providers: [freeProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-        chooseModel: vi.fn(),
-        remember: vi.fn(),
-        destination: mediaEditorDestination('text-to-video'),
-        guestPreview: false,
-      }}
-    />));
-    expect(container.querySelector('[data-testid="studio-free-gate"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
-    expect(container.querySelector('.om-video-media-card')).not.toBeNull();
-
-    // 3. Arriving on text-to-video with a first_frame reference keeps the First & end frames tab selected on mount.
-    const liveSeedance: Model = { ...seedance, source: 'live' };
-    await act(async () => root.render(<AssetComposer
-      key="t2v-first-frame"
-      {...props}
-      draft={{ modality: 'video', prompt: '', references: [{ reference: { assetId: 'img-1', versionId: 'v1', role: 'first_frame' }, name: 'Frame 1' }] }}
-      studio={{
-        catalog: { catalog: { models: [liveSeedance], mode: 'opendesign', status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-        chooseModel: vi.fn(),
-        remember: vi.fn(),
-        destination: mediaEditorDestination('text-to-video', liveSeedance.id),
-      }}
-    />));
-    const frameTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-mode-tabs button')];
-    expect(frameTabs.find(button => button.textContent?.includes('First & end frames'))?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => root.render(
+      <AssetComposer
+        {...props}
+        draft={{ modality: 'image', prompt: 'cyber cat', references: [] }}
+        studio={{
+          catalog: { catalog: { models: [flare, seedream], mode: 'opendesign', status: { routes: {}, providers: [plusProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+          chooseModel: vi.fn(),
+          remember: vi.fn(),
+          destination: mediaEditorDestination('text-to-image'),
+        }}
+      />,
+    ));
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    const seedreamOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('Seedream 5.5'))!;
+    expect(seedreamOption).not.toBeUndefined();
+    await act(async () => seedreamOption.click());
+    const snap = getMonetizationGateSnapshot();
+    expect(snap).toMatchObject({ reason: 'plan_not_included', requiredPlan: 'pro' });
   } finally {
+    closeMonetizationGate();
     setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
   }
 });

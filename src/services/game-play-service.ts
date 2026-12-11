@@ -790,6 +790,22 @@ export class GamePlayService {
     return { source, entry };
   }
 
+  async resolveAuthorizedPlayKind(input: {
+    gameId: string;
+    auth: AuthContext | null;
+    revision?: string;
+    previewToken?: GamePreviewTokenPayload | null;
+  }): Promise<GamePlayKind> {
+    const gameId = normalizeGameId(input.gameId);
+    const { entry } = await this.resolveAuthorizedEntry(gameId, {
+      auth: input.auth,
+      preferredKind: input.previewToken?.kind,
+      revision: input.previewToken?.rev ?? input.revision,
+      previewToken: input.previewToken,
+    });
+    return entry.kind;
+  }
+
   async resolvePreviewUrl(input: {
     auth: AuthContext | null;
     gameId: string;
@@ -970,7 +986,7 @@ export class GamePlayService {
       `worker-src 'none'`,
       `object-src 'none'`,
       `base-uri 'none'`,
-      `frame-ancestors 'self' ${this.appOrigin}`,
+      `frame-ancestors ${this.appOrigin}`,
     ].join('; ');
 
     const cacheControl = isEntry || resolved.entry.kind === 'project' ? 'no-store' : 'private, max-age=300';
@@ -1062,8 +1078,9 @@ export class GamePlayService {
 }
 
 export function buildStartupFailureResponse(appOrigin: string, status = 503): ServedGamePlayResponse {
+  const safeAppOrigin = JSON.stringify(appOrigin).replace(/</g, '\\u003c');
   const body = Buffer.from(
-    `<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`,
+    `<script>parent.postMessage({type:'opengame:startup',state:'failed'}, ${safeAppOrigin})</script>`,
     'utf8',
   );
   return {
@@ -1076,7 +1093,7 @@ export function buildStartupFailureResponse(appOrigin: string, status = 503): Se
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
-      'Content-Security-Policy': `default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors 'self' ${appOrigin}`,
+      'Content-Security-Policy': `default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors ${appOrigin}`,
     },
   };
 }

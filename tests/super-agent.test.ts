@@ -54,7 +54,7 @@ import { AgentConnectionClosedError, AssetAgentRpc } from '../gateway/asset-chat
 import { buildSuperAgentHandoff } from '../shared/capability-hub.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 import { transport } from './http.ts';
 import { applyChatPatch } from '../shared/super-agent-stream.ts';
 
@@ -136,10 +136,17 @@ test('Super Agent uses distinct task icons for design scenarios, media, and stan
     artifacts: [{ id: 'report', kind: 'design-project', title: 'Report', scenario: 'document', createdAt: 1, updatedAt: 1 }],
     messages: [{ ...firstPrompt, contextTags: [{ kind: 'mode', label: 'Research', icon: 'book-open-line' }] }],
   }), 'book-open-line');
+  // Standalone audio presentation stays audio instead of hijacking to game via prompt regex.
   assert.equal(icon({
     intent: 'audio',
     artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
     messages: [{ id: 'u-game', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
+  }), 'music-2-line');
+  // Explicit game intent stays grounded while supporting audio lands before the game project.
+  assert.equal(icon({
+    intent: 'game',
+    artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
+    messages: [{ id: 'u-game-grounded', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
   }), 'gamepad-line');
   assert.equal(icon({
     intent: 'image',
@@ -724,6 +731,10 @@ test('HTTP /motion-api/super-agent/* routes serve resources, CRUD chats, SSE ini
   const delRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
   assert.equal(delRes.status, 200);
   assert.equal((await req(`/motion-api/super-agent/chats/${created.id}`)).status, 404);
+  const delAgainRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
+  assert.equal(delAgainRes.status, 404);
+  const delUnknownUuidRes = await req('/motion-api/super-agent/chats/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
+  assert.equal(delUnknownUuidRes.status, 404);
 
   // Standalone preview browser & preview annotation endpoints work without an active chat
   const browserReq = transport(store, { runtimeRoot: pluginRoot });
@@ -789,16 +800,12 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
         }),
       });
       // Wait for approval gate to appear
-      for (let i = 0; i < 60; i++) {
-        const current = await service.get(chat.id);
-        if (current.approvals.length > 0) {
-          approvalObserved = true;
-          assert.equal(current.state, 'waiting');
-          assert.equal(generationExecuted, false);
-          await service.answer(chat.id, current.approvals[0].id, true);
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, 15));
+      const current = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
+      if (current.approvals.length > 0) {
+        approvalObserved = true;
+        assert.equal(current.state, 'waiting');
+        assert.equal(generationExecuted, false);
+        await service.answer(chat.id, current.approvals[0].id, true);
       }
       const res = await callPromise;
       const body = await res.json() as any;
@@ -816,12 +823,7 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(approvalObserved, true);
   assert.equal(generationExecuted, true);
   assert.equal(done.state, 'idle');
@@ -1113,13 +1115,7 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.equal(done.intent, 'game');
   assert.equal(done.title, 'Star Drifter 99');
@@ -1169,8 +1165,8 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
   assert.equal(clearedArtifact?.scenario, 'landscape');
   assert.equal(clearedArtifact?.subtitle, 'shooter · Game Studio');
 
-  assert.match(SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
-  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
+  assert.match(SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
+  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
 
   await service.close();
 }));
@@ -1339,13 +1335,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn1 = await serviceRef.get(chatIdA);
+  const afterTurn1 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn1.state, 'idle');
   assert.equal((await gameProjectsFor(store.directory).get(gameIdA)).status, 'building');
   assert.equal(afterTurn1.artifacts.length, 1);
@@ -1369,13 +1359,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn2 = await serviceRef.get(chatIdA);
+  const afterTurn2 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn2.state, 'idle');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_code_still_building')?.phase, 'building');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_meta_still_building')?.phase, 'building');
@@ -1459,12 +1443,7 @@ test('game generation opens the waiting stage without delivering starter files a
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceB.get(chatB.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneB = await serviceB.get(chatB.id);
+  const doneB = await pollUntil(() => serviceB.get(chatB.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneB.state, 'idle');
   assert.equal(doneB.activeArtifactId, `game:${gameIdB}`);
   const autoPresented = doneB.artifacts.find(item => item.id === `game:${gameIdB}`);
@@ -1576,13 +1555,7 @@ test('built-in template zero-rebuild delivery presents game artifact immediately
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.deepEqual(toolCalls, ['present_artifact', 'set_status']);
   assert.equal((await games.get(remixed.game.id)).status, 'ready');
@@ -1731,11 +1704,7 @@ test('extractLocalDevServerUrl, annotation image persistence, and lean Coding pr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
+  await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
   assert.ok(capturedPrompt.includes('<openmotion-browser-annotations>'));
   assert.ok(capturedPrompt.includes('button.cta'));
@@ -1841,12 +1810,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await claudeService.get(claudeChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneClaude = await claudeService.get(claudeChat.id);
+  const doneClaude = await pollUntil(() => claudeService.get(claudeChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneClaude.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5174/'), true);
   await claudeService.close();
 
@@ -1890,12 +1854,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await codexService.get(codexChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneCodex = await codexService.get(codexChat.id);
+  const doneCodex = await pollUntil(() => codexService.get(codexChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneCodex.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5175/'), true);
 
   const gameChat = await codexService.create({ engine: 'codex', intent: 'game', permissionMode: 'auto' });
@@ -1903,11 +1862,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    if ((await codexService.get(gameChat.id)).state === 'idle') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneGame = await codexService.get(gameChat.id);
+  const doneGame = await pollUntil(() => codexService.get(gameChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneGame.state, 'idle');
   assert.equal(doneGame.artifacts.some(a => a.kind === 'web'), false);
   await codexService.close();
@@ -1951,12 +1906,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4188',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await readOnlyClaudeService.get(codingInspectChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneInspect = await readOnlyClaudeService.get(codingInspectChat.id);
+  const doneInspect = await pollUntil(() => readOnlyClaudeService.get(codingInspectChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneInspect.artifacts.some(a => a.kind === 'web'), false);
   await readOnlyClaudeService.close();
 }));
@@ -2675,7 +2625,7 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
       mode: 'game',
       contextTags: [
         { kind: 'mode', label: 'Game', icon: 'gamepad-line', tone: 'agent' },
-        { kind: 'param', label: 'Casual' },
+        { kind: 'param', label: 'Casual', source: 'explicit', optionKey: 'gameGenre' },
         { kind: 'param', label: '9:16' },
         { kind: 'param', label: 'Single player' },
       ],
@@ -2683,27 +2633,22 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
     { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
   );
 
-  let waitingSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && waitingSnap.approvals.length === 0; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    waitingSnap = await service.get(chat.id);
-  }
+  const waitingSnap = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
   assert.equal(waitingSnap.approvals.length, 1);
   assert.equal(waitingSnap.approvals[0].target, 'bgm.wav');
   assert.equal(waitingSnap.messages[0].text, '我想做一个2024小游戏');
   assert.equal(waitingSnap.messages[0].text.includes('openmotion-game'), false);
   assert.deepEqual(waitingSnap.messages[0].contextTags?.map(tag => tag.label), ['Game', 'Casual', '9:16', 'Single player']);
   assert.ok(receivedAgentPrompt.includes('<openmotion-task-instructions>'));
-  assert.ok(receivedAgentPrompt.includes('Mode/Skill: game | Selected parameters: Casual · 9:16 · Single player'));
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].source, 'explicit');
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].optionKey, 'gameGenre');
+  assert.ok(receivedAgentPrompt.includes('<requested_options><option key="gameGenre">Casual</option></requested_options>'));
+  assert.ok(receivedAgentPrompt.includes('<default_options><option key="mode">Game</option><option>9:16</option><option>Single player</option></default_options>'));
   assert.ok(receivedAgentPrompt.includes('openmotion://workflow/game/start'));
 
   // Approve with alwaysAllow=true -> switches chat.permissionMode to 'auto' and auto-approves req #42
   await service.answer(chat.id, waitingSnap.approvals[0].id, true, true);
-  let doneSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && doneSnap.state !== 'idle'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    doneSnap = await service.get(chat.id);
-  }
+  const doneSnap = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneSnap.state, 'idle');
   assert.equal(doneSnap.permissionMode, 'auto');
   assert.deepEqual(decisions, ['accept', 'accept']);
@@ -2884,11 +2829,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
     });
 
     // Wait for the approval triggered ONLY by call 202 (NOT call 201 dryRun)
-    let waiting = await service.get(chat.id);
-    for (let i = 0; i < 80 && waiting.approvals.length === 0; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      waiting = await service.get(chat.id);
-    }
+    const waiting = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
     assert.equal(responses.has(201), true, 'dryRun should finish without waiting for approval');
     assert.equal(scriptRuns, 0, 'script must not execute before generation approval');
     assert.equal(waiting.approvals.length, 1);
@@ -2897,11 +2838,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
 
     await service.answer(chat.id, waiting.approvals[0].id, true);
 
-    let done = await service.get(chat.id);
-    for (let i = 0; i < 100 && done.state !== 'idle'; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      done = await service.get(chat.id);
-    }
+    const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
     assert.equal(done.state, 'idle');
     assert.equal(scriptRuns, 1);
@@ -3270,7 +3207,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   const edited = await service.updateQueuedMessage(chat.id, q1Id, {
     text: 'Edited queued 1',
     attachments: [{ id: 'asset-b', kind: 'asset', title: 'Hero.png' }],
-    contextTags: [{ kind: 'param', label: '16:9' }],
+    contextTags: [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }],
   });
   assert.equal(edited.queuedMessages?.[0]?.text, 'Edited queued 1');
   assert.equal(edited.queuedMessages?.[0]?.attachments?.[0]?.id, 'asset-b');
@@ -3290,7 +3227,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   }, { timeout: 10_000 });
   const editedUserMsg = settled.messages.find(m => m.role === 'user' && m.text === 'Edited queued 1');
   assert.equal(editedUserMsg?.attachments?.[0]?.id, 'asset-b');
-  assert.equal(editedUserMsg?.contextTags?.[0]?.label, '16:9');
+  assert.deepEqual(editedUserMsg?.contextTags, [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }]);
 
   // Verify queue is preserved when a turn fails cleanly or is stopped manually.
   const failChat = await service.create({ engine: 'claude' });
@@ -3377,11 +3314,8 @@ test('SuperAgentConversations awaits closeAndWait() on steer and retries transie
   await turn1Started;
 
   await service.start(chat.id, { requestId: 'req-race-2', text: 'Immediate steer turn', followUpBehavior: 'steer' }, runtime);
-  const done = await service.waitForChat(chat.id);
-  for (let i = 0; i < 40 && done.state === 'running'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  const finalChat = await service.get(chat.id);
+  await service.waitForChat(chat.id);
+  const finalChat = await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   assert.equal(turn1Closed, true);
   assert.equal(resumeSawTurn1Closed, true);
   assert.equal(resumeCalls, 3);
@@ -4577,8 +4511,8 @@ test('Super Agent carries Codex history when reconnecting after a replacement th
   const chat = await service.create({ engine: 'codex', permissionMode: 'auto' });
   const turn = async (requestId: string, text: string) => {
     await service.start(chat.id, { requestId, text }, runtime);
-    let done = await service.waitForChat(chat.id);
-    for (let i = 0; i < 40 && done.state === 'running'; i++) { await new Promise(resolve => setTimeout(resolve, 25)); done = await service.get(chat.id); }
+    await service.waitForChat(chat.id);
+    await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   };
   await turn('req-1', 'Make a stacking game');
   const first = requests.find(r => r.method === 'thread/start')!;
@@ -8266,6 +8200,191 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
   }
 }));
 
+test('a Pilot game whose delivery fails ends its turn unfinished: no starter or preview revision to play (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Missing Script', multiplayer: false, genre: 'casual' }, 'Missing Script');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  // The delivered revision fails validation, so the game stays building.
+  games.promoteIfValid = async (id: string) => games.get(id);
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 unfinished', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Missing Script' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`);
+    assert.equal(stage?.buildPhase, 'building');
+    assert.equal(stage?.playableRevision, undefined, 'the starter kit revision is not a playable delivery');
+
+    // A check that passed mid-turn turns the card into a playable preview of a revision that is never delivered.
+    Object.assign(stage!, { buildPhase: 'playable_preview', playableRevision: '1' });
+    (active.turnArtifactIds ??= new Set()).add(stage!.id);
+    // A version delivered in an earlier turn stays as it was.
+    const earlier = {
+      id: `game:${gameId}@0`, kind: 'game-project', title: 'Missing Script', projectId: gameId, buildPhase: 'ready',
+      playableRevision: '0', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=0`, createdAt: 1, updatedAt: 1,
+    } as (typeof loaded.artifacts)[number];
+    loaded.artifacts.unshift(earlier);
+
+    active.deliveredGameRevisions = new Map([[gameId, '2']]);
+    active.writtenGameCodeIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}@0`, 'ready', '0'],
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=0`);
+    assert.doesNotMatch(cards[1]!.url ?? '', /[?&](?:revision|rev)=/, 'the unfinished card does not pin the starter kit');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('a Pilot turn the user stops leaves its undelivered game unfinished without checking the delivery (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Stopped Build', multiplayer: false, genre: 'casual' }, 'Stopped Build');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-stop', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  let promoted = 0;
+  games.promoteIfValid = async (id: string) => {
+    promoted += 1;
+    return games.get(id);
+  };
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 stopped', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Stopped Build' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`)!;
+    // A check that passed mid-turn turned the card into a playable preview before the user stopped the turn.
+    Object.assign(stage, {
+      buildPhase: 'playable_preview', playableRevision: '2', url: `/motion-api/games/${gameId}/play/index.html?revision=2`,
+    });
+    (active.turnArtifactIds ??= new Set()).add(stage.id);
+    active.mutatedGameIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.doesNotMatch(cards[0]!.url ?? '', /[?&](?:revision|rev)=/, 'the stopped card does not pin an undelivered revision');
+    assert.equal(promoted, 0, 'a stopped turn does not promote its delivery');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('an edit that leaves an already playable game not ready ends with an unfinished card for the turn (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Failed Edit', multiplayer: false, genre: 'casual' }, 'Failed Edit');
+  const gameId = created.game.id;
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  // The edit's delivery failed its check, so the game went back to building.
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-edit', shelfRevision: '1' } as typeof card : card;
+  };
+  games.promoteIfValid = async (id: string) => games.get(id);
+  const scenarios: Array<{ name: string; delivered: string; state: 'idle' | 'cancelled'; expected: Array<[string, string, string | undefined]> }> = [
+    { name: 'checked', delivered: '4', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    { name: 'stopped', delivered: '4', state: 'cancelled', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    // A delivery that names the earlier revision cannot reuse that card: the earlier card stays playable.
+    { name: 'same revision', delivered: '3', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3']] },
+  ];
+  try {
+    for (const scenario of scenarios) {
+      const service = new SuperAgentConversations(store);
+      try {
+        const chat = await service.create({ title: `OPEND-6782 ${scenario.name}`, intent: 'game' });
+        const loaded = (await service.get(chat.id))!;
+        loaded.runtimeId = 'service:pilot';
+        loaded.artifacts.push({
+          id: `game:${gameId}@3`, kind: 'game-project', title: 'Failed Edit', projectId: gameId, buildPhase: 'ready',
+          playableRevision: '3', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=3`, createdAt: 1, updatedAt: 1,
+        } as (typeof loaded.artifacts)[number]);
+        const active: any = {
+          chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+          inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 2, isResume: false,
+          turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+          deliveredGameRevisions: new Map([[gameId, scenario.delivered]]),
+          writtenGameCodeIds: new Set([gameId]),
+          mutatedGameIds: new Set([gameId]),
+        };
+        (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+        if (scenario.state === 'cancelled') await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        else await service.stop(chat.id, undefined, 'idle');
+        const finished = (await service.get(chat.id))!;
+        const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+        assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), scenario.expected, scenario.name);
+        assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=3`, `${scenario.name}: the earlier card keeps its revision`);
+        const unfinished = cards[1];
+        if (unfinished) {
+          assert.equal(unfinished.title, 'Failed Edit', `${scenario.name}: the unfinished card keeps the game title`);
+          assert.doesNotMatch(unfinished.url ?? '', /[?&](?:revision|rev)=/, `${scenario.name}: the unfinished card pins no revision`);
+          assert.equal(finished.activeArtifactId, unfinished.id, `${scenario.name}: the unfinished card is the one shown`);
+        }
+      } finally {
+        await service.close();
+      }
+    }
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+  }
+}));
+
 test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and 3D assets neutral while preserving domain-owned resources', () => {
   const genericSkillHandoff = buildSuperAgentHandoff({ kind: 'skill', id: 'custom-helper', title: 'Helper' });
   assert.equal(genericSkillHandoff.mode, undefined);
@@ -8333,7 +8452,7 @@ test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and
   assert.equal(asset3dHandoff.mode, undefined);
 });
 
-test('SuperAgentConversations honors text-first precedence for studio priors and downgrades project-less game sessions on standalone media', () => fixture(async store => {
+test('SuperAgentConversations keeps neutral turns regex-free, persists unified clarification guards, and downgrades project-less game sessions on standalone media (OPEND-6880)', () => fixture(async store => {
   const phase1 = new Phase1Service(store);
   const service = new SuperAgentConversations(store, {
     resolve: async engine => `/usr/local/bin/${engine}`,
@@ -8354,17 +8473,50 @@ test('SuperAgentConversations honors text-first precedence for studio priors and
     const doneGreeting = await service.waitForChat(greetingChat.id, AbortSignal.timeout(10_000));
     assert.equal(doneGreeting.intent, 'chat');
 
-    // 2) Explicit image prompt sent from Game Studio resolves to "image".
-    const imageChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    // 2) Neutral super-agent cross-modality and bugfix prompts never get hijacked by regex into game/coding.
+    const promoChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
     await service.start(
-      imageChat.id,
-      { requestId: 'req-image-1', mode: 'game', text: '帮我生成一张猫的图片' },
+      promoChat.id,
+      { requestId: 'req-promo-1', text: '帮我做一个游戏宣传片', supportsChoiceCard: true },
       { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
     );
-    const doneImage = await service.waitForChat(imageChat.id, AbortSignal.timeout(10_000));
-    assert.equal(doneImage.intent, 'image');
+    const donePromo = await service.waitForChat(promoChat.id, AbortSignal.timeout(10_000));
+    assert.equal(donePromo.intent, 'chat');
+    assert.equal(donePromo.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(donePromo.messages[0]?.clarification, undefined);
 
-    // 3) Ambiguous brief in Game Studio keeps "game" prior, then downgrades to "image" if only a standalone image artifact lands.
+    const bugfixChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      bugfixChat.id,
+      { requestId: 'req-bugfix-1', text: '修复小游戏里的报错，改 game.js bug', supportsChoiceCard: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneBugfix = await service.waitForChat(bugfixChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneBugfix.intent, 'chat');
+    assert.equal(doneBugfix.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(doneBugfix.messages[0]?.clarification, undefined);
+
+    // 3) failFastOnApproval persists clarification='forbid', while non-card blank turn persists 'no_card'.
+    const failFastChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      failFastChat.id,
+      { requestId: 'req-ff-1', text: '围棋文化介绍 PPT', supportsChoiceCard: true, failFastOnApproval: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneFailFast = await service.waitForChat(failFastChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneFailFast.messages[0]?.interactionTrack, 'direct');
+    assert.equal(doneFailFast.messages[0]?.clarification, 'forbid');
+
+    const noCardChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      noCardChat.id,
+      { requestId: 'req-nocard-1', text: '围棋文化介绍 PPT' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneNoCard = await service.waitForChat(noCardChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneNoCard.messages[0]?.clarification, 'no_card');
+
+    // 4) Ambiguous brief in Game Studio keeps "game" prior before delivery, then downgrades to "image" once a standalone image artifact lands.
     const ambiguousChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
     await service.start(
       ambiguousChat.id,

@@ -5161,7 +5161,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
       assert.equal(body.code, 'PREVIEW_ORIGIN_ISOLATED');
       assert.equal(
         res.headers.get('content-security-policy'),
-        "frame-ancestors 'self' https://motion.example.test;",
+        'frame-ancestors https://motion.example.test;',
       );
       assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
       assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -5186,7 +5186,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
     assert.equal(viaQuery.status, 200);
     assert.equal(
       viaQuery.headers.get('content-security-policy'),
-      "frame-ancestors 'self' https://motion.example.test;",
+      'frame-ancestors https://motion.example.test;',
     );
     assert.equal(viaQuery.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(viaQuery.headers.get('x-content-type-options'), 'nosniff');
@@ -5529,7 +5529,8 @@ describe('Cloud API Entrypoint — Cloud game play isolated preview gate', () =>
       assert.equal(playRes.headers.get('referrer-policy'), 'no-referrer');
       const csp = playRes.headers.get('content-security-policy') ?? '';
       assert.match(csp, /sandbox [^;]*allow-same-origin/);
-      assert.match(csp, /frame-ancestors 'self' https:\/\/motion\.example\.test/);
+      assert.match(csp, /frame-ancestors https:\/\/motion\.example\.test(?:;|$)/);
+      assert.doesNotMatch(csp, /frame-ancestors [^;]*'self'/);
       assert.match(await playRes.text(), /Cloud Preview Template/);
 
       // Relative subresources inherit the path-embedded token and stay cookie-less.
@@ -7577,7 +7578,11 @@ describe('Cloud game publication', () => {
       assert.equal(await (await f.request(url)).text(), sharedHtml('old'));
       const query = '?revision=' + publication.sourceRevision;
       assert.deepEqual((await (await f.request(base + '/files' + query, { headers: f.headers })).json()).files.length, 2);
-      assert.equal(await (await f.request(base + '/play/index.html' + query, { headers: f.headers })).text(), 'old');
+      const playRev = await f.request(base + '/play/index.html' + query, { headers: f.headers });
+      assert.equal(playRev.status, 302);
+      const playRevLocation = playRev.headers.get('Location')!;
+      assert.equal(playRevLocation, `${base}/play/.revision/${encodeURIComponent(publication.sourceRevision)}/index.html`);
+      assert.equal(await (await f.request(playRevLocation, { headers: f.headers })).text(), 'old');
       const archive = await f.request(base + '/export' + query, { headers: f.headers });
       assert.equal(archive.headers.get('content-type'), 'application/zip');
       const bytes = Buffer.from(await archive.arrayBuffer());

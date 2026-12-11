@@ -19,7 +19,7 @@ import { resolveAuthClientAppRaw, type AuthContext } from '../../contracts/auth.
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
-import { getMimeType } from '../../studio/etag.ts';
+import { fileContentVersion, getMimeType } from '../../studio/etag.ts';
 import type { MotionWebPublishService } from '../../services/motion-web-publish.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
@@ -28,6 +28,31 @@ import { NO_STORE_HEADERS } from '../../../shared/http-header.ts';
 
 /** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
 const SHARE_NO_STORE_HEADERS = NO_STORE_HEADERS;
+
+/**
+ * Bounded public/edge caching for immutable frozen game shares (OPEND-6387).
+ * Allows Cloudflare edge cache hits under burst traffic while capping the
+ * post-revocation edge TTL window to 60 seconds (plus SWR).
+ */
+export const GAME_SHARE_CACHE_HEADERS = {
+  'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+  'CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+  'Cloudflare-CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+} as const;
+
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === '*') return true;
+  const normalizedTarget = etag.startsWith('W/') ? etag.slice(2) : etag;
+  for (const candidate of trimmed.split(',')) {
+    const token = candidate.trim();
+    if (!token) continue;
+    const normalizedCandidate = token.startsWith('W/') ? token.slice(2) : token;
+    if (normalizedCandidate === normalizedTarget) return true;
+  }
+  return false;
+}
 
 function parseQualityHeader(header: string): Array<{ value: string; q: number; index: number }> {
   return header
@@ -259,8 +284,8 @@ export function gameFileRoutes(
   if (auth) router.use('/:id/files', auth).use('/:id/export', auth).use('/:id/compliance-audit', auth).use('/:id/playtests/:file', auth);
   router.get('/:id/files', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));
-    const files = await service.files.list(game, c.req.query('revision'));
-    return c.json({ files }, 200, { 'Cache-Control': 'no-store' });
+    const { files, revision } = await service.files.listWithRevision(game, c.req.query('revision'));
+    return c.json(revision ? { files, revision } : { files }, 200, { 'Cache-Control': 'no-store' });
   });
   router.get('/:id/playtests/:file', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));
@@ -353,10 +378,33 @@ export function gameFileRoutes(
       }
       const mode = url.searchParams.get('bundle') ?? 'default';
       if (mode !== 'default' && mode !== 'es2017') throw new CloudError('INVALID_ARGUMENT', 'Unsupported bundle mode.');
-      const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+      if (typeof service.files.exportWithMeta !== 'function') {
+        const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+        emitGameExport('success');
+        return new Response(new Uint8Array(data), { headers: {
+          'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
+        } });
+      }
+      const { data, etag } = await service.files.exportWithMeta(actor, game, c.req.query('revision'), mode);
+      const cacheHeaders = {
+        'Cache-Control': 'private, max-age=30, must-revalidate',
+        'ETag': etag,
+        'Vary': 'Authorization, Cookie',
+      };
+      const ifNoneMatch = c.req.header('if-none-match');
+      if (ifNoneMatch) {
+        const candidates = ifNoneMatch.split(',').map(tag => tag.trim().replace(/^W\//i, ''));
+        const normalizedEtag = etag.replace(/^W\//i, '');
+        if (candidates.includes('*') || candidates.includes(normalizedEtag)) {
+          emitGameExport('success');
+          return new Response(null, { status: 304, headers: cacheHeaders });
+        }
+      }
       emitGameExport('success');
-      return new Response(data, { headers: {
-        'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      return new Response(new Uint8Array(data), { headers: {
+        ...cacheHeaders,
+        'Content-Type': 'application/zip', 'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
       } });
     } catch (error) {
@@ -675,6 +723,7 @@ export function publicPreviewRoutes(
   service: {
     origin: string;
     readShare(slug: string, name: string): Promise<Buffer>;
+    readShareWithEtag?(slug: string, name: string): Promise<{ data: Buffer; etag?: string }>;
     getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string } | null>;
   },
   appOrigin: string,
@@ -854,8 +903,15 @@ export function publicPreviewRoutes(
     )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
     const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
     let data: Buffer;
+    let precomputedEtag: string | undefined;
     try {
-      data = await service.readShare(slug, name);
+      if (typeof service.readShareWithEtag === 'function') {
+        const result = await service.readShareWithEtag(slug, name);
+        data = result.data;
+        precomputedEtag = result.etag;
+      } else {
+        data = await service.readShare(slug, name);
+      }
     } catch (error) {
       if (
         name === 'index.html'
@@ -868,6 +924,7 @@ export function publicPreviewRoutes(
       throw error;
     }
     const assets = service.origin + prefix;
+    let trackingDegraded = false;
     if (name === 'index.html' && options?.cloudTracking?.isEnabled() && typeof service.getShareTrackingMeta === 'function') {
       let meta: { workId: string; ownerId: string } | null = null;
       try {
@@ -900,6 +957,9 @@ export function publicPreviewRoutes(
             trackUrl: `${assets}__od_track`,
           }),
         );
+        precomputedEtag = undefined;
+      } else {
+        trackingDegraded = true;
       }
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
@@ -912,10 +972,24 @@ export function publicPreviewRoutes(
       ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
+    const cacheableGameShare = kind === 'game' && !trackingDegraded;
+    const cacheHeaders = cacheableGameShare ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
+    const etag = cacheableGameShare ? (precomputedEtag ?? fileContentVersion(data)) : null;
+    const baseHeaders: Record<string, string> = {
+      'Content-Security-Policy': csp,
+      ...cacheHeaders,
+      ...(etag ? { ETag: etag } : {}),
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Origin-Agent-Cluster': '?1',
+    };
+    if (etag && ifNoneMatchMatches(c.req.header('if-none-match'), etag)) {
+      return new Response(null, { status: 304, headers: baseHeaders });
+    }
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, ...SHARE_NO_STORE_HEADERS,
-      'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer', 'Origin-Agent-Cluster': '?1',
+      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name),
+      ...baseHeaders,
     } });
   });
   router.all('*', c => c.notFound());

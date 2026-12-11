@@ -147,7 +147,7 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
       let loginRequested = false;
       let invalidLogin = false;
       const writes = [];
-      let returnTo = routePath + '?od_bf_seen=1';
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
@@ -222,15 +222,9 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         const page = await context.newPage();
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
-        const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
-        const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
-        if (await promo.isVisible()) await promo.click();
+        const homeInputSelector = '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]';
+        const input = home ? page.locator(homeInputSelector).first() : page.locator('.om-sa-composer-editor');
         await input.fill(prompt);
-        // The lazily mounted campaign modal consumes this one-shot fixture flag.
-        // Capture the authentication return URL only after that history update.
-        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
-        const actual = new URL(page.url());
-        returnTo = actual.pathname + actual.search + actual.hash;
         const documentMarker = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
         await cdp.send('Page.enable');
@@ -238,7 +232,9 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         let mainNavigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) fullNavigations++; });
         page.on('framenavigated', frame => { if (frame === page.mainFrame()) mainNavigations++; });
-        const send = () => page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first();
+        const send = () => home
+          ? page.locator('.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]').first()
+          : page.getByRole('button', { name: 'Sign in to send', exact: true }).first();
         await send().click();
         await page.getByRole('button', { name: 'Sign in now', exact: true }).waitFor();
         await assertNotBlank(cdp, routePath + ' outgoing gate');
@@ -258,10 +254,10 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         await assertLoading(cdp, '#root > .motion-loading', routePath + ' returning');
         returnAssets.resolve();
         await input.waitFor({ state: 'visible' });
-        await page.waitForFunction(({ home, prompt }) => {
-          const input = document.querySelector(home ? '.om-home-agent-input' : '.om-sa-composer-editor');
+        await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
+          const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');
           return (home ? input?.value : input?.textContent) === prompt;
-        }, { home, prompt });
+        }, { home, homeInputSelector, prompt });
         await assertNotBlank(cdp, routePath + ' restored');
         assert.notEqual(await page.evaluate(() => window.__documentMarker), documentMarker);
         assert.equal(page.url(), origin + returnTo);

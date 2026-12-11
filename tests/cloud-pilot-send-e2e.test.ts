@@ -47,7 +47,8 @@ type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   readMounts: (session: Created) => Mount[] | undefined = mountsOf,
-  turnItems: (requestId: string) => TurnItem[] = () => []) {
+  turnItems: (requestId: string) => TurnItem[] = () => [],
+  failureReason: (requestId: string) => string | undefined = () => undefined) {
   const requests: Array<{ path: string; method: string; authorization?: string }> = [];
   const sessions = new Map<string, Map<string, string>>();
   const created = new Map<string, Created & { sessionId: string }>();
@@ -134,6 +135,8 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (!inputs.has(requestId)) return reply(res, 404, { error: { code: 'not_found' } });
     const completed = isComplete();
     const finalCursor = completed ? timeline(inputs).finals.get(requestId) ?? null : null;
+    const reason = completed && failureReason(requestId);
+    if (reason) return reply(res, 200, { requestId, state: 'failed', finalCursor, reason });
     return reply(res, 200, { requestId, state: completed ? 'completed' : 'processing', finalCursor, reason: null });
   });
   return { server, sessions, created, received, requests };
@@ -792,6 +795,67 @@ async function observeChatStream(service: SuperAgentConversations, chatId: strin
   };
 }
 
+test('Pilot turn failures carry billing and model guidance through the live stream, reload and reconnect', () => fixture(async store => {
+  const saved = { ...process.env };
+  const pilot = startPilot(async () => null, undefined, undefined, undefined, id => {
+    const requestId = id.split(':').at(-1);
+    return requestId?.startsWith('retry-') ? undefined : requestId;
+  });
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  process.env.APP_DEPLOYMENT_MODE = 'cloud';
+  process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+  process.env.PILOT_TICKET = 'test-ticket';
+  const service = new SuperAgentConversations(store);
+  const reader = new SuperAgentConversations(store);
+  try {
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    } as any;
+    const { id } = await service.create({});
+    for (const [code, guidance, category] of [
+      ['quota_exceeded', 'top_up', 'TURN_FAILED'],
+      ['model_not_entitled', 'upgrade', 'MODEL_ERROR'],
+      ['network', undefined, undefined],
+      ['provider_error', undefined, undefined],
+    ] as const) {
+      const snapshots: SuperAgentChat[] = [];
+      const unsub = await observeChatStream(service, id, chat => snapshots.push(chat));
+      let finished: SuperAgentChat;
+      try {
+        await service.start(id, { requestId: code, text: 'Add a new stage' }, runtime);
+        finished = await service.waitForChat(id);
+        assert.equal(finished.state, 'failed');
+        const expected = guidance && { code, canContinue: false, guidance };
+        assert.deepEqual(finished.pilotFailure, expected);
+        if (category) assert.equal(finished.errorCode, category);
+        assert.equal(snapshots.at(-1)?.state, 'failed');
+        assert.deepEqual(snapshots.at(-1)?.pilotFailure, expected);
+      } finally {
+        unsub();
+      }
+      const reloaded = await reader.get(id);
+      assert.deepEqual([reloaded.state, reloaded.error, reloaded.pilotFailure],
+        [finished.state, finished.error, finished.pilotFailure]);
+      const reconnected: SuperAgentChat[] = [];
+      const disconnect = await observeChatStream(reader, id, chat => reconnected.push(chat));
+      disconnect();
+      assert.deepEqual([reconnected[0]?.state, reconnected[0]?.error, reconnected[0]?.pilotFailure],
+        [finished.state, finished.error, finished.pilotFailure]);
+      await service.start(id, { requestId: `retry-${code}`, text: 'Continue after recovery' }, runtime);
+      const resumed = await service.waitForChat(id);
+      assert.equal(resumed.state, 'idle', resumed.error);
+      assert.equal(resumed.pilotFailure, undefined);
+    }
+  } finally {
+    await reader.close();
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
 test('cloud turn: mediaPolicy reaches Pilot via compat client and PAID_GENERATION_FORBIDDEN yields no action card or stuck media job', () => fixture(async store => {
   const saved = { ...process.env };
   const service = new SuperAgentConversations(store, { paidGenerationPolicy: 'forbid' });
@@ -995,12 +1059,94 @@ test('cloud turn: auto-opens GameBuildWait for bound draft game, streams live me
       const supporting = finished.artifacts.find(a => a.id === `pilot-asset:${gameId}:assets/hero.png`);
       assert.ok(supporting);
       assert.equal(supporting.kind, 'asset-image');
-      assert.equal(supporting.url, `/motion-api/games/${gameId}/play/assets/hero.png`);
+      assert.match(supporting.url ?? '', new RegExp(`^/motion-api/games/${gameId}/play/assets/hero\\.png\\?v=.+`));
 
       // Kernel v2 insufficient_quota maps cleanly to agent_media_balance_low top_up action card.
       const sfxCard = finished.messages.find(m => m.id === 'tool:cap-sfx')?.toolEvent;
       assert.equal(sfxCard?.actionCard?.kind, 'top_up');
       assert.equal(sfxCard?.actionCard?.entry, 'agent_media_balance_low');
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: a media job that overwrites a saved file gives its card a new preview URL (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const { game: { id: gameId } } = await gameProjectsFor(store.directory).create({ prompt: 'Night forest', multiplayer: false });
+  const run = (callId: string, jobId: string, prompt: string) => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: callId, name: 'opendesign_capability_run', arguments: { requestId: `req-${jobId}`, capabilityId: 'text-to-image', modality: 'image', filename: 'assets/tree.png', prompt } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId,
+      name: 'opendesign_capability_run',
+      outcome: 'ok',
+      text: JSON.stringify({ ok: true, job: { id: jobId, requestId: `req-${jobId}`, state: 'queued', modality: 'image', targetFilename: 'assets/tree.png' } }),
+    },
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: `wait-${jobId}`, name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: [jobId] } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: `wait-${jobId}`,
+      name: 'opendesign_job_read',
+      outcome: 'ok',
+      text: JSON.stringify({ ok: true, jobs: [{ id: jobId, requestId: `req-${jobId}`, state: 'completed', modality: 'image', capabilityId: 'text-to-image', path: 'assets/tree.png', bytes: 2048, mimeType: 'image/png' }] }),
+    },
+  ];
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    ...run('cap-pine', 'job-pine', 'A pine tree'),
+    ...run('cap-moon', 'job-moon', 'A crescent moon'),
+  ]);
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    const previewUrls: string[] = [];
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      const url = snapshot.artifacts.find(a => a.id === `pilot-asset:${gameId}:assets/tree.png`)?.previewUrl;
+      if (url && previewUrls.at(-1) !== url) previewUrls.push(url);
+    });
+    try {
+      await service.start(chat.id, {
+        requestId: 'req-overwrite',
+        text: 'Draw a pine tree, then redraw the same file as a crescent moon',
+        attachments: [{ id: gameId, kind: 'game-project', title: 'Night forest' }],
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      const cards = finished.artifacts.filter(a => a.id === `pilot-asset:${gameId}:assets/tree.png`);
+      assert.equal(cards.length, 1, 'both jobs saved the same file, so they share one card');
+      const versioned = new RegExp(`^/motion-api/games/${gameId}/play/assets/tree\\.png\\?v=.+`);
+      assert.equal(previewUrls.length, 2, 'the second job changes the card preview URL');
+      assert.ok(previewUrls.every(url => versioned.test(url)), previewUrls.join(', '));
+      assert.notEqual(previewUrls[0], previewUrls[1]);
+      assert.equal(cards[0]!.previewUrl, previewUrls[1]);
+      assert.equal(cards[0]!.url, previewUrls[1]);
     } finally {
       unsub();
     }

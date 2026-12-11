@@ -13,9 +13,10 @@ import { templateCatalogFor } from './prism-templates.ts';
 import { designCatalog } from './shared/design-catalog.ts';
 import { isShortFormTemplate, matchesTemplateCategory } from './shared/catalog.ts';
 import { rankSearchResults } from './shared/fuzzy-search.ts';
-import { gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
+import { GameError, gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
 import type { GameCard } from './shared/game-contract.ts';
-import { galleryGenreId, taxonomySearchTerms } from './shared/game-gallery.ts';
+import { hasCommunityShowcaseBrief, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
+import { searchGameTemplateCards } from './shared/game-template-search.ts';
 import type { CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { assetManage } from './gateway/capability-center.ts';
 import { opendesignStartSkillByDomain, phase1WorkflowNames, readWorkflowResource, workflowRegistry } from './shared/workflow.ts';
@@ -41,16 +42,79 @@ function matchesQuery(fields: Array<string | undefined>, query?: string): boolea
   return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(q));
 }
 
-function catalogGameTemplates(games: GameCard[], query?: string, category?: string): GameCard[] {
-  return games.filter(game => {
-    if (game.source !== 'template') return false;
-    if (category?.startsWith('genre:') && galleryGenreId(game) !== category.slice(6)) return false;
-    if (!query?.trim()) return true;
-    return matchesQuery([
-      game.id, game.title, game.description, game.genre, game.style ?? undefined, ...(game.tags ?? []),
-      ...taxonomySearchTerms(game), ...Object.values(game.i18n ?? {}).flatMap(copy => [copy.title, copy.description]),
-    ], query);
-  });
+const DEFAULT_GAME_TEMPLATE_LIMIT = 20;
+const MAX_GAME_TEMPLATE_LIMIT = 200;
+
+function summarizeGameTemplateForCatalog(game: GameCard) {
+  const zh = game.i18n?.['zh-CN'];
+  const zhTitle = zh?.title?.trim() || undefined;
+  const zhDescription = zh?.description?.trim() || undefined;
+  const external = game.external
+    ? {
+        url: game.external.url,
+        author: game.external.author,
+        ...(game.external.postUrl ? { postUrl: game.external.postUrl } : {}),
+        embeddable: game.external.embeddable,
+      }
+    : undefined;
+  return {
+    id: game.id,
+    title: game.title,
+    ...(zhTitle ? { zhTitle } : {}),
+    description: game.description,
+    ...(zhDescription ? { zhDescription } : {}),
+    genre: game.genre,
+    ...(game.genreId && game.genreId !== game.genre ? { genreId: game.genreId } : {}),
+    ...(game.style ? { style: game.style } : {}),
+    ...(game.orientation ? { orientation: game.orientation } : {}),
+    source: game.source,
+    ...(game.tags?.length ? { tags: game.tags } : {}),
+    ...(game.editableKind ? { editableKind: game.editableKind } : {}),
+    playUrl: game.playUrl,
+    ...(external ? { external } : {}),
+    ...(game.source === 'community' && hasCommunityShowcaseBrief(game.id) ? { hasRemixBrief: true } : {}),
+  };
+}
+
+async function searchGameTemplates(
+  store: WorkspaceStore,
+  options: { query?: string; category?: string; limit?: number; cursor?: string },
+) {
+  const catalog = await gameProjectsFor(store.directory).catalog();
+  const { matches, relaxed, catalogTotal } = searchGameTemplateCards(catalog.games ?? [], options);
+  const effectiveLimit = typeof options.limit === 'number'
+    ? Math.max(1, Math.min(MAX_GAME_TEMPLATE_LIMIT, Math.floor(options.limit)))
+    : DEFAULT_GAME_TEMPLATE_LIMIT;
+  const page = sliceCatalogItems(matches, effectiveLimit, options.cursor);
+  return {
+    total: page.total,
+    catalogTotal,
+    templates: page.items.map(summarizeGameTemplateForCatalog),
+    nextCursor: page.nextCursor,
+    ...(relaxed ? { matchMode: 'relaxed' as const } : {}),
+  };
+}
+
+async function getGameTemplateDetail(
+  store: WorkspaceStore,
+  id: string,
+  options: { templatesOnly?: boolean } = {},
+) {
+  try {
+    const game = await gameProjectsFor(store.directory).get(id);
+    if (!options.templatesOnly || game?.source === 'template') {
+      return game;
+    }
+  } catch (error) {
+    const isNotFound = error instanceof GameError && (error.code === 'GAME_NOT_FOUND' || error.status === 404);
+    if (!isNotFound && !options.templatesOnly) {
+      throw error;
+    }
+  }
+  const communityDetail = lookupCommunityShowcaseDetail(id);
+  if (communityDetail) return communityDetail;
+  if (options.templatesOnly) return null;
+  throw new GameError('Game not found', 404, 'GAME_NOT_FOUND');
 }
 
 function sliceCatalogItems<T>(
@@ -377,22 +441,20 @@ export async function dispatchCatalogQuery(
       return { studio: 'design', template: detail, entryContent };
     }
     if (studio === 'game') {
-      const game = await gameProjectsFor(store.directory).get(id);
+      const game = await getGameTemplateDetail(store, id);
       return { studio: 'game', template: game };
     }
     if (studio === 'motion') {
       return templateCatalogFor(store.directory).detail(id);
     }
-    // Auto-detect across design -> game -> motion
+    // Auto-detect across design -> game (built-in templates + community showcase) -> motion
     const designDetail = designCatalog().template(id);
     if (designDetail) {
       const entryContent = await readFile(path.join(designDetail.dir, designDetail.entry), 'utf8').catch(() => null);
       return { studio: 'design', template: designDetail, entryContent };
     }
-    try {
-      const game = await gameProjectsFor(store.directory).get(id);
-      if (game?.source === 'template') return { studio: 'game', template: game };
-    } catch { /* fall through to motion templates */ }
+    const gameDetail = await getGameTemplateDetail(store, id, { templatesOnly: true });
+    if (gameDetail) return { studio: 'game', template: gameDetail };
     return templateCatalogFor(store.directory).detail(id);
   }
 
@@ -400,15 +462,10 @@ export async function dispatchCatalogQuery(
     return { kind: 'templates', studio: 'design', ...designCatalog().templates({ scenario, q: query, limit, cursor }) };
   }
   if (studio === 'game') {
-    const catalog = await gameProjectsFor(store.directory).catalog();
-    const templates = catalogGameTemplates(catalog.games, query, category);
-    const page = sliceCatalogItems(templates, limit, cursor);
     return {
       kind: 'templates',
       studio: 'game',
-      total: page.total,
-      templates: page.items,
-      nextCursor: page.nextCursor,
+      ...(await searchGameTemplates(store, { query, category, limit, cursor })),
     };
   }
   if (studio === 'motion') {
@@ -423,19 +480,17 @@ export async function dispatchCatalogQuery(
     return { kind: 'templates', studio: 'motion', ...(await templateCatalogFor(store.directory).index()) };
   }
   const hasFilter = action === 'search' || Boolean(query?.trim()) || typeof limit === 'number' || Boolean(category) || Boolean(cursor);
-  const [motionResult, designTemplates, gameCatalog] = await Promise.all([
+  const [motionResult, designTemplates, gameTemplates] = await Promise.all([
     hasFilter
       ? searchMotionTemplates(store, { query, category, limit: limit ?? 20, cursor })
       : templateCatalogFor(store.directory).index(),
     Promise.resolve(designCatalog().templates({ scenario, q: query, limit: limit ?? 20, cursor })),
-    gameProjectsFor(store.directory).catalog(),
+    searchGameTemplates(store, { query, category, limit: limit ?? 20, cursor }),
   ]);
-  const gameTemplates = catalogGameTemplates(gameCatalog.games, query, category);
-  const gamePage = sliceCatalogItems(gameTemplates, limit ?? 20, cursor);
   return {
     kind: 'templates',
     motion: motionResult,
     design: designTemplates,
-    game: { total: gamePage.total, templates: gamePage.items, nextCursor: gamePage.nextCursor },
+    game: gameTemplates,
   };
 }

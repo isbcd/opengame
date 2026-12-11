@@ -36,7 +36,7 @@ it('binds clips to authored files, including nested hosts and repeated scene-loc
   runInNewContext(PREVIEW_BRIDGE_SCRIPT, {
     document, window, URL, location: { href: 'https://preview.test/api/projects/p/preview?pt=grant' }, setInterval() {},
   });
-  listeners.message!({ source: parent, data: { source: 'openmotion-studio', version: 1,
+  listeners.message!({ source: parent, origin: 'https://preview.test', data: { source: 'openmotion-studio', version: 1,
     projectId: 'p', token: 'grant', type: 'handshake', timelineOnly: true } });
   const rows = Array.from(messages.find(m => m.type === 'timeline-state')!.clips!);
   assert.deepEqual(rows.map(row => row.authored?.sourceFile), ['index.html', 'a.html', 'a.html', 'b.html', 'b.html', undefined, undefined, undefined]);
@@ -74,6 +74,23 @@ it('asks the scoped parent to retry a failed bridge even when document.URL shado
   runInNewContext(handler, {
     URL: 'https://preview.example/document', globalThis: { URL },
     location: { href: 'https://preview.example/doc?pt=grant' }, document: { referrer: 'https://studio.example/editor' },
+    window: { parent: { postMessage(message: Record<string, unknown>, origin: string) { messages.push([{ ...message }, origin]); } } },
+  });
+  assert.deepEqual(messages, [[{
+    source: 'openmotion-preview-bridge', version: 1, type: 'preview-build-busy', projectId: 'project', token: 'grant', retryAfterMs: 1000,
+  }, 'https://studio.example']]);
+});
+
+it('pins the bridge-load retry targetOrigin to studioOrigin when no-referrer leaves document.referrer empty', () => {
+  const { script } = bridgeDocumentTags('https://preview.example', 'project', 'index.html', {}, {
+    studioOrigin: 'https://studio.example',
+  });
+  const document = parseHTMLContent('<html><body>' + script + '</body></html>');
+  const handler = document.querySelector('script')!.getAttribute('onerror')!;
+  const messages: unknown[] = [];
+  runInNewContext(handler, {
+    URL: 'https://preview.example/document', globalThis: { URL },
+    location: { href: 'https://preview.example/doc?pt=grant' }, document: { referrer: '' },
     window: { parent: { postMessage(message: Record<string, unknown>, origin: string) { messages.push([{ ...message }, origin]); } } },
   });
   assert.deepEqual(messages, [[{

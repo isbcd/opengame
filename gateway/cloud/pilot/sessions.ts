@@ -163,6 +163,7 @@ export type PilotSessionErrorCode =
   | 'project_not_found'
   | 'model_unavailable'
   | 'model_not_entitled'
+  | 'quota_exceeded'
   | 'no_workspace_access'
   | 'pilot_unavailable'
   | 'skills_unavailable'
@@ -620,7 +621,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           continue;
         }
         log('Pilot session not created', { chatId: chat.id, seq, reason, code: code ?? null });
-        if (code === 'unknown_model' || code === 'model_not_entitled' || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
+        if (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded'
+          || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
           // A deduplicated create would return the same unusable result after Pilot is upgraded or the plan changes.
           delete record.pendingRequestId;
           await deps.persist(turn);
@@ -631,6 +633,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         }
         if (code === 'model_not_entitled') {
           throw new PilotSessionError('model_not_entitled', "The account's plan does not include the selected cloud model.", { cause: error });
+        }
+        if (code === 'quota_exceeded') {
+          throw new PilotSessionError('quota_exceeded', 'The account has used up its cloud model balance or plan quota.', { cause: error });
         }
         // Pilot could not fetch the pinned Skills package and has no cached copy; retrying later can succeed.
         if (code === 'skill_publication_unavailable') {

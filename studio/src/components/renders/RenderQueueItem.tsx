@@ -40,6 +40,8 @@ interface RenderQueueItemProps {
   onCancel: () => void;
   onRecheck?: () => void;
   checking?: boolean;
+  /** Closes the surrounding Export dialog when this row takes the user to another page. */
+  onClose?: () => void;
 }
 
 type FileAccess = 'unchecked' | 'available' | 'unavailable' | 'unknown';
@@ -72,6 +74,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   onCancel,
   onRecheck,
   checking = false,
+  onClose,
 }: RenderQueueItemProps) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
@@ -465,6 +468,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         jobId={job.nativeJobId ?? job.id}
         archive={job.archive}
         onError={message => toast.showToast(message, 'error', 'feedback')}
+        onNavigate={onClose}
       />}
       {isComplete && (checkingFile || fileAccess === 'unavailable' || fileAccess === 'unknown') && <div className="mt-2 flex flex-wrap items-center gap-2">
         <p className="text-step-11 text-text-4">{t(checkingFile ? 'Checking file…' : fileAccess === 'unavailable' ? 'Export completed. The original file is currently unavailable; the record is kept.' : 'Export completed. File access could not be confirmed.')}</p>
@@ -501,6 +505,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                 );
               }
               chrome.openAssets();
+              onClose?.();
             }}>{t('AI voiceover / BGM')}</Button>
             <Button size="sm" variant="ghost" onClick={() => {
               const entryId = upsellEntryIdRef.current;

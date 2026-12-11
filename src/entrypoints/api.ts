@@ -202,6 +202,8 @@ import {
   type LocalAgentUtmOptions,
 } from '../../tracking/v2/contract.ts';
 import { createPilotTurnTokenIssuer, type PilotTurnTokenIssuer } from '../auth/pilot-turn-grants.ts';
+import { respondCompletedCutoverStatus } from '../infra/cutover.ts';
+import { CUTOVER_GENERATION_HEADER } from '../../shared/cutover-status.ts';
 import {
   PREVIEW_TOKEN_QUERY_PARAM,
   buildPreviewAuthContext,
@@ -434,8 +436,10 @@ function normalizeCspOrigin(raw: string | null | undefined): string | null {
  * `previewOrigin`, server-derived embeddable game origins (embeddable community games plus
  * approved external playable H5 embed hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
- * config without a frontend or desktop release. Framing is always denied; the full policy
- * is enforced in test deployments and after production evidence and approval.
+ * config without a frontend or desktop release. Framing is denied by default (`'none'` /
+ * `DENY`) and relaxed to same-origin (`'self'` / `SAMEORIGIN`) only when
+ * `allowSameOriginEmbed` is explicitly enabled for Studio's own `?embed=1` frames; the full
+ * policy is enforced in test deployments and after production evidence and approval.
  */
 export function buildStudioDocumentSecurityHeaders(
   options: {
@@ -444,6 +448,7 @@ export function buildStudioDocumentSecurityHeaders(
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
     enforce?: boolean;
+    allowSameOriginEmbed?: boolean;
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
@@ -473,8 +478,10 @@ export function buildStudioDocumentSecurityHeaders(
   const imgSrc = uniqueSources(["'self'", 'data:', 'blob:', 'https:', storageOrigin]);
   const mediaSrc = uniqueSources(["'self'", 'data:', 'blob:', 'https:', storageOrigin]);
   const fontSrc = uniqueSources(["'self'", 'data:', 'https:', storageOrigin]);
+  const frameAncestors = options.allowSameOriginEmbed ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+  const xFrameOptions = options.allowSameOriginEmbed ? 'SAMEORIGIN' : 'DENY';
   return {
-    ...(!options.enforce ? { 'Content-Security-Policy': "frame-ancestors 'none'" } : {}),
+    ...(!options.enforce ? { 'Content-Security-Policy': frameAncestors } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
@@ -491,12 +498,12 @@ export function buildStudioDocumentSecurityHeaders(
       "base-uri 'self'",
       "form-action 'self'",
       "object-src 'none'",
-      "frame-ancestors 'none'",
+      frameAncestors,
       `report-uri ${STUDIO_CSP_REPORT_PATH}`,
       "report-to studio-csp",
     ].join('; '),
     'Reporting-Endpoints': `studio-csp="${normalizeCspOrigin(options.appOrigin) ?? ''}${STUDIO_CSP_REPORT_PATH}"`,
-    'X-Frame-Options': 'DENY',
+    'X-Frame-Options': xFrameOptions,
     'Permissions-Policy': 'identity-credentials-get=(self "https://accounts.google.com")',
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -544,11 +551,11 @@ function applyIsolatedPreviewHeaders(
       if (!/\bframe-ancestors\b/i.test(existingCsp)) {
         headers.set(
           'Content-Security-Policy',
-          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors 'self' ${appOrigin}`,
+          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors ${appOrigin}`,
         );
       }
     } else {
-      headers.set('Content-Security-Policy', `frame-ancestors 'self' ${appOrigin};`);
+      headers.set('Content-Security-Policy', `frame-ancestors ${appOrigin};`);
     }
     headers.set('Referrer-Policy', 'no-referrer');
     headers.set('X-Content-Type-Options', 'nosniff');
@@ -924,7 +931,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
  */
 export function isolatedPreviewOrigin(config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'>): URL | null {
   const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
-  return preview && preview.host.toLowerCase() !== new URL(config.APP_PUBLIC_ORIGIN).host.toLowerCase() ? preview : null;
+  return preview && preview.origin !== new URL(config.APP_PUBLIC_ORIGIN).origin ? preview : null;
 }
 
 /**
@@ -3866,6 +3873,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
           ...(event.failureCode ? { failure_code: event.failureCode } : {}),
           ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
+          ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
           duration_ms: event.durationMs,
           ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
           ...(event.workId ? { work_id: event.workId } : {}),
@@ -4207,12 +4215,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       rejected: parsedExtraFrameOrigins.rejected,
     });
   }
-  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+  const studioDocumentSecurityHeaderOptions = {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     enforce: config.STUDIO_CSP_ENFORCE,
+  };
+  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
+  const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+    ...studioDocumentSecurityHeaderOptions,
+    allowSameOriginEmbed: true,
   });
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);
@@ -4692,6 +4705,34 @@ export function createApiApp(deps: CreateApiAppDeps): {
       },
       report.ok ? 200 : 503,
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // 1b. Cutover Handoff Endpoint & Legacy Route Compatibility
+  // -------------------------------------------------------------------------
+
+  app.use('*', async (c, next) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    await next();
+    try {
+      c.res.headers.set(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    } catch {
+      // Ignore immutable upstream responses.
+    }
+  });
+
+  app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+  app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+
+  // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
+  app.get('/super-agent', (c) => {
+    const reqUrl = new URL(c.req.url);
+    return c.redirect(`/agent${reqUrl.search}`, 301);
+  });
+  app.get('/super-agent/*', (c) => {
+    const reqUrl = new URL(c.req.url);
+    const suffix = reqUrl.pathname.slice('/super-agent'.length);
+    return c.redirect(`/agent${suffix}${reqUrl.search}`, 301);
   });
 
   // -------------------------------------------------------------------------
@@ -6111,6 +6152,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   }
   app.use('/api/render/*', authWithWelcome);
+  app.use('/api/exports/*', authWithWelcome);
+  app.route('/api', createExportRoutes({ exportService: exportsService, exportsOnly: true }));
   app.use('/api/media-jobs/*', authWithWelcome);
   app.use('/api/fonts/*', fontsAuthMiddleware);
   app.use('/api/events', authWithWelcome);
@@ -6304,11 +6347,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
         Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
       };
+      const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
+      const documentSecurityHeaders = allowSameOriginEmbed
+        ? studioEmbeddedDocumentSecurityHeaders
+        : studioDocumentSecurityHeaders;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
         return new Response(null, {
           status: 304,
           headers: {
-            ...studioDocumentSecurityHeaders,
+            ...documentSecurityHeaders,
             ETag: etag,
             ...htmlCacheHeaders,
             'X-Content-Type-Options': 'nosniff',
@@ -6319,7 +6366,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return new Response(headOnly ? null : bytes, {
         status: notFoundRoute ? 404 : 200,
         headers: {
-          ...studioDocumentSecurityHeaders,
+          ...documentSecurityHeaders,
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': String(bytes.byteLength),
           ...htmlCacheHeaders,

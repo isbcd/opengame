@@ -616,7 +616,11 @@ test('pilot turn: a terminal quota rejection at the startup check wins over the 
   await until(() => pilot.inputs.has(sendId), 'accepted input');
   // The status endpoint can see the refusal before the long poll returns it.
   pilot.inputs.set(sendId, { state: 'failed', reason: 'quota_exceeded', finalCursor: null });
-  assert.deepEqual(await running, { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.deepEqual(await running, {
+    state: 'failed',
+    error: PILOT_MESSAGES.quotaExceeded,
+    pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+  });
   assert.equal(chat.remote?.activeInput, undefined);
   assert.equal(pilot.cancels, 0);
 });
@@ -3592,7 +3596,8 @@ test('OPEND-6402: active cloud turn switch uses turn grant, persists requestId b
     pilot.onSettingsCall = async () => {
       if (!persistedBeforeFirstCall) persistedBeforeFirstCall = await onDisk(service(), chat.id);
     };
-    pilot.reachable = false;
+    // Fail only this settings request so the running input's event stream and status poll stay connected.
+    pilot.settingsErrors.push('network');
     await assert.rejects(
       service().switchModel(chat.id, { model: 'vela/model-b' }, runtime),
       (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'PILOT_UNAVAILABLE',
@@ -3608,8 +3613,7 @@ test('OPEND-6402: active cloud turn switch uses turn grant, persists requestId b
     assert.equal(afterNetworkFail.remote?.session?.modelId, 'model-a');
     assert.equal(afterNetworkFail.remote?.modelSwitch?.pending?.requestId, pilotModelSwitchRequestId(chat.id, 1));
 
-    // Retry the same model after connectivity returns -> reuses og-model:<chatId>:1 and updates both chat.model and remote.session.
-    pilot.reachable = true;
+    // Retrying the same model reuses og-model:<chatId>:1 and updates both chat.model and remote.session.
     const switched = await service().switchModel(chat.id, { model: 'vela/model-b' }, runtime);
     assert.equal(grants.opened, grantsBeforeSwitch, 'retry also reuses the running turn grant');
     assert.equal(pilot.settingsCalls.length, 2);

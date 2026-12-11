@@ -53,7 +53,7 @@ export function NewsColumn({ onOpen }: { onOpen: () => void }) {
               onOpen();
             }}>
               {communityCover(item) && <img src={communityCover(item)!} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
-              <span><strong>{text.title(item)}</strong><small className="om-muted">{item.sourceName}</small></span>
+              <span><strong>{text.title(item)}</strong><small className="om-muted">{text.sourceName(item)}</small></span>
             </Button>
           </li>
         ))}

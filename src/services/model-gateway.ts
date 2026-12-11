@@ -73,6 +73,8 @@ export interface GatewayTaskError {
   readonly message: string;
   readonly retryable?: boolean;
   readonly outcomeUnknown?: boolean;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 }
 
 export interface GatewayTaskPollResult {
@@ -155,6 +157,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   model_access_denied:
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+  model_unavailable:
+    'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
   signup_grant_exhausted: 'No active signup gift remains.',
@@ -192,11 +196,13 @@ export class GatewayError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
   readonly outcomeUnknown: boolean;
+  /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
+  readonly upstreamCode?: string;
 
   constructor(
     code: string,
     message?: string,
-    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean } = {},
+    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean; upstreamCode?: string } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
     this.name = 'GatewayError';
@@ -204,6 +210,7 @@ export class GatewayError extends Error {
     this.status = options.status;
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
+    this.upstreamCode = options.upstreamCode;
   }
 }
 

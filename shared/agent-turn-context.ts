@@ -5,10 +5,11 @@
  * for this turn, which options the user picked (genre, style and the like) and which projects are mounted where.
  * Every turn appends a fresh block and older blocks stay untouched in history, so the latest block is authoritative.
  * The block is shallow semantic XML within TURN_CONTEXT_MAX_BYTES. When it would not fit, descriptions are cut
- * first, then controls; the entry mode, clarification guard, options, projects, titles, mounts, statuses and
+ * first, then controls and optional GUI hints; the entry mode, clarification guard, projects, titles, mounts, statuses and
  * screenshots are always kept.
  */
 import type { EntryMode, ProjectCategory, ReferenceOwnership, StudioId } from './agent-projects.ts';
+import type { SuperAgentContextTag, SuperAgentMessage } from './super-agent.ts';
 import type { GameSelfTestOutcome } from './game-contract.ts';
 
 /** Upper bound for the whole block, in UTF-8 bytes. */
@@ -33,6 +34,8 @@ export type TurnContextClarification = 'forbid' | 'no_card';
 export type TurnClarificationGuardInput = {
   /** Hard-forbid conditions where asking any clarifying question is disallowed. */
   isEval?: boolean;
+  failFastOnApproval?: boolean;
+  isDirectTrack?: boolean;
   isCoding?: boolean;
   isPublishTurn?: boolean;
   hasActiveOrReferencedProjects?: boolean;
@@ -45,13 +48,15 @@ export type TurnClarificationGuardInput = {
 
 /**
  * Resolves the optional L4 `<clarification>` guard shared across Cloud and Local turns:
- * - `forbid` for any hard-locked direct condition (evals, coding, publish, existing projects, attachments, follow-ups);
+ * - `forbid` for any hard-locked direct condition (evals, failFast, direct track, coding, publish, existing projects, attachments, follow-ups);
  * - `no_card` when the client cannot render Choice Cards;
  * - `undefined` (omitted from L4) on normal card-capable Turn 1 so the Agent decides freely per L1.
  */
 export function resolveTurnClarificationGuard(input: TurnClarificationGuardInput): TurnContextClarification | undefined {
   if (
     input.isEval
+    || input.failFastOnApproval
+    || input.isDirectTrack
     || input.isCoding
     || input.isPublishTurn
     || input.hasActiveOrReferencedProjects
@@ -80,8 +85,8 @@ export type TurnContextProject = {
 };
 
 /** At most this many options are listed. */
-export const TURN_CONTEXT_MAX_OPTIONS = 16;
-const OPTION_MAX_BYTES = 80;
+export const TURN_CONTEXT_MAX_OPTIONS = 64;
+export const TURN_CONTEXT_MAX_OPTION_LENGTH = 2048;
 
 export type TurnContext = {
   /** Selected studio or fine-grained composer mode (default prior, never a hard lock over explicit user prompts). */
@@ -89,7 +94,7 @@ export type TurnContext = {
   /** Optional clarification restriction; omitted on normal card-capable Turn 1. */
   clarification?: TurnContextClarification;
   /** The composer options sent with this turn, as the user saw them (e.g. "Platformer", "Pixel art", "9:16"). */
-  options?: readonly string[];
+  options?: readonly SuperAgentContextTag[];
   active?: TurnContextProject;
   /** In order of relevance; the first TURN_CONTEXT_MAX_REFERENCES are listed, sorted by ID. */
   references?: readonly TurnContextProject[];
@@ -149,14 +154,45 @@ function renderProject(tag: 'active_project' | 'project', project: TurnContextPr
   return lines.join('\n');
 }
 
+/** A mode chip's display label may describe its default engine. Only the actual mode ID was selected. */
+export function composerTurnOptions(message?: Pick<SuperAgentMessage, 'mode' | 'contextTags'>): SuperAgentContextTag[] {
+  return (message?.contextTags ?? []).map(tag => {
+    if (tag.kind !== 'mode' || tag.source !== 'explicit') return tag;
+    return message?.mode ? { ...tag, label: message.mode } : { ...tag, source: 'default' };
+  });
+}
+
+/** GUI selections are facts about this turn. Legacy tags have no record of a deliberate choice. */
+export function renderComposerOptions(tags: readonly SuperAgentContextTag[], maxBytes = TURN_CONTEXT_MAX_BYTES): string {
+  const groups: string[] = [];
+  let remaining = maxBytes;
+  for (const [source, name] of [['explicit', 'requested_options'], ['default', 'default_options']] as const) {
+    const items: string[] = [];
+    const wrapperBytes = bytes(`<${name}></${name}>`);
+    for (const tag of tags.slice(0, TURN_CONTEXT_MAX_OPTIONS)) {
+      if ((tag.source ?? 'default') !== source) continue;
+      const label = tag.label.replaceAll('\0', '').trim().slice(0, TURN_CONTEXT_MAX_OPTION_LENGTH);
+      if (!label) continue;
+      const key = tag.kind === 'mode' ? 'mode' : tag.optionKey;
+      const item = `<option${key ? ` key="${escape(key)}"` : ''}>${escape(label)}</option>`;
+      const size = bytes(item) + (items.length ? 0 : wrapperBytes);
+      if (size > remaining) continue;
+      items.push(item);
+      remaining -= size;
+    }
+    if (items.length) groups.push(`<${name}>${items.join('')}</${name}>`);
+  }
+  return groups.join('');
+}
+
 /** Renders the L4 block for one turn. */
 export function renderTurnContext(context: TurnContext): string {
-  const options = (context.options ?? []).map(item => clip(item.replaceAll('\0', '').trim(), OPTION_MAX_BYTES)).filter(Boolean)
-    .slice(0, TURN_CONTEXT_MAX_OPTIONS);
-  const head = [
+  const tags = context.options ?? [];
+  let options = renderComposerOptions(tags);
+  const head = () => [
     `<entry_mode>${escape(context.entryMode)}</entry_mode>`,
     ...(context.clarification ? [`<clarification>${escape(context.clarification)}</clarification>`] : []),
-    ...(options.length ? [`<requested_options>${options.map(item => `<option>${escape(item)}</option>`).join('')}</requested_options>`] : []),
+    ...(options ? [options] : []),
     ...(context.outputs?.access === 'rw'
       ? [`<outputs path="${escape(context.outputs.path)}">Save the images, audio, video and other files you make for the user in this folder, not in another sandbox directory: the user sees them in the conversation and in Assets.</outputs>`]
       : context.outputs
@@ -165,7 +201,6 @@ export function renderTurnContext(context: TurnContext): string {
   ];
   const references = (context.references ?? []).slice(0, TURN_CONTEXT_MAX_REFERENCES)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  if (!context.active && !references.length) return `<opendesign_turn_context>${head.join('')}</opendesign_turn_context>`;
 
   const projects = [...(context.active ? [context.active] : []), ...references];
   const optional: Optional[] = projects.map(project => ({
@@ -173,7 +208,8 @@ export function renderTurnContext(context: TurnContext): string {
     description: project.description?.replaceAll('\0', '') || undefined,
   }));
   const render = () => {
-    const lines = ['<opendesign_turn_context>', ...head.map(line => `  ${line}`)];
+    if (!projects.length) return `<opendesign_turn_context>${head().join('')}</opendesign_turn_context>`;
+    const lines = ['<opendesign_turn_context>', ...head().map(line => `  ${line}`)];
     let index = 0;
     if (context.active) lines.push(renderProject('active_project', context.active, optional[index++], '  '));
     if (references.length) {
@@ -203,5 +239,7 @@ export function renderTurnContext(context: TurnContext): string {
       }
     }
   }
+  const over = bytes(render()) - TURN_CONTEXT_MAX_BYTES;
+  if (over > 0 && options) options = renderComposerOptions(tags, bytes(options) - over);
   return render();
 }

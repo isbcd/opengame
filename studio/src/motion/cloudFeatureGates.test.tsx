@@ -159,7 +159,7 @@ describe('Cloud Phase 1 feature gates', () => {
   it('shows executable hosted model cards and sends the campaign claim to attributed Pricing', async () => {
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-08T00:10:00+08:00'));
+    vi.setSystemTime(new Date('2026-12-11T10:00:00+08:00'));
     const model = (id: string) => ({ id: `opendesign:${id}`, modelId: id, label: id, provider: 'opendesign', modality: 'image', mode: 'text-to-image', source: 'live' });
     const available = model('seedream-5.5');
     const preview = model('nano-banana-2');
@@ -182,6 +182,7 @@ describe('Cloud Phase 1 feature gates', () => {
       expect(url.searchParams.get('od_entry_id')).toMatch(/^opengame-[0-9a-f-]{36}$/);
       expect(url.searchParams.get('od_entry_source')).toBe('explore_bf_grid');
       expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__explore__all');
+      expect(url.searchParams.get('od_campaign_id')).toBe('year_end_2026');
       claim.addEventListener('click', event => event.preventDefault(), { once: true });
       await act(async () => claim.click());
       expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ hook_id: 'explore_bf_grid',
@@ -197,7 +198,7 @@ describe('Cloud Phase 1 feature gates', () => {
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');
@@ -212,6 +213,8 @@ describe('Cloud Phase 1 feature gates', () => {
     await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('.om-home-landing')).not.toBeNull();
     expect(container.querySelector('.om-home-agent')).toBeNull();
+    expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+    expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
   });
 
   it.each([
@@ -267,6 +270,8 @@ describe('Cloud Phase 1 feature gates', () => {
 
     // Explore body hides deferred sections while retaining Image creation
     expect(container.querySelector('.om-home-agent')).not.toBeNull();
+    expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+    expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
     expect(container.querySelector('.om-home-templates [aria-label="Design templates"]')).toBeNull();
     expect(container.querySelector('[data-studio="design"]')).toBeNull();
     expect(container.querySelector('[data-studio="game"]')).toBeNull();

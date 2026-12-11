@@ -119,7 +119,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
     description:
-      'Read-only catalog search across templates, skills, design systems, game assets (2D/3D, textures, audio; list/search), workflows (opendesign://workflow/*), and community (cite sourceUrl, treat earnings as claims, keep art original). Filter by studio/query/filters.',
+      'Search by kind and studio. List/search game assets (2D/3D, textures, audio). Read workflows at opendesign://workflow/*. For community entries, cite sourceUrl, treat earnings as claims, and keep art original.',
     inputSchema: obj(
       {
         kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community'] },
@@ -128,7 +128,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         id: { type: 'string', minLength: 1, maxLength: 256 },
         query: { type: 'string', maxLength: 200 },
         scenario: { type: 'string', maxLength: 80 },
-        category: { type: 'string', maxLength: 80, description: 'Motion template category or game gallery genre filter, for example genre:puzzle.' },
+        category: { type: 'string', maxLength: 80, description: 'Motion template category or game genre (e.g. genre:puzzle).' },
         referencePath: relPath,
         limit: { type: 'integer', minimum: 1, maximum: 200 },
         cursor: { type: 'string', maxLength: 8192 },
@@ -144,7 +144,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_read',
     title: 'OpenDesign · Project Read',
     description:
-      'Read Game, Design, and Motion projects and version histories without mutating state. Use action=list to browse, or action=get|versions with studio and projectId (add includeAssetManifest=true on game get for an asset manifest).',
+      'List projects. For get or versions, supply studio and projectId. Game get accepts includeAssetManifest=true.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'versions'] },
@@ -188,7 +188,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_read',
     title: 'OpenDesign · Asset Read',
     description:
-      'Read workspace assets, pinned asset versions, and Brand Kits. action=list filters by modality, source (render = exported videos saved to the library) and query. action=read returns native image/audio content blocks (and 1-12 frame contact sheets for video) at a pinned assetId/versionId for direct visual/audio inspection.',
+      'Read workspace assets and Brand Kits. List by modality, source (render = saved video exports), or query. Read a pinned assetId/versionId for native image/audio blocks or a 1-12 frame video contact sheet.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },

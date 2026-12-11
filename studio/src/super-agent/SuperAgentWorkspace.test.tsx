@@ -385,6 +385,9 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith('motion.super-agent.read-result.')) localStorage.removeItem(key);
   }
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('motion.super-agent.viewer-choice.')) sessionStorage.removeItem(key);
+  }
   Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
   (globalThis as any).EventSource = originalEventSource;
   vi.restoreAllMocks();
@@ -4128,12 +4131,17 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     await typeInComposer(composer, 'Pixel shooter in space', { clear: true });
     await act(async () => shooterBadge.click());
     expect(composer.textContent).toBe('Pixel shooter in space');
-    await act(async () => adSwitch.click());
-    await act(async () => adTab.click());
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    // OPEND-6656: explicitly selecting Landscape in Viral mode must stay Landscape (16:9)
+    // in both UI and submitted turn parameters after switching to Money-making mode.
     await chooseLayout('Landscape');
     expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
+    await act(async () => adSwitch.click());
+    await flush();
+    await act(async () => adTab.click());
     expect(adSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(orientationRatio()).toBe('16:9');
+    expect(orientationTrigger.textContent).toBe('Landscape');
     expect([...selectedShortcuts()]).toEqual([shooterBadge]);
     expect(composer.textContent).toBe('Pixel shooter in space');
 
@@ -4170,15 +4178,20 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(turnBody?.hiddenInstructions).toContain('Mode: Game Studio');
     expect(turnBody?.hiddenInstructions).toContain('Genre: Shooter');
     expect(turnBody?.hiddenInstructions).toContain('Style: Pixel art');
+    expect(turnBody?.hiddenInstructions).toContain('Layout: Landscape (16:9)');
+    expect(turnBody?.hiddenInstructions).not.toContain('Portrait (9:16)');
     expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
-    expect(turnBody?.hiddenInstructions).toContain('goal=publishable mini-game with monetization potential');
+    expect(turnBody?.hiddenInstructions).toContain('Game type: Ad-revenue game (user selection)');
+    expect(turnBody?.contextTags).toContainEqual(expect.objectContaining({
+      optionKey: 'gameOrientation', label: '16:9', source: 'explicit',
+    }));
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([
       'Game',
       'Shooter',
       'Pixel art',
       'Cyberpunk city',
       '16:9',
-      'Single player',
+      'Ad-revenue game',
     ]);
   } finally {
     await act(async () => root.unmount());
@@ -4546,7 +4559,63 @@ it.each([
   expect(editor.textContent).toBe(draftAfterAcquire);
 });
 
-it('opens only explicit media presentations for the selected chat and keeps its live card available after dismissal', async () => {
+it('keeps an image-only chat inline after closing the viewer, visiting a building game and receiving the image', async () => {
+  const photoId = '68290000-0000-4000-8000-000000000001';
+  const gameId = 'abababab-abab-abab-abab-abababababab';
+  const photo: SuperAgentChat = { ...sampleChat, id: photoId, intent: 'poster', projectKind: 'workspace',
+    state: 'running', approvals: [], messages: [{ id: 'u', role: 'user', text: 'Generate a photograph', createdAt: 1000 }],
+    artifacts: [], activeArtifactId: undefined };
+  const game: SuperAgentArtifact = { id: 'game:sky', kind: 'game-project', title: 'Sky', projectId: 'sky',
+    buildPhase: 'building', createdAt: 1000, updatedAt: 1000 };
+  const building: SuperAgentChat = { ...photo, id: gameId, intent: 'game', artifacts: [game], activeArtifactId: game.id };
+  const original = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${photoId}`) return Response.json({ conversation: photo });
+    if (String(input) === `${SUPER_AGENT_API}/chats/${gameId}`) return Response.json({ conversation: building });
+    return original(input, init);
+  });
+  const renderChat = async (chatId: string) => {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={chatId}
+      onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+      onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>));
+    await flush();
+  };
+  const viewer = () => container.querySelector('.om-sa-viewer');
+  const click = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  await renderChat(gameId);
+  expect(viewer()).toBeTruthy();
+  await renderChat(photoId);
+  expect(viewer()).toBeNull();
+  await click('button[aria-label="Artifact Viewer"]');
+  await click('button[aria-label="Close viewer"]');
+  expect(viewer()).toBeNull();
+  await renderChat(gameId);
+  expect(viewer()).toBeTruthy();
+  await renderChat(photoId);
+  expect(viewer()).toBeNull();
+
+  const image = { ...sampleChat.artifacts[1], assetPresentationAt: 4000, presentedAt: 4000 };
+  const delivered = { ...photo, state: 'idle', updatedAt: 4000, artifacts: [image], activeArtifactId: image.id,
+    messages: [...photo.messages, { id: `presentation:${image.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [image.id] }] };
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({ data: JSON.stringify(delivered) } as MessageEvent);
+    }
+  });
+  expect(viewer()).toBeNull();
+  await click('.om-sa-presented-assets .om-sa-link');
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
+
+  await renderChat(gameId);
+  await click('button[aria-label="Close viewer"]');
+  await act(async () => root.render(null));
+  await renderChat(gameId);
+  expect(viewer()).toBeNull();
+  await click('button[aria-label="Artifact Viewer"]');
+  expect(viewer()).toBeTruthy();
+});
+
+it('opens only explicit media presentations in a mixed project for the selected chat and keeps its live card available after dismissal', async () => {
   const chatId = 'abcdabcd-aaaa-bbbb-cccc-111111111111';
   const image = { ...sampleChat.artifacts[1], presentedAt: 4000, assetPresentationAt: 4000 };
   let current: SuperAgentChat = { ...sampleChat, id: chatId, approvals: [], state: 'running',
@@ -4564,7 +4633,7 @@ it('opens only explicit media presentations for the selected chat and keeps its 
     });
     await flush();
   };
-  current = { ...current, activeArtifactId: image.id, artifacts: [image] };
+  current = { ...current, activeArtifactId: image.id, artifacts: [sampleChat.artifacts[0], image] };
   await emit(current);
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   current = { ...current, messages: [...current.messages, { id: `presentation:${image.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [image.id] }] };
@@ -4573,15 +4642,74 @@ it('opens only explicit media presentations for the selected chat and keeps its 
   await emit(current);
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
-  await emit({ ...current, artifacts: [{ ...image, presentedAt: 4500 }] });
+  await emit({ ...current, artifacts: [sampleChat.artifacts[0], { ...image, presentedAt: 4500 }] });
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-presented-assets .om-sa-link')!.click());
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
   await act(async () => root.render(null));
-  current = { ...current, artifacts: [{ ...image, presentedAt: 5000, assetPresentationAt: 5000 }], updatedAt: 5000 };
+  current = { ...current, artifacts: [sampleChat.artifacts[0], { ...image, presentedAt: 5000, assetPresentationAt: 5000 }], updatedAt: 5000 };
   await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace {...props} /></I18nProvider>));
   await flush();
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
+});
+
+it.each(['create response', 'live update'] as const)('waits for a playable cloud game when the draft arrives in the %s', async arrival => {
+  const id = 'dadadada-dada-4ada-8ada-dadadadadada';
+  const game: SuperAgentArtifact = {
+    id: 'game:sky', kind: 'game-project', projectId: 'sky', title: 'Sky',
+    buildPhase: 'building', revision: '1', url: '/motion-api/games/sky/play/index.html?revision=1',
+    createdAt: 2000, updatedAt: 2000,
+  };
+  const building: SuperAgentChat = {
+    ...sampleChat, id, runtimeId: 'service:pilot', engine: 'pilot', intent: 'game', state: 'running', approvals: [],
+    messages: [{ id: 'u', role: 'user', text: 'Make a game', createdAt: 1000 }],
+    activeArtifactId: game.id, artifacts: [game],
+  };
+  let snapshot = arrival === 'create response' ? building : { ...building, activeArtifactId: undefined, artifacts: [] };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') return Promise.resolve(Response.json({ conversation: snapshot, turnStarted: true }));
+    if (url === `${SUPER_AGENT_API}/chats/${id}`) return Promise.resolve(Response.json({ conversation: snapshot }));
+    return fallback(input, init);
+  };
+  const changeChat = vi.fn();
+  const viewer = () => container.querySelector('.om-sa-viewer');
+  const emit = async (next: SuperAgentChat) => {
+    snapshot = next;
+    await act(async () => {
+      for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) fn({ data: JSON.stringify(next) } as MessageEvent);
+    });
+    await flush();
+  };
+  if (arrival === 'create response') {
+    await renderNewConversation(null, changeChat);
+    await typeInComposer(getComposerEditor(container), 'Make a game');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+    await flush();
+    expect(changeChat).toHaveBeenCalledWith(id, true);
+    expect(viewer()).toBeNull();
+  }
+  await renderNewConversation(id, changeChat);
+  await emit({ ...building, updatedAt: 3000 });
+  expect(viewer()).toBeNull();
+
+  // Older cloud drafts could carry the starter's storage revision, even before validation.
+  await emit({ ...building, updatedAt: 4000, artifacts: [{ ...game, playableRevision: '1', presentedAt: 4000 }] });
+  expect(viewer()).toBeNull();
+  await act(async () => root.render(null));
+  await renderNewConversation(id, changeChat);
+  expect(viewer()).toBeNull();
+
+  const playable: SuperAgentArtifact = {
+    ...game, buildPhase: arrival === 'create response' ? 'playable_preview' : 'ready',
+    playableRevision: '2', revision: '2', url: '/motion-api/games/sky/play/index.html?revision=2', updatedAt: 5000,
+  };
+  await emit({ ...building, updatedAt: 5000, artifacts: [playable] });
+  expect(viewer()?.querySelector('iframe')?.getAttribute('src')).toContain('/games/sky/play/index.html');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  await emit({ ...building, updatedAt: 6000, artifacts: [{ ...playable, updatedAt: 6000 }] });
+  expect(viewer()).toBeNull();
 });
 
 it.each([false, true])('preserves the game viewer flow when play while waiting is %s', async playWhileWaiting => {
@@ -11539,6 +11667,8 @@ it('handles mode switching, tab release, publish state cleanup, and session tran
   await act(async () => {
     switchChat(CODING_CHAT_ID);
   });
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Artifact Viewer"]')!.click());
   await vi.waitFor(async () => {
     await flush();
     expect(container.querySelector('.om-sa-viewer')?.getAttribute('data-studio-mode')).toBe('default');
@@ -11977,6 +12107,9 @@ it('reloads a cloud deep link when the signed-in account identity is established
   const firstGet = new Promise<Response>(resolve => { finishFirstGet = resolve; });
   let chatGets = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === '/motion-api/account/summary') {
+      return Response.json({ authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' } });
+    }
     if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
     return fallback(input, init);
   });

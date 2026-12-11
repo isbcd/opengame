@@ -771,7 +771,8 @@ test('openmotion_game_get lists catalog when id is omitted and resolves case-ins
     assert.equal(lantern.id, 'community-lanternfall');
     assert.equal(lantern.source, 'community');
     assert.deepEqual(lantern.files, []);
-    assert.match(lantern.readOnlyNote ?? '', /openmotion_game_create/);
+    assert.match(lantern.readOnlyNote ?? '', /create a new owned draft/i);
+    assert.doesNotMatch(lantern.readOnlyNote ?? '', /\bopendesign_\w+/);
 
     const upperLantern = await dispatchGameTool('openmotion_game_get', { id: 'LANTERNFALL' }, workspace) as { id: string; source: string };
     assert.equal(upperLantern.id, 'community-lanternfall');

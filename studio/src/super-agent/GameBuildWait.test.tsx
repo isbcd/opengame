@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, translate, type Locale } from '../i18n/I18n';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from '../motion/campaignAttribution';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { BUILD_TAKING_LONG_MS, formatBuildElapsed, GameBuildWaitBanner, GameBuildWaitStage } from './GameBuildWait';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -21,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setCachedCloudDisklessMode(false);
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
@@ -50,12 +52,31 @@ describe('GameBuildWaitStage', () => {
       expect(yearEnd).not.toBeNull();
       expect(yearEnd!.textContent).toContain('Upgrade to speed up builds');
       expect(yearEnd!.textContent).toContain('Annual up to 60% off');
+      expect(new URL(yearEnd!.href).searchParams.get('od_campaign_id')).toBe('year_end_2026');
       const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
       expect(play).not.toBeNull();
       expect(play!.getAttribute('data-secondary')).toBe('true');
       expect(play!.getAttribute('data-primary')).toBeNull();
       act(() => play!.click());
       expect(onPlay).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens the Year-End speedup strip in a new tab under Cloud Web so builds are never interrupted', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+    setCachedCloudDisklessMode(true);
+    try {
+      const { container, unmount } = mount(
+        <GameBuildWaitStage startedAt={Date.now() - 30_000} onPlayWhileWaiting={() => {}} />,
+      );
+      const yearEnd = container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend');
+      expect(yearEnd).not.toBeNull();
+      expect(yearEnd?.getAttribute('target')).toBe('_blank');
+      expect(yearEnd?.getAttribute('rel')).toBe('noopener noreferrer');
       unmount();
     } finally {
       vi.useRealTimers();
