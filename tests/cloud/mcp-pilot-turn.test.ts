@@ -1334,6 +1334,17 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(conflict.result.structuredContent.error?.status, 400);
     assert.match(String((conflict.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /Conflicting top-level and params values/i);
 
+    // Non-object params alongside top-level description reports `arguments.params must be an object` (not unknown description).
+    const badParamsWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      description: 'Top description',
+      params: 'not-an-object',
+    }, null);
+    assert.equal(badParamsWithDesc.result.isError, true);
+    assert.equal(badParamsWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((badParamsWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /arguments\.params must be an object/);
+
     // Passing description/controls to set_status or duplicate rejects with accurate scope guidance.
     const setStatusWithDesc = await callTool(app, token, 'opendesign_project_write', {
       ...project,

@@ -656,6 +656,9 @@ export function assertProjectWriteMetaFieldScope(input: Record<string, unknown>)
         'invalid_combination',
       );
     }
+    if (input.params !== undefined && input.params !== null) {
+      throw new ToolInputError('arguments.params must be an object', 'params', 'invalid_type');
+    }
     return;
   }
   if (input.studio === 'game' && input.action === 'create') {
