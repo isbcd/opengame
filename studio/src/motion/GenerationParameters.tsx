@@ -456,11 +456,11 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
           window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
       >
-        {/* Rendered only while visible: inline under a select, or inside an open (unmounted when closed) popover. */}
-        <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
+        {/* Only while its popover is open: during the closing transition the hint stays mounted while the entry rotates. */}
+        {openPopover !== null && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
           reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality });
           reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
-        }} />
+        }} />}
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
           {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}

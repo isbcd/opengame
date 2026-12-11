@@ -496,6 +496,10 @@ it('passes the Year-End resolution hint entry from its exposure through its clic
     expect(v2.clicked).toHaveBeenCalledWith({ page: 'studio', area: 'asset_create', element: 'upgrade', hook_id: 'plan_tier_gate', entry_id: view.entry_id }, {});
     // The gate it opens (touchpoint 11) reports its view and Pricing click under the same entry.
     expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view.entry_id);
+    // The click closes the popover and then rotates the entry: the closing hint does not report the new entry.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(sentEvents.filter(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toHaveLength(1);
+    expect(v2.viewed.mock.calls.filter(([props]) => (props as { area?: string }).area === 'asset_create')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     container.remove();

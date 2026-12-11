@@ -25,6 +25,11 @@ vi.mock('./trackingV2', async importOriginal => ({
   trackV2ElementViewed: v2.viewed,
   trackV2ElementClicked: v2.clicked,
 }));
+const checkout = vi.hoisted(() => ({ external: vi.fn() }));
+vi.mock('./entitlementModalBus', async importOriginal => {
+  const actual = await importOriginal<typeof import('./entitlementModalBus')>();
+  return { ...actual, markExternalCheckoutPending: vi.fn((...args: Parameters<typeof actual.markExternalCheckoutPending>) => { checkout.external(...args); actual.markExternalCheckoutPending(...args); }) };
+});
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
@@ -38,6 +43,7 @@ beforeEach(async () => {
   vi.mocked(trackMotion).mockClear();
   v2.viewed.mockClear();
   v2.clicked.mockClear();
+  checkout.external.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
   // Cloud Web reports the click synchronously (Pricing opens in a new tab from the link itself).
   setCachedCloudDisklessMode(true);
@@ -82,8 +88,20 @@ function expectInDictionary(props: Record<string, unknown>) {
  * One exposure and one click of a touchpoint: v1 surface_view / ui_click and v2 element_viewed / element_clicked all
  * carry the same entry_id, and v1 payloads pass the closed schema.
  */
+/** After a click rotates the entry, the new entry is shown: exactly one more v1 + v2 exposure, never a repeat. */
+async function expectRotatedExposure(touchpoint: string) {
+  await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === touchpoint)).toHaveLength(2));
+  await settle();
+  const entries = v1Calls('surface_view').filter(props => props.touchpoint_id === touchpoint).map(props => props.entry_id);
+  expect(entries).toHaveLength(2);
+  expect(entries[1]).not.toBe(entries[0]);
+  for (const entry of entries) expect(v2Views().filter(props => props.entry_id === entry)).toHaveLength(1);
+  return entries as string[];
+}
+
 async function expectFunnel(touchpoint: string, v1Area: string, v2Expected: Record<string, unknown>) {
-  await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === touchpoint)).toHaveLength(1));
+  // The first exposure is the clicked entry's; a click may rotate in a new entry with an exposure of its own.
+  await vi.waitFor(() => expect(v1Calls('surface_view').filter(props => props.touchpoint_id === touchpoint).length).toBeGreaterThanOrEqual(1));
   await vi.waitFor(() => expect(v1Calls('ui_click').filter(props => props.touchpoint_id === touchpoint)).toHaveLength(1));
   const view = v1Calls('surface_view').find(props => props.touchpoint_id === touchpoint)!;
   const click = v1Calls('ui_click').find(props => props.touchpoint_id === touchpoint)!;
@@ -109,8 +127,8 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     await clickLink(container.querySelector<HTMLAnchorElement>('a')!);
     const { view } = await expectFunnel('ye_02', 'header', { page: 'explore', area: 'header', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ element: 'pricing_entry', hook_id: 'header_pricing', plan_tier: 'free' });
-    // One exposure per mount: the click rotated the link's entry without a new exposure.
-    expect(v1Calls('surface_view')).toHaveLength(1);
+    const [, next] = await expectRotatedExposure('ye_02');
+    expect(container.querySelector<HTMLAnchorElement>('a')!.href).toContain(next);
   });
 
   it('04 sidebar upgrade card', async () => {
@@ -119,6 +137,22 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     const { view, click } = await expectFunnel('ye_04', 'sidebar', { page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', offer_variant: 'non_annual_free' });
     expect(click).toMatchObject({ element: 'open_pricing', hook_id: 'header_pricing' });
+    await expectRotatedExposure('ye_04');
+  });
+
+  it('04 sidebar card reports no exposure while the docked sidebar is collapsed, and one once it opens', async () => {
+    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
+    await settle();
+    expect(v1Calls('surface_view')).toHaveLength(0);
+    expect(v2Views()).toHaveLength(0);
+    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
+    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(1));
+    expect(v2Views()).toHaveLength(1);
+    expect(v2Views()[0]!.entry_id).toBe(v1Calls('surface_view')[0]!.entry_id);
+    // Collapsing and opening again is a new showing of the same entry.
+    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
+    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
+    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(2));
   });
 
   it('05 media model picker Year-End footer, with a fresh entry per opening', async () => {
@@ -131,6 +165,12 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     await clickLink(document.querySelector<HTMLAnchorElement>('.om-picker-yearend-link')!);
     const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'studio', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ element: 'upgrade', hook_id: 'header_pricing', modality: 'video' });
+    // Cloud Web follows the hosted checkout instead of the local account refresh (no settings/account read).
+    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId: 'model_picker', modality: 'video' });
+    await settle();
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('refresh=true'))).toEqual([]);
     // Reopening the picker is a new exposure with a new entry.
     await act(async () => { trigger.click(); });
     await settle();
@@ -153,6 +193,7 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     await clickLink(document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!);
     const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ studio_id: 'game', hook_id: 'header_pricing' });
+    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId: 'game' });
   });
 
   it('05 Agent model picker gives each opening its own Year-End entry', async () => {
@@ -171,12 +212,25 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(v2Views().filter(props => props.area === 'composer').map(props => props.entry_id)).toEqual(entries);
   });
 
-  it('09 game build-wait strip, handing the clicked entry to the parent checkout return', async () => {
+  it('09 game build-wait strip, following the hosted checkout under Cloud Web', async () => {
     const onCheckout = vi.fn();
     await render(<GameBuildWaitStage startedAt={Date.now()} followKey={{ chatId: 'c1', artifactId: 'a1' }} onCheckout={onCheckout} />);
     await clickLink(container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend')!);
     const { view } = await expectFunnel('ye_09', 'game_build_wait', { page: 'studio', area: 'game_build_wait', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', studio_id: 'game' });
-    expect(onCheckout).toHaveBeenCalledExactlyOnceWith(view.entry_id);
+    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId: 'game' });
+    expect(onCheckout).not.toHaveBeenCalled();
+    await expectRotatedExposure('ye_09');
+  });
+
+  it('09 game build-wait strip hands the clicked entry to the parent checkout return outside Cloud Web', async () => {
+    setCachedCloudDisklessMode(false);
+    const onCheckout = vi.fn();
+    await render(<GameBuildWaitStage startedAt={Date.now()} followKey={{ chatId: 'c1', artifactId: 'a1' }} onCheckout={onCheckout} />);
+    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(1));
+    const entry = v1Calls('surface_view')[0]!.entry_id;
+    await clickLink(container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend')!);
+    expect(onCheckout).toHaveBeenCalledExactlyOnceWith(entry);
+    expect(checkout.external).not.toHaveBeenCalled();
   });
 });

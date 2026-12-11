@@ -14,6 +14,8 @@ import { SOURCE_UPDATE_COMMAND, SourceUpdateNotice } from './SourceUpdateNotice'
 import { gatewayRequest } from './gatewayClient';
 import { reportYearEndClick, reportYearEndView, reportYearEndViewV2 } from './yearEndTracking';
 import { trackV2ElementClicked } from './trackingV2';
+import { consumeExternalCheckoutPending } from './entitlementModalBus';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
 const accountHook = vi.hoisted(() => ({
   account: null as Record<string, unknown> | null,
@@ -780,6 +782,33 @@ it('reports the Year-End account row exposure and click (v1 and v2) with one ent
     expect(vi.mocked(reportYearEndClick).mock.calls[0]!.slice(0, 3)).toEqual(['explore', 'account_menu', 'open_pricing']);
     expect(vi.mocked(reportYearEndClick).mock.calls[0]![3]).toMatchObject({ touchpoint_id: 'ye_06', offer_variant: 'low_quota', entry_id: view.entry_id });
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('follows the Year-End account row checkout as a hosted checkout under Cloud Web, without the local account refresh', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  setCachedCloudDisklessMode(true);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    vi.mocked(reportYearEndView).mockClear();
+    consumeExternalCheckoutPending();
+    accountHook.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    // The local listener stays off: Cloud has no settings/account refresh to read the outcome from.
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: false });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const entryId = vi.mocked(reportYearEndView).mock.calls[0]![3].entry_id;
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    await click(row);
+    expect(checkoutMock.mark).not.toHaveBeenCalled();
+    expect(consumeExternalCheckoutPending()).toEqual({ hookId: 'header_pricing', entryId, attribution: { studioId: 'account_menu' } });
+  } finally {
+    setCachedCloudDisklessMode(null);
     vi.useRealTimers();
   }
 });

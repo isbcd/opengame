@@ -11,7 +11,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
-import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { isDesktopApp } from '../utils/platformHost';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
@@ -204,7 +204,7 @@ export function AgentModelPicker({
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   // Touchpoint 05 (Agent model picker): the Year-End upgrade bar.
   const yearEndAgent = yearEndFields('ye_05', { account, campaign });
-  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign && !isUltra });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign && !isUltra && !cloudWeb });
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
@@ -914,7 +914,9 @@ export function AgentModelPicker({
             event.currentTarget.href = yearEndHandoff
               ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
               : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
-            markYearEndCheckoutReturn(clickedId);
+            // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+            if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
+            else markYearEndCheckoutReturn(clickedId);
             reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: 'game' });
             const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
               ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',

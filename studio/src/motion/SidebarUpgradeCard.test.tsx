@@ -66,11 +66,12 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
   });
   const calls = vi.mocked(trackMotion).mock.calls;
   for (const [eventName, props] of calls) expect(validProperties(studioEvents, eventName, props as Record<string, unknown>)).toBe(true);
-  // Touchpoint 04: one exposure on mount, one Pricing click, both split by touchpoint and the annual-first offer.
+  // Touchpoint 04: one exposure per entry, one Pricing click, both split by touchpoint and the annual-first offer.
+  // The click rotates in a new entry that stays on screen, so it gets its own exposure.
   const views = calls.filter(([name]) => name === 'surface_view');
-  expect(views).toEqual([
-    ['surface_view', expect.objectContaining({ area: 'sidebar', element: 'upgrade', touchpoint_id: 'ye_04', billing_cycle: 'yearly', campaign_id: 'year_end_2026' })],
-  ]);
+  const view = ['surface_view', expect.objectContaining({ area: 'sidebar', element: 'upgrade', touchpoint_id: 'ye_04', billing_cycle: 'yearly', campaign_id: 'year_end_2026' })];
+  expect(views).toEqual([view, view]);
+  expect((views[1][1] as { entry_id: string }).entry_id).not.toBe((views[0][1] as { entry_id: string }).entry_id);
   const clicks = calls.filter(([name]) => name === 'ui_click');
   expect(clicks).toHaveLength(1);
   expect(clicks[0][1]).toMatchObject({ area: 'sidebar', element: 'open_pricing', touchpoint_id: 'ye_04', billing_cycle: 'yearly', hook_id: 'header_pricing',

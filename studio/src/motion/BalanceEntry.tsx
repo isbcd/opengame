@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useAccountSummary } from './AccountSettings';
-import { useCloudWebMode } from './entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { templateTrackingIds } from './entitlementAttribution';
@@ -128,7 +128,9 @@ export function YearEndAccountMenuItem({
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     const method = interactionMethod(event);
-    onCheckout?.(clickedId);
+    // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+    if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'account_menu' });
+    else onCheckout?.(clickedId);
     if (trackingPage) {
       trackV2ElementClicked({
         page: mapCreativePageToV2Page(trackingPage),

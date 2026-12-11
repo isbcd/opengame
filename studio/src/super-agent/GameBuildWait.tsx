@@ -8,7 +8,7 @@ import { useBuildWait } from './buildWaitStore';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
-import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
@@ -142,7 +142,8 @@ export function GameBuildWaitStage({
   // Touchpoint 09: the speed-up strip while a game builds. "Play games while you wait" keeps its own game_build_wait click.
   const yearEnd = yearEndFields('ye_09', { account, campaign, targetInterval: 'year' });
   const v2Context = { studio: 'game', workType: 'game' } as const;
-  useYearEndExposure(showYearEndStrip, yearEndExposureKey(yearEnd, String(followKey?.artifactId ?? '')), () => {
+  // One exposure per build and entry: the entry a click rotates in stays on screen, so it is reported too.
+  useYearEndExposure(showYearEndStrip, yearEndExposureKey(yearEnd, `${String(followKey?.artifactId ?? '')}|${campaignEntryId}`), () => {
     reportYearEndView('creative_studio', 'game_build_wait', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' });
     reportYearEndViewV2('build_wait_strip', 'studio', campaignEntryId, v2Context);
   });
@@ -152,7 +153,9 @@ export function GameBuildWaitStage({
     event.currentTarget.href = yearEndHandoff
       ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
       : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
-    onCheckout?.(clickedId);
+    // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+    if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
+    else onCheckout?.(clickedId);
     reportYearEndClickV2('build_wait_strip', 'studio', clickedId, v2Context);
     const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'game_build_wait', 'open_pricing', {
       ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',

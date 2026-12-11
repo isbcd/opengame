@@ -93,6 +93,7 @@ import { GameFeedStage } from '../motion/game/GameFeedStage';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { useCloudWebMode as useBuildWaitCloudWebMode } from '../motion/entitlementModalBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
@@ -1438,7 +1439,9 @@ function GameProjectArtifactView({
 }) {
   const { t } = useI18n();
   // Touchpoint 09 outcome: the build-wait strip unmounts when the build finishes, often while the visitor is at checkout.
-  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' });
+  const buildWaitCloudWeb = useBuildWaitCloudWebMode();
+  // Cloud Web follows the hosted checkout through markExternalCheckoutPending in the strip instead.
+  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: !buildWaitCloudWeb });
   const { account: feedAccount } = useAccountSummary({
     eager: isTrial && Boolean(gameFeed) && getMotionSignedIn() === undefined,
   });
