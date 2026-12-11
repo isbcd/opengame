@@ -274,10 +274,13 @@ export function showsHubSignInPill(hubId: string | undefined, account: AccountSu
 }
 
 /** hw_02 for guests: the hub's sign-in perk as a small chip beside its title. HappyWan names videos, Nano names images. */
-export function ModelHubSignInPill({ hubId }: { hubId: string }) {
+export function ModelHubSignInPill({ hubId, account }: {
+  hubId: string;
+  /** The account the hub already read: the chip mounts only once it is known, so its exposure reports the guest as such. */
+  account: AccountSummary | null | undefined;
+}) {
   const { t } = useI18n();
   const perk = useHappyWanSignInPerk();
-  const { account } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const hub = HUB_SIGN_IN[hubId];
   if (!hub) return null;

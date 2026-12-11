@@ -171,7 +171,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       <NanoBananaModelHubView
         hub={hub}
         preferredModelId={preferredModelId}
-        headerPromo={hubSignInPill ? <ModelHubSignInPill hubId={hub.id} /> : undefined}
+        headerPromo={hubSignInPill ? <ModelHubSignInPill hubId={hub.id} account={account.account} /> : undefined}
         onLaunchDraft={(destination, draft) => {
           track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
           if (onScene) onScene(destination, draft);
@@ -234,7 +234,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
         <span>{primaryCtaText}</span>
       </Button>
     ) : undefined;
-    const headerPromo = hubSignInPill ? <ModelHubSignInPill hubId={hub.id} /> : bfActive && !isUltra && promoBadgeText ? (
+    const headerPromo = hubSignInPill ? <ModelHubSignInPill hubId={hub.id} account={account.account} /> : bfActive && !isUltra && promoBadgeText ? (
       <a
         className="om-hub-promo-pill"
         href={pricingHref}

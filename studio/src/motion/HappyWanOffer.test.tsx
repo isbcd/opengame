@@ -134,7 +134,7 @@ it('hw_02: a guest gets the sign-in perk as the title chip, and its click signs 
   account(GUEST);
   vi.mocked(trackMotion).mockClear();
   vi.mocked(routeUpgradeClick).mockClear();
-  await render(<ModelHubSignInPill hubId="happywan" />);
+  await render(<ModelHubSignInPill hubId="happywan" account={GUEST as never} />);
   const pill = container.querySelector('[data-testid="model-hub-signin"]')!;
   expect(pill.getAttribute('data-layout')).toBe('pill');
   expect(pill.textContent).toContain(`Sign in to generate ${SIGN_IN_HAPPYWAN_VIDEOS} HappyWan videos free`);
@@ -143,7 +143,7 @@ it('hw_02: a guest gets the sign-in perk as the title chip, and its click signs 
   expect(routeUpgradeClick).not.toHaveBeenCalled();
   const view = calls().find(([name]) => name === 'surface_view')?.[1];
   const click = calls().find(([name]) => name === 'ui_click')?.[1];
-  expect(view).toMatchObject({ page_name: 'model_hub', touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'happywan_hub' });
+  expect(view).toMatchObject({ page_name: 'model_hub', touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'happywan_hub', plan_tier: 'guest' });
   expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', touchpoint_id: 'hw_02', entry_id: view?.entry_id });
   expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'happywan_hub', entryId: view?.entry_id }));
   expectValid();
@@ -152,14 +152,14 @@ it('hw_02: a guest gets the sign-in perk as the title chip, and its click signs 
 it('hw_02: on the Nano Banana 3 hub a guest chip names the Nano images and signs in through model_hub_signin', async () => {
   account(GUEST);
   vi.mocked(trackMotion).mockClear();
-  await render(<ModelHubSignInPill hubId="nano-banana-3" />);
+  await render(<ModelHubSignInPill hubId="nano-banana-3" account={GUEST as never} />);
   const pill = container.querySelector('[data-testid="model-hub-signin"]')!;
   expect(pill.textContent).toContain(`Sign in to generate ${SIGN_IN_NANO_IMAGES} Nano images free`);
   expect(pill.textContent).not.toContain('HappyWan');
   await clickCta();
   const view = calls().find(([name]) => name === 'surface_view')?.[1];
   const click = calls().find(([name]) => name === 'ui_click')?.[1];
-  expect(view).toMatchObject({ touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'model_hub_signin', hub_id: 'nano-banana-3', modality: 'image' });
+  expect(view).toMatchObject({ touchpoint_id: 'hw_02', offer_variant: 'sign_in_first', hook_id: 'model_hub_signin', hub_id: 'nano-banana-3', modality: 'image', plan_tier: 'guest' });
   expect(click).toMatchObject({ element: 'sign_in', destination: 'sign_in', hub_id: 'nano-banana-3', entry_id: view?.entry_id });
   expect(vi.mocked(gatewayRequest)).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'model_hub_signin', entryId: view?.entry_id }));
   expectValid();
