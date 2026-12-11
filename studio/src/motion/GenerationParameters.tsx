@@ -13,7 +13,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
-import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
+import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -252,13 +253,20 @@ function RatioGlyph({ label, size = 14 }: { label: string; size?: number }) {
 }
 
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
-export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, onSwitchRatioModel, suppressCampaign = false, onChange }: {
+/** Touchpoint ye_08 for signed-out visitors: the lock hint leads with the sign-in perk and starts sign-in. */
+export function ye08SignInFields(campaign: boolean): YearEndFields {
+  return { ...yearEndFields('ye_08', { campaign }), plan_tier: 'guest', offer_variant: 'sign_in_first' };
+}
+
+export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, lockedResolutionSignIn = false, onSwitchRatioModel, suppressCampaign = false, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
   isLockedResolution?: (value: string) => boolean;
-  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string, event?: { detail: number }) => void;
+  /** Signed-out visitor: the lock hint states the sign-in perk and locked resolutions start sign-in (touchpoint ye_08). */
+  lockedResolutionSignIn?: boolean;
   onSwitchRatioModel?: () => void;
   suppressCampaign?: boolean;
   onChange: (draft: ParameterDraft) => void;
@@ -398,7 +406,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
     const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
     // Touchpoint 08: the hint opens the resolution gate (touchpoint 11), which reports its own view and Pricing click.
-    const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
+    const yearEnd = lockedResolutionSignIn
+      ? ye08SignInFields(campaign)
+      : yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
       <Button
@@ -406,21 +416,24 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         type="button"
         className="om-resolution-yearend-hint"
         onClick={event => {
-          reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
+          // Signed out, the composer's sign-in reports the click with these fields.
+          if (!lockedResolutionSignIn) reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
           setOpenPopover(null);
-          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId);
+          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId, event);
           window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
       >
         {openPopover !== null && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() =>
-          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
+          reportYearEndView('creative_studio', 'generation_params', lockedResolutionSignIn ? 'sign_in' : 'upgrade', { ...yearEnd, hook_id: lockedResolutionSignIn ? 'studio_generate' : 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
-          {campaign
-            ? t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })
-            : t('Upgrade to Pro · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+          {lockedResolutionSignIn
+            ? [hasLiveSignInPerk('image') ? signInPerkText('image', t) : '', t('{resolutions} need Pro', { resolutions: lockedLabels.join(' / ') })].filter(Boolean).join(' · ')
+            : campaign
+              ? t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })
+              : t('Upgrade to Pro · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
         </span>
-        <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
+        <span className="om-resolution-yearend-hint-cta">{t(lockedResolutionSignIn ? 'Sign in' : 'Upgrade')}</span>
       </Button>
     );
   };

@@ -18,7 +18,7 @@ import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
-import { GenerationParameters, emptyParameters, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
+import { GenerationParameters, emptyParameters, ye08SignInFields, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
 import { formatResolutionLabel, generationOptions } from '../../../shared/generation-options';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { useWorkspaceChrome } from './WorkspaceFrame';
@@ -162,8 +162,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     hasAvailableModel: available.length > 0,
   });
   const accountPlan = selected?.provider === 'account' ? accountProvider?.plan?.trim().toLowerCase() : undefined;
+  // Signed out, the account models follow the Free plan's resolution locks; the lock starts sign-in (touchpoint ye_08).
+  const guestHighRes = preferred?.provider === 'account' && !selected && accountPrompt === 'sign-in';
   const highResLockedForPlan = Boolean(
-    selected?.provider === 'account'
+    guestHighRes || selected?.provider === 'account'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
   );
   const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
@@ -918,8 +920,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
-    onLockedResolutionClick={(value, labelText, entryId) => {
+    lockedResolutionSignIn={guestHighRes}
+    onLockedResolutionClick={(value, labelText, entryId, event) => {
       if (generationContext) generationTracking.reportResolutionSelect(generationContext, value, true);
+      if (guestHighRes) {
+        signInFromTouchpoint(event ?? { detail: 1 }, { area: 'generation_params', modality: touchpointModality, studioId: effectiveStudioId },
+          ye08SignInFields(campaign), entryId ?? newCampaignEntryId(), () => (openAccountSettings ?? openModelSettings)());
+        return;
+      }
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {

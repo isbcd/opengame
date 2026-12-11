@@ -14,7 +14,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频",
     "Save more with annual billing": "年付更省",
     "Free trial": "免费体验",
-    "{images} free images": "免费 {images} 张"
+    "{images} free images": "免费 {images} 张",
+    "{resolutions} need Pro": "{resolutions} 需 Pro"
   },
   "ja": {
     "Free after sign-in": "ログインで無料",
@@ -31,7 +32,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "ログインで Nano 画像 {images} 枚または HappyWan 動画 {videos} 本を無料生成",
     "Save more with annual billing": "年払いでさらにお得",
     "Free trial": "無料体験",
-    "{images} free images": "無料 {images} 枚"
+    "{images} free images": "無料 {images} 枚",
+    "{resolutions} need Pro": "{resolutions} は Pro が必要"
   },
   "ko": {
     "Free after sign-in": "로그인 시 무료",
@@ -48,7 +50,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "로그인하고 Nano 이미지 {images}장 또는 HappyWan 동영상 {videos}개 무료 생성",
     "Save more with annual billing": "연간 결제로 더 절약",
     "Free trial": "무료 체험",
-    "{images} free images": "무료 {images}장"
+    "{images} free images": "무료 {images}장",
+    "{resolutions} need Pro": "{resolutions}는 Pro 필요"
   },
   "de": {
     "Free after sign-in": "Kostenlos nach Anmeldung",
@@ -65,7 +68,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Anmelden und {images} Nano-Bilder oder {videos} HappyWan-Videos kostenlos erstellen",
     "Save more with annual billing": "Mit jährlicher Abrechnung mehr sparen",
     "Free trial": "Kostenlos testen",
-    "{images} free images": "{images} Bilder gratis"
+    "{images} free images": "{images} Bilder gratis",
+    "{resolutions} need Pro": "{resolutions} erfordert Pro"
   },
   "fr": {
     "Free after sign-in": "Gratuit après connexion",
@@ -82,7 +86,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Connectez-vous pour générer {images} images Nano ou {videos} vidéos HappyWan gratuitement",
     "Save more with annual billing": "Économisez plus avec la facturation annuelle",
     "Free trial": "Essai gratuit",
-    "{images} free images": "{images} images gratuites"
+    "{images} free images": "{images} images gratuites",
+    "{resolutions} need Pro": "{resolutions} nécessite Pro"
   },
   "ru": {
     "Free after sign-in": "Бесплатно после входа",
@@ -99,7 +104,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Войдите и создайте {images} изображений Nano или {videos} видео HappyWan бесплатно",
     "Save more with annual billing": "Экономьте больше с годовой оплатой",
     "Free trial": "Бесплатно",
-    "{images} free images": "{images} изображений бесплатно"
+    "{images} free images": "{images} изображений бесплатно",
+    "{resolutions} need Pro": "{resolutions} — нужен Pro"
   },
   "es": {
     "Free after sign-in": "Gratis al iniciar sesión",
@@ -116,7 +122,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Inicia sesión y genera {images} imágenes Nano o {videos} vídeos HappyWan gratis",
     "Save more with annual billing": "Ahorra más con la facturación anual",
     "Free trial": "Prueba gratis",
-    "{images} free images": "{images} imágenes gratis"
+    "{images} free images": "{images} imágenes gratis",
+    "{resolutions} need Pro": "{resolutions} requiere Pro"
   },
   "pt-BR": {
     "Free after sign-in": "Grátis ao entrar",
@@ -133,7 +140,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Entre e gere {images} imagens Nano ou {videos} vídeos HappyWan grátis",
     "Save more with annual billing": "Economize mais com o plano anual",
     "Free trial": "Teste grátis",
-    "{images} free images": "{images} imagens grátis"
+    "{images} free images": "{images} imagens grátis",
+    "{resolutions} need Pro": "{resolutions} exige Pro"
   },
   "it": {
     "Free after sign-in": "Gratis dopo l’accesso",
@@ -150,7 +158,8 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Accedi e genera {images} immagini Nano o {videos} video HappyWan gratis",
     "Save more with annual billing": "Risparmia di più con la fatturazione annuale",
     "Free trial": "Prova gratuita",
-    "{images} free images": "{images} immagini gratis"
+    "{images} free images": "{images} immagini gratis",
+    "{resolutions} need Pro": "{resolutions} richiede Pro"
   },
   "tr": {
     "Free after sign-in": "Girişle ücretsiz",
@@ -167,6 +176,7 @@
     "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur",
     "Save more with annual billing": "Yıllık ödemeyle daha fazla tasarruf et",
     "Free trial": "Ücretsiz dene",
-    "{images} free images": "{images} ücretsiz görsel"
+    "{images} free images": "{images} ücretsiz görsel",
+    "{resolutions} need Pro": "{resolutions} için Pro gerekir"
   }
 }
