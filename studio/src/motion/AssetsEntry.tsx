@@ -10,8 +10,9 @@ import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import styles from './AssetsEntry.module.css';
 
 /**
- * Top-bar entry to Workspace assets. Its badge and hover summary carry the last-7-day plays of the games the creator
- * shared, read from cached share stats; with no plays it shows the label alone, never a placeholder number.
+ * Icon-only top-bar entry to Workspace assets, styled like the search button next to it. Its hover summary carries
+ * the last-7-day plays of the games the creator shared, read from cached share stats; with no plays it describes the
+ * library instead, never a placeholder number.
  */
 export function AssetsEntry({ trackingPage }: { trackingPage?: CreativePage }) {
   const { t, formatNumber } = useI18n();
@@ -24,14 +25,13 @@ export function AssetsEntry({ trackingPage }: { trackingPage?: CreativePage }) {
       recent?.mostPlayed ? t('Most played: {title}', { title: recent.mostPlayed.title }) : '',
     ].filter(Boolean).join(' · ')
     : t('Your games, images, videos and other creations');
-  const badge = plays > 0 ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(plays) : null;
   return <Tooltip label={t('My assets')} description={description} side="bottom" wrap>
     <Button
       variant="plain"
       type="button"
-      className={styles.trigger}
+      className={`om-nav-item om-header-icon ${styles.trigger}`}
       aria-current={assetsOpen ? 'page' : undefined}
-      aria-label={badge ? `${t('My assets')}, ${t('Game plays in the last 7 days: {count}', { count: formatNumber(plays) })}` : t('My assets')}
+      aria-label={plays > 0 ? `${t('My assets')}, ${t('Game plays in the last 7 days: {count}', { count: formatNumber(plays) })}` : t('My assets')}
       onPointerEnter={() => preloadWorkspacePage('assets')}
       onFocus={() => preloadWorkspacePage('assets')}
       onClick={() => {
@@ -39,9 +39,7 @@ export function AssetsEntry({ trackingPage }: { trackingPage?: CreativePage }) {
         (openAssetsKeepingTopNav ?? openAssets)();
       }}
     >
-      <RemixIcon name={assetsOpen ? 'folder-open-line' : 'folder-line'} size={14} />
-      <span className={styles.label}>{t('My assets')}</span>
-      {badge && <span className={styles.badge} aria-hidden="true"><RemixIcon name="bar-chart-line" size={11} />{badge}</span>}
+      <RemixIcon name={assetsOpen ? 'folder-open-line' : 'folder-line'} size={17} />
     </Button>
   </Tooltip>;
 }

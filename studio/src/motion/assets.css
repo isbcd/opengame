@@ -21,8 +21,11 @@
 .om-asset-gallery-browse .om-asset-tabs { flex-wrap: nowrap; gap: var(--motion-space-4); }
 [data-motion-studio] .om-asset-gallery-toolbar .om-asset-toolbar-divider { flex: none; width: 1px; height: var(--motion-space-16); margin: 0; }
 .om-asset-gallery-toolbar .om-nav-item { white-space: nowrap; flex-shrink: 0; }
-.om-asset-gallery-tools { flex: 1 1 240px; margin-inline-start: auto; }
-.om-asset-gallery-tools .om-asset-search { min-width: 0; }
+.om-asset-gallery-tools { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
+/* Sized from its content, the group drops to its own row before squeezing; on a narrow row the search wraps under the filters. */
+.om-asset-gallery-tools .om-asset-search { flex: 1 1 180px; min-width: 0; }
+/* Source and sort sit just left of the search field. */
+.om-asset-gallery-tools .om-asset-gallery-options { flex: none; }
 .om-asset-gallery-clear { flex-basis: 100%; }
 .om-assets-main .om-asset-results > p { margin-bottom: var(--motion-space-12); }
 .om-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: var(--motion-space-20); }

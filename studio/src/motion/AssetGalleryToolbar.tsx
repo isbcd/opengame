@@ -43,17 +43,16 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
           </Button>
         )}
       </nav>
-      {!games && !brandKits && <><span className="om-divider om-asset-toolbar-divider" aria-hidden="true" />
-      <div className="om-asset-gallery-options">
+    </div>
+    <div className="om-asset-gallery-tools">
+      {!games && !brandKits && <div className="om-asset-gallery-options">
         <Menu modal={false} aria-label={t('Source')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RemixIcon name="arrow-down-s-line" size={14} /></Button>}>
           <MenuRadioGroup value={source} onValueChange={value => setSource(String(value))}>{sources.map(item => <MenuRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
         <Menu modal={false} aria-label={t('Sort')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RemixIcon name="arrow-down-s-line" size={14} /></Button>}>
           <MenuRadioGroup value={sort} onValueChange={value => setSort(String(value))}>{sorts.map(item => <MenuRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
-      </div></>}
-    </div>
-    <div className="om-asset-gallery-tools">
+      </div>}
       <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
         type="search"
         aria-label={t(games ? 'Search games' : 'Search library assets')}
