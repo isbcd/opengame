@@ -89,7 +89,7 @@ import { flushCodexSessionTracking, syncActiveCodexThreads } from './shared/code
 import { flushHostSessionTracking, syncActiveHostSessions } from './shared/host-session-tracking.ts';
 import { flushSuperAgentSessionTracking } from './shared/super-agent-session-tracking.ts';
 import { studioEvents } from './tracking/events.ts';
-import { trackPricingEntry } from './shared/pricing-experiment-tracking.ts';
+import { primePricingRollout, stopPricingRollout, trackPricingEntry } from './shared/pricing-experiment-tracking.ts';
 import {
   clearNativeRuntimeProbeCache,
   configureNativeEnvironment,
@@ -1819,7 +1819,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const summary = await gateway.account.summary(url.searchParams.get('refresh') === 'true');
         // The click's authoritative account read precedes the existing CLI route, regardless of its result.
         if (url.searchParams.has('pricing_entry_id')) {
-          void trackPricingEntry(context.tracking, summary.state, url.searchParams, req.headers.dnt === '1', deploymentMode()).catch(() => {});
+          void trackPricingEntry(context.tracking, summary.state, url.searchParams, req.headers.dnt === '1', deploymentMode(), store.directory).catch(() => {});
         }
         return json(res, 200, summary);
       }
@@ -2310,6 +2310,8 @@ export async function startServer(store = sharedStore, port = Number(process.env
     }
   } catch (error) { context.tracking?.close(); await context.studio?.close(); throw error; }
   const portInUse = (server.address() as { port: number }).port;
+  server.once('close', () => stopPricingRollout(context.tracking, store.directory));
+  primePricingRollout(context.tracking, store.directory, deploymentMode());
   const origin = `http://127.0.0.1:${portInUse}`;
   const localGamePreview = host === '127.0.0.1'
     ? await startLocalGamePreview((store.workspaceStore ?? store).directory, runtimeRoot).catch(error => {

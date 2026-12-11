@@ -40,6 +40,7 @@ export const RUNTIME_ROOT_FILES = [
   '.mcp.json',
   'docs/readme/opendesign-symbol.svg',
   'docs/readme/opendesign-symbol-dark.svg',
+  'packages/opengame-sdk/package.json',
 ];
 
 export const RUNTIME_DIRECTORIES = [
@@ -56,6 +57,7 @@ export const RUNTIME_DIRECTORIES = [
   'packages/design-system',
   'packages/motion-package',
   'packages/multimodal-models',
+  'packages/opengame-sdk/src',
   'mcp-ui/storyboard',
   'mcp-ui/template-recommendations/build',
   'mcp-ui/template-recommendations/assets',

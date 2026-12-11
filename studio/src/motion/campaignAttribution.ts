@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
+import { YEAR_END_STARTS_AT, YEAR_END_ENDS_AT } from '../../../shared/year-end-campaign';
+import type { PricingCampaignState } from '../../../shared/pricing-experiment';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { isDesktopApp } from '../utils/platformHost';
 import { readActiveTemplateAttribution } from './entitlementAttribution';
@@ -30,8 +32,8 @@ export const YEAR_END_CAMPAIGN = 'year_end_2026';
  * Before launch, teammates/QA can preview all touchpoints via `?preview=yearend` or
  * `localStorage.setItem('opengame.preview.yearend', '1')`.
  */
-export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
-export const BLACK_FRIDAY_ENDS_AT = Date.parse('2027-01-02T00:00:00+08:00');
+export const BLACK_FRIDAY_STARTS_AT = YEAR_END_STARTS_AT;
+export const BLACK_FRIDAY_ENDS_AT = YEAR_END_ENDS_AT;
 export const YEAR_END_CAMPAIGN_PREVIEW_PARAM = 'yearend';
 export const YEAR_END_CAMPAIGN_PREVIEW_KEY = 'opengame.preview.yearend';
 
@@ -96,6 +98,21 @@ export function isYearEndHeroPreview(): boolean {
 export function yearEndHeroActive(now = Date.now()): boolean {
   if (isYearEndHeroPreview()) return true;
   return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
+}
+
+// Read at the click, including both preview modes. An unreadable preview preference is not proof of inactivity.
+export function pricingCampaignState(renderedActive = false): PricingCampaignState {
+  try {
+    const preview = new URLSearchParams(window.location.search).get('preview');
+    if (preview === YEAR_END_CAMPAIGN_PREVIEW_PARAM || preview === YEAR_END_HERO_PREVIEW_PARAM) return 'preview';
+    if (preview !== '0' && preview !== 'off' && preview !== 'false') {
+      if (localStorage.getItem(YEAR_END_CAMPAIGN_PREVIEW_KEY) === '1'
+          || localStorage.getItem(YEAR_END_HERO_PREVIEW_KEY) === '1') return 'preview';
+    }
+    return renderedActive || blackFridayActive(Date.now()) ? 'active' : 'inactive';
+  } catch {
+    return 'unknown';
+  }
 }
 
 export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00

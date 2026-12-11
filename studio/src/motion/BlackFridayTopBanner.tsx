@@ -108,6 +108,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click.
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, { studioId: 'header', modality: 'all' });
     routeUpgradeClick(event, 'openmotion_bf_banner', clickedEntryId, {
+      pricingSurface: 'other', campaignActive: true,
       context: { studioId: 'header', modality: 'all' },
       report: destination => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod }),
     });

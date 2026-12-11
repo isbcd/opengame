@@ -185,11 +185,9 @@ test('hasOriginalRemakeIntent routes commercial/IP/de-templating requests away f
     assert.equal(hasOriginalRemakeIntent(negative, { isTemplateContext: true }), false, `Expected false for: ${negative}`);
   }
 
-  // Global System Prompts must stay slim (thin 1-sentence pointer, not bloated multi-stage instructions)
   for (const prompt of [SUPER_AGENT_INSTRUCTIONS, CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
-    assert.match(prompt, /(?:opendesign|openmotion):\/\/workflow\/game\/remake/);
-    assert.match(prompt, /never edit copied template files in place/i);
-    assert.doesNotMatch(prompt, /scripts\/audit-original-remake\.mjs/);
+    assert.match(prompt, /<skill name="game"/);
+    assert.doesNotMatch(prompt, /workflow\/game\/remake|scripts\/audit-original-remake\.mjs/);
   }
 
   const workspace = await mkdtemp(path.join(tmpdir(), 'om-remake-route-'));
