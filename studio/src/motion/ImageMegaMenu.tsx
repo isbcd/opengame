@@ -10,7 +10,7 @@ import { capabilityScene, sceneDestination, studioScenes, supportsScene, type St
 import type { CreativePage } from './exploreTracking';
 import { gatewayRequest } from './gatewayClient';
 import { MEGA_MENU_DEMO_POSTERS } from './routingMeta';
-import { editImageScene, generationMenuModels, imageModelBadge, imageScene, isOpenDesignProvider, type ModelFamily } from './imageMenuModels';
+import { editImageScene, generationMenuModels, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
 import { newTrackingId } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
 import { SIGN_IN_NANO_IMAGES, hasLiveSignInPerk, isSignInNanoLabel, signInPerkText } from './signInPerks';
@@ -153,10 +153,10 @@ export function ImageMegaMenu({ catalog, destination, onNavigate, trackingPage =
     });
     setSigningIn(true);
     // Continue on the image page with the Nano model selected, so the visitor can generate right after signing in.
-    // Pin the OpenDesign account route: the perk is granted to the account, not to a user's own API key route.
-    const nanoRoute = nanoFamily && (nanoFamily.variants.find(model => model.provider === 'account')
-      ?? nanoFamily.variants.find(model => isOpenDesignProvider(model.provider)));
-    onNavigate(sceneDestination(imageScene, destination, nanoRoute?.id ?? null));
+    // Pin the signed-in account route: the perk is granted to the account, never to an API key route (including
+    // OpenDesign Cloud). The account catalog lists it once sign-in completes.
+    const nanoModelId = nanoFamily?.representative.modelId;
+    onNavigate(sceneDestination(imageScene, destination, nanoModelId ? 'account:' + nanoModelId : null));
     try {
       const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', { hookId: 'header_signin', entryId });
       notifyProvidersChanged();

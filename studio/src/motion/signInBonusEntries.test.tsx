@@ -89,7 +89,7 @@ it('marks only the Nano row free and offers 100 Nano images in the signed-out im
   expect(banner()?.textContent).not.toContain('HappyWan');
   await act(async () => banner()!.querySelector('button')!.click());
   // Continues on the image page with Nano selected, then starts sign-in there.
-  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ model: 'opendesign:nano-banana-3-lite' }));
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ model: 'account:nano-banana-3-lite' }));
   expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'header_signin' }));
 });
 
@@ -102,7 +102,7 @@ it('shows no sign-in perk in the image flyout when signed in or while the accoun
   }
 });
 
-it('pins the OpenDesign Nano route, not a ready API key route, from the image flyout strip', async () => {
+it('pins the account Nano route, not an API key or OpenDesign Cloud route, from the image flyout strip', async () => {
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });
   const { ImageMegaMenu } = await import('./ImageMegaMenu');
   const navigate = vi.fn();
@@ -115,5 +115,5 @@ it('pins the OpenDesign Nano route, not a ready API key route, from the image fl
   };
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><ImageMegaMenu catalog={byokCatalog} destination={null} onNavigate={navigate} trackingPage="explore" openAccount={vi.fn()} /></I18nProvider>));
   await act(async () => banner()!.querySelector('button')!.click());
-  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ model: 'opendesign:nano-banana-3-lite' }));
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ model: 'account:nano-banana-3-lite' }));
 });
