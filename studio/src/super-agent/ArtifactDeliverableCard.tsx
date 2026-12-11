@@ -383,6 +383,9 @@ const WEB_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: str
   { format: 'open-design', label: 'OpenDesign ZIP', icon: 'layout-line' },
 ];
 
+// PDF, PNG and PPTX render via a local headless browser and return HTTP 501 in cloud mode (design-projects.ts).
+const CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS = new Set<DesignExportFormat>(['html', 'zip', 'open-design']);
+
 export type ArtifactDeliverableCardProps = {
   artifact: SuperAgentArtifact;
   previewGallery?: SuperAgentArtifact[];
@@ -570,13 +573,16 @@ export function ArtifactDeliverableCard({
       ? 'check-line'
       : meta.primaryActionIcon;
 
-  const designExportOptions = artifact.kind === 'design-project' && artifact.scenario === 'deck'
+  const baseDesignExportOptions = artifact.kind === 'design-project' && artifact.scenario === 'deck'
     ? DECK_EXPORT_OPTIONS
     : artifact.kind === 'design-project' && artifact.scenario === 'document'
       ? DOCUMENT_EXPORT_OPTIONS
       : artifact.kind === 'design-project' && artifact.scenario === 'poster'
         ? POSTER_EXPORT_OPTIONS
         : WEB_EXPORT_OPTIONS;
+  const designExportOptions = cloud
+    ? baseDesignExportOptions.filter(option => CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS.has(option.format))
+    : baseDesignExportOptions;
 
   const handleToggleGamePublish = () => {
     if (!publishGameId) return;
