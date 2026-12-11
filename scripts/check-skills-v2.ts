@@ -231,13 +231,23 @@ export function checkInlineReferencePaths(
 
 /** GitHub-compatible markdown heading slugifier (matching github-slugger). */
 export function slugifyMarkdownHeading(headingText: string): string {
-  const plain = headingText
+  const codeSpans: string[] = [];
+  const protectedText = mapInlineCodeSpans(headingText, inner => {
+    const normalized =
+      inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && /[^ ]/.test(inner)
+        ? inner.slice(1, -1)
+        : inner;
+    const idx = codeSpans.length;
+    codeSpans.push(normalized);
+    return `\uE000CODE${idx}\uE001`;
+  });
+  const plain = protectedText
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
     .replace(/<[^>]+>/g, '')
     .replace(/(?:\*\*|__|~~|\*)/g, '')
     .replace(/(^|\s)_([^_]+)_(?=\s|$)/g, '$1$2')
+    .replace(/\uE000CODE(\d+)\uE001/g, (_, idx) => codeSpans[Number(idx)])
     .trim()
     .toLowerCase();
   return plain
@@ -267,7 +277,10 @@ export function extractMarkdownAnchors(content: string): Set<string> {
   return anchors;
 }
 
-function stripInlineCodeSpans(line: string): string {
+function mapInlineCodeSpans(
+  line: string,
+  onCode: (inner: string, raw: string) => string,
+): string {
   const runs = findBacktickRuns(line);
   if (runs.length === 0) return line;
   let out = '';
@@ -288,8 +301,10 @@ function stripInlineCodeSpans(line: string): string {
     }
     if (closeIdx >= 0) {
       out += line.slice(cursor, run.start);
-      const spanEnd = runs[closeIdx].start + runs[closeIdx].len;
-      out += ' '.repeat(spanEnd - run.start);
+      const innerStart = run.start + run.len;
+      const innerEnd = runs[closeIdx].start;
+      const spanEnd = innerEnd + runs[closeIdx].len;
+      out += onCode(line.slice(innerStart, innerEnd), line.slice(run.start, spanEnd));
       cursor = spanEnd;
       i = closeIdx + 1;
     } else {
@@ -298,6 +313,10 @@ function stripInlineCodeSpans(line: string): string {
   }
   out += line.slice(cursor);
   return out;
+}
+
+function stripInlineCodeSpans(line: string): string {
+  return mapInlineCodeSpans(line, (_, raw) => ' '.repeat(raw.length));
 }
 
 /**

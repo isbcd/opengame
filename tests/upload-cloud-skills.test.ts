@@ -290,6 +290,14 @@ test('checkMarkdownAnchors validates same-file and cross-file heading fragments 
     'audio-visual-anchors-use-when-sound-carries-a-role',
   );
   assert.equal(slugifyMarkdownHeading('Foo & Bar (`baz`)'), 'foo--bar-baz');
+  assert.equal(
+    slugifyMarkdownHeading('Client Hook Contract (`window.__omGame`)'),
+    'client-hook-contract-window__omgame',
+  );
+  assert.equal(
+    slugifyMarkdownHeading('**Bold** and __under__ with `` `__code__` ``'),
+    'bold-and-under-with-__code__',
+  );
 
   const validFiles = new Map<string, string>([
     [
@@ -307,7 +315,9 @@ test('checkMarkdownAnchors validates same-file and cross-file heading fragments 
       [
         '# Workflow',
         '## Audio-Visual Anchors: Use When Sound Carries a Role',
+        '### Client Hook Contract (`window.__omGame`)',
         'See [self](#audio-visual-anchors-use-when-sound-carries-a-role).',
+        'See [hook](#client-hook-contract-window__omgame).',
         'See [boundary](../../media/references/materials.md#generation-boundary).',
         'See [ladder](../../media/references/materials.md#generation-timing-ladder).',
         'See [dup](../../media/references/materials.md#overview-1).',
@@ -326,15 +336,18 @@ test('checkMarkdownAnchors validates same-file and cross-file heading fragments 
       'video/references/workflow.md',
       [
         '# Workflow',
+        '### Client Hook Contract (`window.__omGame`)',
         'Bad self [link](#non-existent).',
+        'Bad stripped-underscore [link](#client-hook-contract-windowomgame).',
         'Bad cross [link](../../media/references/materials.md#removed-heading).',
       ].join('\n'),
     ],
   ]);
   const errs = checkMarkdownAnchors(brokenFiles);
-  assert.equal(errs.length, 2);
-  assert.match(errs[0], /video\/references\/workflow\.md \(line 2\): broken anchor -> #non-existent/);
-  assert.match(errs[1], /video\/references\/workflow\.md \(line 3\): broken anchor -> \.\.\/\.\.\/media\/references\/materials\.md#removed-heading/);
+  assert.equal(errs.length, 3);
+  assert.match(errs[0], /video\/references\/workflow\.md \(line 3\): broken anchor -> #non-existent/);
+  assert.match(errs[1], /video\/references\/workflow\.md \(line 4\): broken anchor -> #client-hook-contract-windowomgame/);
+  assert.match(errs[2], /video\/references\/workflow\.md \(line 5\): broken anchor -> \.\.\/\.\.\/media\/references\/materials\.md#removed-heading/);
 });
 
 test('FORBIDDEN_SKILL_PATTERNS catches cloud-incompatible leaks with zero false positives on safe text', () => {
