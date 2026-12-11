@@ -94,8 +94,8 @@ function AssetVersionItem({ preview, selected, onSelect, children }: { preview: 
   </Button>;
 }
 
-export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
-  asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; taskControls?: ReactNode;
+export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, activity, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
+  asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; activity?: ReactNode; taskControls?: ReactNode;
   backLabel?: string; modelDisplayName?: string; voiceName?: string; durationLabel?: string; editLabel?: string;
   onBack: () => void; onVersion: (id: string) => void;
   onUpdate: (changes: Record<string, unknown>) => Promise<boolean | void>; onEdit: () => void; onFirstFrame?: () => void; onReference?: () => void;
@@ -132,6 +132,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
       <ResizablePane className="om-asset-inspector-pane" storageKey="motion-asset-inspector-width" initial={360} min={280} max={600} edge="left" label={t('Resize asset details')}>
         {editor ?? <aside className="om-asset-inspector" aria-label={t('Asset details')}>
           <AssetNameEditor key={asset.id} name={asset.name} saving={saving} onRename={name => onUpdate({ name })} />
+          {activity}
           <dl className="om-asset-metadata"><dt>{t('Created')}</dt><dd>{formatDate(version.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</dd>{durationLabel && <><dt>{t('Duration')}</dt><dd>{durationLabel}</dd></>}<dt>{t('Format')}</dt><dd>{version.mimeType}</dd><dt>{t('Source')}</dt><dd>{t(assetSourceLabel(version.source))}{version.game ? ` · ${version.game.title}` : ''}{version.project ? ` · ${assetProjectLabel(version.project, t)}` : ''}</dd>{version.model && <><dt>{t('Generation model')}</dt><dd>{modelDisplayName ?? version.model}</dd></>}{voiceName && <><dt>{t('Voice')}</dt><dd>{voiceName}</dd></>}{version.parentVersionId && <><dt>{t('Based on')}</dt><dd>V{asset.versions.findIndex(v => v.id === version.parentVersionId) + 1}</dd></>}</dl>
           {version.prompt && <section className="om-asset-provenance"><h3 className="om-eyebrow">{t('Prompt')}</h3><p>{version.prompt}</p></section>}
           {version.parameters && Object.keys(version.parameters).length > 0 && <details className="om-asset-provenance"><summary className="om-nav-item">{t('Generation settings')}</summary><pre>{JSON.stringify(version.parameters, null, 2)}</pre></details>}
