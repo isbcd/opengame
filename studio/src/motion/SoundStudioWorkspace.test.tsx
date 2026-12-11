@@ -1762,7 +1762,7 @@ describe('SoundStudioWorkspace', () => {
     const failedRow = host.querySelector('.om-sound-failed-row')!;
     expect(failedRow).not.toBeNull();
     expect(failedRow.textContent).toContain('Your OpenDesign balance is too low');
-    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up or upgrade'))!;
+    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
     expect(topUpBtn).toBeTruthy();
     closeMonetizationGate();
     await act(async () => { topUpBtn.click(); });
@@ -1772,6 +1772,28 @@ describe('SoundStudioWorkspace', () => {
       modality: 'audio',
     });
     closeMonetizationGate();
+  });
+
+  it.each([
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
+    ['rate_limited', 'Too many requests to OpenDesign.', undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
+  ] as const)('shows the audio failure and the recovery action for %s', async (code, message, label) => {
+    const job: GenerationJob = {
+      id: 'failed-audio', state: 'failed', phase: 'failed', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(), errorCode: code, error: message,
+    };
+    await renderSound(makeStudio('music'), { jobs: [job] });
+    const row = host.querySelector('.om-sound-failed-row')!;
+    expect(row.querySelector('.om-sound-row-title')?.textContent).toBe(message);
+    const action = row.querySelector<HTMLButtonElement>('[data-monetization-gate]');
+    expect(action?.textContent).toBe(label);
+    if (code === 'billing_past_due') {
+      await act(async () => action?.click());
+      expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledOnce();
+    }
   });
 
   it('hides Custom voice ID in Cloud P1 mode for speech models, sanitizes recreated custom voices, and restores when re-enabled', async () => {

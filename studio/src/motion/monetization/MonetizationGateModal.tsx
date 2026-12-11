@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
+import { directAttributedBillingUrl } from '../../../../shared/product-identity';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
+import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
@@ -289,8 +291,8 @@ export function MonetizationGateModal() {
       const improved = hasEntitlementImproved(
         current.kind,
         baselineRef.current.plan,
-        baselineRef.current.balance,
-        baselineRef.current.quota,
+        current.mediaFailure && current.reason === 'quota_exceeded' ? null : baselineRef.current.balance,
+        current.mediaFailure && current.reason === 'insufficient_balance' ? null : baselineRef.current.quota,
         updated,
       );
       const refreshExtra = {
@@ -360,10 +362,14 @@ export function MonetizationGateModal() {
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
   const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
+  const isMediaQuota = gate.mediaFailure && gate.reason === 'quota_exceeded';
+  const isMediaTopUp = gate.mediaFailure && gate.reason === 'insufficient_balance';
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const pricingHref = campaignPricingUrl(locale, source, entryId, {
+  const pricingHref = isMediaTopUp ? directAttributedBillingUrl({
+    target: 'r', entryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
+  }) : campaignPricingUrl(locale, source, entryId, {
     hookId,
     studioId: gate.studioId ?? 'unknown',
     modality: gate.modality ?? 'all',
@@ -377,12 +383,17 @@ export function MonetizationGateModal() {
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
-  const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue;
+  const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
-  const title = presentation.title;
-  const description = isUltraTopUpOnly
-    ? t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.')
-    : presentation.description;
+  const title = isMediaQuota ? t('Plan quota') : presentation.title;
+  let description = presentation.description;
+  if (isMediaQuota) {
+    description = t('Higher weekly quota and parallel builds with zero API key setup');
+  } else if (isMediaTopUp) {
+    description = t('Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.');
+  } else if (isUltraTopUpOnly) {
+    description = t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
+  }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
@@ -413,13 +424,22 @@ export function MonetizationGateModal() {
       {
         page: mapCreativePageToV2Page(pageName),
         area: 'entitlement_gate',
-        element: isBalance && !isPlanNotIncluded ? 'recharge' : 'upgrade',
+        element: isBalance && !isPlanNotIncluded && !isMediaQuota ? 'recharge' : 'upgrade',
         ...templateTrackingIds(activeTpl),
         hook_id: normalizeHookId(hookId),
         entry_id: entryId,
       },
       { studio: gate?.studioId },
     );
+    if (isMediaTopUp) {
+      if (isDesktopApp()) {
+        event.preventDefault();
+        void openExternalUrl(pricingHref).catch(() => {});
+      }
+      setPollTimedOut(false);
+      setPolling(true);
+      return;
+    }
     event.currentTarget.href = campaignPricingUrl(locale, source, entryId, {
       ...activeTpl,
       hookId,
@@ -460,8 +480,8 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !isPastDue && !isUltraTopUpOnly;
-  const showCampaignPromo = campaign && !isPastDue && !isUltra;
+  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp;
+  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks
     ? []
@@ -552,13 +572,15 @@ export function MonetizationGateModal() {
 
   const headerTag = isPastDue
     ? { label: t('Payment due'), tone: 'danger' as const }
-    : isBalance && !isPlanNotIncluded
-      ? { label: t('Credits required'), tone: 'warn' as const }
-      : isResolution
-        ? { label: t('Pro or above'), tone: 'neutral' as const }
-        : isPlanNotIncluded
-          ? { label: t('Plus or above'), tone: 'neutral' as const }
-          : { label: t('Parallel Builds'), tone: 'neutral' as const };
+    : isMediaQuota
+      ? { label: t('Weekly quota'), tone: 'warn' as const }
+      : isBalance && !isPlanNotIncluded
+        ? { label: t('Credits required'), tone: 'warn' as const }
+        : isResolution
+          ? { label: t('Pro or above'), tone: 'neutral' as const }
+          : isPlanNotIncluded
+            ? { label: t('Plus or above'), tone: 'neutral' as const }
+            : { label: t('Parallel Builds'), tone: 'neutral' as const };
 
   const kvRows: Array<{ label: string; value: string; tone?: 'warn' | 'danger' }> = [
     { label: t('Current plan'), value: currentPlan },
@@ -590,9 +612,9 @@ export function MonetizationGateModal() {
 
   const primaryLabel = isPastDue
     ? t('Update payment')
-    : isUltraTopUpOnly
+    : isUltraTopUpOnly || isMediaTopUp
       ? t('Top up credits')
-      : isBalance && !isPlanNotIncluded
+      : isBalance && !isPlanNotIncluded && !isMediaQuota
         ? t('Top up or upgrade')
         : isMax
           ? t('Upgrade to Ultra')

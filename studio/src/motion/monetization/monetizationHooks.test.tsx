@@ -508,6 +508,19 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
   });
 
+  it('directs media balance to recharge and media quota to plans', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    const cta = () => document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+    expect(cta().textContent).toBe('Top up credits');
+    expect(new URL(cta().href).searchParams.get('billing')).toBe('recharge');
+    await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
+    expect(cta().textContent).toBe('Upgrade plan');
+    expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
   it('adapts perks and CTA for Plus, Max, and Ultra subscribers and denoises non-balance KV rows', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     const mockGateway = vi.mocked(gatewayRequest);
@@ -650,7 +663,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
     expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up or upgrade');
+    expect(btn!.textContent).toBe('Top up credits');
     await act(async () => { btn!.click(); });
 
     const snap = getMonetizationGateSnapshot();
