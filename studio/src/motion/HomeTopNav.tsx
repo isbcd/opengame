@@ -108,7 +108,7 @@ export function HomeTopNav({
     activeChatIntent,
   });
 
-  const isStudioActive = (studio: CreativeStudio) => {
+  const rawStudioActive = (studio: CreativeStudio) => {
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
@@ -116,11 +116,33 @@ export function HomeTopNav({
     if (studio.id === 'ads') return Boolean(scenarioActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
-  const anyPrimaryStudioActive = primary.some(isStudioActive);
-  const onAudio = Boolean(soundTab) || destination?.scene.modality === 'audio';
-  const onImage = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && destination?.scene.modality === 'image';
-  const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
-  const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
+  const onNonNavSurface = Boolean(settings || onSkills);
+  const activeNavKey = onNonNavSurface
+    ? null
+    : onMcp
+      ? 'mcp'
+      : onPlugins
+        ? 'plugins'
+        : isOnCommunity
+          ? 'community'
+          : (() => {
+            const matchedStudio = primary.find(rawStudioActive);
+            if (matchedStudio) return `studio:${matchedStudio.id}`;
+            if (assetsOpen) return null;
+            if (Boolean(soundTab) || destination?.scene.modality === 'audio') return 'audio';
+            if (destination?.scene.modality === 'image') return 'image';
+            if (destination?.scene.modality === 'video' || Boolean(cinemaActive)) return 'video';
+            if (currentPage === 'explore') return 'explore';
+            return null;
+          })();
+  const isStudioActive = (studio: CreativeStudio) => activeNavKey === `studio:${studio.id}`;
+  const onAudio = activeNavKey === 'audio';
+  const onImage = activeNavKey === 'image';
+  const onVideo = activeNavKey === 'video';
+  const onExplore = activeNavKey === 'explore';
+  const onCommunityActive = activeNavKey === 'community';
+  const onMcpActive = activeNavKey === 'mcp';
+  const onPluginsActive = activeNavKey === 'plugins';
 
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
@@ -182,13 +204,13 @@ export function HomeTopNav({
           </Button>
         )}
         <span className="om-home-topnav-divider" aria-hidden="true" />
-        {gamesEnabled && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={isOnCommunity ? 'page' : undefined} onClick={() => { click('nav_more', 'community'); writeWorkspaceHistory(communityTarget()); }}>
+        {gamesEnabled && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onCommunityActive ? 'page' : undefined} onClick={() => { click('nav_more', 'community'); writeWorkspaceHistory(communityTarget()); }}>
           {t('Community', undefined, 'home nav')}
         </Button>}
-        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcp ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcpActive ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP
         </Button>
-        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPlugins ? 'page' : undefined} onClick={() => { click('nav_more', 'plugins'); onOpenPage('plugins'); }}>
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPluginsActive ? 'page' : undefined} onClick={() => { click('nav_more', 'plugins'); onOpenPage('plugins'); }}>
           {t('Plugins')}
         </Button>
         {EXTERNAL_PRODUCT_LINKS.map((link, index) => {

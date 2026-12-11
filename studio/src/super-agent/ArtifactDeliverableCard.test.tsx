@@ -1133,4 +1133,78 @@ describe('ArtifactDeliverableCard', () => {
     expect(await openExportMenuLabels(docArtifact)).toEqual(['Export PDF', 'Export HTML', 'Export ZIP']);
     expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export PNG', 'Export PDF', 'Export HTML', 'Export ZIP']);
   });
+
+  it('OPEND-6865: hides local-only PDF/PNG/PPTX design exports in cloud mode while keeping HTML/ZIP and workspace-file downloads', async () => {
+    setCachedCloudDisklessMode(true);
+
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-deck',
+      kind: 'design-project',
+      title: 'Cloud Deck',
+      scenario: 'deck',
+      projectId: 'd-cloud-deck',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const docArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-doc',
+      kind: 'design-project',
+      title: 'Cloud Doc',
+      scenario: 'document',
+      projectId: 'd-cloud-doc',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const posterArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-poster',
+      kind: 'design-project',
+      title: 'Cloud Poster',
+      scenario: 'poster',
+      projectId: 'd-cloud-poster',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const webArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-web',
+      kind: 'design-project',
+      title: 'Cloud Prototype',
+      scenario: 'prototype',
+      projectId: 'd-cloud-web',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
+      const { container, root } = renderCard(artifact);
+      await flush();
+      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+        .find(btn => btn.textContent?.includes('Export'))!;
+      await act(async () => exportBtn.click());
+      await flush();
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
+      act(() => root.unmount());
+      container.remove();
+      return labels;
+    };
+
+    expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(docArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(webArtifact)).toEqual(['Export ZIP', 'Export HTML', 'OpenDesign ZIP']);
+
+    // Direct downloadable workspace-file artifacts remain unaffected in cloud mode.
+    const workspaceFile: SuperAgentArtifact = {
+      id: 'file:export-1',
+      kind: 'workspace-file',
+      title: 'report.pdf',
+      downloadUrl: '/cloud-api/files/export-1/download',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container, root } = renderCard(workspaceFile);
+    await flush();
+    expect(container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Download');
+    act(() => root.unmount());
+    container.remove();
+  });
 });

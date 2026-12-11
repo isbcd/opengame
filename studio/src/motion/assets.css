@@ -60,6 +60,11 @@
 .om-asset-direct > .om-button { width: 100%; }
 .om-asset-model-skeleton { height: var(--motion-control); }
 .om-asset-edit-target { padding: var(--motion-space-12); display: grid; gap: var(--motion-space-8); }
+.om-composer-submit-error { padding: var(--motion-space-10) var(--motion-space-12); border-radius: var(--motion-radius-lg); border: 1px solid color-mix(in srgb, var(--motion-danger) 40%, var(--motion-border-subtle)); background: color-mix(in srgb, var(--motion-danger) 8%, var(--motion-panel)); display: grid; gap: var(--motion-space-8); }
+.om-dock-above-tray .om-composer-submit-error { padding: var(--motion-space-2) 0; border: 0; border-radius: 0; background: transparent; display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-10); }
+.om-composer-submit-error-head { display: flex; align-items: flex-start; gap: var(--motion-space-8); color: var(--motion-danger); font-size: var(--motion-text-xs); line-height: var(--motion-leading-body); min-width: 0; }
+.om-composer-submit-error-head p { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--motion-strong); }
+.om-composer-submit-error-actions { display: flex; align-items: center; gap: var(--motion-space-8); flex-wrap: wrap; flex-shrink: 0; }
 .om-asset-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; height: 100%; gap: var(--motion-space-12); }
 .om-asset-chat-messages { min-height: 160px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--motion-space-12); }
 .om-asset-chat-message, .om-asset-chat-step { padding: var(--motion-space-12); }
@@ -1623,13 +1628,13 @@
   height: 100%;
   object-fit: cover;
   object-position: center 26%;
-  filter: brightness(0.76) contrast(1.05) saturate(0.88) blur(0.45px);
+  filter: brightness(0.76) contrast(1.05) saturate(0.88);
   transform-origin: center center;
   animation: om-hero-dolly 16s ease-in-out infinite alternate;
   transition: filter var(--motion-duration-normal) var(--motion-ease-out);
 }
 .om-hero-model-card:hover .om-hero-model-art {
-  filter: brightness(0.94) contrast(1.07) saturate(1.02) blur(0px);
+  filter: brightness(0.94) contrast(1.07) saturate(1.02);
 }
 video.om-hero-model-art {
   animation: none;
@@ -3211,6 +3216,12 @@ video.om-step-output-art {
   overflow: visible;
   align-items: center;
 }
+:root[data-motion-ui][data-motion-studio] .om-asset-inspector-pane .om-image-dock-composer {
+  width: 100%;
+  padding: var(--motion-space-12);
+  overflow-y: auto;
+  align-items: stretch;
+}
 :root[data-motion-ui][data-motion-studio] .om-image-dock-composer[data-collapsed="true"] {
   width: auto;
 }
@@ -3422,6 +3433,7 @@ video.om-step-output-art {
 
 /* Main Solid Image Console Card (Boxless Interior: Auto-Growing Open Prompt + Individual Compact Function Pills + Bottom-Anchored CTA) */
 .om-image-dock-card {
+  container: image-dock / inline-size;
   width: 100%;
   border-radius: var(--motion-radius-step-18);
   background: var(--ea-canvas, var(--motion-bg));
@@ -3484,7 +3496,7 @@ video.om-step-output-art {
 .om-dock-bottom-bar {
   display: flex;
   flex-shrink: 0;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--motion-space-10);
   min-width: 0;
@@ -3547,7 +3559,8 @@ video.om-step-output-art {
 /* Per-Function Compact Control Pill Row (No Outer Wrapper Box — Each Function Has Its Own Crisp Small Box!) */
 .om-dock-controls-row {
   display: flex;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
   min-width: 0;
@@ -3560,22 +3573,26 @@ video.om-step-output-art {
   grid-template-columns: none;
   container-type: normal;
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   flex: none;
 }
 .om-dock-model-pickers {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
   min-width: 0;
+  max-width: 100%;
 }
 .om-dock-params {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-6);
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 :root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill,
 :root[data-motion-ui][data-motion-studio] .om-dock-controls-row .om-dock-pill[data-form-control="boxed"] {
@@ -3676,6 +3693,7 @@ video.om-step-output-art {
 .om-dock-stepper {
   display: inline-flex;
   align-items: center;
+  flex: none;
   height: 32px;
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
@@ -3703,7 +3721,7 @@ video.om-step-output-art {
   flex: none;
   display: flex;
   align-items: center;
-  align-self: center;
+  align-self: flex-end;
   gap: var(--motion-space-8);
 }
 .om-dock-ref-tile {
@@ -3856,6 +3874,9 @@ video.om-step-output-art {
   .om-image-dock-shell {
     padding: 0 var(--motion-space-10) var(--motion-space-10);
   }
+}
+
+@container image-dock (max-width: 640px) {
   .om-dock-body {
     flex-direction: column;
     align-items: stretch;
@@ -3880,10 +3901,11 @@ video.om-step-output-art {
   }
   .om-dock-actions {
     width: 100%;
+    align-self: stretch;
     height: auto;
   }
   [data-motion-studio] .om-dock-actions .om-emerald-cta {
-    width: auto;
+    width: 100%;
     min-width: 0;
     height: 44px;
     flex: 1;

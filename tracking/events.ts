@@ -204,6 +204,16 @@ export const entitlementHookIds = [
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 // `destination`: whether an upgrade click opened the console plans dialog or the website Pricing page.
 const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id: 'uuid', hook_id: entitlementHookIds, destination: ['amr_plans', 'landing_pricing', 'sign_in'] } as const;
+// Year-End commercialization touchpoints (PR #740 02–12; 01 = the Explore hero in #747). Splits one campaign funnel by
+// touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
+// Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
+// as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
+export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12'] as const;
+export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
+const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
+  plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],
+  // Which copy variant the touchpoint showed: the account-menu low-quota nudge, or the sidebar card's annual-first strategy.
+  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max'] } as const;
 const entitlementAttribution = {
   gate_reason: ['guest_signin', 'plan_locked', 'insufficient_credits', 'quota_exhausted', 'resolution_locked', 'session_expired', 'other'],
   user_plan: 'code',
@@ -490,6 +500,7 @@ export const omEvents = {
       'hub_header', 'hub_hero', 'hub_videos', 'hub_video_detail', 'hub_availability', 'campaign_banner',
       'game_composer', 'game_market', 'game_leaderboard', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_sidebar', 'game_build_wait', 'game_remix', 'web_publish', 'game_publish',
       'command_palette', 'template_zero_result_skills', 'entitlement_modal', 'entitlement_gate',
+      'sidebar', 'account_menu', 'model_picker', 'generation_params',
       'game_share_guide', 'ads_hero', 'ads_kits', 'ads_templates', 'ads_recreate', 'ads_workbench'],
     element: ['new_creation', 'recent_session', 'open_project', 'select_template', 'copy_template',
       'select_work', 'select_chapter', 'browse_timeline', 'expand_learning', 'compare_brands',
@@ -546,7 +557,7 @@ export const omEvents = {
     ...skill, ...brand, brand_collection: brandCollection, ...mcp, entry_from: entryFrom, ...referenceEntry, ...referenceSource,
     doc_id: ['mcp_tools', 'skills', 'agent_adapters', 'docs_home', 'repository'], section_id: 'slug', faq_index: 'integer',
     search_scope: paletteScope, palette_item_kind: paletteItemKind, palette_action: paletteAction, resource_id: 'slug',
-    ...workspacePages, modality: attributionModality, ...creative, ...modelHub, ...campaign, ...generationOffer,
+    ...workspacePages, modality: attributionModality, ...creative, ...modelHub, ...campaign, ...yearEnd, ...generationOffer,
     ...entitlementAttribution, ...game, ...gameLeaderboard, game_option_kind: ['genre', 'style', 'setting', 'orientation', 'playable_ad', 'multiplayer'], game_view: ['preview', 'code', 'trailer'], ...gameNews, publish_target: webPublishTargets, publish_platform: gamePublishPlatforms, ...landingAttribution },
     required: ['page_name', 'area', 'element'] },
   // Studio UI exports run in the editor's own render pipeline, not the worker that owns export_result.
@@ -575,8 +586,9 @@ export const omEvents = {
     required: ['outcome', 'entry_point', 'requested_count', 'added_count', 'failed_count'] },
   // A surface that became visible: the library, a template card, one template's detail, or the instruction to copy.
   // A card counts once it is at least half visible for a second, once per result set.
-  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'game_market', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_remix', 'hub_header', 'hub_videos', 'provider_detail', 'ads_recreate', 'ads_workbench'],
-    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
+  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'game_market', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_remix', 'hub_header', 'hub_videos', 'provider_detail', 'ads_recreate', 'ads_workbench',
+      'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait'],
+    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'pricing_entry', 'upgrade', 'tier_badge'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
     studio_id: creative.studio_id, modality: attributionModality, model_id: creative.model_id, model_provider: creative.model_provider, ...entitlementAttribution,
     ...game, ...gameLeaderboard, ...gameNews, publish_target: webPublishTargets, ...modelHub, ...landingAttribution },

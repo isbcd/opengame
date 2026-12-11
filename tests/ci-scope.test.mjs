@@ -24,6 +24,9 @@ test('presentation documents and game template content skip product regressions'
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
     full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
   });
+  assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
+    full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
+  });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
   assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
   assert.equal(classifyChanges(['src/routes/games.ts']).dockerSmoke, false);
@@ -144,7 +147,7 @@ test('CI computes scope once without credentials and gates each full job before 
   const trusted = "(github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
-  for (const job of ['cloud', 'studio', 'distribution']) {
+  for (const job of ['cloud', 'cloud-unit', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
   }
@@ -153,6 +156,12 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(cloud.includes('postgres:16-alpine'));
   assert(cloud.includes('npm run db:migrate'));
   assert(cloud.includes('npm run test:cloud'));
+  const cloudUnit = jobBody(ci, 'cloud-unit');
+  assert.match(cloudUnit, /^    needs: policy$/m);
+  assert(!cloudUnit.includes('postgres:16-alpine'), 'cloud-unit must not start a PostgreSQL service container');
+  assert(!cloudUnit.includes('npm run build:studio'), 'cloud-unit must not run Studio build');
+  assert(!cloudUnit.includes('apt-get'), 'cloud-unit must not install apt packages');
+  assert(!cloudUnit.includes('tests/cloud/'), 'cloud-unit must not duplicate tests/cloud/*.test.ts already run by npm run test:cloud');
 });
 
 test('OpenGame CI covers source and runtime regressions independently of OpenMotion releases', async () => {
@@ -204,26 +213,31 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
-  assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  assert(stepBody(distribution, 'Validate tracking').includes('tests/design-system.test.ts'));
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
-  const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
-  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
+  const prSuites = JSON.parse(matrix[1]);
+  const fullSuites = JSON.parse(matrix[2]);
+  assert.deepEqual(prSuites, ['runtime', 'runtime-core']);
+  assert.deepEqual(fullSuites, ['runtime', 'rendering', 'transcript', 'export']);
+  const suites = new Set([...prSuites, ...fullSuites]);
+  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.has(suite), `Unknown suite: ${suite}`);
+  assert(stepBody(distribution, 'OpenGame runtime regression').includes(
+    "if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')",
+  ));
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
   assert(stepBody(distribution, 'Workspace, wrapper and session regression').includes("matrix.suite == 'runtime'"));
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).
   assert(policy.includes('timeout-minutes: 7'));
   assert(policy.includes("PR_BUDGET_SECONDS: '300'"));
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
-  for (const job of ['checks', 'studio', 'distribution', 'cloud']) {
+  for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
     const lane = jobBody(ci, job);
     assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
     assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
@@ -232,6 +246,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(!checks.includes('fetch-depth: 0'), 'checks only compares HEAD^1 and HEAD^2');
   assert(!studio.includes('docker build'), 'studio regression must not build docker images');
   assert(!jobBody(ci, 'cloud').includes('docker build'), 'cloud backend job must not build docker images');
+  assert(!jobBody(ci, 'cloud-unit').includes('docker build'), 'cloud-unit job must not build docker images');
   assert(!distribution.includes('docker build'), 'distribution runtime keeps docker smoke in checks');
 });
 
@@ -257,7 +272,7 @@ test('CI timing budget fails pull_request jobs over 10 minutes and stays informa
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'cloud', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
@@ -282,7 +297,10 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
       if (gameRules === 'true') results.checks.result = 'success';
       if (event === 'pull_request') results['platform-reliability'].result = 'skipped';
-      if (!target.cloud || event === 'workflow_dispatch') results.cloud.result = 'skipped';
+      if (!target.cloud || event === 'workflow_dispatch') {
+        results.cloud.result = 'skipped';
+        results['cloud-unit'].result = 'skipped';
+      }
       assert.equal(run(results, event, target).status, 0, `${target.label} ${event}, full=${full}`);
       for (const job of jobs) {
         for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {

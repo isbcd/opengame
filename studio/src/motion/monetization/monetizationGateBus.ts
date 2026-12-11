@@ -29,10 +29,14 @@ export interface MonetizationGateRequest {
   hookId?: EntitlementHookId;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
   reason?: MonetizationGateReason;
+  /** Uses media-job recovery actions for balance and plan quota errors. */
+  mediaFailure?: boolean;
   activeCount?: number;
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
+  /** Minimum plan tier required when `kind === 'plan'` or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
+  requiredPlan?: 'plus' | 'pro';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }

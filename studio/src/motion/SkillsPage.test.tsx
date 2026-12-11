@@ -426,6 +426,10 @@ it('preserves aspect ratio, duration, style, and pinned reference asset when run
         title: 'Blue Star · V2',
       }),
     ]));
+    expect(payload.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionAspect', source: 'default' }),
+      expect.objectContaining({ optionKey: 'motionDuration', source: 'default' }),
+    ]));
     expect(payload.hiddenInstructions).toContain('9:16');
     expect(payload.hiddenInstructions).toContain('5s');
     expect(payload.hiddenInstructions).toContain('Neon noir');
@@ -447,6 +451,10 @@ it('preserves aspect ratio, duration, style, and pinned reference asset when run
     const adPayload = openInSuperAgent.mock.calls[0][0];
     expect(adPayload.mode).toBe('motion');
     expect(adPayload.motionOptions).toEqual({ aspect: '9:16', duration: '5s' });
+    expect(adPayload.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionAspect', source: 'explicit' }),
+      expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit' }),
+    ]));
     expect(adPayload.hiddenInstructions).toContain('9:16');
     expect(adPayload.hiddenInstructions).toContain('5s');
     expect(adPayload.attachments).toEqual([expect.objectContaining({ kind: 'skill', id: 'openmotion-ad-script' })]);

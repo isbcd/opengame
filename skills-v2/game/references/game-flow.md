@@ -1,40 +1,39 @@
 > See [source and execution notes](../PROVENANCE.md).
 
-# Game Flow — Local Projects, Verification & Delivery
+# Game Flow — Mounted Projects, Verification & Delivery
 
-A game is a local HTML/ESM project under workspace `games/<id>/`. HTTP and MCP operate on the same service and files. Follow `SKILL.md` for multimodal asset discovery, spend consent, and routing — this reference covers the execution, verification, and delivery contracts.
+A game is an HTML/ESM project mounted read-write in its workspace project directory (`/workspace/projects/<id>/`) with `index.html` at the root. Edit project files directly on disk rather than through remote file-writing calls. Follow `SKILL.md` for multimodal asset discovery, spend consent, and routing — this reference covers the execution, verification, and delivery contracts.
 
 ## 1. Create & Project Layout
 
-```json
-{"tool":"game project creation","arguments":{"prompt":"<brief summary>","genre":"shooter","style":"3d"}}
-```
+Create a new game project with a concise `prompt`, a supported `genre`, an optional `style`, and a unique `requestId` (reusing the exact `requestId` only on an identical retry):
 
-- Supported `genre` values (`shared/game-contract.ts`): `shooter`, `platformer`, `story` (visual novel), `casual`, `racing`, `horror` (defaults to `casual`). Preserve the exact sub-genre/concept in `prompt`.
+- Supported `genre` values: `shooter`, `platformer`, `story` (visual novel), `casual`, `racing`, `horror` (defaults to `casual`). Preserve the exact sub-genre and concept in `prompt`.
 - Leave `style` omitted or `null` unless the user requested one of `pixel`, `minimal`, `ascii`, `voxel`, `anime`, `3d`. **Always pass `style: "3d"` on 3D briefs** so vendored Three.js and the five shared 3D runtime kits (`vendor/HumanoidRigController.js`, `vendor/VisualKit.js`, `vendor/VfxKit.js`, `vendor/CollisionProbe.js`, `vendor/GameFeel.js`) are scaffolded.
-- Replace the neutral starter (`templates/game-kits/arcade-2d/`) palette, copy, and rules completely.
+- A new single-player project starts with a blank `index.html`. Implement the requested rules, controls, and presentation in this project.
 
-| Path | Responsibility | Editable via `write_files`? |
+| Path | Responsibility | Editable directly in mounted workspace? |
 |---|---|---|
-| `index.html`, `client.js`, `style.css`, `src/*.js` | Presentation, inputs, modular game code | Yes (UTF-8 text only, ≤ 8 MiB/batch) |
+| `index.html`, `client.js`, `style.css`, `src/*.js` | Presentation, inputs, modular game code | Yes |
 | `logic.js` | Optional deterministic 6-export rule module (`meta`, `setup`, `validateAction`, `applyAction`, `isGameOver`, `viewFor`, plus optional `referenceRoute`, `summarize`) | Yes |
 | `design/plan.md`, `design/assets.csv` (optional `design/*.md`) | Compact Full Track brief/manifest (skipped on Fast Track; excluded from publish/export) | Yes |
-| `vendor/`, `characters/`, `assets/` | Local runtime libraries/media (preserve licenses) | Local files only (never base64 binaries) |
-| `assets-raw/` | Optional 4K raw masters/working files (excluded from publish/export) | Local files only |
-| `game.json`, `trailer/` | Service-owned metadata & trailer outputs | Never via `write_files` |
+| `assets/` | Generated or imported project media (images, audio, `.glb`, `assets/cover.png`) | Yes (real files on disk; never base64 binaries) |
+| `vendor/`, `characters/` | Scaffolded runtime libraries & bundled characters (preserve licenses) | Read/reuse (preserve licenses) |
+| `assets-raw/` | Optional 4K raw masters/working files (excluded from publish/export) | Yes |
+| `game.json`, `trailer/` | Service-owned metadata & trailer outputs | Never edit directly (managed via project metadata and trailer studio actions) |
 
-**Media & `.glb` wiring:** On mounted sandbox workspaces, place generated or imported media under `assets/` and reference files via relative paths (`./assets/hero.png`, `./assets/theme.mp3`); on local workspace library hosts, embed generated or imported library media by its complete literal `<host-served-asset-url><assetId>/versions/<versionId>/media` URL (never dynamic string concatenation, or `web_publish` and `exportZip` cannot rewrite it). Submit independent reusable assets concurrently while authoring core playable code, await them in batch (`wait_all`), and never treat queued jobs as completed files. Local `.glb` models can be imported into the library via asset library management (validated with `scripts/game-glb-inspect.mjs` automatically on local hosts).
+**Media & `.glb` wiring:** Place generated or imported media under `assets/` inside the mounted project directory and reference files via project-relative paths (`./assets/hero.png`, `./assets/theme.mp3`, `./assets/models/boss.glb`). Submit independent reusable assets concurrently while authoring core playable code, await them in batch (`wait_all`), and never treat queued or running jobs as completed files. For 3D `.glb` assets, inspect catalog/generation metadata or parse the GLB header and bounds with Node in the sandbox before wiring.
 
-## 2. Adaptive Validation & Simulation
+## 2. Static Validation & Deterministic Logic Verification
 
-- **static validation**: checks entry dependencies, CSP/host allowlists, and recursively inspects local relative ESM `import` graphs from `index.html`.
+- **Static validation (`validate` verifier):** Checks entry dependencies, CSP/host allowlists, SDK/ad diagnostics, and recursively inspects local relative ESM `import` graphs from `index.html`.
   - When a game uses `logic.js` (or is multiplayer), `validate` runs the deterministic 50-tick `GameRuntime` smoke check (`ctx.random()`, `ctx.now`, `ctx.tick`; no `import`/`require`/`Math.random`/`Date.now`).
   - Solo games authored with custom modular ESM entries that do not import `logic.js` validate cleanly via their ESM graph without false `logic.js` errors.
-- **logic simulation** (for games using `logic.js`): runs seeded deterministic ticks (`players` 1–4, `maxTicks` 1–10000, up to 100,000 scripted inputs, 32 KiB summary via optional `summarize(state)`). Verify the reference score, phase changes and terminal outcome. For full rules engines, verify that the weak route struggles or loses and that idle play reaches a terminal loss (`over: true, winners: []`). Never build a fake stub `logic.js` for open sandbox/3D worlds just to call `simulate`; verify those through headless browser playtest and `window.__omGame.runSelfTests()`.
+- **Deterministic `logic.js` verification (for games using `logic.js`):** Run seeded ticks of `logic.js` directly in sandbox Node (or the browser) to verify the skilled `referenceRoute` score, phase transitions, and terminal win outcome. For full rules engines, verify that a degraded/weak route struggles or loses and that idle play reaches a terminal loss (`over: true, winners: []`). Never build a fake stub `logic.js` for open sandbox or 3D worlds just to run rule sweeps; verify those through sandbox headless browser testing and `window.__omGame.runSelfTests()`.
 
-## 3. Server-Owned Playtest & Cover Capture
+## 3. Sandbox Browser Verification & Cover Capture
 
-**Never operate or screenshot the user's visible browser, desktop, tabs or profile.** headless browser playtest and cover capture run isolated headless Chrome (SwiftShader, 1280×720 landscape or 720×1280 portrait matching `orientation`, ephemeral loopback server, offline request blocking).
+Serve the mounted project over local HTTP inside the sandbox and verify it with headless Chromium (`/usr/bin/chromium`) — never attempt to control a user's visible browser or desktop session. Keep diagnostic captures compact (at most 3 diagnostic JPEGs `<= 800 px` wide per check; never embed full-size screenshots or covers in chat).
 
 ### Client Hook Contract (`window.__omGame`)
 
@@ -48,27 +47,22 @@ window.__omGame = {
 ```
 
 - `phase` should be `'loading' | 'ready' | 'playing' | 'explore' | 'sandbox' | 'win' | 'loss'`.
-- When `phase === 'loading'` (or `#start` is disabled during async GLB/media loading), `playtest` and `capture_cover` wait up to `waitForReadyMs` (0–30000 ms, default 10000 ms) before clicking `#start`.
-- **headless browser playtest scripts** support `key`, `mouse`, `wait`, `action`, **`{ "type": "screenshot", "label": "midgame" }`**, and **`{ "type": "burst", "count": 4, "intervalMs": 100, "label": "strike" }`** (up to 8 total captures per client under `assets/playtests/`, automatically tiled into `contactSheetPath`). Always pass explicit `scripts` matching real bindings (pass `movementThreshold: 0` for non-moving puzzle/card games).
-- For a new or edited game, set `requireSelfTests: true` and fix any `GAME_SELF_TEST_FAILED` diagnostic before marking the game ready. The persistent ready gate applies to source written by Studio authoring tools. Local HTTP MCP requires write scope for strict playtests. Strict playtests on other workspace games still return failures for missing or failing suites. If `window.__omGame.runSelfTests()` or `getStats().kinematics` exists, `playtest` automatically runs/checks them and merges assertions alongside `playerCount`, `phase`, `scriptedMovement`, `mobileHorizontalOverflow` (`390×844`), and multiplayer `autoJoin`.
-- **cover capture** captures the visible game surface (`#game`, largest visible canvas, or DOM/SVG game stage) at 1280×720 (landscape) or 720×1280 (portrait) to `assets/cover.png` and sets metadata. game metadata update enforces ≥ 960×540 (16:9 ±5%) covers for landscape games and ≥ 540×960 (9:16 ±5%) or ≥ 960×540 (16:9 ±5%) covers for portrait games, plus concise `title`, `description`, `controls`, and `zh-CN` `i18n`.
+- When `phase === 'loading'` (or `#start` is disabled during async GLB/media loading), wait for ready state before interacting or capturing frames; `capture_cover` likewise waits for the playable stage to settle before capturing.
+- **Consolidated sandbox headless Chromium verification:** Drive real keyboard, pointer, or touch inputs matching the game's actual controls (or `window.__omGame.sendAction` to reach key gameplay states), check zero `console.error` / `pageerror` / HTTP 404 responses, verify zero horizontal overflow at `390×844` portrait under peak HUD density, inspect `getStats()` (including `kinematics` on rigged 3D humanoids), and capture at most 3 diagnostic JPEGs (`<= 800 px` wide) covering entry, active gameplay, and end/peak states.
+- **Self-test binding via `validate`:** Await `window.__omGame.runSelfTests()` in headless Chromium and submit the named results to the `validate` verifier via `params.selfTestReport` (`{ outcome: "verified", checks: [{ name, pass, detail? }] }`) so the server binds the playable-source fingerprint. Fix every missing, empty, malformed, throwing, or failing check and rerun before marking the game `"ready"`. If the sandbox browser is genuinely unavailable, report degraded status (`unverified_env`) with the real reason — never claim unrun checks passed.
+- **Cover capture & metadata:** Capture a clean gameplay cover (`1280×720` landscape or `720×1280` portrait) into `assets/cover.png` and register it with the `capture_cover` studio action. Metadata updates enforce `>= 960×540` (16:9 ±5%) covers for landscape games and `>= 540×960` (9:16 ±5%) or `>= 960×540` (16:9 ±5%) covers for portrait games, plus concise `title`, `description`, `controls`, and `zh-CN` `i18n`.
 
-## 4. Local Publish, Cloud Share (`web_publish`) & Offline ZIP (`exportZip`)
+## 4. Workspace Publish, Public Share Status & Bundled Exclusions
 
-- **Local publish:** static validation → game status update("ready")` → authorized game publishing (workspace catalog only; never implies public hosting). Editing playable source via `write_files` demotes `ready`/`published` back to `building`, while writing only non-playable auxiliary files (`wechat-minigame/`, `design/`, `assets/playtests/`, `assets-raw/`) preserves existing status.
-- **Cloud share (multimodal asset generation `action:"web_publish"`, `targetKind:"game"`):** Explicitly requested only (requires signed-in OpenDesign account). Supports `command: "publish" | "status" | "unpublish" | "list"`.
-- **Unified lossless delivery (`web_publish` + `exportZip`):** Both share `buildPublishBundle()`:
-  1. Excludes `game.json`, `design/`, `trailer/`, `assets/playtests/`, and `assets-raw/`.
-  2. Bundles referenced `<host-served-asset-url>` media into `_shared-assets/` and rewrites literal URLs to relative paths.
-  3. Automatically transcodes large (≥ 256 KiB) library PNG/JPEG assets to WebP and re-encodes embedded PNG/JPEG textures inside `.glb` files to `EXT_texture_webp` (preserving original resolution, mesh geometry, skins, and animations; falls back cleanly if no local encoder is present).
-  4. Reports `sizeBreakdown` (`originalBytes`, `totalBytes`, `savedBytes`, `topFiles`, `advisories`).
-  5. `exportZip` also includes zero-dependency local launchers (`serve.mjs` with gzip, `Start-Mac.command`, `Start-Windows.bat`, `PLAY-README.txt`) so unzipped archives run cleanly without `file://` CORS failures.
+- **Workspace publish (explicit request only):** Run static validation (with `params.selfTestReport`) → update metadata and register `assets/cover.png` → set project status to `"ready"` → publish to the workspace market **only** when explicitly requested (workspace catalog delivery never implies public internet hosting). Editing playable files demotes `ready`/`published` back to `building`, while updating non-playable auxiliary directories (`wechat-minigame/`, `design/`, `assets/playtests/`, `assets-raw/`) preserves existing status.
+- **Public HTTPS share links (read-only status in agent tools):** Creating, updating, or stopping a public HTTPS share link requires user confirmation in Studio's **Publish / Share** panel. The agent publish capability supports read-only status checks (`status` / `deploy_status`) for cloud web shares; direct the user to Studio's Publish/Share panel whenever they want to create or take down a public link.
+- **Studio packaging & excluded paths:** When Studio packages a game for online sharing or downloadable ZIP export, it excludes `game.json`, `design/`, `trailer/`, `assets/playtests/`, and `assets-raw/`, bundles relative `./assets/...` files, optimizes large PNG/JPEG rasters and embedded `.glb` textures to WebP while preserving geometry and animations, and includes local launchers for offline ZIP playback.
 
 ## 5. Optional Gameplay Trailer & Legacy Multiplayer Rooms
 
-- **Trailer:** Only after local publish and when requested, call trailer capture (`action: "start" | "status"`). Records three 5-second headless clips, builds an editable Motion project, and exports a silent MP4; report `projectId`, `status`, and `videoUrl` once `ready`.
-- **Existing multiplayer rooms (read/verify only):** Connect via `ws(s)://<same-host>/(api|motion-api)/games/<id>/rooms/<room>`, auto-join from `?room=` within 5 s, store opaque `reconnectToken` in `sessionStorage` (30 s seat reservation, in-process only). Public `web_publish` snapshots are static and do not host remote rooms. Apply [Mandatory Multiplayer Entry Acceptance](#mandatory-multiplayer-entry-acceptance).
+- **Trailer:** Only after the game is ready/published and when explicitly requested, invoke the game `trailer` studio action (`subAction: "start"`, then poll `subAction: "status"`). It records gameplay clips, builds an editable Motion project, and exports a silent MP4; report `projectId`, `status`, and `videoUrl` once ready.
+- **Existing multiplayer rooms (read/verify only):** Existing legacy multiplayer games use same-origin WebSocket room endpoints, auto-join from `?room=` within 5 s, and store an opaque `reconnectToken` in `sessionStorage` (30 s seat reservation, in-process only). Static public share snapshots do not host live room servers. Apply [Mandatory Multiplayer Entry Acceptance](#mandatory-multiplayer-entry-acceptance).
 
 ### Mandatory Multiplayer Entry Acceptance
 
-Authoring new online multiplayer games is out of scope (single-player or local same-screen only). When inspecting or verifying an existing multiplayer game project before marking it ready: verify `?room=` auto-join within 5 s, deterministic `logic.js` state transitions, and a two-client headless playtest (`clients: 2`).
+Authoring new online multiplayer games is out of scope (single-player or local same-screen only). When inspecting or verifying an existing multiplayer game project before marking it ready: verify `?room=` auto-join within 5 s, deterministic `logic.js` state transitions, and a two-tab sandbox headless browser check confirming synchronized state across two clients.

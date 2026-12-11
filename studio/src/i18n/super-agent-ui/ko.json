@@ -1427,5 +1427,11 @@
   "Social editorial cover card": "소셜 에디토리얼 커버 카드",
   "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "선명한 헤드라인, 구조화된 핵심 포인트, 깔끔한 안전 여백을 갖춘 공유용 소셜 커버 카드를 제작하세요.",
   "Exhibition & event key visual": "전시 및 이벤트 키 비주얼",
-  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "기하학적 그리드 구도, 일정/장소 정보, 강렬한 색 대비를 갖춘 인쇄용 전시 포스터를 디자인하세요."
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "기하학적 그리드 구도, 일정/장소 정보, 강렬한 색 대비를 갖춘 인쇄용 전시 포스터를 디자인하세요.",
+  "The cloud Agent session could not be restored. Try again.": "클라우드 에이전트 세션을 복원할 수 없습니다. 다시 시도해 주세요.",
+  "Could not find this conversation's game.": "이 대화의 게임을 찾을 수 없습니다.",
+  "A non-empty message is required.": "비어 있지 않은 메시지를 입력해 주세요.",
+  "This message is too long for the cloud Agent. Shorten it and try again.": "메시지가 클라우드 에이전트 제한을 초과했습니다. 줄여서 다시 시도해 주세요.",
+  "The cloud Agent could not accept this message. Try again.": "클라우드 에이전트가 이 메시지를 수락할 수 없습니다. 다시 시도해 주세요.",
+  "The cloud Agent is not configured.": "클라우드 에이전트가 구성되지 않았습니다."
 }

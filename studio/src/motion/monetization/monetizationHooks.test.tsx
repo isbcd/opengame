@@ -7,6 +7,8 @@ import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 import { I18nProvider } from '../../i18n/I18n';
 import { campaignPricingUrl } from '../campaignAttribution';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
+import { resolveFailureCardGate } from './FailureCardGateButton';
 import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
@@ -120,7 +122,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_failed_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_post_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_telegram_signin', publish_target: 'game', studio_id: 'game' }],
-      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'black_friday_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
+      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'year_end_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
       ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'explore_bf_hero', campaign_id: 'black_friday_2026', entry_id: id }],
       ['surface_view', { page_name: 'settings', area: 'provider_detail', element: 'gate_card', hook_id: 'balance_gate_topup', signed_in: true }],
       ['ui_click', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'open_pricing', hook_id: 'game_publish_unlisted_upgrade', entry_id: id, publish_target: 'game', studio_id: 'game' }],
@@ -508,6 +510,62 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
   });
 
+  it('directs media balance to recharge and media quota to plans', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    const cta = () => document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+    expect(cta().textContent).toBe('Top up credits');
+    expect(new URL(cta().href).searchParams.get('billing')).toBe('recharge');
+    await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
+    expect(cta().textContent).toBe('Upgrade plan');
+    expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
+  it('opens subscription usage for an Ultra media quota failure', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    vi.mocked(gatewayRequest).mockResolvedValueOnce({
+      state: 'signed-in', plan: 'ultra', balance: '10.00', quota: { remainingPercent: 0 },
+    });
+    const openSubscriptionSettings = vi.fn();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+          <MonetizationGateModal />
+        </WorkspaceChromeContext.Provider>
+      </I18nProvider>);
+      openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true });
+    });
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const action = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    expect(dialog.textContent).toContain('Ultra plan');
+    expect(dialog.textContent).toContain('0%');
+    expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Weekly quota');
+    expect(dialog.textContent).not.toContain('Upgrade plan');
+    expect(dialog.textContent).not.toContain('Current balance');
+    expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('Close');
+    expect(action.textContent?.trim()).toBe('Subscription & usage');
+    expect(new URL(action.href).pathname).toBe('/settings/subscription');
+    await act(async () => action.click());
+    expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+    expect(getMonetizationGateSnapshot()).toBeNull();
+  });
+
+  it('keeps the concurrency gate for saved rate-limit jobs that explicitly report a concurrency limit', () => {
+    const job = {
+      state: 'failed' as const,
+      modality: 'image' as const,
+      model: { id: 'opendesign:nano-3', modelId: 'nano-3', provider: 'opendesign', label: 'Nano 3', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const },
+      errorCode: 'RATE_LIMITED',
+      error: 'The provider concurrency limit was reached.',
+    };
+    const context = { pageName: 'assets' as const };
+    expect(resolveFailureCardGate(job, context)?.gate.kind).toBe('concurrency');
+    expect(resolveFailureCardGate({ ...job, error: 'Too many requests to OpenDesign.' }, context)).toBeNull();
+    expect(resolveFailureCardGate({ ...job, errorCode: 'provider_error' }, context)).toBeNull();
+  });
+
   it('adapts perks and CTA for Plus, Max, and Ultra subscribers and denoises non-balance KV rows', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     const mockGateway = vi.mocked(gatewayRequest);
@@ -650,7 +708,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
     expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up or upgrade');
+    expect(btn!.textContent).toBe('Top up credits');
     await act(async () => { btn!.click(); });
 
     const snap = getMonetizationGateSnapshot();
@@ -688,5 +746,43 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(container.querySelector('[data-primary]')).toBeNull();
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();
+  });
+
+  it('renders Pro-tier upgrade copy and recommendedPlan=pro when a Plus user clicks a Pro-only model', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { resetAccountSummaryCacheForTest } = await import('../AccountSettings');
+    resetAccountSummaryCacheForTest();
+    vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' } as never);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        openBalanceGate({
+          reason: 'plan_not_included',
+          requiredPlan: 'pro',
+          pageName: 'creative_studio',
+          studioId: 'design',
+          modality: 'image',
+          hookId: 'model_picker_upgrade',
+        });
+      });
+      const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.textContent).toContain('Upgrade to Pro');
+      expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Pro or above');
+      expect(dialog.textContent).not.toContain('Upgrade to Plus');
+      expect(dialog.textContent).not.toContain('Plus or above');
+      const link = dialog.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+      expect(link.href).toContain('plan=pro');
+    } finally {
+      closeMonetizationGate();
+      resetAccountSummaryCacheForTest();
+      vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' } as never);
+    }
   });
 });

@@ -16,7 +16,7 @@ import { mediaEditorDestination, studioIconTone, studioComingSoon, type StudioDe
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { assetMediaUrl } from '../../../shared/asset-library';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { StudioTemplateShelf } from './StudioTemplateShelf';
 import { SkillMedia } from './SkillMedia';
@@ -65,7 +65,7 @@ function buildSkillSuperAgentInstructions(
   const style = parameters.style.trim();
   const lines = [
     `Apply OpenDesign library Skill "${title}" (id="${skill.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${skill.id}") and present the completed deliverable in the Artifact Viewer.`,
-    `Initial skill brief options: aspect="${parameters.aspect}", duration="${parameters.duration}s"${style ? `, style="${style}"` : ''} (if the Motion composer options above specify a different aspect or duration, follow the composer options).`,
+    `Initial skill brief options: aspect="${parameters.aspect}", duration="${parameters.duration}s"${style ? `, style="${style}"` : ''} (use the structured option sources to distinguish user choices from fallbacks; later user changes take precedence).`,
   ];
   if (parameters.reference) {
     lines.push(
@@ -173,7 +173,10 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     onCreate(destination, { modality: 'video', prompt: skillShotPrompt(selected, parameters, t), shotPreferences: { aspect: parameters.aspect, duration: parameters.duration },
       references: reference ? [{ reference: { assetId: reference.assetId, versionId: reference.versionId }, name: reference.label }] : [] });
   };
-  const updateBrief = (next: SkillParameters) => {
+  const updateBrief = (next: SkillParameters, selectedOption?: 'aspect' | 'duration' | 'style') => {
+    if (selectedOption && !next.explicitOptions?.includes(selectedOption)) {
+      next = { ...next, explicitOptions: [...(next.explicitOptions ?? []), selectedOption] };
+    }
     if (studio && selected) briefs?.set(selected.id, next);
     setParameters(next);
   };
@@ -300,9 +303,9 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         <details className="om-skill-options" onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_options', detailView.current, undefined, event.currentTarget.open)}>
           <summary className="om-subtitle">{t('Customize options (optional)')}</summary>
           <div className="om-skill-options-body">
-            <fieldset><legend className="om-subtitle">{t('Duration')}</legend><div className="om-segmented">{durations.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.duration === value} onClick={() => updateBrief({ ...parameters, duration: value })}>{t('{count}s', { count: value })}</Button>)}</div></fieldset>
-            <fieldset><legend className="om-subtitle">{t('Aspect ratio')}</legend><div className="om-segmented">{aspectRatios.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.aspect === value} onClick={() => updateBrief({ ...parameters, aspect: value })}>{value}</Button>)}</div></fieldset>
-            <label><span className="om-subtitle">{t('Style (optional)')}</span><span className="om-field"><input maxLength={200} value={parameters.style} placeholder={t('e.g. dark background, neon green accents')} onChange={event => updateBrief({ ...parameters, style: event.target.value })} /></span></label>
+            <fieldset><legend className="om-subtitle">{t('Duration')}</legend><div className="om-segmented">{durations.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.duration === value} onClick={() => updateBrief({ ...parameters, duration: value }, 'duration')}>{t('{count}s', { count: value })}</Button>)}</div></fieldset>
+            <fieldset><legend className="om-subtitle">{t('Aspect ratio')}</legend><div className="om-segmented">{aspectRatios.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.aspect === value} onClick={() => updateBrief({ ...parameters, aspect: value }, 'aspect')}>{value}</Button>)}</div></fieldset>
+            <label><span className="om-subtitle">{t('Style (optional)')}</span><span className="om-field"><input maxLength={200} value={parameters.style} placeholder={t('e.g. dark background, neon green accents')} onChange={event => updateBrief({ ...parameters, style: event.target.value }, 'style')} /></span></label>
           </div>
         </details>
       </section>
@@ -337,6 +340,9 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
                   previewUrl: assetMediaUrl(parameters.reference.assetId, parameters.reference.versionId),
                 }
               : undefined;
+            const option = (key: 'aspect' | 'duration' | 'style', optionKey: string, label: string): SuperAgentContextTag => ({
+              kind: 'param', optionKey, label, source: parameters.explicitOptions?.includes(key) ? 'explicit' : 'default',
+            });
             chrome.openInSuperAgent!(buildSuperAgentHandoff(
               { kind: 'skill', id: selected.id, title, subtitle: t(selected.tagline), tags: [selected.category], ...(studio?.id === 'game' ? { studio: 'game' as const } : (studio || !externalAgentSetup) ? { studio: 'motion' as const } : {}) },
               {
@@ -345,6 +351,11 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
                   ? (prompt || undefined)
                   : buildSkillSuperAgentInstructions(selected, title, parameters),
                 ...(referenceAttachment ? { attachments: [referenceAttachment] } : {}),
+                contextTags: [
+                  option('aspect', 'motionAspect', parameters.aspect),
+                  option('duration', 'motionDuration', `${parameters.duration}s`),
+                  ...(parameters.style.trim() ? [option('style', 'skillStyle', parameters.style.trim())] : []),
+                ],
                 motionOptions: { aspect: parameters.aspect, duration: `${parameters.duration}s` },
                 locale,
               },

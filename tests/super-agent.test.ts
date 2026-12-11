@@ -136,10 +136,17 @@ test('Super Agent uses distinct task icons for design scenarios, media, and stan
     artifacts: [{ id: 'report', kind: 'design-project', title: 'Report', scenario: 'document', createdAt: 1, updatedAt: 1 }],
     messages: [{ ...firstPrompt, contextTags: [{ kind: 'mode', label: 'Research', icon: 'book-open-line' }] }],
   }), 'book-open-line');
+  // Standalone audio presentation stays audio instead of hijacking to game via prompt regex.
   assert.equal(icon({
     intent: 'audio',
     artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
     messages: [{ id: 'u-game', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
+  }), 'music-2-line');
+  // Explicit game intent stays grounded while supporting audio lands before the game project.
+  assert.equal(icon({
+    intent: 'game',
+    artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
+    messages: [{ id: 'u-game-grounded', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
   }), 'gamepad-line');
   assert.equal(icon({
     intent: 'image',
@@ -1158,8 +1165,8 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
   assert.equal(clearedArtifact?.scenario, 'landscape');
   assert.equal(clearedArtifact?.subtitle, 'shooter · Game Studio');
 
-  assert.match(SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
-  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
+  assert.match(SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
+  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
 
   await service.close();
 }));
@@ -2618,7 +2625,7 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
       mode: 'game',
       contextTags: [
         { kind: 'mode', label: 'Game', icon: 'gamepad-line', tone: 'agent' },
-        { kind: 'param', label: 'Casual' },
+        { kind: 'param', label: 'Casual', source: 'explicit', optionKey: 'gameGenre' },
         { kind: 'param', label: '9:16' },
         { kind: 'param', label: 'Single player' },
       ],
@@ -2633,7 +2640,10 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
   assert.equal(waitingSnap.messages[0].text.includes('openmotion-game'), false);
   assert.deepEqual(waitingSnap.messages[0].contextTags?.map(tag => tag.label), ['Game', 'Casual', '9:16', 'Single player']);
   assert.ok(receivedAgentPrompt.includes('<openmotion-task-instructions>'));
-  assert.ok(receivedAgentPrompt.includes('Mode/Skill: game | Selected parameters: Casual · 9:16 · Single player'));
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].source, 'explicit');
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].optionKey, 'gameGenre');
+  assert.ok(receivedAgentPrompt.includes('<requested_options><option key="gameGenre">Casual</option></requested_options>'));
+  assert.ok(receivedAgentPrompt.includes('<default_options><option key="mode">Game</option><option>9:16</option><option>Single player</option></default_options>'));
   assert.ok(receivedAgentPrompt.includes('openmotion://workflow/game/start'));
 
   // Approve with alwaysAllow=true -> switches chat.permissionMode to 'auto' and auto-approves req #42
@@ -3197,7 +3207,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   const edited = await service.updateQueuedMessage(chat.id, q1Id, {
     text: 'Edited queued 1',
     attachments: [{ id: 'asset-b', kind: 'asset', title: 'Hero.png' }],
-    contextTags: [{ kind: 'param', label: '16:9' }],
+    contextTags: [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }],
   });
   assert.equal(edited.queuedMessages?.[0]?.text, 'Edited queued 1');
   assert.equal(edited.queuedMessages?.[0]?.attachments?.[0]?.id, 'asset-b');
@@ -3217,7 +3227,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   }, { timeout: 10_000 });
   const editedUserMsg = settled.messages.find(m => m.role === 'user' && m.text === 'Edited queued 1');
   assert.equal(editedUserMsg?.attachments?.[0]?.id, 'asset-b');
-  assert.equal(editedUserMsg?.contextTags?.[0]?.label, '16:9');
+  assert.deepEqual(editedUserMsg?.contextTags, [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }]);
 
   // Verify queue is preserved when a turn fails cleanly or is stopped manually.
   const failChat = await service.create({ engine: 'claude' });
@@ -8442,7 +8452,7 @@ test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and
   assert.equal(asset3dHandoff.mode, undefined);
 });
 
-test('SuperAgentConversations honors text-first precedence for studio priors and downgrades project-less game sessions on standalone media', () => fixture(async store => {
+test('SuperAgentConversations keeps neutral turns regex-free, persists unified clarification guards, and downgrades project-less game sessions on standalone media (OPEND-6880)', () => fixture(async store => {
   const phase1 = new Phase1Service(store);
   const service = new SuperAgentConversations(store, {
     resolve: async engine => `/usr/local/bin/${engine}`,
@@ -8463,17 +8473,50 @@ test('SuperAgentConversations honors text-first precedence for studio priors and
     const doneGreeting = await service.waitForChat(greetingChat.id, AbortSignal.timeout(10_000));
     assert.equal(doneGreeting.intent, 'chat');
 
-    // 2) Explicit image prompt sent from Game Studio resolves to "image".
-    const imageChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    // 2) Neutral super-agent cross-modality and bugfix prompts never get hijacked by regex into game/coding.
+    const promoChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
     await service.start(
-      imageChat.id,
-      { requestId: 'req-image-1', mode: 'game', text: '帮我生成一张猫的图片' },
+      promoChat.id,
+      { requestId: 'req-promo-1', text: '帮我做一个游戏宣传片', supportsChoiceCard: true },
       { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
     );
-    const doneImage = await service.waitForChat(imageChat.id, AbortSignal.timeout(10_000));
-    assert.equal(doneImage.intent, 'image');
+    const donePromo = await service.waitForChat(promoChat.id, AbortSignal.timeout(10_000));
+    assert.equal(donePromo.intent, 'chat');
+    assert.equal(donePromo.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(donePromo.messages[0]?.clarification, undefined);
 
-    // 3) Ambiguous brief in Game Studio keeps "game" prior, then downgrades to "image" if only a standalone image artifact lands.
+    const bugfixChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      bugfixChat.id,
+      { requestId: 'req-bugfix-1', text: '修复小游戏里的报错，改 game.js bug', supportsChoiceCard: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneBugfix = await service.waitForChat(bugfixChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneBugfix.intent, 'chat');
+    assert.equal(doneBugfix.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(doneBugfix.messages[0]?.clarification, undefined);
+
+    // 3) failFastOnApproval persists clarification='forbid', while non-card blank turn persists 'no_card'.
+    const failFastChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      failFastChat.id,
+      { requestId: 'req-ff-1', text: '围棋文化介绍 PPT', supportsChoiceCard: true, failFastOnApproval: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneFailFast = await service.waitForChat(failFastChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneFailFast.messages[0]?.interactionTrack, 'direct');
+    assert.equal(doneFailFast.messages[0]?.clarification, 'forbid');
+
+    const noCardChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      noCardChat.id,
+      { requestId: 'req-nocard-1', text: '围棋文化介绍 PPT' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneNoCard = await service.waitForChat(noCardChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneNoCard.messages[0]?.clarification, 'no_card');
+
+    // 4) Ambiguous brief in Game Studio keeps "game" prior before delivery, then downgrades to "image" once a standalone image artifact lands.
     const ambiguousChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
     await service.start(
       ambiguousChat.id,

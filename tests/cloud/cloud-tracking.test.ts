@@ -10,6 +10,7 @@ import {
   CLOUD_V2_CLIENT_EVENTS,
   createCloudTracking,
   isCloudBrowserEventAllowed,
+  resolveCloudTrackingAppCommit,
 } from '../../src/cloud-tracking.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import {
@@ -7209,11 +7210,21 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(genEvent.properties.client_app, 'codex');
   });
 
-  it('classifies all 6 AMR entitlement and concurrency codes and normalizes generate_media', () => {
+  it('tracks OpenDesign media billing refusals as user failures', () => {
+    for (const code of [
+      'quota_exceeded', 'billing_past_due', 'insufficient_credits', 'credits_exhausted', 'payment_required',
+      'subscription_past_due', 'payment_method_required',
+    ]) {
+      assert.deepEqual(classifyMediaGenerationFailure(code, 'generating'), {
+        failureStage: 'upstream', failureCode: 'insufficient_balance', failureCategory: 'user',
+      }, code);
+    }
+  });
+
+  it('classifies AMR entitlement, user vs upstream concurrency, invalid_input, and auth codes accurately', () => {
     for (const rateCode of [
       'tier_limit_exceeded',
       'video_concurrency_limit_exceeded',
-      'provider_concurrency_exceeded',
       'CONCURRENCY_LIMIT',
       'TIER_LIMIT',
     ]) {
@@ -7221,6 +7232,55 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
       assert.equal(classified.failureCode, 'rate_limited', `expected rate_limited for ${rateCode}`);
       assert.equal(classified.failureCategory, 'user', `expected user category for ${rateCode}`);
     }
+
+    for (const upstreamRateCode of [
+      'provider_concurrency_exceeded',
+      'upstream_rate_limited',
+      'rate_limited',
+      'too_many_requests',
+    ]) {
+      const classified = classifyMediaGenerationFailure(upstreamRateCode, 'generating');
+      assert.equal(classified.failureCode, 'rate_limited', `expected rate_limited for ${upstreamRateCode}`);
+      assert.equal(classified.failureCategory, 'upstream', `expected upstream category for ${upstreamRateCode}`);
+    }
+
+    const uncoded429 = classifyMediaGenerationFailure('provider_error', 'generating', false, {
+      upstreamCode: 'http_429',
+    });
+    assert.equal(uncoded429.failureCode, 'rate_limited');
+    assert.equal(uncoded429.failureCategory, 'upstream');
+
+    for (const invalidCode of ['invalid_request', 'INVALID_ARGUMENT', 'asset_too_large']) {
+      const classified = classifyMediaGenerationFailure(invalidCode, 'generating');
+      assert.equal(classified.failureCode, 'invalid_input', `expected invalid_input for ${invalidCode}`);
+      assert.equal(classified.failureCategory, 'product', `expected product category for ${invalidCode}`);
+    }
+
+    for (const authCode of ['invalid_api_key', 'unauthorized', 'forbidden_api_key']) {
+      const classified = classifyMediaGenerationFailure(authCode, 'generating');
+      assert.equal(classified.failureCode, 'internal_error', `expected internal_error for ${authCode}`);
+      assert.equal(classified.failureCategory, 'infra', `expected infra category for ${authCode}`);
+    }
+
+    const downloadFail = classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', 'download');
+    assert.equal(downloadFail.failureStage, 'download');
+    assert.equal(downloadFail.failureCode, 'download_failed');
+    assert.equal(downloadFail.failureCategory, 'infra');
+
+    const explicitUpstreamOverSavePending = classifyMediaGenerationFailure('provider_error', 'upstream', true);
+    assert.equal(explicitUpstreamOverSavePending.failureStage, 'upstream');
+    assert.equal(explicitUpstreamOverSavePending.failureCode, 'upstream_error');
+    assert.equal(explicitUpstreamOverSavePending.failureCategory, 'upstream');
+
+    const explicitTimeoutOverSavePending = classifyMediaGenerationFailure('UPSTREAM_TIMEOUT', 'upstream', true);
+    assert.equal(explicitTimeoutOverSavePending.failureStage, 'upstream');
+    assert.equal(explicitTimeoutOverSavePending.failureCode, 'upstream_timeout');
+    assert.equal(explicitTimeoutOverSavePending.failureCategory, 'upstream');
+
+    const fallbackSavePending = classifyMediaGenerationFailure('MEDIA_GENERATE_FAILED', undefined, true);
+    assert.equal(fallbackSavePending.failureStage, 'save');
+    assert.equal(fallbackSavePending.failureCode, 'storage_failed');
+    assert.equal(fallbackSavePending.failureCategory, 'infra');
 
     for (const entitlementCode of [
       'tier_model_not_entitled',
@@ -7235,6 +7295,70 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     }
 
     assert.equal(normalizeToolName('generate_media'), 'media_generate');
+  });
+
+  it('validates generation_finished upstream_error_code contract constraints', async () => {
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking('1.0.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const ok = tracking.trackGenerationFinished(
+      {
+        accountId: 'acc_diag_1',
+        workspaceId: 'ws_diag_1',
+        workspaceType: 'personal',
+        studio: 'motion',
+        workType: 'none',
+        surface: 'cloud_web',
+        traceId: 'trace_diag_1',
+      },
+      {
+        generation_id: 'gen_diag_1',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3-lite',
+        model_provider: 'opendesign_gateway',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'upstream',
+        failure_code: 'upstream_error',
+        failure_category: 'upstream',
+        upstream_error_code: 'http_502',
+        duration_ms: 1200,
+      },
+    );
+    assert.equal(ok, true);
+
+    const rejectedFreeText = tracking.trackGenerationFinished(
+      {
+        accountId: 'acc_diag_1',
+        workspaceId: 'ws_diag_1',
+        workspaceType: 'personal',
+        studio: 'motion',
+        workType: 'none',
+        surface: 'cloud_web',
+        traceId: 'trace_diag_2',
+      },
+      {
+        generation_id: 'gen_diag_2',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3-lite',
+        model_provider: 'opendesign_gateway',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'upstream',
+        failure_code: 'upstream_error',
+        failure_category: 'upstream',
+        upstream_error_code: 'not valid free text with spaces',
+        duration_ms: 1200,
+      },
+    );
+    assert.equal(rejectedFreeText, false);
+
+    await tracking.shutdown({ timeoutMs: 2000 });
+    assert.equal(capture.events.length, 1);
+    assert.equal(capture.events[0]!.properties.upstream_error_code, 'http_502');
   });
 
   it('tracks Motion archive export (HTTP + MCP) and archive import with work_created and export_finished', async () => {
@@ -7622,5 +7746,65 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
       netPolYaml,
       /name:\s*openmotion-tracking-cron[\s\S]*?port:\s*53[\s\S]*?app\.kubernetes\.io\/name:\s*openmotion-api[\s\S]*?port:\s*4173/,
     );
+  });
+
+  it('resolves app_commit past empty K8s ConfigMap strings to baked build-info and inherits server app_commit for client 0000000 payloads', async () => {
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: 'AbCdEf123456' }, 'deadbee'), 'abcdef1');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: '', GIT_COMMIT: '1234567890abcdef' }, 'deadbee'), '1234567');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: '   ' }, 'deadbee'), 'deadbee');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: 'not-a-sha' }, 'deadbee'), '0000000');
+    assert.equal(resolveCloudTrackingAppCommit({}, null), '0000000');
+
+    const [servicesDockerfile, standaloneDockerfile, containerWorkflow] = await Promise.all([
+      readFile(path.resolve('deploy/Dockerfile.services'), 'utf8'),
+      readFile(path.resolve('deploy/Dockerfile'), 'utf8'),
+      readFile(path.resolve('.github/workflows/container-images.yml'), 'utf8'),
+    ]);
+    assert.match(servicesDockerfile, /ARG APP_COMMIT=/);
+    assert.match(servicesDockerfile, /shared\/build-info\.json/);
+    assert.match(standaloneDockerfile, /ARG APP_COMMIT=/);
+    assert.match(standaloneDockerfile, /shared\/build-info\.json/);
+    assert.match(containerWorkflow, /APP_COMMIT=\$\{\{\s*github\.sha\s*\}\}/);
+
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '2.0.0',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_POSTHOG_TOKEN: 'phc_test_valid_key',
+        APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+        APP_TRACKING_ENV: 'test',
+        APP_TRACKING_TEST_RUN_ID: '55555555-5555-4555-8555-555555555555',
+        APP_COMMIT: '',
+        GIT_COMMIT: 'f701d27840',
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+    assert.equal(tracking.browserConfig().appCommit, 'f701d27');
+    const accepted = tracking.acceptBrowserBatch(
+      {
+        device_id: randomUUID(),
+        events: [
+          {
+            event_id: randomUUID(),
+            event_name: 'page_viewed',
+            schema_version: 2,
+            occurred_at: new Date().toISOString(),
+            emitter: 'client',
+            surface: 'cloud_web',
+            studio: 'none',
+            work_type: 'none',
+            app_commit: '0000000',
+            visit_id: randomUUID(),
+            properties: { page: 'explore', scene: 'gallery' },
+          },
+        ],
+      },
+      { host: 'opengame-cloud.powerformer.net', surface: 'cloud_web' },
+    );
+    assert.equal(accepted, 1);
+    await tracking.flush();
+    assert.equal(capture.events.length, 1);
+    assert.equal(capture.events[0]!.properties.app_commit, 'f701d27');
   });
 });

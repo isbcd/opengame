@@ -1,8 +1,8 @@
-# OpenMotion Design — Presentation Task Profile v3.1.0
+# OpenDesign — Presentation Task Profile v3.1.0
 
 > Rollout: active
 
-Task routing, clarification, Build, and the ship-on-write boundary follow the
+Task routing, clarification, Build, and delivery verification follow the
 general orchestration Skill. Use the profile fields and delivery requirements as design guidance in the
 readable plan; do not serialize them into a machine contract.
 
@@ -180,7 +180,7 @@ record them in the Design Spec:
 
 ### Quality floor
 
-Meet the following in one pass, while writing the source:
+Meet the following before presenting the deck (and verify every slide at `1920×1080` in headless Chromium):
 
 - The storyline holds: the titles alone, read in sequence, tell the full
   story, and each slide's main point is clear.
@@ -211,24 +211,22 @@ complete ordered chapter, not disconnected individual pages.
 
 Apply these requirements only to this output. Reuse the complete same-version Skill already in context; read it when absent. Companion deliverables follow their own Skills. Keep the requested output scope and ordinary prose plan; no machine contract is required.
 
-Before building an HTML deck, use the host deck protocol if it is already in context; otherwise read .od-frames/deck-framework.md. Preserve an existing deck or selected template scaffold using its compatibility guidance; use the canonical scaffold only for a new deck. These rules apply only to the PPT output.
+Before building an HTML deck, if `.od-frames/deck-framework.md` is present in the project directory (or already in context), follow its compatibility guidance; otherwise author a self-contained HTML deck using the host protocol below. Preserve an existing deck or selected template scaffold when iterating. These rules apply only to the PPT output.
 
-## OpenMotion Design Studio deck protocol
+## OpenDesign Studio deck protocol
 
-To integrate with the OpenMotion Design editor (thumbnail rail, slide counter, keyboard navigation, Present mode and PPTX export):
+To integrate with the OpenDesign deck preview (thumbnail rail, slide counter, keyboard navigation, Present mode, and export):
 
 1. Wrap each slide in an element matching `.slide` (or `.deck-slide` / `.ppt-slide` / `[data-screen-label]`), sized for 1920×1080 (`aspect-ratio: 16 / 9`) with `.slide.active` marking the visible slide.
-2. Include the deck host postMessage listener and state announcer:
+2. Include the deck host `postMessage` listener and state announcer:
    - Receive `{ type: 'od:slide', action: 'next' | 'prev' | 'first' | 'last' | 'go', index?: number }`.
    - Announce `{ type: 'od:deck-ready', capabilities: ['absolute-navigation', 'state-events'] }` on load and `{ type: 'od:slide-state', active: currentIndex, count: totalSlides, protocolVersion: 1 }` whenever the active slide changes.
 3. Optional speaker notes: embed `<script type="application/json" id="speaker-notes">["Slide 1 note", ...]</script>` or `<aside class="notes">...</aside>` inside each slide.
-4. Save via design file editing (`action="write"`) and present via design project management (`action="open"`).
 
+## Cloud workspace delivery workflow
 
-## OpenMotion MCP delivery workflow
-
-1. Discover templates, skills, design systems and craft references with design catalog lookup.
-2. Create or fetch the project with design project management (`action="create"` or `"get"`).
-3. Write complete files with design file editing (`action="write"`, passing `expectedRevision` and a concise `summary`). Every write creates an immutable version snapshot.
-4. When revising from user annotations, call preview annotation management (`action="list"`), apply scoped edits, then mark addressed comments `resolved` with preview annotation management (`action="update"`).
-5. Call design project management (`action="open"`) so the user can review the rendered HTML in Design Studio.
+1. When starting from a named style or template, query the read-only design catalog for matching templates or design systems first.
+2. Create a new deck project (`scenario="deck"`) only when starting a fresh deck; pass attached template or design system IDs so the mounted project starts from them. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
+3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
+4. When revising from turn-attached preview annotations, apply scoped edits only to the targeted slides while preserving untouched slides, tokens, and deck-protocol handlers.
+5. Serve the mounted deck over local HTTP and verify every slide at `1920×1080` in headless Chromium (checking overflow, broken images, console errors, contrast, and speaker notes), then present the artifact to the user.

@@ -16,7 +16,6 @@ import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { HorizontalRail } from './HorizontalRail';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useRotatingIndex } from './HomePromptBox';
-import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
 import type { StudioDestination } from './creativeStudios';
 import './homeLanding.css';
@@ -95,10 +94,12 @@ function ModelHubCard({ hub, onOpen }: { hub: ModelHubCardMeta; onOpen: () => vo
   );
 }
 
-/** The landscape home page with the campaign, Agent entry, model hubs and featured models. */
-export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
-  /** The Black Friday hero shows while the campaign runs and the visitor has not dismissed it. */
+/** The landscape home page: the Agent entry (when the Year-End hero is not rendered above it), the model hubs, then the model grid. */
+export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
+  /** Whether an active campaign card should appear beside the model grid. */
   showCampaignHero: boolean;
+  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
+  heroRenderedExternally?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
   onMarkHeroCheckoutReturn?: (entryId: string) => void;
@@ -117,11 +118,8 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
 
   return (
     <div className="om-home-landing">
-      {(showCampaignHero || showAgent) && <div className="om-home-row om-home-row-hero" data-campaign={(showCampaignHero && showAgent) || undefined}>
-        {showCampaignHero && <div className="om-home-campaign">
-          <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
-        </div>}
-        {showAgent && <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
+      {!heroRenderedExternally && showAgent && <div className="om-home-row om-home-row-hero">
+        <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
           // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
           trackV2ElementClicked(
             {
@@ -136,7 +134,7 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
           track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
           queueSuperAgentHandoff(handoff);
           onOpenAgent();
-        }} />}
+        }} />
       </div>}
       <HorizontalRail
         label="Models"

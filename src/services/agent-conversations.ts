@@ -26,11 +26,15 @@ const REMEMBERED_CHATS = 500;
  * between the halves of an emoji) as `\u` escapes that jsonb refuses; the first is dropped, the second becomes U+FFFD.
  * Only an escape preceded by an even number of backslashes is a character; any other is literal text.
  */
-export function jsonbText(value: unknown): string {
-  return JSON.stringify(value).replace(
+export function sanitizeJsonbEscapes(json: string): string {
+  return json.replace(
     /(?<!\\)((?:\\\\)*)\\u(0000|d[89a-f][0-9a-f]{2})/gi,
     (_match, backslashes: string, code: string) => backslashes + (code === '0000' ? '' : '\\ufffd'),
   );
+}
+
+export function jsonbText(value: unknown): string {
+  return sanitizeJsonbEscapes(JSON.stringify(value));
 }
 
 /** JSON with keys in order, so a message gives the same text however jsonb reordered its keys. */
@@ -48,7 +52,7 @@ function canonicalJson(value: unknown): string {
 
 /** A message's fingerprint, the same before and after it is kept in jsonb. */
 function fingerprint(message: StoredChatMessage): string {
-  return createHash('sha1').update(jsonbText(JSON.parse(canonicalJson(message)))).digest('base64');
+  return createHash('sha1').update(sanitizeJsonbEscapes(canonicalJson(message))).digest('base64');
 }
 
 /**
@@ -141,6 +145,34 @@ export function createPgConversationStores(db: Database, options: { holder?: str
             .select({ chatId: agentChatMessages.chatId, data: agentChatMessages.data })
             .from(agentChatMessages)
             .where(and(eq(agentChatMessages.workspaceId, owner.workspaceId), eq(agentChatMessages.userId, owner.userId)))
+            .orderBy(asc(agentChatMessages.chatId), asc(agentChatMessages.position), asc(agentChatMessages.messageId));
+          const messages = new Map<string, StoredChatMessage[]>();
+          for (const row of messageRowsOfOwner) {
+            const list = messages.get(row.chatId) ?? [];
+            list.push(row.data as StoredChatMessage);
+            messages.set(row.chatId, list);
+          }
+          return rows.map((row): VersionedChat => ({
+            chat: assemble(row.data, row.chatId, messages.get(row.chatId) ?? []),
+            version: row.version,
+          }));
+        },
+
+        async listForSummary() {
+          const rows = await db
+            .select({ chatId: agentChats.chatId, version: agentChats.version, data: agentChats.data })
+            .from(agentChats)
+            .where(and(eq(agentChats.workspaceId, owner.workspaceId), eq(agentChats.userId, owner.userId)));
+          if (!rows.length) return [];
+          // Omit heavy `tool` and `reasoning` rows when building sidebar summaries (OPEND-6708).
+          const messageRowsOfOwner = await db
+            .select({ chatId: agentChatMessages.chatId, data: agentChatMessages.data })
+            .from(agentChatMessages)
+            .where(and(
+              eq(agentChatMessages.workspaceId, owner.workspaceId),
+              eq(agentChatMessages.userId, owner.userId),
+              sql`COALESCE(${agentChatMessages.data}->>'role', '') NOT IN ('tool', 'reasoning')`,
+            ))
             .orderBy(asc(agentChatMessages.chatId), asc(agentChatMessages.position), asc(agentChatMessages.messageId));
           const messages = new Map<string, StoredChatMessage[]>();
           for (const row of messageRowsOfOwner) {

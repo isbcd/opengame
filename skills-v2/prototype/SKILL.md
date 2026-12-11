@@ -45,4 +45,4 @@ Read the matching reference **before authoring** whenever a condition below appl
 | Rebuilding a website from a reference URL or screenshots | [Website Clone Guide](references/web-clone.md) |
 | Real-time WebGL2 shader / canvas interactive demo | [WebGL2 Guide](references/webgl.md) |
 | Forms, accessibility, motion polish, anti-template craft, or RTL/BiDi layouts | [Form Validation](references/form-validation.md), [Accessibility Baseline](references/accessibility-baseline.md), [Animation Discipline](references/animation-discipline.md), [Anti-AI-Slop](references/anti-ai-slop.md), [RTL & BiDi](references/rtl-and-bidi.md) |
-| Iterating on user preview comment pins / region annotations / version history | [Iterating from Annotations](references/iterate-annotations.md) |
+| Iterating on user preview comment pins / region annotations | [Iterating from Annotations](references/iterate-annotations.md) |

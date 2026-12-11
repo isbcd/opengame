@@ -22,9 +22,7 @@ import {
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
   GatewayError,
-  OUTCOME_UNKNOWN_CODES,
-  normalizeGatewayErrorCode,
-  normalizeGatewayErrorMessage,
+  classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
   type GatewaySubmitInput,
@@ -37,6 +35,7 @@ import {
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
+const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
@@ -122,25 +121,38 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
   };
 }
 
-function parseErrorBody(rawText: string): { code?: string; retryable?: boolean } {
-  if (!rawText) return {};
+function parseErrorBody(rawText: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(rawText) as Record<string, unknown>;
-    const errObj =
-      parsed.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
-        ? (parsed.error as Record<string, unknown>)
-        : undefined;
-    const rawCode =
-      (typeof errObj?.code === 'string' && errObj.code) ||
-      (typeof parsed.code === 'string' && parsed.code) ||
-      (typeof parsed.error === 'string' && parsed.error) ||
-      undefined;
-    const code = rawCode && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? normalizeGatewayErrorCode(rawCode) : undefined;
-    const retryable = typeof errObj?.retryable === 'boolean' ? errObj.retryable : undefined;
-    return { code, retryable };
+    const parsed: unknown = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch {
     return {};
   }
+}
+
+function readErrorDetails(body: Record<string, unknown>) {
+  const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
+    ? body.error as Record<string, unknown>
+    : undefined;
+  const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
+    (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
+  );
+  const status = error?.status ?? body.status;
+  return {
+    rawCode,
+    status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
+    retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
+  };
+}
+
+function httpGatewayError(status: number, body: Record<string, unknown> = {}): GatewayError {
+  const details = readErrorDetails(body);
+  const error = classifyGatewayError({
+    ...details,
+    status,
+    retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
+  });
+  return new GatewayError(error.code, error.message, { ...error, status });
 }
 
 // AMR billing summaries report a tier only while paid coverage lasts. Inside that
@@ -347,26 +359,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     if (!response.ok) {
-      const parsedErr = parseErrorBody(rawText);
-      const code =
-        parsedErr.code ??
-        (response.status === 401
-          ? 'unauthorized'
-          : response.status === 403
-            ? 'forbidden_api_key'
-            : response.status === 402
-              ? 'insufficient_balance'
-              : response.status === 429
-                ? 'rate_limited'
-                : response.status === 408 || response.status >= 500
-                  ? 'provider_error'
-                  : 'invalid_request');
-      throw new GatewayError(code, normalizeGatewayErrorMessage(code, response.status), {
-        status: response.status,
-        retryable:
-          parsedErr.retryable ??
-          (response.status === 408 || response.status === 429 || response.status >= 500),
-      });
+      throw httpGatewayError(response.status, parseErrorBody(rawText));
     }
 
     if (!rawText.trim()) return {};
@@ -454,11 +447,18 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'text-to-speech'
               : `text-to-${row.kind}`;
 
+        const rawDisplayName =
+          typeof row.display_name === 'string' && row.display_name.trim()
+            ? row.display_name.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+            : typeof row.label === 'string' && row.label.trim()
+              ? row.label.trim().slice(0, MAX_MODEL_LABEL_CHARS)
+              : row.model;
+
         const model: Model = {
           id,
           provider: 'opendesign',
           modelId: row.model,
-          label: typeof row.label === 'string' && row.label.trim() ? row.label.trim() : row.model,
+          label: rawDisplayName,
           modality,
           mode,
           source: 'live',
@@ -588,7 +588,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw new GatewayError(
         'provider_error',
         `OpenDesign reference upload storage HTTP ${putResponse.status}; generation was not submitted`,
-        { status: putResponse.status },
+        { status: putResponse.status, upstreamCode: `http_${putResponse.status}` },
       );
     }
 
@@ -648,23 +648,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             ? (error as { status: number }).status
             : undefined;
         if (status !== undefined) {
-          const retryable = status === 408 || status === 429 || status >= 500;
-          const code =
-            status === 401
-              ? 'unauthorized'
-              : status === 403
-                ? 'forbidden_api_key'
-                : status === 402
-                  ? 'insufficient_balance'
-                  : status === 429
-                    ? 'rate_limited'
-                    : retryable
-                      ? 'provider_error'
-                      : 'invalid_request';
-          throw new GatewayError(code, normalizeGatewayErrorMessage(code, status), {
-            status,
-            retryable,
-          });
+          throw httpGatewayError(status);
         }
         const retryable = isTransientNetworkError(error) || isTimeoutErrorLike(error);
         throw new GatewayError(
@@ -804,9 +788,17 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }),
       body: JSON.stringify(payload),
       signal: ctx.signal,
+    }).catch((error: unknown) => {
+      if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
+      throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
     });
 
     if (typeof submitted.task_id !== 'string' || !VALID_REMOTE_ID_REGEX.test(submitted.task_id)) {
+      const details = readErrorDetails(submitted);
+      if (details.rawCode || details.status) {
+        const error = classifyGatewayError(details);
+        throw new GatewayError(error.code, error.message, { ...error, status: details.status });
+      }
       throw new GatewayError('provider_error', 'OpenDesign gateway did not return a valid task ID');
     }
 
@@ -918,25 +910,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
-      const errObj =
-        result.error && typeof result.error === 'object' && !Array.isArray(result.error)
-          ? (result.error as Record<string, unknown>)
-          : undefined;
-      const code =
-        typeof errObj?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(errObj.code)
-          ? normalizeGatewayErrorCode(errObj.code)
-          : status === 'failed'
-            ? 'provider_error'
-            : 'cancelled';
       return {
         remoteTaskId: input.remoteTaskId,
         status: status === 'failed' ? 'failed' : 'cancelled',
-        error: {
-          code,
-          message: normalizeGatewayErrorMessage(code, typeof errObj?.status === 'number' ? errObj.status : undefined),
-          retryable: typeof errObj?.retryable === 'boolean' ? errObj.retryable : false,
-          outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
-        },
+        error: classifyGatewayError(readErrorDetails(result), status === 'failed' ? undefined : 'cancelled'),
       };
     }
 
@@ -995,7 +972,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         throw new GatewayError(
           'provider_error',
           `OpenDesign media download HTTP ${mediaRes.status}`,
-          { status: mediaRes.status },
+          { status: mediaRes.status, upstreamCode: `http_${mediaRes.status}` },
         );
       }
       return mediaRes.body;
@@ -1010,7 +987,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         throw new GatewayError(
           'provider_error',
           `OpenDesign media download HTTP ${mediaRes.status}`,
-          { status: mediaRes.status },
+          { status: mediaRes.status, upstreamCode: `http_${mediaRes.status}` },
         );
       }
       return mediaRes.body;
