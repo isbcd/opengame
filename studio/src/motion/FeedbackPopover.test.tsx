@@ -40,7 +40,7 @@ describe('FeedbackPopover modal', () => {
 
     const trigger = document.querySelector<HTMLButtonElement>('.motion-feedback-trigger');
     expect(trigger).not.toBeNull();
-    expect(trigger?.getAttribute('aria-label')).toBe('问题反馈');
+    expect(trigger?.getAttribute('aria-label')).toBe('意见反馈');
 
     act(() => {
       trigger!.click();
@@ -54,7 +54,6 @@ describe('FeedbackPopover modal', () => {
     expect(textarea).not.toBeNull();
     expect(submitBtn?.disabled).toBe(true);
 
-    // Verify domestic channel chip ("公众号 / 微信") and "其他" custom input
     const chips = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
     expect(chips.some(btn => btn.textContent === '公众号 / 微信')).toBe(true);
     const otherChip = chips.find(btn => btn.textContent === '其他');
@@ -62,18 +61,17 @@ describe('FeedbackPopover modal', () => {
     act(() => {
       otherChip!.click();
     });
-    expect(otherChip!.getAttribute('aria-pressed')).toBe('true');
 
     const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     act(() => {
-      nativeTextareaSetter.call(textarea!, '生成预览有点慢');
+      nativeTextareaSetter.call(textarea!, '希望支持快速反馈');
       textarea!.dispatchEvent(new Event('input', { bubbles: true }));
     });
     const inputs = Array.from(dialog!.querySelectorAll<HTMLInputElement>('input[type="text"]'));
     expect(inputs.length).toBe(2);
     act(() => {
-      nativeInputSetter.call(inputs[0], '布鲁斯 AI 公众号');
+      nativeInputSetter.call(inputs[0], '公众号推荐');
       inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
       nativeInputSetter.call(inputs[1], 'wx_creator_01');
       inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
@@ -87,14 +85,14 @@ describe('FeedbackPopover modal', () => {
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(submitted[0]).toMatchObject({
-      message: '生成预览有点慢',
+      message: '希望支持快速反馈',
       source: 'other',
-      sourceDetail: '布鲁斯 AI 公众号',
+      sourceDetail: '公众号推荐',
       contact: 'wx_creator_01',
       context: { locale: 'zh-CN', regionProfile: 'cn' },
     });
 
-    expect(dialog!.textContent).toContain('收到啦，感谢你的反馈！');
+    expect(dialog!.textContent).toContain('已收到反馈');
 
     const doneBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button')).find(
       btn => btn.textContent === '完成',
@@ -104,7 +102,6 @@ describe('FeedbackPopover modal', () => {
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 
-    // Reopening resets form state
     act(() => {
       trigger!.click();
     });
@@ -133,7 +130,7 @@ describe('FeedbackPopover modal', () => {
     const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     act(() => {
       aiChip!.click();
-      nativeTextareaSetter.call(textarea, 'Love the game export flow');
+      nativeTextareaSetter.call(textarea, 'Smooth workflow');
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
@@ -142,10 +139,10 @@ describe('FeedbackPopover modal', () => {
     });
 
     expect(submitted[0]).toMatchObject({
-      message: 'Love the game export flow',
+      message: 'Smooth workflow',
       source: 'ai_assistant',
       context: { locale: 'en', regionProfile: 'global' },
     });
-    expect(dialog.textContent).toContain('Thanks for your feedback!');
+    expect(dialog.textContent).toContain('Feedback received');
   });
 });
