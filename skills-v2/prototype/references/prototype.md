@@ -1,8 +1,8 @@
-# OpenMotion Design — Prototype Task Profile v3.1.9
+# OpenDesign — Prototype Task Profile v3.1.9
 
 > Rollout: active
 
-Task routing, clarification, Build, and the ship-on-write boundary follow the
+Task routing, clarification, Build, and delivery verification follow the
 general orchestration Skill. Use profile fields and delivery requirements as design guidance in the
 readable plan; do not serialize them into a machine contract.
 
@@ -50,8 +50,7 @@ While composing source, keep DOM lookup cardinality explicit: `querySelector`
 returns one element or null; `querySelectorAll` returns a collection. Do not
 iterate a single-element lookup or mix the return types of selector helpers.
 An initialization error must not leave seeded content and controls unbound.
-When toggling `hidden`, preserve the native hidden-state rule shipped in
-`layout.css`, including its `until-found` exception. Component flex/grid display
+When toggling `hidden`, preserve the native hidden-state rule (`[hidden]:not([hidden="until-found" i]) { display: none !important; }`), including its `until-found` exception. Component flex/grid display
 rules must not reveal hidden dialogs, validation messages, or empty states.
 Keep native dialogs without `open` invisible even when their component class
 uses flex or grid; opening and closing must preserve the native dialog state.
@@ -67,12 +66,12 @@ ancestor or bind after insertion. An initialization-time lookup cannot bind a
 detail or cart action that does not exist yet. Reopening a view must retain a
 working handler without accumulating duplicate actions.
 
-Writing the primary HTML deliverable to disk IS the delivery: no opening, no
-previewing, no walkthroughs, no second pass of any kind after the write. Meet
-the quality floor below in one pass, while writing the source. Report
-completed when the required deliverables exist and match the contract;
-disclose any residual quality risks in the prose summary — they do not change
-the outcome.
+Meet the quality floor below while authoring the source, then serve the mounted
+project over local HTTP and verify it in headless Chromium across target
+viewports before delivery (checking layout/overflow, real interactive flows,
+console/page errors, broken images, and visual screenshots). Present the
+verified artifact to the user, and disclose any unrun checks or residual risks
+honestly in the delivery summary.
 
 ## Build Requirements
 
@@ -193,18 +192,22 @@ record them in the Design Spec:
 ### Handheld device shell
 
 When the target device is a phone — the brief names iPhone / iOS, Android, or
-a mobile app without naming a platform — the prototype ships inside the
-bundled handset shell, never a hand-drawn approximation of one. Open Design
-stages the shells at `.od-frames/` in the project directory and, when it
-resolved the platform, names the selected shell in the `device-frame` context
-fact and quotes its source in `device-frame-shell`.
+a mobile app without naming a platform — check whether `.od-frames/` shells
+(`iphone.html`, `android.html`, `neutral.html`) are present in the project
+directory (or supplied in context). When present, ship inside the matching
+bundled handset shell rather than hand-drawing a fake phone frame; when
+`.od-frames/` is absent, author a clean mobile-first responsive prototype sized
+for `390×844` with explicit safe-area spacing (`padding-top` / `padding-bottom`)
+and full-viewport narrow-screen behavior.
 
-| Brief names | Shell |
+| Brief names | Bundled shell (when `.od-frames/` is present) |
 |---|---|
 | iPhone, iOS, SwiftUI, UIKit, App Store | `.od-frames/iphone.html` |
 | Android, Material, Pixel, Galaxy, HarmonyOS, APK | `.od-frames/android.html` |
 | A phone / mobile app with no platform named | `.od-frames/neutral.html` |
 | Web app, landing page, responsive site, desktop app, tablet | no shell — the page is the product |
+
+When using a bundled `.od-frames/` shell:
 
 - Use the selected shell's markup and CSS as the document skeleton and put
   the product inside the `APP CONTENT START` / `APP CONTENT END` slot; the
@@ -242,19 +245,15 @@ fact and quotes its source in `device-frame-shell`.
 
 ### Variable-length text and stacked information
 
-Open Design stages `.od-frames/layout.css` beside the handset shells and
-quotes it in the `layout-primitives` context fact. It is structure only —
-display, flex/grid, overflow, wrapping, ratio, and opt-in icon geometry — and
-sets no palette, type, spacing scale, or component look. Put the whole block
-into the document's own `<style>` as its first rule set (`@layer od-layout`
-must come first so the product's ordinary layout CSS wins). Its native hidden
-and closed-dialog rules deliberately take precedence over component display
-declarations; keep those rules intact along with the
-`OD-LAYOUT-PRIMITIVES v1` marker comments, and compose the shapes below from it
-instead of re-deriving them per card, row, tile, or chip.
+If `.od-frames/layout.css` is present in the project directory (or supplied in
+context), inline it as the first rule set inside `<style>` (`@layer od-layout`
+must come first so product CSS wins) and keep its `OD-LAYOUT-PRIMITIVES v1`
+marker comments and native hidden/closed-dialog rules intact. When
+`.od-frames/layout.css` is absent, define equivalent lightweight structure
+utilities directly in `<style>` honoring the same rules below.
 
 Preserve `[hidden]:not([hidden="until-found" i]) { display: none !important; }`
-from the bundled block. Use `hidden` for inactive screens, empty states,
+in your base styles. Use `hidden` for inactive screens, empty states,
 dialogs, and scrims; remove it only when showing that element. Component
 `display: flex/grid` must not make a hidden element visible. For exit
 animations, animate with a state class before setting `hidden`; do not override
@@ -311,7 +310,8 @@ Treat functional inline SVGs as one component contract before writing markup:
 - Every producer for UI glyphs — an `icon()` helper or direct inline markup —
   emits `<svg class="od-icon" ...>`; never emit a bare `<svg>` that relies on
   `viewBox` alone for layout geometry.
-- Copy the staged `.od-icon` primitive into the artifact. Its default size is
+- Include the `.od-icon` utility rule (from `.od-frames/layout.css` if present,
+  or defined directly in `<style>`). Its default size is
   `1em`; set `--od-icon-size` on the icon or a semantic modifier when another
   size is needed. The icon owns this geometry — never scatter sizing across
   parent selectors such as `.menu-item svg` or `.card-meta svg`.
@@ -399,7 +399,7 @@ abstractions solely to follow this guidance.
 
 ### Quality floor
 
-Meet the following in one pass, while writing the source:
+Meet the following before presenting the prototype (and verify in headless Chromium):
 
 - Font references resolve; layout carries no overflow or clipping risk;
   alignment structure is complete.
@@ -411,9 +411,9 @@ Meet the following in one pass, while writing the source:
   at its producer, takes size from `--od-icon-size`, and never depends on a
   parent-context or global `svg` sizing rule; content SVGs stay outside this
   primitive.
-- Layout mechanics hold through the staged primitives: every stacked-text
-  box, truncation, chip rail, and screen bar is composed from the
-  `layout-primitives` classes per the text treatment table above; sibling
+- Layout mechanics hold cleanly: every stacked-text box, truncation, chip rail,
+  and screen bar follows the text treatment table above (using staged
+  `layout-primitives` classes when present or equivalent utilities); sibling
   content regions never overlap, flow content stays in normal flow, and
   nothing reuses a chrome height constant as content padding.
 - Every step of the core flow is genuinely implemented; buttons, navigation,
@@ -442,12 +442,12 @@ Spec are frozen. Do not split one interaction loop across Children.
 
 Apply these requirements only to this output. Reuse the complete same-version Skill already in context; read it when absent. Companion deliverables follow their own Skills. Keep the requested output scope and ordinary prose plan; no machine contract is required.
 
-For handheld prototypes, use the appropriate existing shell in .od-frames/ (iphone.html, android.html, neutral.html) and read .od-frames/layout.css for layout primitives. Preserve existing artifacts and user-edited shells.
+For handheld prototypes, if `.od-frames/` shells (`iphone.html`, `android.html`, `neutral.html`) or `.od-frames/layout.css` are present in the project directory, reuse them; otherwise author self-contained mobile-first markup honoring the same safe-area, `[hidden]`, and `.od-icon` contracts. Preserve existing artifacts and user-edited shells.
 
-## OpenMotion MCP delivery workflow
+## Cloud workspace delivery workflow
 
-1. Discover templates, skills, design systems and craft references with design catalog lookup.
-2. Create or fetch the project with design project management (`action="create"` or `"get"`).
-3. Write complete files with design file editing (`action="write"`, passing `expectedRevision` and a concise `summary`). Every write creates an immutable version snapshot.
-4. When revising from user annotations, call preview annotation management (`action="list"`), apply scoped edits, then mark addressed comments `resolved` with preview annotation management (`action="update"`).
-5. Call design project management (`action="open"`) so the user can review the rendered HTML in Design Studio.
+1. When starting from a named style or template, query the read-only design catalog for matching templates or design systems first.
+2. Create a new design project (`scenario="prototype"`) only when starting fresh; pass attached template or design system IDs so the mounted project starts from them. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
+3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
+4. When revising from turn-attached preview annotations, apply scoped edits to the targeted elements or flows while preserving unrelated sections, design tokens, and state logic.
+5. Serve the mounted prototype over local HTTP and verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.

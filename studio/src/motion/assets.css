@@ -1628,13 +1628,13 @@
   height: 100%;
   object-fit: cover;
   object-position: center 26%;
-  filter: brightness(0.76) contrast(1.05) saturate(0.88) blur(0.45px);
+  filter: brightness(0.76) contrast(1.05) saturate(0.88);
   transform-origin: center center;
   animation: om-hero-dolly 16s ease-in-out infinite alternate;
   transition: filter var(--motion-duration-normal) var(--motion-ease-out);
 }
 .om-hero-model-card:hover .om-hero-model-art {
-  filter: brightness(0.94) contrast(1.07) saturate(1.02) blur(0px);
+  filter: brightness(0.94) contrast(1.07) saturate(1.02);
 }
 video.om-hero-model-art {
   animation: none;

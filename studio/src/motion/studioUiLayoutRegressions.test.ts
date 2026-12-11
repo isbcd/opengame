@@ -44,6 +44,16 @@ describe('Studio UI layout regressions', () => {
     expect(superAgentCss).toContain(':root .om-chip-rail-arrow');
   });
 
+  it('keeps the video sidebar hero model preview sharp without default blur (OPEND-6743)', () => {
+    const css = readStudioCss('./assets.css');
+    const heroArtBlock = css.match(/^\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtBlock?.[1]).toBeTruthy();
+    expect(heroArtBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+    const heroArtHoverBlock = css.match(/^\.om-hero-model-card:hover\s+\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtHoverBlock?.[1]).toBeTruthy();
+    expect(heroArtHoverBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+  });
+
   it('stacks and wraps the image dock composer inside narrow containers like the asset inspector pane', () => {
     const assetsCss = readStudioCss('./assets.css');
     const cardBlock = assetsCss.match(/\.om-image-dock-card\s*\{([\s\S]*?)\}/);

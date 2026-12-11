@@ -1043,10 +1043,18 @@ export function viewFor(state, playerId, ctx) { return state; }
 `;
 /** One file of a new game, written to the game folder or to its Shelf project. */
 type StarterFile = { path: string; body: string | Buffer };
+const soloDraftHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game draft</title></head><body></body></html>';
+const starterCanvas = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game draft</title><canvas id="game" width="800" height="600"></canvas>';
+// Older minimal drafts used an animated square. Recognize their exact contents when resuming.
+const legacySoloDraftHtml = starterCanvas + `<script>const c=document.querySelector('canvas'),g=c.getContext('2d');function draw(t){g.clearRect(0,0,c.width,c.height);g.fillRect(200+100*Math.sin(t/1000),250,30,30);requestAnimationFrame(draw)}requestAnimationFrame(draw);</script></html>`;
+
+function isBlankSoloEntry(html: string): boolean {
+  return html === soloDraftHtml || html === legacySoloDraftHtml;
+}
+
 function starter(multiplayer: boolean): { path: string; content: string }[] {
-  const canvas = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game draft</title><canvas id="game" width="800" height="600"></canvas>';
-  if (!multiplayer) return [{ path: 'index.html', content: canvas + `<script>const c=document.querySelector('canvas'),g=c.getContext('2d');function draw(t){g.clearRect(0,0,c.width,c.height);g.fillRect(200+100*Math.sin(t/1000),250,30,30);requestAnimationFrame(draw)}requestAnimationFrame(draw);</script></html>` }];
-  return [{ path: 'index.html', content: canvas + '<p>Room: <span id="room-code"></span></p><button id="invite">Copy invite link</button><button id="start">Start</button><script src="./client.js"></script></html>' }, { path: 'logic.js', content: starterLogic }, { path: 'client.js', content: `const inviteUrl=new URL(location.href);
+  if (!multiplayer) return [{ path: 'index.html', content: soloDraftHtml }];
+  return [{ path: 'index.html', content: starterCanvas + '<p>Room: <span id="room-code"></span></p><button id="invite">Copy invite link</button><button id="start">Start</button><script src="./client.js"></script></html>' }, { path: 'logic.js', content: starterLogic }, { path: 'client.js', content: `const inviteUrl=new URL(location.href);
 const room=inviteUrl.searchParams.get('room')||crypto.randomUUID().replaceAll('-','').slice(0,8);
 inviteUrl.searchParams.set('room',room);
 try{history.replaceState(null,'',inviteUrl.href);}catch{}
@@ -1251,6 +1259,19 @@ export function assertGameCoverSize(
 }
 
 export const BLANK_SCREEN_UNIFORMITY_THRESHOLD = 0.995;
+const LOSSY_BLANK_SCREEN_CHANNEL_TOLERANCE = 4;
+const MAX_BLANK_CHECK_INPUT_PIXELS = 4096 * 4096;
+const MAX_BLANK_CHECK_DIMENSION = 1024;
+
+type SharpModule = (typeof import('sharp'))['default'];
+let blankCheckSharpPromise: Promise<SharpModule | null> | undefined;
+
+function loadBlankCheckSharp(): Promise<SharpModule | null> {
+  blankCheckSharpPromise ??= import('sharp')
+    .then(mod => (mod.default ?? mod) as SharpModule)
+    .catch(() => null);
+  return blankCheckSharpPromise;
+}
 
 export { decodePngPixels, type DecodedPngPixels };
 
@@ -1281,21 +1302,27 @@ function formatPackedColor(key: number): string {
   return a === 255 ? `#${hex(r)}${hex(g)}${hex(b)}` : `#${hex(r)}${hex(g)}${hex(b)}${hex(a)}`;
 }
 
-/** Analyze a decoded or raw PNG frame for monochrome blank screens (>99.5% single uniform color). */
-export function analyzePngFrame(
-  input: Buffer | DecodedPngPixels,
-  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+function analyzeRgbaPixels(
+  decoded: DecodedPngPixels,
+  options: { threshold?: number; channelTolerance?: number } = {},
 ): PngFrameAnalysis | null {
-  const decoded = Buffer.isBuffer(input) ? decodePngPixels(input) : input;
-  if (!decoded) return null;
+  const threshold = options.threshold ?? BLANK_SCREEN_UNIFORMITY_THRESHOLD;
+  const channelTolerance = options.channelTolerance ?? 0;
   const { width, height, rgba } = decoded;
   const totalPixels = width * height;
-  if (totalPixels <= 0) return null;
+  if (totalPixels <= 0 || rgba.length < totalPixels * 4) return null;
+  const byteLength = totalPixels * 4;
 
-  // Boyer-Moore majority vote guarantees finding any color exceeding 50% (and thus >99.5%) in O(1) memory.
+  // Boyer-Moore majority vote guarantees finding any exact color exceeding 50% (and thus >99.5%) in O(1) memory.
   let candidate = 0;
   let votes = 0;
-  for (let i = 0; i < rgba.length; i += 4) {
+  let transparentCount = 0;
+  let opaqueCount = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let sumA = 0;
+  for (let i = 0; i < byteLength; i += 4) {
     const key = packRgbaPixel(rgba, i);
     if (votes === 0) {
       candidate = key;
@@ -1305,19 +1332,115 @@ export function analyzePngFrame(
     } else {
       votes--;
     }
+    if (channelTolerance > 0) {
+      const a = rgba[i + 3];
+      if (a === 0) {
+        transparentCount++;
+      } else {
+        opaqueCount++;
+        sumR += rgba[i];
+        sumG += rgba[i + 1];
+        sumB += rgba[i + 2];
+        sumA += a;
+      }
+    }
   }
 
-  let dominantCount = 0;
-  for (let i = 0; i < rgba.length; i += 4) {
-    if (packRgbaPixel(rgba, i) === candidate) dominantCount++;
+  let exactCount = 0;
+  for (let i = 0; i < byteLength; i += 4) {
+    if (packRgbaPixel(rgba, i) === candidate) exactCount++;
   }
-  const dominantRatio = dominantCount / totalPixels;
+  let dominantRatio = exactCount / totalPixels;
+  let dominantColor = formatPackedColor(candidate);
+
+  if (channelTolerance > 0) {
+    // Lossy codecs (JPEG/WebP/AVIF) introduce +/-1..3 chroma dithering even on flat monochrome canvases.
+    // When >99.5% of pixels sit near one uniform color, their mean lies within ~1.3 of that color, so counting
+    // pixels within channelTolerance of the mean catches lossy monochrome frames without bucket-boundary splits.
+    const transparentRatio = transparentCount / totalPixels;
+    if (transparentRatio > dominantRatio) {
+      dominantRatio = transparentRatio;
+      dominantColor = '#00000000';
+    }
+    if (opaqueCount > 0) {
+      const refR = Math.round(sumR / opaqueCount);
+      const refG = Math.round(sumG / opaqueCount);
+      const refB = Math.round(sumB / opaqueCount);
+      const refA = Math.round(sumA / opaqueCount);
+      let nearCount = 0;
+      for (let i = 0; i < byteLength; i += 4) {
+        const a = rgba[i + 3];
+        if (a === 0) continue;
+        if (
+          Math.abs(rgba[i] - refR) <= channelTolerance
+          && Math.abs(rgba[i + 1] - refG) <= channelTolerance
+          && Math.abs(rgba[i + 2] - refB) <= channelTolerance
+          && Math.abs(a - refA) <= channelTolerance
+        ) {
+          nearCount++;
+        }
+      }
+      const nearRatio = nearCount / totalPixels;
+      if (nearRatio > dominantRatio) {
+        dominantRatio = nearRatio;
+        dominantColor = formatPackedColor((((refR << 24) | (refG << 16) | (refB << 8) | refA) >>> 0));
+      }
+    }
+  }
 
   return {
     dominantRatio,
-    dominantColor: formatPackedColor(candidate),
+    dominantColor,
     isBlank: dominantRatio > threshold,
   };
+}
+
+/** Analyze a decoded or raw PNG frame for monochrome blank screens (>99.5% single uniform color). */
+export function analyzePngFrame(
+  input: Buffer | DecodedPngPixels,
+  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+): PngFrameAnalysis | null {
+  const decoded = Buffer.isBuffer(input) ? decodePngPixels(input) : input;
+  if (!decoded) return null;
+  return analyzeRgbaPixels(decoded, { threshold, channelTolerance: 0 });
+}
+
+/**
+ * Analyze a raw image buffer (PNG, JPEG, WebP, AVIF, GIF) for monochrome blank screens.
+ * Uses the synchronous pure-Node PNG decoder as a fast path and falls back to bounded `sharp` decoding
+ * for non-PNG formats (and interlaced/high-bit-depth PNGs) with tight tolerance for lossy chroma dithering.
+ */
+export async function analyzeImageFrame(
+  bytes: Buffer,
+  threshold = BLANK_SCREEN_UNIFORMITY_THRESHOLD,
+): Promise<PngFrameAnalysis | null> {
+  if (bytes.length === 0) return null;
+  const decodedPng = decodePngPixels(bytes);
+  if (decodedPng) {
+    return analyzeRgbaPixels(decodedPng, { threshold, channelTolerance: 0 });
+  }
+  const sharp = await loadBlankCheckSharp();
+  if (!sharp) return null;
+  try {
+    const pipeline = sharp(bytes, { limitInputPixels: MAX_BLANK_CHECK_INPUT_PIXELS, failOn: 'error' });
+    const meta = await pipeline.metadata();
+    if (!meta.width || !meta.height) return null;
+    if (meta.width > MAX_BLANK_CHECK_DIMENSION || meta.height > MAX_BLANK_CHECK_DIMENSION) {
+      pipeline.resize(MAX_BLANK_CHECK_DIMENSION, MAX_BLANK_CHECK_DIMENSION, {
+        fit: 'inside',
+        withoutEnlargement: true,
+        kernel: 'nearest',
+      });
+    }
+    const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const lossy = meta.format === 'jpeg' || meta.format === 'webp' || meta.format === 'heif';
+    return analyzeRgbaPixels(
+      { width: info.width, height: info.height, rgba: data },
+      { threshold, channelTolerance: lossy ? LOSSY_BLANK_SCREEN_CHANNEL_TOLERANCE : 0 },
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** Compare two PNG frames pixel-by-pixel to verify real visual rendering/input activity. */
@@ -3329,25 +3452,26 @@ export class GameProjects {
       return committed;
     });
   }
-  private async starterFiles(brief: Pick<GameBrief, 'multiplayer' | 'style' | 'genre'>) {
-    // Multiplayer briefs with no genre ("play with friends") or a shooter/3D brief get the co-op room kit; other multiplayer
-    // genres keep the room-ready starter until a matching kit exists. arcade-2d is single-player only.
-    const coop = brief.multiplayer && (brief.genre === 'shooter' || brief.genre === null || brief.style === '3d');
-    const arcade = !brief.multiplayer && await Promise.all(['index.html', 'logic.js'].map(async file => {
-      try { return (await lstat(await safeFile(path.join(this.kits, 'arcade-2d'), file))).isFile(); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-    })).then(files => files.every(Boolean));
-    const kit = coop ? 'coop-3d' : arcade ? 'arcade-2d' : 'starter';
+  private async kitFolderFiles(source: string, destination: string): Promise<StarterFile[]> {
+    const root = path.join(this.kits, source);
     const files: StarterFile[] = [];
-    if (kit !== 'starter') {
-      const folders = coop ? ['coop-3d', 'vendor', 'characters'] : ['arcade-2d', ...(brief.style === '3d' ? ['vendor'] : [])];
-      for (const folder of folders) {
-        for (const file of await inventory(path.join(this.kits, folder))) {
-          const relative = folder === kit ? file.path : folder + '/' + file.path;
-          files.push({ path: relative, body: await readFile(await safeFile(path.join(this.kits, folder), file.path)) });
-        }
+    for (const file of await inventory(root)) {
+      files.push({ path: path.posix.join(destination, file.path), body: await readFile(await safeFile(root, file.path)) });
+    }
+    return files;
+  }
+  private async starterFiles(brief: Pick<GameBrief, 'multiplayer' | 'style' | 'genre'>) {
+    const coop = brief.multiplayer && (brief.genre === 'shooter' || brief.genre === null || brief.style === '3d');
+    const kit = coop ? 'coop-3d' : 'starter';
+    const files: StarterFile[] = [];
+    if (coop) {
+      for (const folder of ['coop-3d', 'vendor', 'characters']) {
+        files.push(...await this.kitFolderFiles(folder, folder === kit ? '' : folder));
       }
-    } else for (const file of starter(brief.multiplayer)) files.push({ path: file.path, body: file.content });
+    } else {
+      for (const file of starter(brief.multiplayer)) files.push({ path: file.path, body: file.content });
+      if (!brief.multiplayer && brief.style === '3d') files.push(...await this.kitFolderFiles('vendor', 'vendor'));
+    }
     return { kit, files } as const;
   }
   /** Recover games created before workspace creation receipts were introduced. */
@@ -3486,19 +3610,22 @@ export class GameProjects {
       }
       return true;
     }
-    if (stored.kit === 'starter' || !stored.kit) {
-      const starterFiles = starter(false);
-      if (files.length !== starterFiles.length) return false;
-      const expected = new Map(starterFiles.map(file => [file.path, Buffer.from(file.content, 'utf8')]));
-      for (const file of files) {
-        const expectedBuf = expected.get(file.path);
-        if (!expectedBuf) return false;
-        const actualBuf = await readFile(await safeFile(dir, file.path));
-        if (Buffer.compare(actualBuf, expectedBuf) !== 0) return false;
-      }
-      return true;
-    }
+    if (stored.kit === 'starter' || !stored.kit) return this.matchesSoloDraft(dir, files);
     return false;
+  }
+  private async matchesSoloDraft(dir: string, files: ReadonlyArray<{ path: string }>) {
+    if (!files.some(file => file.path === 'index.html')) return false;
+    for (const file of files) {
+      if (file.path === 'index.html') {
+        const html = await readFile(await safeFile(dir, file.path), 'utf8');
+        if (!isBlankSoloEntry(html)) return false;
+        continue;
+      }
+      if (!file.path.startsWith('vendor/')) return false;
+      const shipped = await safeFile(this.kits, file.path).then(source => readFile(source)).catch(() => null);
+      if (!shipped || !shipped.equals(await readFile(await safeFile(dir, file.path)))) return false;
+    }
+    return true;
   }
   /** True when a workspace game is still an unmodified single-player starter draft. */
   async isUntouchedDraft(id: string): Promise<boolean> {
@@ -3515,6 +3642,7 @@ export class GameProjects {
     if (!(await this.isUntouchedDraftUnlocked(id))) return null;
     const { dir } = await this.locate(id, true);
     const stored = await this.storedGame(id);
+    if (stored.kit === 'arcade-2d') return null;
     const nextGenre = raw?.genre != null ? brief.genre! : (stored.genre ?? 'casual');
     const nextStyle = raw?.style != null ? brief.style : (stored.style ?? brief.style ?? null);
     const nextSetting = raw?.setting != null ? brief.setting : (stored.setting ?? null);
@@ -3522,12 +3650,11 @@ export class GameProjects {
     const nextPlayableAd = raw?.playableAd != null
       ? (raw.playableAd === true && nextOrientation === 'portrait')
       : (nextOrientation === 'portrait' ? Boolean(stored.playableAd) : false);
-    if (nextStyle === '3d' && stored.kit === 'arcade-2d') {
-      const vendorFiles = await inventory(path.join(this.kits, 'vendor')).catch(() => []);
-      for (const file of vendorFiles) {
-        const target = path.join(dir, 'vendor', file.path);
+    if (nextStyle === '3d') {
+      for (const file of await this.kitFolderFiles('vendor', 'vendor')) {
+        const target = path.join(dir, file.path);
         await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, await readFile(await safeFile(path.join(this.kits, 'vendor'), file.path)));
+        await writeFile(target, file.body);
       }
     }
     const rawPrompt = formatGameBriefPrompt(brief.prompt, { orientation: nextOrientation, playableAd: nextPlayableAd });
@@ -4136,7 +4263,8 @@ export class GameProjects {
     }
 
     if (stored.kit === 'starter' || (!stored.kit && !stored.remixOf)) {
-      const starterFiles = starter(Boolean(stored.multiplayer));
+      if (!stored.multiplayer) return this.matchesSoloDraft(dir, playable);
+      const starterFiles = starter(true);
       if (playable.length !== starterFiles.length) return false;
       const expected = new Map(starterFiles.map(file => [file.path, Buffer.from(file.content, 'utf8')]));
       for (const file of playable) {
@@ -5267,10 +5395,8 @@ server.listen(port, '127.0.0.1', () => {
         if (screenshots.length) game.gameplayScreenshots = screenshots;
         else delete game.gameplayScreenshots;
       }
-      const gate = localSelfTestGateOf(game);
-      if (gate && parsed.outcome === 'verified') {
-        game.localSelfTestGate = { ...gate, passed: true };
-      }
+      // Do not unlock localSelfTestGate from a self-reported JSON payload: the local headless-Chromium
+      // enforcement gate must only pass after an actual playtest(requireSelfTests: true) run succeeds.
       game.updatedAt = now;
       await this.save(id, game);
       return this.get(id);
@@ -5399,6 +5525,9 @@ server.listen(port, '127.0.0.1', () => {
     if (logicReadError) {
       const logicRequired = game.multiplayer || moduleGraph.importsLogic || (Boolean(baseline) && !hasCustomEntry);
       if (logicRequired || logicReadError.code !== 'ENOENT') diagnostics.push({ path: 'logic.js', message: logicReadError.message });
+    }
+    if (isBlankSoloEntry(indexHtmlSource)) {
+      warnings.push("The entry still equals the starter kit's blank HTML page. Implement the requested game before previewing.");
     }
     if (kitCompareError) {
       warnings.push(`Starter kit comparison unavailable: ${kitCompareError}`);
