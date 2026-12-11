@@ -102,7 +102,7 @@ import epicOriArt from '../motion/game/hero-art/ori.webp';
 import epicSeaOfStarsArt from '../motion/game/hero-art/sea-of-stars.webp';
 import epicSilksongArt from '../motion/game/hero-art/silksong.webp';
 import epicZeldaArt from '../motion/game/hero-art/zelda.webp';
-import lunarRef from '../motion/scene-art/apollo-11.jpg';
+import lunarRef from '../motion/scene-art/apollo-11.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
@@ -699,7 +699,7 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
     optionsPatch: { imageScene: 'image-blend' },
     referenceImage: {
       url: lunarRef,
-      filename: 'apollo-11.jpg',
+      filename: 'apollo-11.webp',
       title: 'Astronaut reference',
     },
   }));

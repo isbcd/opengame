@@ -1211,14 +1211,8 @@ export function GameStudio({
 const localized = (game: GameCard, field: 'description' | 'controls', locale: string) => game.i18n?.[locale]?.[field] ?? game[field];
 
 /** Drafts started from options alone carry the composed English brief as their title; show the picked options instead. */
-export function useGameTitle() {
-  const { t, locale } = useI18n();
-  return (game: GameCard) => game.i18n?.[locale]?.title ? game.i18n[locale]!.title!
-    : game.source === 'mine' && /^Make an original game in the spirit of "([^"]+)"/.test(game.title) ? t('Remix', undefined, 'game') + ' · ' + /"([^"]+)"/.exec(game.title)![1]
-    : game.source === 'mine' && /\b(style|setting)\b|with multiplayer/.test(game.title)
-    ? [game.setting && t(settingLabels[game.setting]), game.style && t(styleLabels[game.style]), t(genreLabels[game.genre]), game.multiplayer && t('Multiplayer')].filter(Boolean).join(' · ')
-    : game.title;
-}
+import { useGameTitle } from './useGameTitle';
+export { useGameTitle };
 
 /** Canonical editor URL for opening a game's rendered trailer project in Motion. */
 export function trailerProjectHref(projectId: string, currentSearch = ''): string {
