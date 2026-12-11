@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -32,6 +32,8 @@ export interface StudioFreeGateCardProps {
   entryId?: string;
   /** Kept optional for caller compatibility; pre-work inline bar surfaces a single direct upgrade action. */
   onManageSubscription?: () => void;
+  /** Optional callback fired before navigating to pricing (e.g., to pin the targeted account model across upgrade return). */
+  onUpgrade?: () => void;
 }
 
 /**
@@ -47,6 +49,7 @@ export function StudioFreeGateCard({
   cloudCheckout,
   suppressViewTracking = false,
   entryId: externalEntryId,
+  onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
@@ -68,7 +71,7 @@ export function StudioFreeGateCard({
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
     });
     if (!suppressViewTracking) {
       trackV2ElementViewed(
@@ -87,6 +90,7 @@ export function StudioFreeGateCard({
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
+    onUpgrade?.();
     trackV2ElementClicked(
       {
         page: mapCreativePageToV2Page(pageName),
@@ -105,7 +109,7 @@ export function StudioFreeGateCard({
       hook_id: 'studio_free_gate',
       entry_id: clickedId,
       destination,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       studio_id: effectiveStudioId,
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),

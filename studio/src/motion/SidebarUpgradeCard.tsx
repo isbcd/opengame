@@ -5,7 +5,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingHref,
   campaignPricingUrl,
   newCampaignEntryId,
@@ -240,7 +240,7 @@ export function SidebarUpgradeCard({
         page_name: trackingPage,
         area: 'header',
         element: 'open_pricing',
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
         hook_id: 'header_pricing',
         entry_id: clickedEntryId,
         destination,
@@ -283,7 +283,7 @@ export function SidebarUpgradeCard({
           className={styles.compactLink}
           data-layout="sidebar"
           href={href}
-          {...pricingLinkTargetProps()}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           aria-label={ariaLabel}
           onClick={open}
           onAuxClick={event => {
@@ -361,7 +361,7 @@ export function SidebarUpgradeCard({
         data-layout="sidebar"
         data-sidebar-upgrade-control="true"
         href={href}
-        {...pricingLinkTargetProps()}
+        {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
         aria-label={ariaLabel}
         onClick={open}
         onAuxClick={event => {

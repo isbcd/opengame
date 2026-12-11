@@ -21,6 +21,40 @@ type GameFile = { path: string; bytes: number };
 type GameExportMedia = { assets: AssetLibraryService; appOrigin: string };
 export type GameReleaseFiles = 'web' | 'playgama' | 'openpaas' | 'audit';
 export const GAME_ZIP_LIMIT = 64 * 1024 * 1024;
+const EXPORT_READ_CONCURRENCY = 8;
+const EXPORT_CACHE_MAX_ENTRIES = 16;
+const EXPORT_CACHE_MAX_ITEM_BYTES = 8 * 1024 * 1024;
+const EXPORT_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+const EXPORT_CACHE_TTL_MS = 30_000;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }));
+  return results;
+}
+
+export type GameExportResult = {
+  data: Buffer;
+  revision: string;
+  etag: string;
+};
+
+type CachedGameExport = GameExportResult & {
+  expiresAt: number;
+};
 const diskRevision = /^[a-f0-9]{64}$/;
 const missing = () => new CloudError('NOT_FOUND', 'Game file or revision was not found.');
 function checkSize(bytes: number, limit: number) {
@@ -72,6 +106,9 @@ export class GameBundleFiles {
   readonly shelf: ShelfClient | null;
   private readonly media?: GameExportMedia;
   private readonly gameMedia?: ReturnType<typeof shelfGameMediaStores>;
+  private readonly exportCache = new Map<string, CachedGameExport>();
+  private exportCacheBytes = 0;
+  private readonly inflightExports = new Map<string, Promise<GameExportResult>>();
   constructor(dataDir: string, shelf: ShelfClient | null, media?: GameExportMedia) {
     this.dataDir = dataDir;
     this.shelf = shelf;
@@ -93,6 +130,26 @@ export class GameBundleFiles {
       return files.filter(file => visible(file.path) && (!webOnly || isGameWebFile(file.path))).map(file => ({ path: file.path, bytes: file.size }));
     }
     return diskFiles(this.root(game, revision), directory, webOnly);
+  }
+
+  async listWithRevision(
+    game: GameFileLocation,
+    revision?: string,
+    directory?: 'wechat-minigame',
+    webOnly = false,
+  ): Promise<{ files: GameFile[]; revision?: string }> {
+    if (game.shelfProjectId && this.shelf) {
+      const resolvedRevision = revision ?? (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      const files = await listShelfFiles(this.shelf, game.shelfProjectId, undefined, resolvedRevision, directory);
+      return {
+        files: files.filter(file => visible(file.path) && (!webOnly || isGameWebFile(file.path))).map(file => ({ path: file.path, bytes: file.size })),
+        revision: resolvedRevision,
+      };
+    }
+    return {
+      files: await diskFiles(this.root(game, revision), directory, webOnly),
+      ...(revision ? { revision } : {}),
+    };
   }
 
   async read(game: GameFileLocation, name: string, revision?: string, maxBytes?: number, limit = GAME_ZIP_LIMIT) {
@@ -246,28 +303,51 @@ export class GameBundleFiles {
     return { revision, fileCount: files.length, totalBytes: files.reduce((sum, file) => sum + file.bytes, 0) };
   }
 
-  async entries(game: GameFileLocation, revision?: string, scope: GameReleaseFiles = 'web', limit = GAME_ZIP_LIMIT) {
+  async entries(
+    game: GameFileLocation,
+    revision?: string,
+    scope: GameReleaseFiles = 'web',
+    limit = GAME_ZIP_LIMIT,
+    prelistedFiles?: GameFile[],
+  ) {
     if (!revision && this.shelf && game.shelfProjectId) {
       revision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
     }
-    const files = await this.releaseFiles(game, revision, scope);
+    const files = prelistedFiles ?? await this.releaseFiles(game, revision, scope);
     // Stored ZIP entries use two name fields and 76 bytes of headers, plus one archive footer.
-    let bytes = zipHeaders(files);
-    checkSize(bytes + files.reduce((sum, file) => sum + file.bytes, 0), limit);
+    const headerBytes = zipHeaders(files);
+    checkSize(headerBytes + files.reduce((sum, file) => sum + file.bytes, 0), limit);
     requireGameEntry(files, scope);
-    const entries = [];
-    for (const file of files) {
-      const data = await this.read(game, file.path, revision, limit - bytes, limit);
-      if (revision && data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
+    // Read files with bounded concurrency (OPEND-6710) while preserving deterministic archive order,
+    // strict size consistency (OPEND-6670), and early byte-budget enforcement.
+    let runningBytes = headerBytes;
+    const buffers = await mapWithConcurrency(files, EXPORT_READ_CONCURRENCY, async file => {
+      const remainingBudget = Math.max(0, limit - runningBytes);
+      const data = await this.read(game, file.path, revision, remainingBudget, limit);
+      if (data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
+      runningBytes += data.length;
+      checkSize(runningBytes, limit);
+      return data;
+    });
+    let bytes = headerBytes;
+    const entries = files.map((file, index) => {
+      const data = buffers[index];
       bytes += data.length;
       checkSize(bytes, limit);
-      entries.push({ name: file.path, data });
-    }
+      return { name: file.path, data };
+    });
     return entries;
   }
 
-  async exportEntries(auth: AuthContext, game: GameFileLocation, revision: string | undefined, scope: Exclude<GameReleaseFiles, 'audit'>, limit = GAME_ZIP_LIMIT) {
-    const entries = await this.entries(game, revision, scope, limit);
+  async exportEntries(
+    auth: AuthContext,
+    game: GameFileLocation,
+    revision: string | undefined,
+    scope: Exclude<GameReleaseFiles, 'audit'>,
+    limit = GAME_ZIP_LIMIT,
+    prelistedFiles?: GameFile[],
+  ) {
+    const entries = await this.entries(game, revision, scope, limit, prelistedFiles);
     const port = scope === 'openpaas' && entries.some(entry => entry.name === 'openpaas-minigame/main.js');
     if (port) for (const entry of entries) entry.name = entry.name.replace(OPENPAAS_PORT_PREFIX_RE, '$1');
     const paths = new Set(entries.map(entry => entry.name));
@@ -313,26 +393,114 @@ export class GameBundleFiles {
       total += file.data.length;
       checkSize(total, limit);
     }
-    return { entries, port };
+    return { entries, port, hasLibraryAssets: versions.size > 0 };
+  }
+
+  private getCachedExport(cacheKey: string): GameExportResult | undefined {
+    const entry = this.exportCache.get(cacheKey);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      this.exportCache.delete(cacheKey);
+      this.exportCacheBytes = Math.max(0, this.exportCacheBytes - entry.data.byteLength);
+      return undefined;
+    }
+    // Refresh LRU recency.
+    this.exportCache.delete(cacheKey);
+    this.exportCache.set(cacheKey, entry);
+    return { data: entry.data, revision: entry.revision, etag: entry.etag };
+  }
+
+  private setCachedExport(cacheKey: string, result: GameExportResult): void {
+    const size = result.data.byteLength;
+    if (size > EXPORT_CACHE_MAX_ITEM_BYTES) return;
+    const prev = this.exportCache.get(cacheKey);
+    if (prev) {
+      this.exportCache.delete(cacheKey);
+      this.exportCacheBytes = Math.max(0, this.exportCacheBytes - prev.data.byteLength);
+    }
+    this.exportCache.set(cacheKey, { ...result, expiresAt: Date.now() + EXPORT_CACHE_TTL_MS });
+    this.exportCacheBytes += size;
+    while (this.exportCache.size > EXPORT_CACHE_MAX_ENTRIES || this.exportCacheBytes > EXPORT_CACHE_MAX_TOTAL_BYTES) {
+      const oldestKey = this.exportCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.exportCache.get(oldestKey);
+      this.exportCache.delete(oldestKey);
+      if (oldest) this.exportCacheBytes = Math.max(0, this.exportCacheBytes - oldest.data.byteLength);
+    }
+  }
+
+  async exportWithMeta(
+    auth: AuthContext,
+    game: GameFileLocation,
+    revision?: string,
+    mode: GamePublishBundleMode = 'default',
+    limit = GAME_ZIP_LIMIT,
+  ): Promise<GameExportResult> {
+    let resolvedRevision = revision;
+    let effectiveReadRevision = revision;
+    if (!resolvedRevision) {
+      if (this.shelf && game.shelfProjectId) {
+        resolvedRevision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+        effectiveReadRevision = resolvedRevision;
+      } else {
+        // Freeze disk games before exporting so concurrent edits cannot skew reads (OPEND-6670).
+        const inspected = await this.inspect(game, true, 'web', limit);
+        resolvedRevision = inspected.revision;
+        effectiveReadRevision = resolvedRevision;
+      }
+    }
+    const assetsScopeKey = hasScope(auth, 'assets:read') ? 'assets' : 'no-assets';
+    const requestKey = `${game.workspaceId}:${game.ownerUserId}:${game.id}:${resolvedRevision}:${mode}:${limit}:${assetsScopeKey}`;
+    const inflight = this.inflightExports.get(requestKey);
+    if (inflight) return inflight;
+
+    const run = (async (): Promise<GameExportResult> => {
+      // Validate file list & ZIP budget before serving from cache so budget/manifest changes fail fast without reading blobs.
+      const listedFiles = await this.releaseFiles(game, effectiveReadRevision, 'web');
+      checkSize(zipHeaders(listedFiles) + listedFiles.reduce((sum, file) => sum + file.bytes, 0), limit);
+      requireGameEntry(listedFiles, 'web');
+      const manifestHash = createHash('sha256')
+        .update(JSON.stringify(listedFiles.map(file => [file.path, file.bytes])))
+        .digest('hex')
+        .slice(0, 16);
+      const cacheKey = `${requestKey}:${manifestHash}`;
+      const cached = this.getCachedExport(cacheKey);
+      if (cached) return cached;
+
+      const { entries, hasLibraryAssets } = await this.exportEntries(auth, game, effectiveReadRevision, 'web', limit, listedFiles);
+      let data: Buffer;
+      if (mode === 'default') {
+        data = zip(entries);
+      } else {
+        const { optimizeGamePublishBundle } = await import('../../gateway/game-publish-bundler.ts');
+        const optimized = await optimizeGamePublishBundle({
+          entryPath: 'index.html', bundleMode: mode, maxBytes: limit,
+          files: entries.map(({ name, data: fileData }) => ({ file: name, data: fileData })),
+          originalFileCount: entries.length, originalBytes: entries.reduce((sum, entry) => sum + entry.data.length, 0),
+        });
+        if (optimized.advisories.some(message => message.startsWith('esbuild is unavailable'))) {
+          throw new CloudError('SERVICE_UNAVAILABLE', 'The ES2017 compiler is unavailable.');
+        }
+        const files = optimized.files.map(({ file, data: fileData }) => ({ path: file, bytes: fileData.length }));
+        checkSize(zipHeaders(files) + optimized.totalBytes, limit);
+        data = zip(optimized.files.map(({ file, data: fileData }) => ({ name: file, data: fileData })));
+      }
+      const etag = `"${createHash('sha256').update(resolvedRevision).update(':').update(mode).update(':').update(data).digest('hex').slice(0, 24)}"`;
+      const result: GameExportResult = { data, revision: resolvedRevision, etag };
+      // Only cache self-contained bundles; games referencing workspace library assets must re-check library size/auth on each export.
+      if (!hasLibraryAssets) this.setCachedExport(cacheKey, result);
+      return result;
+    })();
+
+    this.inflightExports.set(requestKey, run);
+    try {
+      return await run;
+    } finally {
+      if (this.inflightExports.get(requestKey) === run) this.inflightExports.delete(requestKey);
+    }
   }
 
   async export(auth: AuthContext, game: GameFileLocation, revision?: string, mode: GamePublishBundleMode = 'default', limit = GAME_ZIP_LIMIT) {
-    if (mode === 'es2017' && !revision && !(this.shelf && game.shelfProjectId)) {
-      revision = (await this.inspect(game, true, 'web', limit)).revision;
-    }
-    const { entries } = await this.exportEntries(auth, game, revision, 'web', limit);
-    if (mode === 'default') return zip(entries);
-    const { optimizeGamePublishBundle } = await import('../../gateway/game-publish-bundler.ts');
-    const optimized = await optimizeGamePublishBundle({
-      entryPath: 'index.html', bundleMode: mode, maxBytes: limit,
-      files: entries.map(({ name, data }) => ({ file: name, data })),
-      originalFileCount: entries.length, originalBytes: entries.reduce((sum, entry) => sum + entry.data.length, 0),
-    });
-    if (optimized.advisories.some(message => message.startsWith('esbuild is unavailable'))) {
-      throw new CloudError('SERVICE_UNAVAILABLE', 'The ES2017 compiler is unavailable.');
-    }
-    const files = optimized.files.map(({ file, data }) => ({ path: file, bytes: data.length }));
-    checkSize(zipHeaders(files) + optimized.totalBytes, limit);
-    return zip(optimized.files.map(({ file, data }) => ({ name: file, data })));
+    return (await this.exportWithMeta(auth, game, revision, mode, limit)).data;
   }
 }

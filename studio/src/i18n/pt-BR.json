@@ -1859,5 +1859,6 @@
   "Trim right to playhead": "Aparar à direita até o cursor",
   "Screen too small to expand this panel": "A tela é pequena demais para expandir este painel",
   "{label} picker": "Seletor de {label}",
-  "Pick {value0}": "Escolher {value0}"
+  "Pick {value0}": "Escolher {value0}",
+  "Generating video — export unlocks once the first version is ready": "Gerando vídeo — a exportação será liberada assim que a primeira versão ficar pronta"
 }

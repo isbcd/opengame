@@ -81,6 +81,7 @@ export function HomeTopNav({
   const isOnCommunity = pathname === HOME_COMMUNITY_PATH;
   const onNanoBanana = parseLocalizedModelHubPath(pathname)?.slug === 'nano-banana-3';
   const onMcp = currentPage === 'mcp' || pathname.startsWith('/mcp-setup');
+  const onPlugins = currentPage === 'plugins' || pathname.startsWith('/plugins');
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
@@ -117,7 +118,7 @@ export function HomeTopNav({
   const onAudio = Boolean(soundTab) || destination?.scene.modality === 'audio';
   const onImage = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && destination?.scene.modality === 'image';
   const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
-  const onExplore = currentPage === 'explore' && !onNanoBanana && !isOnCommunity && !onMcp && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
+  const onExplore = currentPage === 'explore' && !onNanoBanana && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
 
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
@@ -190,6 +191,9 @@ export function HomeTopNav({
         </Button>}
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcp ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP
+        </Button>
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPlugins ? 'page' : undefined} onClick={() => { click('nav_more', 'plugins'); onOpenPage('plugins'); }}>
+          {t('Plugins')}
         </Button>
       </nav>
       <div className="om-home-topnav-actions">
