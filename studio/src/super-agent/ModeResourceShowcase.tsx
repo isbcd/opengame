@@ -1214,6 +1214,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
   status,
   canPlay,
   canDeploy,
+  showSharePlayStats,
   registerGameCover,
   readCoverState,
   onCoverSettled,
@@ -1233,6 +1234,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
   status: GameStatusBadge | null;
   canPlay: boolean;
   canDeploy: boolean;
+  showSharePlayStats: boolean;
   registerGameCover: ReturnType<typeof useGameCoverLookahead>;
   readCoverState: (cover: string) => 'loaded' | 'failed' | undefined;
   onCoverSettled: (cover: string, state: 'loaded' | 'failed') => void;
@@ -1361,7 +1363,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
         )}
         <strong>{title}</strong>
         <div className="om-sa-game-tile-play-meta">
-          {isMine && game.shareStats?.status === 'published' ? (
+          {showSharePlayStats && isMine && game.shareStats?.status === 'published' ? (
             <span className="om-sa-game-tile-plays" data-testid="sa-game-tile-live-stats">
               {gameSharePlayCounts(game.shareStats).plays > 0 ? (
                 <>
@@ -1481,6 +1483,7 @@ export function ModeResourceShowcase({
   const accountEpoch = useCloudAccountEpoch();
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
@@ -2351,6 +2354,7 @@ export function ModeResourceShowcase({
           status={status}
           canPlay={canPlayGame}
           canDeploy={canDeployGame}
+          showSharePlayStats={sharePlayStatsEnabled}
           registerGameCover={registerGameCover}
           readCoverState={readCoverState}
           onCoverSettled={rememberCoverState}
@@ -2375,6 +2379,7 @@ export function ModeResourceShowcase({
       locale,
       playingGameId,
       readCoverState,
+      sharePlayStatsEnabled,
       registerGameCover,
       rememberCoverState,
       selectedKeys,
