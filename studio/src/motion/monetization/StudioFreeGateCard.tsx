@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
-  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -15,6 +14,7 @@ import * as tracking from '../pageTracking';
 import { send } from '../reporting';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
+import { yearEndFields } from '../yearEndTracking';
 import styles from './StudioFreeGateCard.module.css';
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -62,6 +62,8 @@ export function StudioFreeGateCard({
     ...(validGameId ? { gameId: validGameId } : {}),
   }, { enabled: !cloudCheckout });
   const reportedRef = useRef(false);
+  // Touchpoint 10: shown to Free accounts entering a Studio; the offer is Plus.
+  const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
     if (reportedRef.current) return;
@@ -71,7 +73,7 @@ export function StudioFreeGateCard({
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),
       entry_id: entryId,
-      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      ...yearEnd,
     });
     if (!suppressViewTracking) {
       trackV2ElementViewed(
@@ -109,7 +111,7 @@ export function StudioFreeGateCard({
       hook_id: 'studio_free_gate',
       entry_id: clickedId,
       destination,
-      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      ...yearEnd,
       studio_id: effectiveStudioId,
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),

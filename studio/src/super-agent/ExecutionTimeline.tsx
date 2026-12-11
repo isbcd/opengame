@@ -35,6 +35,7 @@ import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
@@ -3480,6 +3481,18 @@ export function GateActionCard({
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
+  // Touchpoint 12: Agent upgrade cards. A tier-upgrade card recommends the next tier above the card's current plan.
+  const cardTargetTier = card.kind === 'upgrade_tier'
+    ? (isMaxPlanTier(card.currentPlan) || isUltraPlanTier(card.currentPlan) ? 'ultra' as const : isProPlanTier(card.currentPlan) ? 'max' as const : 'pro' as const)
+    : undefined;
+  const signInCard = card.kind === 'sign_in' || card.kind === 'web_publish_sign_in';
+  const yearEnd = signInCard
+    ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {})
+    : yearEndFields('ye_12', {
+      account: card.currentPlan ? { state: 'signed-in', plan: card.currentPlan } : undefined,
+      campaign,
+      ...(cardTargetTier ? { targetTier: cardTargetTier } : {}),
+    });
   const gateKey = handoffKey ?? card.id;
   const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
@@ -3493,7 +3506,7 @@ export function GateActionCard({
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      ...yearEnd,
     });
     trackV2ElementViewed(
       {
@@ -3558,7 +3571,7 @@ export function GateActionCard({
         'creative_studio',
         isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3634,7 +3647,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3661,7 +3674,7 @@ export function GateActionCard({
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}) },
+        { studio_id: 'game', entry_id: entryId, ...yearEnd },
       );
     }
     if (onOpenSettings) {

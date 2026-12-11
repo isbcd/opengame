@@ -12,6 +12,7 @@ vi.mock('./trackingV2', async importOriginal => ({
 
 import { reportAgentGateClickV2, reportAgentGateViewV2 } from './pageTracking';
 import { reportHubClick, reportHubPromoPillViewV2 } from './exploreTracking';
+import { YEAR_END_V2, reportYearEndClickV2, reportYearEndViewV2, type YearEndV2Entry } from './yearEndTracking';
 
 const ENTRY = '11111111-2222-4333-8444-555555555555';
 const has = (list: readonly string[], value: unknown) => typeof value === 'string' && list.includes(value);
@@ -43,5 +44,43 @@ describe('Year-End commercialization v2 payloads use registered dictionary value
     const click = v2.clicked.mock.calls[0]![0] as Record<string, unknown>;
     expectInDictionary(click);
     expect(click).toMatchObject({ area: 'hub_header', element: 'cta_primary', hook_id: 'campaign_cta', entry_id: ENTRY });
+  });
+
+  // Touchpoints 02/04/05/06/08/09: every Year-End entry's v2 exposure and click on the pages it is shown on.
+  const YEAR_END_PAGES: Record<YearEndV2Entry, readonly ('explore' | 'studio' | 'chat' | 'home' | 'settings')[]> = {
+    pricing_entry: ['explore', 'studio', 'home', 'settings'],
+    sidebar_card: ['explore', 'studio', 'home', 'settings'],
+    account_menu: ['explore', 'studio', 'home', 'settings'],
+    media_picker_footer: ['studio'],
+    media_picker_locked: ['studio'],
+    agent_picker_bar: ['chat'],
+    resolution_hint: ['studio'],
+    build_wait_strip: ['studio'],
+  };
+  it.each(Object.keys(YEAR_END_V2) as YearEndV2Entry[])('Year-End %s view and click', entry => {
+    for (const page of YEAR_END_PAGES[entry]) {
+      v2.viewed.mockClear(); v2.clicked.mockClear();
+      reportYearEndViewV2(entry, page, ENTRY);
+      reportYearEndClickV2(entry, page, ENTRY);
+      const view = v2.viewed.mock.calls[0]![0] as Record<string, unknown>;
+      const click = v2.clicked.mock.calls[0]![0] as Record<string, unknown>;
+      expectInDictionary(view);
+      expectInDictionary(click);
+      // Exposure and click pair on the same placement and entry; v2 carries no campaign_id.
+      for (const key of ['page', 'area', 'element', 'hook_id', 'entry_id'] as const) expect(click[key]).toBe(view[key]);
+      expect(view.entry_id).toBe(ENTRY);
+      expect(view).not.toHaveProperty('campaign_id');
+      expect(click).not.toHaveProperty('campaign_id');
+      // Exposures are deduplicated per entry, so each shown entry is one element_viewed.
+      expect(v2.viewed.mock.calls[0]![1]).toMatchObject({ viewKey: ENTRY });
+    }
+  });
+
+  it('Year-End Pricing CTAs navigate to Pricing; the resolution hint opens its gate instead', () => {
+    for (const [entry, spec] of Object.entries(YEAR_END_V2)) {
+      expect((spec as { nav_target?: string }).nav_target, entry).toBe(entry === 'resolution_hint' ? undefined : 'pricing');
+    }
+    expect(YEAR_END_V2.media_picker_locked.hook_id).toBe('plan_tier_gate');
+    expect(YEAR_END_V2.resolution_hint.hook_id).toBe('plan_tier_gate');
   });
 });

@@ -4,6 +4,7 @@ import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { YEAR_END_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
@@ -41,7 +42,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   // Publish cards also carry publish_target, like the publish popover's own sign-in gate.
   const campaign = useBlackFridayActive();
   const campaignFields = {
-    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}),
+    // Touchpoint 12 covers the upgrade handoff card (offering Plus); sign-in cards keep only the campaign id.
+    ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
   const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
@@ -52,8 +54,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game', entry_id: entryId,
-      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
-      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
+      ...campaignFields,
     });
     reportAgentGateViewV2(hookId, entryId);
   }, [entryId, hookId, campaign, publish, card.targetKind]);
