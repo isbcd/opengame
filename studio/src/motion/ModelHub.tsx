@@ -409,6 +409,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       prompt: '',
       preferredModel: `hub:${hub.id}`,
       references: [],
+      source: { hubId: hub.id },
+    } satisfies AssetDraft : !matched && catalog ? {
+      modality: destination.scene.modality,
+      prompt: '',
+      references: [],
+      source: { hubId: hub.id },
     } satisfies AssetDraft : undefined);
     if (onScene) onScene(resolved, nextSeed);
     else onUse();

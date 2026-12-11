@@ -689,4 +689,42 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();
   });
+
+  it('renders Pro-tier upgrade copy and recommendedPlan=pro when a Plus user clicks a Pro-only model', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { resetAccountSummaryCacheForTest } = await import('../AccountSettings');
+    resetAccountSummaryCacheForTest();
+    vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' } as never);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        openBalanceGate({
+          reason: 'plan_not_included',
+          requiredPlan: 'pro',
+          pageName: 'creative_studio',
+          studioId: 'design',
+          modality: 'image',
+          hookId: 'model_picker_upgrade',
+        });
+      });
+      const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.textContent).toContain('Upgrade to Pro');
+      expect(dialog.textContent).toContain('Pro or above');
+      expect(dialog.textContent).not.toContain('Upgrade to Plus');
+      expect(dialog.textContent).not.toContain('Plus or above');
+      const link = dialog.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+      expect(link.href).toContain('plan=pro');
+    } finally {
+      closeMonetizationGate();
+      resetAccountSummaryCacheForTest();
+      vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' } as never);
+    }
+  });
 });

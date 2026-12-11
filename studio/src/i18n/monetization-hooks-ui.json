@@ -104,7 +104,9 @@
     "Balance topped up — continuing your request": "额度已补充，正在继续你的任务",
     "Plan upgraded — continuing your request": "套餐已升级，正在继续你的任务",
     "Billing updated — continuing your request": "账单已更新，正在继续你的任务",
-    "Available with Plus or higher": "Plus 及以上账户即可使用"
+    "Available with Plus or higher": "Plus 及以上账户即可使用",
+    "Upgrade to Pro": "升级到 Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "升级到 Pro 即可解锁 Seedream 5.5 等旗舰生图模型、更高分辨率与更大额度（Max 和 Ultra 同样包含）。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -211,7 +213,9 @@
     "Balance topped up — continuing your request": "クレジットを補充しました — リクエストを続行します",
     "Plan upgraded — continuing your request": "プランをアップグレードしました — リクエストを続行します",
     "Billing updated — continuing your request": "お支払い情報を更新しました — リクエストを続行します",
-    "Available with Plus or higher": "Plus 以上のアカウントで利用できます"
+    "Available with Plus or higher": "Plus 以上のアカウントで利用できます",
+    "Upgrade to Pro": "Proにアップグレード",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Proにアップグレードすると、Seedream 5.5などのフラッグシップ画像モデル、高解像度、より大きな利用枠が解放されます（Max・Ultraにも含まれます）。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -318,7 +322,9 @@
     "Balance topped up — continuing your request": "크레딧이 충전되었습니다 — 요청을 계속합니다",
     "Plan upgraded — continuing your request": "플랜이 업그레이드되었습니다 — 요청을 계속합니다",
     "Billing updated — continuing your request": "결제 정보가 업데이트되었습니다 — 요청을 계속합니다",
-    "Available with Plus or higher": "Plus 이상 계정에서 사용할 수 있어요"
+    "Available with Plus or higher": "Plus 이상 계정에서 사용할 수 있어요",
+    "Upgrade to Pro": "Pro로 업그레이드",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Pro로 업그레이드하면 Seedream 5.5 등 플래그십 이미지 모델, 더 높은 해상도 및 더 큰 한도를 사용할 수 있습니다. Max와 Ultra에도 포함됩니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -425,7 +431,9 @@
     "Balance topped up — continuing your request": "Guthaben aufgeladen — deine Anfrage wird fortgesetzt",
     "Plan upgraded — continuing your request": "Tarif aktualisiert — deine Anfrage wird fortgesetzt",
     "Billing updated — continuing your request": "Abrechnung aktualisiert — deine Anfrage wird fortgesetzt",
-    "Available with Plus or higher": "Verfügbar ab Plus"
+    "Available with Plus or higher": "Verfügbar ab Plus",
+    "Upgrade to Pro": "Auf Pro upgraden",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Upgrade auf Pro, um Flaggschiff-Bildmodelle wie Seedream 5.5, höhere Auflösungen und größere Kontingente freizuschalten. Auch in Max und Ultra enthalten."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -532,7 +540,9 @@
     "Balance topped up — continuing your request": "Crédits rechargés — reprise de votre demande",
     "Plan upgraded — continuing your request": "Forfait mis à niveau — reprise de votre demande",
     "Billing updated — continuing your request": "Facturation mise à jour — reprise de votre demande",
-    "Available with Plus or higher": "Disponible à partir de Plus"
+    "Available with Plus or higher": "Disponible à partir de Plus",
+    "Upgrade to Pro": "Passer à Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passez à Pro pour débloquer les modèles d'image phares comme Seedream 5.5, de plus hautes résolutions et de plus grands quotas. Max et Ultra les incluent aussi."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -639,7 +649,9 @@
     "Balance topped up — continuing your request": "Баланс пополнен — продолжаем выполнение запроса",
     "Plan upgraded — continuing your request": "Тариф обновлён — продолжаем выполнение запроса",
     "Billing updated — continuing your request": "Платёжные данные обновлены — продолжаем выполнение запроса",
-    "Available with Plus or higher": "Доступно на тарифе Plus и выше"
+    "Available with Plus or higher": "Доступно на тарифе Plus и выше",
+    "Upgrade to Pro": "Перейти на Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Перейдите на Pro, чтобы открыть флагманские модели изображений вроде Seedream 5.5, более высокое разрешение и увеличенные квоты. Включено также в Max и Ultra."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -746,7 +758,9 @@
     "Balance topped up — continuing your request": "Saldo recargado — continuando tu solicitud",
     "Plan upgraded — continuing your request": "Plan actualizado — continuando tu solicitud",
     "Billing updated — continuing your request": "Facturación actualizada — continuando tu solicitud",
-    "Available with Plus or higher": "Disponible con Plus o superior"
+    "Available with Plus or higher": "Disponible con Plus o superior",
+    "Upgrade to Pro": "Mejorar a Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Mejora a Pro para desbloquear modelos de imagen insignia como Seedream 5.5, mayores resoluciones y más cuota. Max y Ultra también los incluyen."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -853,7 +867,9 @@
     "Balance topped up — continuing your request": "Saldo recarregado — continuando sua solicitação",
     "Plan upgraded — continuing your request": "Plano atualizado — continuando sua solicitação",
     "Billing updated — continuing your request": "Faturamento atualizado — continuando sua solicitação",
-    "Available with Plus or higher": "Disponível no plano Plus ou superior"
+    "Available with Plus or higher": "Disponível no plano Plus ou superior",
+    "Upgrade to Pro": "Fazer upgrade para Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Faça upgrade para Pro para desbloquear modelos de imagem principais como o Seedream 5.5, resoluções mais altas e cotas maiores. Max e Ultra também incluem."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -960,7 +976,9 @@
     "Balance topped up — continuing your request": "Saldo ricaricato — riprendo la richiesta",
     "Plan upgraded — continuing your request": "Piano aggiornato — riprendo la richiesta",
     "Billing updated — continuing your request": "Fatturazione aggiornata — riprendo la richiesta",
-    "Available with Plus or higher": "Disponibile con Plus o superiore"
+    "Available with Plus or higher": "Disponibile con Plus o superiore",
+    "Upgrade to Pro": "Passa a Pro",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passa a Pro per sbloccare modelli immagine di punta come Seedream 5.5, risoluzioni più alte e quote maggiori. Inclusi anche in Max e Ultra."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1067,6 +1085,8 @@
     "Balance topped up — continuing your request": "Bakiye yüklendi — isteğiniz devam ediyor",
     "Plan upgraded — continuing your request": "Plan yükseltildi — isteğiniz devam ediyor",
     "Billing updated — continuing your request": "Fatura güncellendi — isteğiniz devam ediyor",
-    "Available with Plus or higher": "Plus veya üzeri planlarda kullanılabilir"
+    "Available with Plus or higher": "Plus veya üzeri planlarda kullanılabilir",
+    "Upgrade to Pro": "Pro'ya yükselt",
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Seedream 5.5 gibi amiral gemisi görsel modellerini, daha yüksek çözünürlükleri ve daha yüksek kotaları açmak için Pro'ya yükseltin. Max ve Ultra planlarına da dahildir."
   }
 }
