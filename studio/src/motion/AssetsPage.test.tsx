@@ -842,6 +842,27 @@ it('keeps the settled gallery visible while switching asset tabs', async () => {
   expect(container.querySelector('.om-asset-results')?.hasAttribute('inert')).toBe(false);
 });
 
+it('keeps the empty-library guide off while the All view already shows games, and shows it once the library is truly empty', async () => {
+  records = new Map();
+  vi.mocked(gameApi.catalog).mockResolvedValue({ games: [game('done', { title: 'Station Defense' })] });
+  window.history.replaceState(null, '', '/?page=assets');
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+  await render();
+  expect(container.querySelector('.om-asset-games .om-asset-tile strong')?.textContent).toBe('Station Defense');
+  expect(container.querySelector('.om-asset-welcome')).toBeNull();
+  // The Videos tab has no games section, so an empty video list still invites a first creation.
+  await click('Videos');
+  expect(container.querySelector('.om-asset-welcome')).not.toBeNull();
+});
+
+it('shows the empty-library guide when there are no games and no media assets', async () => {
+  records = new Map();
+  window.history.replaceState(null, '', '/?page=assets');
+  await render();
+  expect(container.querySelector('.om-asset-games')).toBeNull();
+  expect(container.querySelector('.om-asset-welcome')).not.toBeNull();
+});
+
 it('shows skeletons on the first load but retains the empty state on later tab loads', async () => {
   const initial = deferred<{ assets: LibraryAsset[]; total: number; nextOffset: null }>(); pendingList = initial;
   await render();

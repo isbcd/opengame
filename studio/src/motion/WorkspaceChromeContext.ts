@@ -35,6 +35,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openHome: () => void;
   openAssets: () => void;
+  /** Opens Workspace assets from the global top bar; the library then keeps that top bar instead of switching to the docked studio rail. */
+  openAssetsKeepingTopNav?: () => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
   /** Opens one existing Super Agent conversation. */
   openSuperAgentChat?: (chatId: string) => void;

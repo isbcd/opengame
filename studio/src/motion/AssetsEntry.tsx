@@ -15,7 +15,7 @@ import styles from './AssetsEntry.module.css';
  */
 export function AssetsEntry({ trackingPage }: { trackingPage?: CreativePage }) {
   const { t, formatNumber } = useI18n();
-  const { openAssets, assetsOpen } = useWorkspaceChrome();
+  const { openAssets, openAssetsKeepingTopNav, assetsOpen } = useWorkspaceChrome();
   const recent = useRecentGamePlays();
   const plays = recent?.last7dPlays ?? 0;
   const description = plays > 0
@@ -36,7 +36,7 @@ export function AssetsEntry({ trackingPage }: { trackingPage?: CreativePage }) {
       onFocus={() => preloadWorkspacePage('assets')}
       onClick={() => {
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_assets' });
-        openAssets();
+        (openAssetsKeepingTopNav ?? openAssets)();
       }}
     >
       <RemixIcon name={assetsOpen ? 'folder-open-line' : 'folder-line'} size={14} />

@@ -3,12 +3,22 @@ const entryKey = 'openmotionHistoryIndex';
 const sessionKey = 'openmotionHistorySession';
 const sourceKey = 'openmotionHistorySource';
 const settingsSourceKey = 'openmotionSettingsSource';
+/** Set on a Workspace assets entry opened from the global top bar, so that entry keeps the top bar (also after Back). */
+const assetsTopNavKey = 'openmotionAssetsTopNav';
 
 export type WorkspaceSource = { href: string; index: number };
 export type WorkspaceLocationState = {
   [sourceKey]?: WorkspaceSource | null;
   [settingsSourceKey]?: WorkspaceSource | null;
+  [assetsTopNavKey]?: boolean;
 };
+type WorkspaceHistorySources = { page: WorkspaceSource | null; settings: WorkspaceSource | null; assetsTopNav?: boolean };
+
+/** Whether the given (or current) history entry is Workspace assets opened from the global top bar. */
+export function workspaceAssetsTopNav(locationState?: unknown): boolean {
+  const state = locationState !== undefined ? locationState : (activeBridge ? activeBridge.getLocationState() : history.state);
+  return Boolean(state && typeof state === 'object' && (state as Record<string, unknown>)[assetsTopNavKey] === true);
+}
 
 type RouterHistoryBridge = {
   navigate: (to: string | number, options?: { replace?: boolean; state?: WorkspaceLocationState }) => Promise<void> | void;
@@ -114,7 +124,7 @@ export function restoreWorkspaceSource(source: WorkspaceSource): boolean {
 export function navigateWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceHistorySources,
 ): Promise<void> {
   const url = new URL(target, location.href);
   if (url.origin !== location.origin) throw new Error('Workspace navigation must stay on this origin');
@@ -123,11 +133,12 @@ export function navigateWorkspaceHistory(
   if (activeBridge) {
     const existing = (activeBridge.getLocationState() as WorkspaceLocationState | null | undefined) ?? {};
     const nextState: WorkspaceLocationState = sources
-      ? { ...existing, [sourceKey]: sources.page, [settingsSourceKey]: sources.settings }
+      ? { ...existing, [sourceKey]: sources.page, [settingsSourceKey]: sources.settings, [assetsTopNavKey]: sources.assetsTopNav === true }
       : existing;
     const shouldReplace = replace || url.href === location.href;
     const stateChanged = Boolean(
-      sources && (existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings),
+      sources && (existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings
+        || Boolean(existing[assetsTopNavKey]) !== (sources.assetsTopNav === true)),
     );
     if (url.href !== location.href || stateChanged) {
       return Promise.resolve(
@@ -143,7 +154,7 @@ export function navigateWorkspaceHistory(
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex()!;
   const session = workspaceHistorySession()!;
-  const sourceState = sources ? { [sourceKey]: sources.page, [settingsSourceKey]: sources.settings } : {};
+  const sourceState = sources ? { [sourceKey]: sources.page, [settingsSourceKey]: sources.settings, [assetsTopNavKey]: sources.assetsTopNav === true } : {};
   if (url.href === location.href || replace) {
     if (url.href !== location.href || Object.entries(sourceState).some(([key, value]) => history.state?.[key] !== value)) {
       history.replaceState({ ...history.state, ...sourceState }, '', url);
@@ -159,7 +170,7 @@ export function navigateWorkspaceHistory(
 export function writeWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceHistorySources,
 ): void {
   void navigateWorkspaceHistory(target, replace, sources);
 }

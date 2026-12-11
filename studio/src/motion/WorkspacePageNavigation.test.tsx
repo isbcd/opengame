@@ -1740,6 +1740,33 @@ it('returns from the settings header to the exact source after changing sections
   expect(page()).toMatchObject({ explore: true, community: 'product-films' });
 });
 
+it('keeps the browse top bar when Workspace assets open from its My assets entry, and the studio rail when they open from Library', async () => {
+  history.replaceState(null, '', '/explore');
+  await mount();
+  await waitForMount(() => button('My assets'), 'My assets entry');
+  await click('My assets');
+  expect(page()).toMatchObject({ assets: true });
+  expect(container.querySelector('.om-home-topnav')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar')).toBeNull();
+  expect(button('My assets').getAttribute('aria-current')).toBe('page');
+
+  // Back to the library from another page restores the top bar it was opened with.
+  await click('Game Studio');
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  await traverse(-1);
+  expect(page()).toMatchObject({ assets: true });
+  expect(container.querySelector('.om-home-topnav')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar')).toBeNull();
+
+  // The studio rail's Library opens the same page in Studio Mode.
+  await click('Game Studio');
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  await click('Library');
+  expect(page()).toMatchObject({ assets: true });
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+});
+
 it('keeps the settings sidebar mounted across MCP, agent and provider sections', async () => {
   history.replaceState(null, '', firstUrl.replace('#', '&page=settings&section=local#'));
   await mount();

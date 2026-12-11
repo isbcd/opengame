@@ -49,7 +49,7 @@ import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref,
 import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
-import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceAssetsTopNav, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { clickMethod, searchStarted, trackStudioClick } from './editorTracking';
@@ -143,6 +143,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       libraryOpen.current = next.templates;
       const nextSource = locationState !== undefined ? readLocationWorkspaceSource(locationState) : workspaceHistorySource();
       setNavPage(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+      setAssetsKeepTopNav(workspaceAssetsTopNav(locationState));
       startRouteTransition(() => {
         setPage(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
         setSource(previous => previous?.index === nextSource?.index && previous?.href === nextSource?.href ? previous : nextSource);
@@ -161,6 +162,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (isLegacyWorkspaceHref(location.search, page, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, { studio: page.studio }, capabilities), true);
     else if (isUnsettledModelHubHref(location.search, location.hash, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, {}, capabilities), true);
   }, [page]);
+  const assetsTopNavRequest = useRef(false);
+  const [assetsKeepTopNav, setAssetsKeepTopNav] = useState(() => workspaceAssetsTopNav());
   const navigatePage = useCallback((patch: WorkspacePagePatch, replace = false, mode?: 'from-page' | 'keep') => {
     const current = new URL(location.href);
     const capabilities = routeCapabilitiesRef.current ?? peekCachedGateway()?.capabilities;
@@ -182,7 +185,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (isSettingsCenter(target)) {
       settingsSource = isSettingsCenter(current) ? workspaceSettingsSource() : origin;
     }
-    writeWorkspaceHistory(target, replace, { page: nextSource, settings: settingsSource });
+    const requested = assetsTopNavRequest.current;
+    assetsTopNavRequest.current = false;
+    const targetAssets = readWorkspacePage(target.search, target.hash, target.pathname, capabilities).assets;
+    const assetsTopNav = targetAssets && (requested || (workspaceAssetsTopNav() && readWorkspacePage(current.search, current.hash, current.pathname, capabilities).assets));
+    writeWorkspaceHistory(target, replace, { page: nextSource, settings: settingsSource, assetsTopNav });
   }, []);
   const presentation = workspacePresentation(location.search);
   const guard = useRef<EditorGuard | null>(null);
@@ -290,7 +297,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navigationCollapsed = !editorActive;
   const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
   const openEditor = () => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); };
-  const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
+  // Workspace assets opened from the global top bar keep that bar; opened from the studio rail they keep the rail.
+  // The choice is stored on the history entry, carries over to moves inside the library and comes back with Back.
+  const openAssets = useCallback(() => {
+    assetsTopNavRequest.current = false;
+    navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false });
+  }, [navigatePage]);
+  const openAssetsKeepingTopNav = useCallback(() => {
+    assetsTopNavRequest.current = true;
+    navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false });
+  }, [navigatePage]);
   const openSkills = useCallback((skillCategory: SkillCategory | null = null, trigger?: HTMLElement) => {
     skillsTrigger.current = trigger ?? null;
     navigatePage({ skills: true, skill: null, skillCategory, templates: false });
@@ -428,6 +444,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     openSubscriptionSettings,
     openHome,
     openAssets,
+    openAssetsKeepingTopNav,
     openInSuperAgent,
     openSuperAgentChat,
     preloadSurface: preloadWorkspaceSurface,
@@ -454,6 +471,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     openSubscriptionSettings,
     openHome,
     openAssets,
+    openAssetsKeepingTopNav,
     openInSuperAgent,
     openSuperAgentChat,
     chromeAssetsOpen,
@@ -724,6 +742,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     && !navPage.assets
     && !navSettings;
   const isBrowseFullWidth = isExploreBrowseTemplateLibrary
+    || (navPage.assets && assetsKeepTopNav && !navSettings && !navTemplatesPage)
     || (!navTemplatesPage
       && ((navPage.explore && !navSettings)
         || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings)

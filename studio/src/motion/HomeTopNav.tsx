@@ -75,7 +75,7 @@ export function HomeTopNav({
   sidebarOpen?: boolean;
 }) {
   const { t } = useI18n();
-  const { openAssets, assetsOpen } = useWorkspaceChrome();
+  const { openAssets, openAssetsKeepingTopNav, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
   const pathname = useLocation().pathname.replace(/\/$/, '');
   const isOnCommunity = pathname === HOME_COMMUNITY_PATH;
@@ -182,7 +182,7 @@ export function HomeTopNav({
         <WorkspaceSearchTrigger
           onSkill={onSkill}
           destination={destination}
-          onLibrary={openAssets}
+          onLibrary={openAssetsKeepingTopNav ?? openAssets}
           onAccount={() => openSettings('account')}
           onAsset={openAsset}
           onScene={onNavigate}
