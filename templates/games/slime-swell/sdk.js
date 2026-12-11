@@ -128,19 +128,25 @@
     syncAudioState();
     if (hostPaused) {
       const game = global.__omGame;
+      let handled = false;
       if (game) {
         try {
           if (readOmPhase() === 'playing') {
-            if (typeof game.sendAction === 'function') game.sendAction('pause');
-            else if (typeof game.pause === 'function') game.pause();
+            if (typeof game.sendAction === 'function') { game.sendAction('pause'); handled = true; }
+            else if (typeof game.pause === 'function') { game.pause(); handled = true; }
           }
         } catch {}
-      } else {
+      }
+      if (!handled) {
         try { global.dispatchEvent(new Event('blur')); } catch {}
       }
       setGameplayActive(false);
-    } else if (!global.__omGame && hasUserStarted && !(typeof document !== 'undefined' && document.hidden)) {
-      setGameplayActive(true);
+    } else if (!(typeof document !== 'undefined' && document.hidden)) {
+      if (global.__omGame) {
+        if (readOmPhase() === 'playing') setGameplayActive(true);
+      } else if (hasUserStarted) {
+        setGameplayActive(true);
+      }
     }
   }
 
