@@ -59,13 +59,13 @@ export function blackFridayActive(now?: number) {
 }
 
 /**
- * Explore Black Friday hero takeover window: launches 2026-11-25 20:00 Beijing time and ends right after
- * 2026-12-12 23:59:59 Beijing time (2026-12-13 00:00:00+08:00), restoring the previous Explore layout afterwards.
+ * Legacy Explore Black Friday hero takeover window — retired now that the Black Friday promo has ended.
+ * Kept exported for compatibility; always returns false so only the Year-End hero can activate.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
 export const BLACK_FRIDAY_HERO_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
-export function blackFridayHeroActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
+export function blackFridayHeroActive(_now = Date.now()) {
+  return false;
 }
 
 /**
@@ -170,11 +170,18 @@ export function useMinuteCondition(read: () => boolean) {
 }
 const readBlackFridayActive = () => blackFridayActive();
 export const useBlackFridayActive = () => useMinuteCondition(readBlackFridayActive)[0];
-const readBlackFridayHeroActive = () => blackFridayHeroActive();
+const readYearEndHeroActive = () => yearEndHeroActive();
 export function useExploreCampaign(filters: ExploreFilters) {
-  const [active, setActive] = useMinuteCondition(readBlackFridayHeroActive);
-  const expire = useCallback(() => setActive(false), [setActive]);
-  return { showHero: active && !filters.community && !filters.medium, expire };
+  const [yearEndActive, setYearEndActive] = useMinuteCondition(readYearEndHeroActive);
+  const expire = useCallback(() => {
+    setYearEndActive(false);
+  }, [setYearEndActive]);
+  const unfiltered = !filters.community && !filters.medium;
+  return {
+    showHero: yearEndActive && unfiltered,
+    showYearEndHero: yearEndActive && unfiltered,
+    expire,
+  };
 }
 export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();
