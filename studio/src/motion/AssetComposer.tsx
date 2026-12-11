@@ -1492,7 +1492,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>
@@ -1594,7 +1594,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>
