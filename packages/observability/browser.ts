@@ -464,9 +464,18 @@ function isStudioModule(url: string): boolean {
 // of a loaded Studio module. Never copy the script name or function name.
 function studioCrashFrame(error: unknown) {
   try {
-    if (!(error instanceof Error) || typeof error.stack !== 'string') return;
-    for (const line of error.stack.slice(0, 16384).split('\n', 32)) {
-      const match = /(?:^|@|\(|\bat )(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-([\w-]{8})\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
+    if (!(error instanceof Error)) return;
+    const stack = error.stack;
+    if (typeof stack !== 'string') return;
+    // V8 prefixes the frames with the entire error, including any newlines
+    // and frame-like text in the message. Never search that prefix for URLs.
+    const header = Error.prototype.toString.call(error) + '\n';
+    const hasHeader = stack.startsWith(header);
+    // Only accept headerless stacks on engines that produce function@URL frames.
+    if (!hasHeader && !/^[^\r\n]*@/.test(new Error().stack ?? '')) return;
+    const start = hasHeader ? header.length : 0;
+    for (const line of stack.slice(start, start + 16384).split('\n', 32)) {
+      const match = /^(?:    at (?:[^()]+ \()?|[^@]*@)(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-([\w-]{8})\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
       if (!match || match[1] !== location.origin) continue;
       const [, origin, filename, hash, row, column] = match;
       if (!isStudioModule(origin + filename)) continue;

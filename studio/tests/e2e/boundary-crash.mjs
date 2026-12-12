@@ -53,6 +53,7 @@ try {
     assert.equal(posts.length, enabled ? 1 : 0);
     assert.ok(!JSON.stringify(posts).includes('fixturePRIVATE'));
     posts.length = 0;
+    const diagnosticSites = new Map();
     async function render(settings, site) {
       await page.evaluate(async ([settings, site]) => {
         const fixture = await window.fixture;
@@ -79,10 +80,16 @@ try {
       const requests = posts.splice(0);
       const envelopes = requests.filter(post => post.url.startsWith('/api/42/envelope/'));
       assert.equal(envelopes.length, enabled && site ? 1 : 0, `envelopes for ${settings ? 'settings' : 'route'} / ${site || 'healthy'}`);
-      assert.ok(!requests.some(post => post.body.includes('fixturePRIVATE')), 'no private input in diagnostic payloads');
-      if (site === 'first') {
+      assert.ok(!requests.some(post => /fixturePRIVATE|74185296|48123657|96385274/.test(post.body)),
+        'no exception text or coordinates from the message in any payload');
+      if (site === 'first' || /^(inline|multiline)-/.test(site)) {
         const kind = settings ? 'settings_error' : 'route_error';
-        assert.ok(requests.some(post => post.url === '/motion-api/diagnostics/events' && post.body.includes(kind)));
+        const diagnostic = requests.filter(post => post.url === '/motion-api/diagnostics/events')
+          .flatMap(post => JSON.parse(post.body).errors).find(error => error.kind === kind);
+        assert.ok(diagnostic, 'the boundary diagnostic was delivered');
+        assert.match(diagnostic.stack, /^studio-[\w-]{8}\.js:\d+:\d+$/);
+        if (site === 'first') diagnosticSites.set(kind, diagnostic.stack);
+        else assert.equal(diagnostic.stack, diagnosticSites.get(kind));
       }
       if (!enabled || !site) return;
       assert.ok(!JSON.stringify(envelopes).includes('fixturePRIVATE'), 'no private input in the request or envelope');
@@ -127,6 +134,18 @@ try {
         assert.notEqual(first.event_id, repeated.event_id);
         assert.deepEqual(first.fingerprint, repeated.fingerprint);
         assert.notDeepEqual(first.fingerprint, second.fingerprint);
+      }
+      for (const variant of ['inline-a', 'inline-b', 'multiline-a', 'multiline-b']) {
+        // Advance past diagnostic deduplication without replacing Resource Timing.
+        await page.evaluate(() => {
+          const now = Date.now;
+          Date.now = () => now() + 31_000;
+        });
+        const changed = await render(settings, variant);
+        if (enabled) {
+          assert.deepEqual(changed.fingerprint, first.fingerprint);
+          assert.deepEqual(changed.exception, first.exception);
+        }
       }
       if (!settings) await render(false, 'chunk');
       const dynamic = await render(settings, 'dynamic');

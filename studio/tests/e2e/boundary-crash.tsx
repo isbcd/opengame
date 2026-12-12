@@ -25,7 +25,7 @@ function BrokenPage() {
     const error = new Error(marker);
     error.name = marker;
     error.stack = [
-      'Error: ' + marker,
+      error.toString(),
       '    at ' + marker + ' (' + location.origin + '/files/draft/' + marker + '.js:1:2)',
       '    at ' + marker + ' (' + location.origin + '/api/projects/x/preview/' + marker + '.js:3:4)',
       '    at ' + marker + ' (' + location.origin + '/editor-assets/' + marker + '-abcdefgh.js:5:6)',
@@ -33,7 +33,16 @@ function BrokenPage() {
     ].join('\n');
     throw error;
   }
-  if (failure) throw new Error(marker + ' fake-ticket=' + failure);
+  if (failure) {
+    const asset = document.querySelector<HTMLScriptElement>('script[type="module"]')!.src;
+    const separator = failure.startsWith('multiline') ? '\n    at ' : ' at ';
+    const note = failure.endsWith('-a') ? '74185296' : '48123657';
+    const message = /^(inline|multiline)-/.test(failure)
+      ? marker + separator + asset + ':' + note + ':96385274'
+      : marker + ' fake-ticket=' + failure;
+    // All variants use the same native throw site, without replacing error.stack.
+    throw new Error(message);
+  }
   return <p>Healthy</p>;
 }
 BrokenPage.displayName = marker;

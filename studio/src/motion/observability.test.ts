@@ -163,6 +163,24 @@ describe('@openmotion/observability/browser', () => {
     );
   });
 
+  it('excludes the entire error header and rejects ambiguous frame locations', () => {
+    const url = 'https://studio.example.invalid/editor-assets/page-AbC123xy.js';
+    vi.stubGlobal('location', new URL(url));
+    vi.stubGlobal('performance', { getEntriesByName: () => [{ initiatorType: 'script', responseStatus: 200 }] });
+    try {
+      const error = new Error('message at ' + url + ':101:102\n    at ' + url + ':103:104');
+      error.name = 'custom\n    at ' + url + ':105:106';
+      error.stack = error.toString() + '\n    at Page (' + url + ':7:18)';
+      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('studio-AbC123xy.js:7:18');
+      error.message = 'different from the cached stack';
+      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('unknown');
+      error.stack = error.toString() + '\n    at arbitrary note at ' + url + ':99:99';
+      expect(captureStudioRenderCrash(error, 'SettingsSurfaceBoundary')).toBe('unknown');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('buffers only the prepared render event and honors Lens decisions without inheriting scope data', async () => {
     const { sdk } = createFakeSdk();
     const sendEvent = vi.fn();
