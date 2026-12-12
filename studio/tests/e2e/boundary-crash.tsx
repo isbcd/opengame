@@ -1,0 +1,64 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import {
+  createReactRootErrorHandlers, flushBrowserObservability, initBrowserObservability,
+  registerObservabilityIdentityProvider, waitForBrowserObservabilityReady,
+} from '@openmotion/observability/browser';
+import { RouteErrorBoundary } from '../../src/router/RouteErrorBoundary';
+import { SettingsSurfaceBoundary } from '../../src/motion/SettingsSurfaceBoundary';
+import { flushBrowserDiagnostics } from '../../src/motion/diagnostics';
+
+const marker = 'fixturePRIVATE';
+const enabled = location.pathname !== '/disabled';
+initBrowserObservability({ config: enabled ? {
+  dsn: 'http://public@' + location.host + '/42', tracesSampleRate: 0,
+  environment: 'test', release: 'studio@fixture',
+} : null });
+const root = createRoot(document.getElementById('root')!, createReactRootErrorHandlers());
+let failure = '';
+
+function BrokenPage() {
+  if (failure === 'second') throw new Error(marker + ' second');
+  if (failure === 'dynamic') {
+    const error = new Error(marker);
+    error.name = marker;
+    error.stack = [
+      'Error: ' + marker,
+      '    at ' + marker + ' (' + location.origin + '/files/draft/' + marker + '.js:1:2)',
+      '    at ' + marker + ' (' + location.origin + '/api/projects/x/preview/' + marker + '.js:3:4)',
+      '    at ' + marker + ' (' + location.origin + '/editor-assets/' + marker + '-abcdefgh.js:5:6)',
+      '    at ' + marker + ' (https://invalid.example/' + marker + '.js:7:8)',
+    ].join('\n');
+    throw error;
+  }
+  if (failure) throw new Error(marker + ' fake-ticket=' + failure);
+  return <p>Healthy</p>;
+}
+BrokenPage.displayName = marker;
+
+async function start() {
+  if (enabled) {
+    await waitForBrowserObservabilityReady();
+    const sentry = await import('@sentry/react');
+    registerObservabilityIdentityProvider(() => ({ userId: marker, sessionId: marker, anonymousId: marker }));
+    sentry.getCurrentScope().setUser({ id: marker });
+    sentry.setTag('page', marker);
+    sentry.setContext('test', { value: marker });
+    sentry.addBreadcrumb({ message: marker });
+    sentry.getCurrentScope().addAttachment({ filename: marker, data: marker });
+  }
+  return {
+    render(settings: boolean, site: string) {
+      const Boundary = settings ? SettingsSurfaceBoundary : RouteErrorBoundary;
+      failure = site;
+      flushSync(() => root.render(<StrictMode><input defaultValue="staged" /><Boundary><BrokenPage /></Boundary></StrictMode>));
+      failure = '';
+    },
+    async flush() {
+      await flushBrowserDiagnostics();
+      await flushBrowserObservability();
+    },
+  };
+}
+Object.assign(window, { fixture: start() });

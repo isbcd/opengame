@@ -1,0 +1,126 @@
+// Run from the repository root with node studio/tests/e2e/boundary-crash.mjs.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { build } from 'vite';
+import { resolveChromeExecutable } from './chrome-executable.mjs';
+
+const { output } = await build({
+  configFile: 'studio/vite.config.ts', envDir: false, logLevel: 'error',
+  build: {
+    write: false, sourcemap: false,
+    rollupOptions: { input: fileURLToPath(new URL('./boundary-crash.tsx', import.meta.url)) },
+  },
+});
+const entry = output.find(file => file.isEntry).fileName;
+const posts = [];
+let failDelivery = false;
+const server = createServer(async (request, response) => {
+  if (request.method === 'POST') {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    posts.push({ url: request.url, headers: request.headers, body });
+    response.writeHead(failDelivery && request.url.startsWith('/api/42/envelope/') ? 503 : 200).end('{}');
+    return;
+  }
+  const asset = output.find(file => '/' + file.fileName === request.url);
+  if (asset) {
+    response.setHeader('Content-Type', asset.type === 'chunk' ? 'application/javascript' : 'text/css');
+    response.end(asset.code ?? asset.source);
+    return;
+  }
+  response.setHeader('Content-Type', 'text/html');
+  response.end(`<div id="root"></div><script type="module" src="/${entry}"></script>`);
+});
+const browser = await chromium.launch({ executablePath: resolveChromeExecutable() });
+try {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  for (const enabled of [false, true]) {
+    const page = await browser.newPage(enabled
+      ? { colorScheme: 'light', viewport: { width: 1280, height: 800 } }
+      : { colorScheme: 'dark', viewport: { width: 390, height: 800 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    // The SDK sends a release session once the page is idle, before any crash.
+    const session = enabled && page.waitForResponse(response =>
+      response.request().postData()?.includes('"type":"session"'), { timeout: 5000 });
+    await page.goto(origin + (enabled ? '/agent' : '/disabled') + '?prompt=fixturePRIVATE');
+    await page.evaluate(async () => (await window.fixture).flush());
+    await session;
+    assert.equal(posts.length, enabled ? 1 : 0);
+    assert.ok(!JSON.stringify(posts).includes('fixturePRIVATE'));
+    posts.length = 0;
+    async function render(settings, site) {
+      await page.evaluate(async ([settings, site]) => {
+        const fixture = await window.fixture;
+        fixture.render(settings, site);
+        await fixture.flush();
+      }, [settings, site]);
+      if (site) {
+        const prompt = settings ? 'Could not load settings' : 'This page ran into a problem';
+        await page.getByRole('heading', { name: prompt }).waitFor({ timeout: 3000 });
+        if (!settings) {
+          await page.getByRole('button', { name: 'Error details' }).click();
+          assert.ok(!(await page.locator('body').textContent()).includes('fixturePRIVATE'));
+          assert.ok(await page.getByRole('button', { name: 'Reload Studio' }).isVisible());
+        }
+        await page.getByRole('button', { name: settings ? 'Retry' : 'Try again' }).click();
+        await page.evaluate(async () => (await window.fixture).flush());
+      }
+      assert.equal(await page.locator('input').inputValue(), 'staged');
+      assert.equal(await page.locator('p').textContent(), 'Healthy');
+      const requests = posts.splice(0);
+      const envelopes = requests.filter(post => post.url.startsWith('/api/42/envelope/'));
+      assert.equal(envelopes.length, enabled && site ? 1 : 0, `envelopes for ${settings ? 'settings' : 'route'} / ${site || 'healthy'}`);
+      assert.ok(!requests.some(post => post.body.includes('fixturePRIVATE')), 'no private input in diagnostic payloads');
+      if (site === 'first') {
+        const kind = settings ? 'settings_error' : 'route_error';
+        assert.ok(requests.some(post => post.url === '/motion-api/diagnostics/events' && post.body.includes(kind)));
+      }
+      if (!enabled || !site) return;
+      assert.ok(!JSON.stringify(envelopes).includes('fixturePRIVATE'), 'no private input in the request or envelope');
+      const items = envelopes[0].body.trim().split('\n');
+      assert.equal(items.length, 3, 'one event item without attachments');
+      assert.equal(JSON.parse(items[1]).type, 'event');
+      const event = JSON.parse(items[2]);
+      assert.equal(event.event_id, JSON.parse(items[0]).event_id);
+      assert.match(event.event_id, /^[0-9a-f]{32}$/);
+      assert.equal(event.level, 'error');
+      assert.equal(event.exception.values[0].type, 'StudioRenderError');
+      assert.equal(event.tags.error_boundary, settings ? 'SettingsSurfaceBoundary' : 'RouteErrorBoundary');
+      if (site !== 'dynamic') {
+        const [frame] = event.exception.values[0].stacktrace.frames;
+        assert.equal(frame.filename, '/' + entry);
+        assert.ok(frame.lineno > 0 && frame.colno > 0);
+        assert.deepEqual(event.fingerprint, ['StudioRenderError', event.tags.error_boundary,
+          [frame.filename, frame.lineno, frame.colno].join(':')]);
+      }
+      return event;
+    }
+    await render(false, '');
+    for (const settings of [false, true]) {
+      const first = await render(settings, 'first');
+      if (!enabled) continue;
+      const repeated = await render(settings, 'repeat');
+      const second = await render(settings, 'second');
+      assert.notEqual(first.event_id, repeated.event_id);
+      assert.deepEqual(first.fingerprint, repeated.fingerprint);
+      assert.notDeepEqual(first.fingerprint, second.fingerprint);
+      const dynamic = await render(settings, 'dynamic');
+      assert.ok(!dynamic.exception.values[0].stacktrace);
+      failDelivery = true;
+      await render(settings, 'delivery-failure');
+      failDelivery = false;
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(`PASS both boundaries with monitoring ${enabled ? 'on' : 'off'}`);
+  }
+} finally {
+  await browser.close();
+  server.closeAllConnections();
+  server.close();
+}

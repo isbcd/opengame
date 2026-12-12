@@ -10,6 +10,7 @@ import {
   addObservabilityBreadcrumb,
   captureBrowserException,
   captureReactBoundaryError,
+  captureStudioRenderCrash,
   createReactRootErrorHandlers,
   flushBrowserObservability,
   initBrowserObservability,
@@ -103,6 +104,7 @@ describe('@openmotion/observability/browser', () => {
 
     expect(captureBrowserException(new Error('ignored'))).toBeUndefined();
     expect(captureReactBoundaryError(new Error('ignored'), { componentStack: '' })).toBeUndefined();
+    expect(captureStudioRenderCrash(new Error('ignored'), 'RouteErrorBoundary')).toBe('unknown');
     expect(createReactRootErrorHandlers()).toEqual({});
     setObservabilityContext({ userId: 'u-1', workspaceId: 'w-1', projectId: 'p-1' });
     recordPerformanceMetric('openmotion.studio.load_ms', 120, { unit: 'millisecond' });
@@ -159,6 +161,37 @@ describe('@openmotion/observability/browser', () => {
       expect.objectContaining({ message: 'early root boom' }),
       { componentStack: '\n in Root' },
     );
+  });
+
+  it('buffers only the prepared render event and honors Lens decisions without inheriting scope data', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    const beforeSend = vi.fn().mockReturnValue({ user: { id: 'private' } });
+    vi.mocked(sdk.init).mockReturnValue({ sendEvent, getOptions: () => ({ beforeSend }) } as ReturnType<typeof sdk.init>);
+    initBrowserObservability({
+      config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 },
+      loader: async () => sdk,
+    });
+    const error = new Error('private');
+    Object.defineProperty(error, 'stack', { get() { throw new Error('private'); } });
+    captureStudioRenderCrash(error, 'RouteErrorBoundary');
+    expect(sendEvent).not.toHaveBeenCalled();
+    expect(await waitForBrowserObservabilityReady()).toBe(true);
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    expect(sendEvent.mock.calls[0][0].fingerprint).toEqual(['StudioRenderError', 'RouteErrorBoundary', 'unknown']);
+    expect(JSON.stringify([sendEvent.mock.calls, beforeSend.mock.calls])).not.toContain('private');
+
+    beforeSend.mockReturnValueOnce(null);
+    captureStudioRenderCrash(error, 'SettingsSurfaceBoundary');
+    await Promise.resolve();
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    sendEvent.mockImplementationOnce(() => { throw new Error('transport failure'); });
+    captureStudioRenderCrash(error, 'SettingsSurfaceBoundary');
+    await Promise.resolve();
+    expect(sendEvent).toHaveBeenCalledTimes(2);
+    expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
+    expect(sdk.captureException).not.toHaveBeenCalled();
+    expect(sdk.captureReactException).not.toHaveBeenCalled();
   });
 
   it('fails closed cleanly if the lazy Sentry SDK chunk fails to load', async () => {

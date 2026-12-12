@@ -88,6 +88,7 @@ export interface ObservabilityBreadcrumbInput {
 
 type QueuedOperation =
   | { readonly kind: 'exception'; readonly error: unknown; readonly context: CaptureExceptionContext }
+  | { readonly kind: 'render_crash'; readonly event: SentryTypes.ErrorEvent }
   | {
       readonly kind: 'react_boundary';
       readonly error: Error;
@@ -98,6 +99,7 @@ type QueuedOperation =
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
 
 let activeSdk: SentryBrowserSdkLike | null = null;
+let renderCrashClient: ReturnType<typeof SentryTypes.init>;
 let activeMonitorReset: (() => void) | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
@@ -225,6 +227,8 @@ function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
           ...(op.options.unit ? { unit: op.options.unit } : {}),
           ...(op.options.attributes ? { attributes: op.options.attributes } : {}),
         });
+      } else if (op.kind === 'render_crash') {
+        void sendRenderCrash(op.event);
       } else if (op.kind === 'react_boundary') {
         sdk.setTag('error_boundary', op.boundaryName);
         sdk.captureReactException(op.error, {
@@ -277,7 +281,7 @@ function initializeSdkInstance(
       ...sdk,
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
-        return sdk.init({
+        renderCrashClient = sdk.init({
           ...initOptions,
           beforeSendTransaction(event, hint) {
             if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
@@ -288,6 +292,7 @@ function initializeSdkInstance(
               : event;
           },
         });
+        return renderCrashClient;
       },
     };
     const previewExcludeUrls: Array<string | RegExp> = config.previewOrigin
@@ -342,6 +347,7 @@ function initializeSdkInstance(
     enabled = false;
     activeConfig = null;
     activeSdk = null;
+    renderCrashClient = undefined;
     activeMonitorReset = null;
     pendingContext = {};
     queuedOperations = [];
@@ -437,6 +443,75 @@ export function captureBrowserException(
   } catch {
     return undefined;
   }
+}
+
+// A stack is arbitrary text, including the script and function names. Only
+// accept a Vite chunk actually loaded by Studio, with no query or fragment.
+function studioCrashFrame(error: unknown) {
+  try {
+    if (!(error instanceof Error) || typeof error.stack !== 'string') return;
+    for (const line of error.stack.slice(0, 16384).split('\n', 32)) {
+      const match = /(?:^|@|\(|\bat )(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-[\w-]{8}\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
+      if (!match || match[1] !== location.origin) continue;
+      const [, origin, filename, row, column] = match;
+      const url = origin + filename;
+      if (url !== import.meta.url && !performance.getEntriesByName(url, 'resource').some(entry => {
+        const { initiatorType } = entry as PerformanceResourceTiming;
+        return initiatorType === 'script' || initiatorType === 'link';
+      })) continue;
+      return { filename, lineno: Number(row), colno: Number(column), in_app: true };
+    }
+  } catch {
+    // A thrown value can have an inaccessible stack.
+  }
+}
+
+async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
+  try {
+    const client = renderCrashClient;
+    if (!client) return;
+    // Keep Lens consent and session quota. Only send our fully prepared event:
+    // captureEvent would inherit scope attachments, update the user session
+    // and suppress consecutive occurrences with identical fingerprints.
+    const allowed = await client.getOptions().beforeSend?.(event, {});
+    if (allowed && client === renderCrashClient) client.sendEvent(event);
+  } catch {
+    // Reporting must never interrupt recovery or trigger another exception.
+  }
+}
+
+/** Returns the same verified location for local diagnostics, even without a DSN. */
+export function captureStudioRenderCrash(
+  error: unknown,
+  boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary',
+): string {
+  const frame = studioCrashFrame(error);
+  const site = frame ? [frame.filename, frame.lineno, frame.colno].join(':') : 'unknown';
+  if (!enabled || !activeConfig) return site;
+  try {
+    const event: SentryTypes.ErrorEvent = {
+      type: undefined,
+      event_id: crypto.randomUUID().replaceAll('-', ''),
+      timestamp: Date.now() / 1000,
+      platform: 'javascript',
+      level: 'error',
+      environment: activeConfig.environment,
+      release: activeConfig.release,
+      tags: { app: resolveBrowserAppName(), app_surface: 'studio-web', error_boundary: boundary },
+      fingerprint: ['StudioRenderError', boundary, site],
+      exception: { values: [{
+        type: 'StudioRenderError',
+        value: boundary,
+        mechanism: { type: 'react', handled: true },
+        ...(frame && { stacktrace: { frames: [frame] } }),
+      }] },
+    };
+    if (activeSdk) void sendRenderCrash(event);
+    else enqueueOperation({ kind: 'render_crash', event });
+  } catch {
+    // Even during lazy initialization, never queue the original exception.
+  }
+  return site;
 }
 
 export function captureReactBoundaryError(
@@ -565,6 +640,7 @@ export function resetBrowserObservabilityForTests(): void {
   removeEarlyBootListeners?.();
   removeEarlyBootListeners = null;
   activeSdk = null;
+  renderCrashClient = undefined;
   activeConfig = null;
   enabled = false;
   loadPromise = null;
