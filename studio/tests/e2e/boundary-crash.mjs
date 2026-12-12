@@ -54,6 +54,7 @@ try {
     assert.ok(!JSON.stringify(posts).includes('fixturePRIVATE'));
     posts.length = 0;
     const diagnosticSites = new Map();
+    let eventCount = 0;
     async function render(settings, site) {
       await page.evaluate(async ([settings, site]) => {
         const fixture = await window.fixture;
@@ -79,19 +80,23 @@ try {
       assert.equal(await page.locator('p').textContent(), 'Healthy');
       const requests = posts.splice(0);
       const envelopes = requests.filter(post => post.url.startsWith('/api/42/envelope/'));
-      assert.equal(envelopes.length, enabled && site ? 1 : 0, `envelopes for ${settings ? 'settings' : 'route'} / ${site || 'healthy'}`);
+      const expected = enabled && site && site !== 'over-quota' ? 1 : 0;
+      assert.equal(envelopes.length, expected, `envelopes for ${settings ? 'settings' : 'route'} / ${site || 'healthy'}`);
+      eventCount += envelopes.length;
       assert.ok(!requests.some(post => /fixturePRIVATE|74185296|48123657|96385274/.test(post.body)),
         'no exception text or coordinates from the message in any payload');
-      if (site === 'first' || /^(inline|multiline)-/.test(site)) {
-        const kind = settings ? 'settings_error' : 'route_error';
-        const diagnostic = requests.filter(post => post.url === '/motion-api/diagnostics/events')
-          .flatMap(post => JSON.parse(post.body).errors).find(error => error.kind === kind);
+      const kind = settings ? 'settings_error' : 'route_error';
+      const diagnostic = requests.filter(post => post.url === '/motion-api/diagnostics/events')
+        .flatMap(post => JSON.parse(post.body).errors).find(error => error.kind === kind);
+      if (site === 'repeat') assert.equal(diagnostic, undefined, 'same site is deduplicated locally');
+      if (site === 'first' || site === 'second' || /^(inline|multiline)-/.test(site)) {
         assert.ok(diagnostic, 'the boundary diagnostic was delivered');
         assert.match(diagnostic.stack, /^studio-[\w-]{8}\.js:\d+:\d+$/);
         if (site === 'first') diagnosticSites.set(kind, diagnostic.stack);
+        else if (site === 'second') assert.notEqual(diagnostic.stack, diagnosticSites.get(kind));
         else assert.equal(diagnostic.stack, diagnosticSites.get(kind));
       }
-      if (!enabled || !site) return;
+      if (!expected) return;
       assert.ok(!JSON.stringify(envelopes).includes('fixturePRIVATE'), 'no private input in the request or envelope');
       const items = envelopes[0].body.trim().split('\n');
       assert.equal(items.length, 3, 'one event item without attachments');
@@ -128,9 +133,9 @@ try {
       location.origin + '/editor-assets/fixturePRIVATE-abcdefgh.js', 'resource').length > 0);
     for (const settings of [false, true]) {
       const first = await render(settings, 'first');
+      const repeated = await render(settings, 'repeat');
+      const second = await render(settings, 'second');
       if (enabled) {
-        const repeated = await render(settings, 'repeat');
-        const second = await render(settings, 'second');
         assert.notEqual(first.event_id, repeated.event_id);
         assert.deepEqual(first.fingerprint, repeated.fingerprint);
         assert.notDeepEqual(first.fingerprint, second.fingerprint);
@@ -155,6 +160,12 @@ try {
       failDelivery = true;
       await render(settings, 'delivery-failure');
       failDelivery = false;
+    }
+    if (enabled) {
+      // Exercise Lens's real session quota. A second beforeSend invocation
+      // per crash would exhaust it early, and a bypass would send event 51.
+      for (let i = eventCount; i < 50; i++) await render(false, 'quota');
+      await render(false, 'over-quota');
     }
     assert.deepEqual(errors, []);
     await page.close();

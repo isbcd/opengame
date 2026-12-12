@@ -9,7 +9,7 @@ export class SettingsSurfaceBoundary extends Component<{ children: ReactNode }, 
   static getDerivedStateFromError() { return { failed: true }; }
   componentDidCatch(error: unknown) {
     const site = captureStudioRenderCrash(error, 'SettingsSurfaceBoundary');
-    recordBrowserDiagnostic('settings_error', 'Settings render failed', site);
+    recordBrowserDiagnostic('settings_error', 'Settings render failed', site, 'settings_error:' + site);
   }
   render() {
     return this.state.failed ? <SettingsError retry={() => this.setState({ failed: false })} /> : this.props.children;

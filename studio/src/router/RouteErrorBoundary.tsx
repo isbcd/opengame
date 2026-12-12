@@ -27,7 +27,7 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, { mes
   }
   componentDidCatch(error: unknown) {
     const site = captureStudioRenderCrash(error, 'RouteErrorBoundary');
-    recordBrowserDiagnostic('route_error', 'Route render failed', site);
+    recordBrowserDiagnostic('route_error', 'Route render failed', site, 'route_error:' + site);
   }
   render() {
     if (!this.state.message) return this.props.children;

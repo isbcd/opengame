@@ -490,9 +490,9 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
   try {
     const client = renderCrashClient;
     if (!client) return;
-    // Keep Lens consent and session quota. Only send our fully prepared event:
-    // captureEvent would inherit scope attachments, update the user session
-    // and suppress consecutive occurrences with identical fingerprints.
+    // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
+    // Apply Lens consent and quota once, then send only the prepared event
+    // without scope attachments, session updates or consecutive deduplication.
     const allowed = await client.getOptions().beforeSend?.(event, {});
     if (allowed && client === renderCrashClient) client.sendEvent(event);
   } catch {
