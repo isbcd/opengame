@@ -16,6 +16,7 @@ import {
   initBrowserObservability,
   isBrowserObservabilityEnabled,
   recordPerformanceMetric,
+  rememberStudioCrashFrame,
   resetBrowserObservabilityForTests,
   setObservabilityContext,
   waitForBrowserObservabilityReady,
@@ -163,7 +164,7 @@ describe('@openmotion/observability/browser', () => {
     );
   });
 
-  it('excludes the entire error header and rejects ambiguous frame locations', () => {
+  it('never treats formatted text as a frame, even for a loaded module and a matching error header', () => {
     const url = 'https://studio.example.invalid/editor-assets/page-AbC123xy.js';
     vi.stubGlobal('location', new URL(url));
     vi.stubGlobal('performance', { getEntriesByName: () => [{ initiatorType: 'script', responseStatus: 200 }] });
@@ -171,13 +172,46 @@ describe('@openmotion/observability/browser', () => {
       const error = new Error('message at ' + url + ':101:102\n    at ' + url + ':103:104');
       error.name = 'custom\n    at ' + url + ':105:106';
       error.stack = error.toString() + '\n    at Page (' + url + ':7:18)';
-      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('studio-AbC123xy.js:7:18');
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('unknown');
+      error.message = error.message.split('\n')[0];
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'SettingsSurfaceBoundary')).toBe('unknown');
       error.message = 'different from the cached stack';
+      rememberStudioCrashFrame(error);
       expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('unknown');
       error.stack = error.toString() + '\n    at arbitrary note at ' + url + ':99:99';
+      rememberStudioCrashFrame(error);
       expect(captureStudioRenderCrash(error, 'SettingsSurfaceBoundary')).toBe('unknown');
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves native stack formatting and leaves existing formatters alone', () => {
+    const previous = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+    try {
+      Reflect.deleteProperty(Error, 'prepareStackTrace');
+      const fresh = new Error('original message');
+      rememberStudioCrashFrame(fresh);
+      expect(fresh.stack).toMatch(/^Error: original message\n    at /);
+      const cached = new Error('cached message');
+      const original = cached.stack;
+      rememberStudioCrashFrame(cached);
+      expect(cached.stack).toBe(original);
+      expect(Object.hasOwn(Error, 'prepareStackTrace')).toBe(false);
+
+      const format = vi.fn(() => 'custom format');
+      Error.prepareStackTrace = format;
+      const custom = new Error('private');
+      rememberStudioCrashFrame(custom);
+      expect(Error.prepareStackTrace).toBe(format);
+      expect(format).not.toHaveBeenCalled();
+      expect(custom.stack).toBe('custom format');
+      expect(captureStudioRenderCrash(custom, 'RouteErrorBoundary')).toBe('unknown');
+    } finally {
+      if (previous) Object.defineProperty(Error, 'prepareStackTrace', previous);
+      else Reflect.deleteProperty(Error, 'prepareStackTrace');
     }
   });
 
@@ -192,6 +226,7 @@ describe('@openmotion/observability/browser', () => {
     });
     const error = new Error('private');
     Object.defineProperty(error, 'stack', { get() { throw new Error('private'); } });
+    rememberStudioCrashFrame(error);
     captureStudioRenderCrash(error, 'RouteErrorBoundary');
     expect(sendEvent).not.toHaveBeenCalled();
     expect(await waitForBrowserObservabilityReady()).toBe(true);

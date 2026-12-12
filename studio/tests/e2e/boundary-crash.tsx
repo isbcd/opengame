@@ -35,13 +35,19 @@ function BrokenPage() {
   }
   if (failure) {
     const asset = document.querySelector<HTMLScriptElement>('script[type="module"]')!.src;
-    const separator = failure.startsWith('multiline') ? '\n    at ' : ' at ';
+    const separator = failure.startsWith('inline') ? ' at ' : '\n    at ';
     const note = failure.endsWith('-a') ? '74185296' : '48123657';
-    const message = /^(inline|multiline)-/.test(failure)
+    const message = /^(inline|multiline|cached|shortened)-/.test(failure)
       ? marker + separator + asset + ':' + note + ':96385274'
       : marker + ' fake-ticket=' + failure;
     // All variants use the same native throw site, without replacing error.stack.
-    throw new Error(message);
+    const error = new Error(message);
+    if (/^(cached|shortened)-/.test(failure)) {
+      // Force V8 to format the native stack before changing the message.
+      if (!error.stack?.includes(note)) throw new Error('Expected a cached error header');
+      if (failure.startsWith('shortened')) error.message = message.split('\n')[0];
+    }
+    throw error;
   }
   return <p>Healthy</p>;
 }
@@ -62,9 +68,11 @@ async function start() {
   return {
     render(settings: boolean, site: string) {
       const Boundary = settings ? SettingsSurfaceBoundary : RouteErrorBoundary;
+      const formatter = Error.prepareStackTrace;
       failure = site;
       flushSync(() => root.render(<StrictMode><input defaultValue="staged" /><Boundary><BrokenPage /></Boundary></StrictMode>));
       failure = '';
+      if (Error.prepareStackTrace !== formatter) throw new Error('Stack formatter was not restored');
     },
     async flush() {
       await flushBrowserDiagnostics();

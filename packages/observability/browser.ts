@@ -460,29 +460,55 @@ function isStudioModule(url: string): boolean {
   });
 }
 
-// A stack is arbitrary text. Keep only the Vite content hash and coordinates
-// of a loaded Studio module. Never copy the script name or function name.
-function studioCrashFrame(error: unknown) {
+// A formatted stack can contain a previous, longer message. Even a matching
+// header cannot distinguish that text from frames. Only use native call sites.
+function nativeCrashSite(error: Error): NodeJS.CallSite | undefined {
+  const readStack = Object.getOwnPropertyDescriptor(new Error(), 'stack')?.get;
+  if (!readStack || Object.getOwnPropertyDescriptor(error, 'stack')?.get !== readStack) return;
+  const previous = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+  if (previous && (!previous.configurable || !('value' in previous))) return;
+  if (Error.prepareStackTrace !== undefined) return;
+
+  let site: NodeJS.CallSite | undefined;
+  function restore() {
+    if (previous) Object.defineProperty(Error, 'prepareStackTrace', previous);
+    else Reflect.deleteProperty(Error, 'prepareStackTrace');
+  }
+  // V8 calls the formatter synchronously, only on the first stack read.
+  // Restore it before delegating to V8's built-in string formatting.
+  const collect = (value: Error, frames: NodeJS.CallSite[]) => {
+    restore();
+    if (value === error) site = frames[0];
+    return readStack.call(value);
+  };
+  Object.defineProperty(Error, 'prepareStackTrace', { configurable: true, value: collect });
   try {
-    if (!(error instanceof Error)) return;
-    const stack = error.stack;
-    if (typeof stack !== 'string') return;
-    // V8 prefixes the frames with the entire error, including any newlines
-    // and frame-like text in the message. Never search that prefix for URLs.
-    const header = Error.prototype.toString.call(error) + '\n';
-    const hasHeader = stack.startsWith(header);
-    // Only accept headerless stacks on engines that produce function@URL frames.
-    if (!hasHeader && !/^[^\r\n]*@/.test(new Error().stack ?? '')) return;
-    const start = hasHeader ? header.length : 0;
-    for (const line of stack.slice(start, start + 16384).split('\n', 32)) {
-      const match = /^(?:    at (?:[^()]+ \()?|[^@]*@)(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-([\w-]{8})\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
-      if (!match || match[1] !== location.origin) continue;
-      const [, origin, filename, hash, row, column] = match;
-      if (!isStudioModule(origin + filename)) continue;
-      return { filename: 'studio-' + hash + '.js', lineno: Number(row), colno: Number(column), in_app: true };
-    }
+    readStack.call(error);
+  } finally {
+    if (Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')?.value === collect) restore();
+  }
+  return site;
+}
+
+const studioCrashFrames = new WeakMap<object, {
+  filename: string; lineno: number; colno: number; in_app: true;
+}>();
+
+/** Read before React logs the error. Only report once componentDidCatch commits. */
+export function rememberStudioCrashFrame(error: unknown): void {
+  try {
+    if (!(error instanceof Error) || studioCrashFrames.has(error)) return;
+    const site = nativeCrashSite(error);
+    if (!site || site.isEval() || site.isNative()) return;
+    const url = site.getFileName();
+    const lineno = site.getLineNumber();
+    const colno = site.getColumnNumber();
+    if (!url || !lineno || !colno || !url.startsWith(location.origin + '/')) return;
+    const match = /^\/editor-assets\/[\w.-]+-([\w-]{8})\.js$/.exec(url.slice(location.origin.length));
+    if (!match || !isStudioModule(url)) return;
+    studioCrashFrames.set(error, { filename: 'studio-' + match[1] + '.js', lineno, colno, in_app: true });
   } catch {
-    // A thrown value can have an inaccessible stack.
+    // Unsupported engines, inaccessible stacks and unverified sites stay unknown.
   }
 }
 
@@ -505,7 +531,7 @@ export function captureStudioRenderCrash(
   error: unknown,
   boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary',
 ): string {
-  const frame = studioCrashFrame(error);
+  const frame = error && typeof error === 'object' ? studioCrashFrames.get(error) : undefined;
   const site = frame ? [frame.filename, frame.lineno, frame.colno].join(':') : 'unknown';
   if (!enabled || !activeConfig) return site;
   try {

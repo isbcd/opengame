@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { Component, type ReactNode } from 'react';
-import { captureStudioRenderCrash } from '@openmotion/observability/browser';
+import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/observability/browser';
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { useI18n } from '../i18n/I18n';
@@ -17,6 +17,7 @@ import { recordBrowserDiagnostic } from '../motion/diagnostics';
 export class RouteErrorBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
   state: { message: string | null } = { message: null };
   static getDerivedStateFromError(error: unknown) {
+    rememberStudioCrashFrame(error);
     // ErrorNotice also records its message. Keep the chunk recovery guidance
     // without passing it the original exception text or a module URL.
     const chunk = 'Interface resources could not be loaded. Reload the editor to try again.';

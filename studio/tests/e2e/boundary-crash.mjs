@@ -88,7 +88,9 @@ try {
       const kind = settings ? 'settings_error' : 'route_error';
       const diagnostic = requests.filter(post => post.url === '/motion-api/diagnostics/events')
         .flatMap(post => JSON.parse(post.body).errors).find(error => error.kind === kind);
+      const cached = /^(cached|shortened)-/.test(site);
       if (site === 'repeat') assert.equal(diagnostic, undefined, 'same site is deduplicated locally');
+      if (cached) assert.equal(diagnostic?.stack, 'unknown', 'cached text is never a source of coordinates');
       if (site === 'first' || site === 'second' || /^(inline|multiline)-/.test(site)) {
         assert.ok(diagnostic, 'the boundary diagnostic was delivered');
         assert.match(diagnostic.stack, /^studio-[\w-]{8}\.js:\d+:\d+$/);
@@ -107,7 +109,10 @@ try {
       assert.equal(event.level, 'error');
       assert.equal(event.exception.values[0].type, 'StudioRenderError');
       assert.equal(event.tags.error_boundary, settings ? 'SettingsSurfaceBoundary' : 'RouteErrorBoundary');
-      if (site !== 'dynamic') {
+      if (cached || site === 'dynamic') {
+        assert.ok(!event.exception.values[0].stacktrace);
+        assert.deepEqual(event.fingerprint, ['StudioRenderError', event.tags.error_boundary, 'unknown']);
+      } else {
         const [frame] = event.exception.values[0].stacktrace.frames;
         const hash = /-([\w-]{8})\.js$/.exec(entry)[1];
         assert.equal(frame.filename, 'studio-' + hash + '.js');
@@ -140,7 +145,9 @@ try {
         assert.deepEqual(first.fingerprint, repeated.fingerprint);
         assert.notDeepEqual(first.fingerprint, second.fingerprint);
       }
-      for (const variant of ['inline-a', 'inline-b', 'multiline-a', 'multiline-b']) {
+      let cachedControl;
+      for (const variant of ['inline-a', 'inline-b', 'multiline-a', 'multiline-b',
+        'cached-a', 'shortened-a', 'cached-b', 'shortened-b']) {
         // Advance past diagnostic deduplication without replacing Resource Timing.
         await page.evaluate(() => {
           const now = Date.now;
@@ -148,15 +155,15 @@ try {
         });
         const changed = await render(settings, variant);
         if (enabled) {
-          assert.deepEqual(changed.fingerprint, first.fingerprint);
-          assert.deepEqual(changed.exception, first.exception);
+          if (variant === 'cached-a') cachedControl = changed;
+          const control = cachedControl ?? first;
+          assert.deepEqual(changed.fingerprint, control.fingerprint);
+          assert.deepEqual(changed.exception, control.exception);
         }
       }
       if (!settings) await render(false, 'chunk');
-      const dynamic = await render(settings, 'dynamic');
+      await render(settings, 'dynamic');
       if (!enabled) continue;
-      assert.ok(!dynamic.exception.values[0].stacktrace);
-      assert.equal(dynamic.fingerprint.at(-1), 'unknown');
       failDelivery = true;
       await render(settings, 'delivery-failure');
       failDelivery = false;
