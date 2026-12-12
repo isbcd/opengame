@@ -263,6 +263,23 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
+  it('localizes creation breadcrumbs with only Agent route namespaces loaded', async () => {
+    const agentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core', ...agentNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'scenario')).toBe(false);
+      expect(isLocaleNamespaceLoaded(locale, 'design')).toBe(false);
+      expect(translate(locale, 'Create audio'), locale).not.toBe('Create audio');
+    }
+    expect(translate('zh-CN', 'New task')).toBe('新任务');
+    expect(translate('zh-CN', 'Image design')).toBe('图像设计');
+    expect(translate('zh-CN', 'Prototype')).toBe('交互原型');
+    expect(translate('zh-CN', 'Mobile App')).toBe('移动应用');
+    expect(translate('zh-CN', 'Website clone')).toBe('网页复刻');
+    expect(translate('zh-CN', 'Live artifact')).toBe('动态数据看板');
+    expect(translate('zh-CN', 'WebGL')).toBe('WebGL 交互');
+  });
+
   it('loads only activated namespaces when switching languages', async () => {
     await ensureLocaleNamespaces('zh-CN', ['core', 'design']);
     expect(isLocaleNamespaceLoaded('zh-CN', 'skills')).toBe(false);
