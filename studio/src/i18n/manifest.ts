@@ -349,6 +349,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Single player',
   'Skill category',
   'Skills',
+  'Slide deck',
   'Slides',
   'Slow motion detail',
   'Soon',

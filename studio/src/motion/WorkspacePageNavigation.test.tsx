@@ -2547,7 +2547,10 @@ it('surfaces Game Studio on home through the top bar, the game shelf and the Age
 const creationBreadcrumb = () => container.querySelector<HTMLElement>('.om-sa-mode-breadcrumb');
 const returnToCreationHome = async () => {
   expect(container.querySelector('.om-sa-mode-hero button[aria-label="Close"]')).toBeNull();
-  const parent = creationBreadcrumb()?.querySelector('button');
+  const nav = creationBreadcrumb();
+  expect(nav?.getAttribute('aria-label')).toBe('Breadcrumb');
+  expect(nav?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  const parent = nav?.querySelector<HTMLButtonElement>('button[type="button"]');
   expect(parent?.textContent).toBe('New task');
   await act(async () => parent!.click());
   expect(location.pathname + location.search).toBe('/agent');
@@ -2562,7 +2565,7 @@ it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New
   // The unified rail no longer exposes the legacy feature flyout. Its mode selection is tested
   // separately in ScenarioNavigation; reproduce the same history transition with its explicit mode.
   await act(async () => writeWorkspaceHistory('/agent?mode=image', false, {
-    page: null, settings: null, selectedAgentMode: 'image',
+    page: null, settings: null,
   }));
   await waitForMount(() => creationBreadcrumb(), 'creation breadcrumb');
   expect(location.pathname + location.search).toBe('/agent?mode=image');
