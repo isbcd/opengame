@@ -391,6 +391,8 @@ type ApprovalDecision =
   | { accepted: true }
   | { accepted: false; reason: 'declined' | 'timed_out' | 'forbidden' | 'budget_cap_fail_fast' | 'aborted' | 'stopped'; timeoutMs?: number };
 
+type SettledPilotTurn = Exclude<PilotTurnOutcome, { state: 'stopped' }>;
+
 interface ActiveSuperAgentChat {
   holdToken?: string;
   releaseControl?: () => Promise<void>;
@@ -399,6 +401,8 @@ interface ActiveSuperAgentChat {
   pilotAttachments?: PilotTurnDeps['attachments'];
   /** The request ID of the input this turn sent to Pilot. */
   pilotRequestId?: string;
+  /** The detached input being replaced, until its removal is saved. */
+  replacingPilotInput?: { requestId: string; outcome?: SettledPilotTurn };
   /** Set once Stop has asked Pilot to cancel the input; keeps what Stop was called with for the turn's end. */
   pilotStop?: { promise: Promise<SuperAgentChat>; error?: string | Error; options?: StopOptions };
   rpc?: AssetAgentRpc;
@@ -566,8 +570,17 @@ export function resolveSuperAgentWorkContext(input: {
   return { workType, studio };
 }
 
+function settledPilotResult(outcome: SettledPilotTurn): string {
+  if (outcome.state === 'idle') return 'COMPLETED';
+  if (outcome.state === 'cancelled') return 'CANCELLED';
+  if (outcome.terminalCode) return outcome.terminalCode;
+  return superAgentError(outcome.pilotFailure
+    ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
+    : outcome.error);
+}
+
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
-function countTurnEnd(chat: SuperAgentChat, result: string | undefined | (() => string), active?: ActiveSuperAgentChat): void {
+function countTurnEnd(chat: SuperAgentChat, result: string | undefined | SettledPilotTurn, active?: ActiveSuperAgentChat): void {
   try {
     const { studio } = resolveSuperAgentWorkContext({
       latestGameId: [...(active?.touchedGameIds ?? [])].at(-1),
@@ -577,7 +590,7 @@ function countTurnEnd(chat: SuperAgentChat, result: string | undefined | (() => 
         item.kind === 'game-project' || item.kind === 'motion-project' || item.kind === 'design-project'),
       intent: chat.intent,
     });
-    recordSuperAgentTurn(studio, typeof result === 'function' ? result() : result);
+    recordSuperAgentTurn(studio, typeof result === 'object' ? settledPilotResult(result) : result);
   } catch {
     // A metrics failure must never affect saving, notifying or releasing the turn.
   }
@@ -3590,6 +3603,12 @@ export class SuperAgentConversations {
     for (let attempt = 1; ; attempt += 1) {
       try {
         await this.saveChat(snapshot, { versionOf: active.chat, turn: active.holdToken ?? true });
+        // Early writes can still contain the old input. A later save may be the first to commit its removal.
+        const previous = active.replacingPilotInput;
+        if (previous?.outcome && snapshot.remote?.activeInput?.requestId !== previous.requestId) {
+          active.replacingPilotInput = undefined;
+          countTurnEnd(snapshot, previous.outcome);
+        }
         return false;
       } catch (error) {
         const code = error instanceof Error ? error.message : '';
@@ -6056,6 +6075,9 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       });
+      if (replacesDetachedTurn && chat.remote?.activeInput) {
+        active.replacingPilotInput = { requestId: chat.remote.activeInput.requestId };
+      }
       this.active.set(id, active);
       holding = false;
       releaseControl = undefined;
@@ -6218,8 +6240,7 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
-      const started = await this.persist(active, true);
-      if (replacesDetachedTurn && started === 'saved') countTurnEnd(chat, 'CANCELLED');
+      await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
         void this.cluster?.deleteQueuedSession(id, internalOptions.consumeQueuedId).catch(() => {});
       }
@@ -6518,15 +6539,11 @@ export class SuperAgentConversations {
       );
     } catch (error) {
       if (!this.active.has(id)) {
-        let failedToStart = false;
-        const saved = await this.changeChat(id, (current, live) => {
-          // A retry may see the item already consumed by a turn that counted its own end.
-          failedToStart = !live && current.state === 'idle' && current.queuedMessages?.[0]?.id === next.id;
+        await this.changeChat(id, (current, live) => {
           if (live) return false;
           current.state = 'failed';
           current.error = error instanceof Error ? error.message : 'Could not start queued message';
-        }).catch(() => undefined);
-        if (saved && failedToStart) countTurnEnd(saved, () => superAgentError(error));
+        }).catch(() => {});
       }
     }
   }
@@ -7964,6 +7981,9 @@ export class SuperAgentConversations {
       mediaPolicy: await this.resolvePilotMediaPolicy(active),
     }, {
       ...this.pilotTurnDeps(active, runtime),
+      onEarlierInputSettled: outcome => {
+        if (active.replacingPilotInput) active.replacingPilotInput.outcome = outcome;
+      },
       resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
       isStopRequested: () => !!active.pilotStop || active.stopped,
       replaceInputRequestId: async (previous, next) => {

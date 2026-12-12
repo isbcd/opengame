@@ -152,6 +152,8 @@ export type PilotTurnDeps = {
   signal: AbortSignal;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
+  /** A steer may discover that the detached turn already finished before the cancel arrived. */
+  onEarlierInputSettled?: (outcome: Exclude<PilotTurnOutcome, { state: 'stopped' }>) => void;
   /** Receives structured live media job creation, progress, and completion updates from Pilot. */
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
@@ -1036,6 +1038,9 @@ export async function runPilotTurn(
       checkStopped();
       if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
+      deps.onEarlierInputSettled?.(settled.kind === 'failed'
+        ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
+        : { state: settled.kind === 'completed' ? 'idle' : 'cancelled' });
       // An input Pilot does not hold has no events to step over.
       await clearActiveInput(earlier.requestId, settled.kind === 'absent'
         ? undefined
