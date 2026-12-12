@@ -7,12 +7,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { serve } from '@hono/node-server';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
 import { createPilotClient, type PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
+import { createApiApp } from '../src/entrypoints/api.ts';
+import { parseConfig } from '../src/infra/config.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
@@ -141,6 +144,78 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   });
   return { server, sessions, created, received, requests };
 }
+
+test('the API scrape counts each settled Pilot turn once across retries and alert thresholds', () => fixture(async store => {
+  const marker = 'synthetic-private-marker';
+  const pilot = startPilot(async () => null, undefined, undefined, undefined, id =>
+    id.endsWith('-timeout') ? 'timeout' : id.endsWith('-failure') ? 'network' : undefined);
+  const { app, unregisterShelfBridge, cloudTracking } = createApiApp({
+    config: parseConfig({
+      NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'unused', REDIS_URL: 'unused', LOG_LEVEL: 'error',
+    }),
+    db: {} as never, storage: {} as never, queues: {} as never, eventBus: {} as never,
+    runtimeRoot: store.directory,
+    disableWelcomeBootstrap: true,
+  });
+  const saved = { ...process.env };
+  const api = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+  const service = new SuperAgentConversations(store);
+  try {
+    await once(api, 'listening');
+    await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const origin = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+    const runtime = { origin, phase1: () => { throw new Error('not used'); }, pilotAccess: testPilotAccess(createPilotClient()!) };
+    const { id } = await service.create({ intent: 'game' });
+    const scrape = async () => {
+      const response = await fetch(`${origin}/metrics`, { headers: { cookie: marker } });
+      assert.equal(response.status, 200);
+      const body = await response.text();
+      assert.ok(!body.includes(marker) && !body.includes(id));
+      const counts = { completed: 0, failed: 0, timeout: 0, cancelled: 0, lost: 0 };
+      const reasons = { completed: 'none', timeout: 'timeout', failed: 'network_error' };
+      for (const line of body.split('\n').filter(line => line.startsWith('opengame_super_agent_turns_total{'))) {
+        const match = /^opengame_super_agent_turns_total\{studio="(\w+)",outcome="(\w+)",reason="(\w+)"\} (\d+)$/.exec(line);
+        assert.ok(match, line);
+        const [, studio, outcome, reason, value] = match;
+        assert.ok(Object.hasOwn(counts, outcome));
+        if (Number(value)) {
+          assert.equal(studio, 'game');
+          assert.equal(reason, reasons[outcome as keyof typeof reasons]);
+        }
+        counts[outcome as keyof typeof counts] += Number(value);
+      }
+      return counts;
+    };
+    let before = await scrape();
+    for (const [successes, last] of [[4, 'timeout'], [9, 'failure']] as const) {
+      for (let i = 0; i <= successes; i++) {
+        const requestId = `${marker}-${successes}-${i === successes ? last : i}`;
+        const input = { text: `Make a game ${marker}`, requestId };
+        await service.start(id, input, runtime);
+        const done = await service.waitForChat(id);
+        assert.equal(done.state, i === successes ? 'failed' : 'idle', done.error);
+        await service.start(id, input, runtime);
+      }
+      const after = await scrape();
+      assert.deepEqual(after, {
+        ...before, completed: before.completed + successes,
+        timeout: before.timeout + Number(last === 'timeout'), failed: before.failed + Number(last === 'failure'),
+      });
+      before = after;
+    }
+    assert.equal(pilot.received.length, 15);
+  } finally {
+    await service.close();
+    process.env = saved;
+    unregisterShelfBridge();
+    await cloudTracking.shutdown({ timeoutMs: 1000 });
+    await Promise.all([api, pilot.server].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+  }
+}));
 
 test('cloud turn: the message reaches Pilot once, with the turn context, after the send ID is on disk', () => fixture(async store => {
   const saved = { ...process.env };

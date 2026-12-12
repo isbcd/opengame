@@ -54,6 +54,7 @@ import type {
   V2WorkType,
 } from '../tracking/v2/enums.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
+import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpRawToolNames, mcpToolNames } from '../tracking/events.ts';
 import { superAgentHostContext } from '../tracking/host.ts';
@@ -384,6 +385,7 @@ type StopOptions = {
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
+  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
 };
 type ApprovalDecision =
   | { accepted: true }
@@ -562,6 +564,23 @@ export function resolveSuperAgentWorkContext(input: {
           : 'super_agent';
 
   return { workType, studio };
+}
+
+/** Count on the replica that saved the transition, independently of the tracking bridge. */
+function countTurnEnd(chat: SuperAgentChat, result: string | undefined | (() => string), active?: ActiveSuperAgentChat): void {
+  try {
+    const { studio } = resolveSuperAgentWorkContext({
+      latestGameId: [...(active?.touchedGameIds ?? [])].at(-1),
+      latestMotionId: [...(active?.touchedMotionIds ?? [])].at(-1),
+      latestDesignId: [...(active?.touchedDesignIds ?? [])].at(-1),
+      latestArtifact: chat.artifacts.findLast(item =>
+        item.kind === 'game-project' || item.kind === 'motion-project' || item.kind === 'design-project'),
+      intent: chat.intent,
+    });
+    recordSuperAgentTurn(studio, typeof result === 'function' ? result() : result);
+  } catch {
+    // A metrics failure must never affect saving, notifying or releasing the turn.
+  }
 }
 
 const SUPER_AGENT_FEEDBACK_REASON_V2_MAP: Readonly<Record<SuperAgentFeedbackReason, V2FeedbackReasonTag>> = {
@@ -5401,7 +5420,7 @@ export class SuperAgentConversations {
    * picked up by the next request for the conversation, which asks Pilot how the input ended and stores that result;
    * any other turn is shown as interrupted when the conversation is read.
    */
-  private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
+  private async saveTurnEnd(active: ActiveSuperAgentChat, pilotCode?: StopOptions['pilotTerminalCode']): Promise<void> {
     const id = active.chat.id;
     clearTimeout(this.emitTimers.get(id));
     this.emitTimers.delete(id);
@@ -5421,6 +5440,14 @@ export class SuperAgentConversations {
       active.chat.error = TURN_END_NOT_SAVED;
       active.chat.errorCode = undefined;
       active.chat.pilotFailure = undefined;
+    } else {
+      // A failed save can be picked up again. Only a committed end is final.
+      const { state, turnLimitReached, errorCode } = active.chat;
+      const result = state === 'idle' ? 'COMPLETED'
+        : state === 'cancelled' ? 'CANCELLED'
+        : turnLimitReached ? 'TURN_LIMIT'
+        : pilotCode ?? errorCode;
+      countTurnEnd(active.chat, result, active);
     }
     this.scheduleNotify(active, true);
   }
@@ -5738,7 +5765,8 @@ export class SuperAgentConversations {
       // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
       // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
       // cancels the earlier input first and sends only once Pilot confirms.
-      if (pilotTurnResumable(chat) && input.followUpBehavior !== 'steer') {
+      const replacesDetachedTurn = pilotTurnResumable(chat);
+      if (replacesDetachedTurn && input.followUpBehavior !== 'steer') {
         if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
         throw new Error(PILOT_MESSAGES.previousTurnRunning);
       }
@@ -6190,7 +6218,8 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
-      await this.persist(active, true);
+      const started = await this.persist(active, true);
+      if (replacesDetachedTurn && started === 'saved') countTurnEnd(chat, 'CANCELLED');
       if (internalOptions?.consumeQueuedId) {
         void this.cluster?.deleteQueuedSession(id, internalOptions.consumeQueuedId).catch(() => {});
       }
@@ -6489,11 +6518,15 @@ export class SuperAgentConversations {
       );
     } catch (error) {
       if (!this.active.has(id)) {
-        await this.changeChat(id, (current, live) => {
+        let failedToStart = false;
+        const saved = await this.changeChat(id, (current, live) => {
+          // A retry may see the item already consumed by a turn that counted its own end.
+          failedToStart = !live && current.state === 'idle' && current.queuedMessages?.[0]?.id === next.id;
           if (live) return false;
           current.state = 'failed';
           current.error = error instanceof Error ? error.message : 'Could not start queued message';
-        }).catch(() => {});
+        }).catch(() => undefined);
+        if (saved && failedToStart) countTurnEnd(saved, () => superAgentError(error));
       }
     }
   }
@@ -8110,7 +8143,8 @@ export class SuperAgentConversations {
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
-    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure });
+    const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
+    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
     await this.indexPilotOutputs(active, outcome);
   }
 
@@ -8192,9 +8226,12 @@ export class SuperAgentConversations {
    */
   private async stopDetachedPilot(id: string): Promise<void> {
     if (this.starting.has(id)) return;
-    await this.changeChat(id, (chat, live) => {
+    let cancelled = false;
+    const saved = await this.changeChat(id, (chat, live) => {
       const record = chat.remote?.activeInput;
+      cancelled = false;
       if (live || !record || !pilotTurnResumable(chat)) return false;
+      cancelled = true;
       record.stopRequested = true;
       chat.state = 'cancelled';
       chat.turnActivity = undefined;
@@ -8204,6 +8241,7 @@ export class SuperAgentConversations {
     }).catch(error => {
       if ((error as Error)?.message !== 'CONVERSATION_NOT_FOUND') throw error;
     });
+    if (saved && cancelled) countTurnEnd(saved, 'CANCELLED');
   }
 
   /**
@@ -12862,7 +12900,7 @@ export class SuperAgentConversations {
       && !options?.skipAutoDequeue;
     const runtimeCtx = active.runtime;
     try {
-      if (!active.deleted) await this.saveTurnEnd(active);
+      if (!active.deleted) await this.saveTurnEnd(active, options?.pilotTerminalCode);
     } finally {
       await Promise.all([rpcClosePromise, revocation]);
       if (active.rpc && active.rpc !== initialRpc) {
