@@ -403,6 +403,8 @@ interface ActiveSuperAgentChat {
   pilotRequestId?: string;
   /** The detached input being replaced, until its removal is saved. */
   replacingPilotInput?: { requestId: string; outcome?: SettledPilotTurn };
+  /** A resumed cleanup can refer to an input that already ended locally. */
+  skipPilotTurnMetric?: boolean;
   /** Set once Stop has asked Pilot to cancel the input; keeps what Stop was called with for the turn's end. */
   pilotStop?: { promise: Promise<SuperAgentChat>; error?: string | Error; options?: StopOptions };
   rpc?: AssetAgentRpc;
@@ -2833,14 +2835,19 @@ function conversationSaveFailed(): CloudTurnError {
 /** A conversation as the store had it at a version: what a running turn merges another process's changes against. */
 interface StoredChatBase {
   version: number;
+  /** Kept off live chat objects, which are also used for HTTP and stream responses. */
+  pendingPilotInputId?: string;
   /** The conversation's JSON without its messages. */
   fields: string;
   messageIds: string[];
 }
 
-function storedChatBase(chat: { messages: { id: string }[] }, version: number): StoredChatBase {
+function storedChatBase(chat: { messages: { id: string }[]; remote?: SuperAgentChat['remote'] }, version: number): StoredChatBase {
   const { messages, ...fields } = chat;
-  return { version, fields: JSON.stringify(fields), messageIds: messages.map(message => message.id) };
+  const input = chat.remote?.activeInput;
+  const pendingPilotInputId = input && 'turnMetricPending' in input && input.turnMetricPending === true
+    ? input.requestId : undefined;
+  return { version, pendingPilotInputId, fields: JSON.stringify(fields), messageIds: messages.map(message => message.id) };
 }
 
 /** Whether two values are the same once kept as JSON, whatever the order of their keys. */
@@ -3569,9 +3576,29 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const found = await this.stores.chats.read(id);
     if (!found) throw new Error('CONVERSATION_NOT_FOUND');
-    const chat = found.chat as unknown as SuperAgentChat;
-    this.chatBases.set(chat, storedChatBase(chat, found.version));
+    return this.unpackStoredChat(found.chat, found.version);
+  }
+
+  private unpackStoredChat(stored: StoredChat, version: number): SuperAgentChat {
+    let chat = stored as unknown as SuperAgentChat;
+    const input = chat.remote?.activeInput;
+    if (input && 'turnMetricPending' in input) {
+      const { turnMetricPending, ...activeInput } = input;
+      chat = { ...chat, remote: { ...chat.remote, activeInput } };
+    }
+    this.chatBases.set(chat, storedChatBase(stored, version));
     return chat;
+  }
+
+  /** After a later message starts, only the stored marker can distinguish an unsettled input from a saved Stop. */
+  private hasPendingPilotTurn(chat: SuperAgentChat): boolean {
+    const input = chat.remote?.activeInput;
+    if (!input) return false;
+    if (this.chatBases.get(chat)?.pendingPilotInputId === input.requestId) return true;
+    if (!pilotTurnResumable(chat)) return false;
+    const latest = chat.requestReceipts?.at(-1);
+    return latest ? pilotInputRequestId(chat.id, latest.requestId) === (input.originalRequestId ?? input.requestId)
+      : !input.stopRequested;
   }
 
   /**
@@ -3581,16 +3608,22 @@ export class SuperAgentConversations {
    */
   private async saveChat(
     chat: SuperAgentChat,
-    options: { versionOf?: SuperAgentChat; created?: boolean; turn?: boolean | string } = {},
+    options: { versionOf?: SuperAgentChat; created?: boolean; turn?: boolean | string; pendingPilotInputId?: string } = {},
   ): Promise<void> {
     const versionOf = options.versionOf ?? chat;
     const base = this.chatBases.get(versionOf);
     if (!options.created && !base) throw new Error(CHAT_SAVE_CONFLICT);
-    const version = await this.stores.chats.save(chat as unknown as StoredChat, {
+    // Mark only the storage copy and only while the same input remains. Ordinary edits preserve its marker.
+    const pendingId = options.turn ? options.pendingPilotInputId : base?.pendingPilotInputId;
+    const input = chat.remote?.activeInput;
+    const stored = input && input.requestId === pendingId
+      ? { ...chat, remote: { ...chat.remote, activeInput: { ...input, turnMetricPending: true } } }
+      : chat;
+    const version = await this.stores.chats.save(stored as unknown as StoredChat, {
       version: options.created ? null : base!.version,
       turn: options.turn,
     });
-    this.chatBases.set(versionOf, storedChatBase(chat, version));
+    this.chatBases.set(versionOf, storedChatBase(stored, version));
   }
 
   /**
@@ -3602,9 +3635,12 @@ export class SuperAgentConversations {
     const id = active.chat.id;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await this.saveChat(snapshot, { versionOf: active.chat, turn: active.holdToken ?? true });
-        // Early writes can still contain the old input. A later save may be the first to commit its removal.
         const previous = active.replacingPilotInput;
+        await this.saveChat(snapshot, {
+          versionOf: active.chat, turn: active.holdToken ?? true,
+          pendingPilotInputId: previous?.requestId ?? (active.savingEnd ? undefined : this.chatBases.get(active.chat)?.pendingPilotInputId),
+        });
+        // Early writes can still contain the old input. A later save may be the first to commit its removal.
         if (previous?.outcome && snapshot.remote?.activeInput?.requestId !== previous.requestId) {
           active.replacingPilotInput = undefined;
           countTurnEnd(snapshot, previous.outcome);
@@ -3790,9 +3826,7 @@ export class SuperAgentConversations {
       : await this.stores.chats.list();
     return Promise.all(stored.map(({ chat: storedChat, version }) => {
       if (this.active.has(storedChat.id)) return this.readChat(storedChat.id, false);
-      const chat = storedChat as unknown as SuperAgentChat;
-      this.chatBases.set(chat, storedChatBase(chat, version));
-      return this.prepareStoredChat(chat, false);
+      return this.prepareStoredChat(this.unpackStoredChat(storedChat, version), false);
     }));
   }
 
@@ -5459,7 +5493,7 @@ export class SuperAgentConversations {
       active.chat.error = TURN_END_NOT_SAVED;
       active.chat.errorCode = undefined;
       active.chat.pilotFailure = undefined;
-    } else {
+    } else if (!active.skipPilotTurnMetric) {
       // A failed save can be picked up again. Only a committed end is final.
       const { state, turnLimitReached, errorCode } = active.chat;
       const result = state === 'idle' ? 'COMPLETED'
@@ -6075,7 +6109,7 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       });
-      if (replacesDetachedTurn && chat.remote?.activeInput) {
+      if (chat.remote?.activeInput && this.hasPendingPilotTurn(chat)) {
         active.replacingPilotInput = { requestId: chat.remote.activeInput.requestId };
       }
       this.active.set(id, active);
@@ -8251,7 +8285,9 @@ export class SuperAgentConversations {
       const record = chat.remote?.activeInput;
       cancelled = false;
       if (live || !record || !pilotTurnResumable(chat)) return false;
-      cancelled = true;
+      cancelled = this.hasPendingPilotTurn(chat);
+      const base = this.chatBases.get(chat);
+      if (base?.pendingPilotInputId) this.chatBases.set(chat, { ...base, pendingPilotInputId: undefined });
       record.stopRequested = true;
       chat.state = 'cancelled';
       chat.turnActivity = undefined;
@@ -8392,6 +8428,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
+      active.skipPilotTurnMetric = !this.hasPendingPilotTurn(chat);
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
