@@ -19,6 +19,7 @@ const root = createRoot(document.getElementById('root')!, createReactRootErrorHa
 let failure = '';
 
 function BrokenPage() {
+  if (failure === 'chunk') throw new Error('Failed to fetch dynamically imported module: /files/draft/' + marker);
   if (failure === 'second') throw new Error(marker + ' second');
   if (failure === 'dynamic') {
     const error = new Error(marker);
@@ -36,6 +37,7 @@ function BrokenPage() {
   return <p>Healthy</p>;
 }
 BrokenPage.displayName = marker;
+Object.defineProperty(BrokenPage, 'name', { value: marker });
 
 async function start() {
   if (enabled) {

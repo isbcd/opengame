@@ -63,6 +63,10 @@ try {
         const prompt = settings ? 'Could not load settings' : 'This page ran into a problem';
         await page.getByRole('heading', { name: prompt }).waitFor({ timeout: 3000 });
         if (!settings) {
+          if (site === 'chunk') {
+            assert.equal(await page.getByRole('alert').textContent(),
+              'Interface resources could not be loaded. Reload the editor to try again.');
+          }
           await page.getByRole('button', { name: 'Error details' }).click();
           assert.ok(!(await page.locator('body').textContent()).includes('fixturePRIVATE'));
           assert.ok(await page.getByRole('button', { name: 'Reload Studio' }).isVisible());
@@ -93,7 +97,8 @@ try {
       assert.equal(event.tags.error_boundary, settings ? 'SettingsSurfaceBoundary' : 'RouteErrorBoundary');
       if (site !== 'dynamic') {
         const [frame] = event.exception.values[0].stacktrace.frames;
-        assert.equal(frame.filename, '/' + entry);
+        const hash = /-([\w-]{8})\.js$/.exec(entry)[1];
+        assert.equal(frame.filename, 'studio-' + hash + '.js');
         assert.ok(frame.lineno > 0 && frame.colno > 0);
         assert.deepEqual(event.fingerprint, ['StudioRenderError', event.tags.error_boundary,
           [frame.filename, frame.lineno, frame.colno].join(':')]);
@@ -101,16 +106,33 @@ try {
       return event;
     }
     await render(false, '');
+    // A preload can create a resource timing entry even for an arbitrary
+    // filename. It must not turn a forged stack into a trusted Studio frame.
+    await page.route('**/editor-assets/fixturePRIVATE-abcdefgh.js', route =>
+      route.fulfill({ contentType: 'application/javascript', body: 'void 0;' }));
+    await page.evaluate(() => {
+      const link = document.createElement('link');
+      link.rel = 'preload';
+      link.as = 'script';
+      link.href = '/editor-assets/fixturePRIVATE-abcdefgh.js';
+      document.head.append(link);
+    });
+    await page.waitForFunction(() => performance.getEntriesByName(
+      location.origin + '/editor-assets/fixturePRIVATE-abcdefgh.js', 'resource').length > 0);
     for (const settings of [false, true]) {
       const first = await render(settings, 'first');
-      if (!enabled) continue;
-      const repeated = await render(settings, 'repeat');
-      const second = await render(settings, 'second');
-      assert.notEqual(first.event_id, repeated.event_id);
-      assert.deepEqual(first.fingerprint, repeated.fingerprint);
-      assert.notDeepEqual(first.fingerprint, second.fingerprint);
+      if (enabled) {
+        const repeated = await render(settings, 'repeat');
+        const second = await render(settings, 'second');
+        assert.notEqual(first.event_id, repeated.event_id);
+        assert.deepEqual(first.fingerprint, repeated.fingerprint);
+        assert.notDeepEqual(first.fingerprint, second.fingerprint);
+      }
+      if (!settings) await render(false, 'chunk');
       const dynamic = await render(settings, 'dynamic');
+      if (!enabled) continue;
       assert.ok(!dynamic.exception.values[0].stacktrace);
+      assert.equal(dynamic.fingerprint.at(-1), 'unknown');
       failDelivery = true;
       await render(settings, 'delivery-failure');
       failDelivery = false;

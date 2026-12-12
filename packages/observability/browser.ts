@@ -445,21 +445,32 @@ export function captureBrowserException(
   }
 }
 
-// A stack is arbitrary text, including the script and function names. Only
-// accept a Vite chunk actually loaded by Studio, with no query or fragment.
+function isStudioModule(url: string): boolean {
+  return performance.getEntriesByName(url, 'resource').some(entry => {
+    const { initiatorType, responseStatus } = entry as PerformanceResourceTiming;
+    if (responseStatus && responseStatus !== 200 && responseStatus !== 304) return false;
+    // An ordinary preload also produces a timing entry. Vite uses modulepreload.
+    if (initiatorType === 'link') {
+      return Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]'))
+        .some(link => link.href === url);
+    }
+    // Dynamic imports have no script element. Exclude classic scripts.
+    return initiatorType === 'script' && !Array.from(document.scripts)
+      .some(script => script.src === url && script.type !== 'module');
+  });
+}
+
+// A stack is arbitrary text. Keep only the Vite content hash and coordinates
+// of a loaded Studio module. Never copy the script name or function name.
 function studioCrashFrame(error: unknown) {
   try {
     if (!(error instanceof Error) || typeof error.stack !== 'string') return;
     for (const line of error.stack.slice(0, 16384).split('\n', 32)) {
-      const match = /(?:^|@|\(|\bat )(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-[\w-]{8}\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
+      const match = /(?:^|@|\(|\bat )(https?:\/\/[^/\s]+)(\/editor-assets\/[\w.-]+-([\w-]{8})\.js):(\d{1,8}):(\d{1,8})\)?$/.exec(line);
       if (!match || match[1] !== location.origin) continue;
-      const [, origin, filename, row, column] = match;
-      const url = origin + filename;
-      if (url !== import.meta.url && !performance.getEntriesByName(url, 'resource').some(entry => {
-        const { initiatorType } = entry as PerformanceResourceTiming;
-        return initiatorType === 'script' || initiatorType === 'link';
-      })) continue;
-      return { filename, lineno: Number(row), colno: Number(column), in_app: true };
+      const [, origin, filename, hash, row, column] = match;
+      if (!isStudioModule(origin + filename)) continue;
+      return { filename: 'studio-' + hash + '.js', lineno: Number(row), colno: Number(column), in_app: true };
     }
   } catch {
     // A thrown value can have an inaccessible stack.
