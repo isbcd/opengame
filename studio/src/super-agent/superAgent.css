@@ -12498,7 +12498,7 @@
 }
 
 .om-sa-composer[data-motion-integrated]:not([data-approval-pending]) {
-  background: light-dark(var(--motion-panel), var(--motion-dark-card-bg));
+  background: var(--motion-card);
 }
 
 :where([data-motion-studio][data-theme='paper']) .om-sa-composer[data-design-integrated],

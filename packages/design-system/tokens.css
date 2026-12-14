@@ -233,6 +233,7 @@
   --motion-inset: #ededed;
   --motion-image-form-fill: var(--motion-neutral-n2);
   --motion-panel: #fafafa;
+  --motion-card: var(--motion-panel);
   --motion-mcp-gallery-panel: var(--motion-panel);
   --motion-mcp-gallery-muted: var(--motion-muted);
   --motion-mcp-gallery-border: var(--motion-border);
@@ -390,6 +391,7 @@
   --motion-inset: #111213;
   --motion-image-form-fill: var(--motion-panel);
   --motion-panel: #202123;
+  --motion-card: var(--motion-dark-card-bg);
   --motion-mcp-gallery-panel: #18191c;
   --motion-mcp-gallery-muted: #9ea5b0;
   --motion-mcp-gallery-border: rgb(255 255 255 / 9%);
@@ -548,6 +550,7 @@
     --motion-inset: #111213;
     --motion-image-form-fill: var(--motion-panel);
     --motion-panel: #202123;
+    --motion-card: var(--motion-dark-card-bg);
     --motion-mcp-gallery-panel: #18191c;
     --motion-mcp-gallery-muted: #9ea5b0;
     --motion-mcp-gallery-border: rgb(255 255 255 / 9%);

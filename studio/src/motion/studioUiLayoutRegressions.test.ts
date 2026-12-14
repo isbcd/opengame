@@ -15,6 +15,12 @@ describe('Studio UI layout regressions', () => {
     }
   });
 
+  it('uses the card surface for the Motion composer outside of pending approvals', () => {
+    const css = readStudioCss('../super-agent/superAgent.css');
+    const rule = css.match(/^\.om-sa-composer\[data-motion-integrated\]:not\(\[data-approval-pending\]\)\s*\{([^}]*)\}/m);
+    expect(rule?.[1]).toContain('background: var(--motion-card);');
+  });
+
   it('swaps guest avatar icons for account triggers in every layout (OPEND-6448)', () => {
     const css = readStudioCss('./application.css');
     expect(css).toMatch(/^\.om-account-trigger \.om-default-avatar-icon-solid\s*\{\s*display: none;\s*\}/m);
