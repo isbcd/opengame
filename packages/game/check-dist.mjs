@@ -103,16 +103,24 @@ function usesWebStorage(program, source) {
     return false;
   }
 
+  function alternatives(items) {
+    const unique = new Set(items);
+    if (unique.size > 32) throw new Error("Too many computed key alternatives in Game artifact");
+    return unique.size ? [...unique] : [undefined];
+  }
+
+  function joinValues(left, right, suffix = "") {
+    return alternatives(left.flatMap(a => right.map(b =>
+      typeof a === "string" && typeof b === "string" ? a + b + suffix : undefined)));
+  }
+
   // Key expressions can refer back to themselves. Bound both the active
   // dependency chain and the number of alternatives before concatenation.
   function values(node, active = new Set()) {
     if (!node || active.has(node) || active.size >= 16) return [undefined];
     const next = new Set(active).add(node);
     const read = expr => values(expr, next);
-    const unique = new Set(resolveValues(node, read));
-    if (!unique.size) return [undefined];
-    if (unique.size > 32) throw new Error("Too many computed key alternatives in Game artifact");
-    return [...unique];
+    return alternatives(resolveValues(node, read));
   }
 
   function resolveValues(node, read) {
@@ -124,18 +132,14 @@ function usesWebStorage(program, source) {
     if (node.type === "ConditionalExpression") return [...read(node.consequent), ...read(node.alternate)];
     if (node.type === "LogicalExpression") return [...read(node.left), ...read(node.right)];
     if (node.type === "BinaryExpression" && node.operator === "+") {
-      const right = read(node.right);
-      return read(node.left).flatMap(a => right.map(b =>
-        typeof a === "string" && typeof b === "string" ? a + b : undefined));
+      return joinValues(read(node.left), read(node.right));
     }
     if (node.type === "TemplateLiteral") {
-      let text = node.quasis[0].value.cooked;
+      let parts = [node.quasis[0].value.cooked];
       for (const [index, expression] of node.expressions.entries()) {
-        const parts = read(expression);
-        if (parts.length !== 1 || typeof parts[0] !== "string") return [undefined];
-        text += parts[0] + node.quasis[index + 1].value.cooked;
+        parts = joinValues(parts, read(expression), node.quasis[index + 1].value.cooked);
       }
-      return [text];
+      return parts;
     }
     if (node.type === "MemberExpression" && node.object.type === "Identifier") {
       const key = nameOf(node.property);
@@ -150,6 +154,23 @@ function usesWebStorage(program, source) {
     return unwrap(node) !== node ? read(unwrap(node)) : [undefined];
   }
 
+  // A computed method name is a string expression. A local function alias
+  // instead points at another callee, including through indirect calls.
+  function calleeNames(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!node || seen.has(node)) return [];
+    seen.add(node);
+    if (node.type === "Identifier") {
+      const bindings = scopes.get(node)?.[node.name] ?? [];
+      return [node.name, ...bindings.flatMap(binding => calleeNames(binding, seen))];
+    }
+    if (node.type === "MemberExpression") return node.computed ? values(node.property) : [node.property.name];
+    if (node.type === "ConditionalExpression" || node.type === "LogicalExpression") {
+      return [...calleeNames(node.consequent ?? node.left, seen), ...calleeNames(node.alternate ?? node.right, seen)];
+    }
+    return [];
+  }
+
   for (const call of calls) {
     let callee = unwrap(call.callee);
     let args = call.arguments;
@@ -157,17 +178,18 @@ function usesWebStorage(program, source) {
       callee = unwrap(callee.object);
       args = args.slice(1);
     }
-    const method = nameOf(callee);
     const receiver = unwrap(callee?.object);
-    if (["Reflect", "Object"].includes(nameOf(receiver)) &&
-        ["get", "set", "has", "hasOwn", "deleteProperty", "getOwnPropertyDescriptor", "defineProperty"].includes(method)) {
-      properties.push(args[1]);
-    }
-    const timer = method === "setTimeout" || method === "setInterval";
-    const constructor = method === "Function" || (method === "constructor" && functionTypes.has(receiver?.type));
-    if (timer || constructor || method === "eval") {
-      const inputs = constructor ? args : args.slice(0, 1);
-      if (inputs.some(code => !safeArgument(code, timer))) return true;
+    for (const method of calleeNames(callee)) {
+      if (["Reflect", "Object"].includes(nameOf(receiver)) &&
+          ["get", "set", "has", "hasOwn", "deleteProperty", "getOwnPropertyDescriptor", "defineProperty"].includes(method)) {
+        properties.push(args[1]);
+      }
+      const timer = method === "setTimeout" || method === "setInterval";
+      const constructor = method === "Function" || (method === "constructor" && functionTypes.has(receiver?.type));
+      if (timer || constructor || method === "eval") {
+        const inputs = constructor ? args : args.slice(0, 1);
+        if (inputs.some(code => !safeArgument(code, timer))) return true;
+      }
     }
   }
   return properties.some(property => {
