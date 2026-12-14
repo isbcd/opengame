@@ -58,3 +58,12 @@ export function notifyStorage(area: Area, key: string): void {
 // Native storage is synchronous and has no pending reads or writes.
 export async function hydrateStorage(_area: Area, _keys: readonly string[]): Promise<void> {}
 export async function flushStorage(): Promise<void> {}
+
+// Standalone modules live for the whole page.
+export function storageLifetime(): AbortSignal | undefined { return undefined; }
+
+// Only the mounted store has an asynchronous write queue and account generations.
+export function captureStorageScope(): {
+  current(): boolean;
+  commit(write: () => boolean): Promise<boolean>;
+} | undefined { return undefined; }

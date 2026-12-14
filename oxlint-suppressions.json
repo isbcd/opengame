@@ -8641,9 +8641,6 @@
     }
   },
   "studio/src/motion/game/gameAudioPref.ts": {
-    "od/no-raw-storage": {
-      "count": 4
-    },
     "od/no-swallowed-catch": {
       "count": 3
     }
@@ -8700,9 +8697,6 @@
     "od/no-product-token": {
       "count": 5
     },
-    "od/no-raw-storage": {
-      "count": 4
-    },
     "od/no-swallowed-catch": {
       "count": 8
     },
@@ -8714,11 +8708,8 @@
     "od/no-product-token": {
       "count": 3
     },
-    "od/no-raw-storage": {
-      "count": 8
-    },
     "od/no-swallowed-catch": {
-      "count": 5
+      "count": 1
     },
     "od/no-window-bus": {
       "count": 1
@@ -8783,9 +8774,6 @@
     }
   },
   "studio/src/motion/game/gameFeedEngine.ts": {
-    "od/no-raw-storage": {
-      "count": 4
-    },
     "od/no-swallowed-catch": {
       "count": 3
     },
@@ -8817,11 +8805,8 @@
     }
   },
   "studio/src/motion/game/gameReactions.ts": {
-    "od/no-raw-storage": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
-      "count": 4
+      "count": 3
     }
   },
   "studio/src/motion/game/gameSearch.ts": {
@@ -8847,13 +8832,7 @@
     "od/no-api-path-literal": {
       "count": 1
     },
-    "od/no-raw-storage": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
-      "count": 1
-    },
-    "od/no-window-bus": {
       "count": 1
     }
   },
@@ -8903,11 +8882,6 @@
     },
     "od/no-swallowed-catch": {
       "count": 1
-    }
-  },
-  "studio/src/motion/game/remixSaveQueue.ts": {
-    "od/no-window-bus": {
-      "count": 2
     }
   },
   "studio/src/motion/game/themeDrawing.test.ts": {
@@ -10760,9 +10734,6 @@
     "od/no-product-token": {
       "count": 4
     },
-    "od/no-raw-storage": {
-      "count": 8
-    },
     "od/no-swallowed-catch": {
       "count": 4
     }
@@ -11294,13 +11265,7 @@
     "od/no-product-token": {
       "count": 1
     },
-    "od/no-raw-storage": {
-      "count": 3
-    },
     "od/no-swallowed-catch": {
-      "count": 2
-    },
-    "od/no-window-bus": {
       "count": 2
     }
   },
@@ -11494,12 +11459,6 @@
     "od/no-product-token": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 1
-    },
-    "od/no-raw-storage": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
       "count": 2
     }
@@ -11550,9 +11509,6 @@
     }
   },
   "studio/src/super-agent/useReadTaskResults.ts": {
-    "od/no-raw-storage": {
-      "count": 5
-    },
     "od/no-swallowed-catch": {
       "count": 3
     }
