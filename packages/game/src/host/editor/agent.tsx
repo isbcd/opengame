@@ -10,7 +10,7 @@ export function AgentLaunchDialog({ onClose }: { onClose: () => void }) {
   const request = useRef<Promise<boolean> | null>(null);
   const finish = useEffectEvent((opened: boolean) => {
     if (opened) onClose();
-    else toast.showToast(t("Could not open settings"), "error", "feedback", {
+    else toast.showToast(t("Could not load settings"), "error", "feedback", {
       key: "game-settings", label: t("Close"), onClick: onClose,
     });
   });
@@ -23,5 +23,5 @@ export function AgentLaunchDialog({ onClose }: { onClose: () => void }) {
     void request.current.then(settle, () => settle(false));
     return () => { live = false; };
   }, [chrome, signal]);
-  return <StudioToastViewport {...toast} />;
+  return <StudioToastViewport toasts={toast.toasts} dismissToast={onClose} />;
 }
