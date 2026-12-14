@@ -1440,5 +1440,10 @@
   "This message is too long for the cloud Agent. Shorten it and try again.": "Ce message est trop long pour l'Agent cloud. Raccourcissez-le et réessayez.",
   "The cloud Agent could not accept this message. Try again.": "L'Agent cloud n'a pas pu accepter ce message. Réessayez.",
   "The cloud Agent is not configured.": "L'Agent cloud n'est pas configuré.",
-  "Remove an attachment to make room for the template.": "Retirez une pièce jointe pour faire de la place au modèle."
+  "Remove an attachment to make room for the template.": "Retirez une pièce jointe pour faire de la place au modèle.",
+  "Generation method": "Méthode de création",
+  "Generate a video clip from your prompt.": "Générez un clip vidéo à partir de votre description.",
+  "Create an editable animation. Adjust text and timing later.": "Créez une animation modifiable. Le texte et le minutage restent ajustables.",
+  "Search assets and projects…": "Rechercher des ressources et des projets…",
+  "Search brand kits…": "Rechercher des kits de marque…"
 }

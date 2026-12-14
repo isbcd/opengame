@@ -1434,5 +1434,10 @@
   "This message is too long for the cloud Agent. Shorten it and try again.": "消息过长，超出云端智能体限制，请精简后重试。",
   "The cloud Agent could not accept this message. Try again.": "云端智能体无法受理该消息，请重试。",
   "The cloud Agent is not configured.": "云端智能体尚未配置。",
-  "Remove an attachment to make room for the template.": "附件已达上限，请移除一个附件后再使用模板。"
+  "Remove an attachment to make room for the template.": "附件已达上限，请移除一个附件后再使用模板。",
+  "Generation method": "生成方式",
+  "Generate a video clip from your prompt.": "根据描述生成一段视频。",
+  "Create an editable animation. Adjust text and timing later.": "生成可编辑的动画，文字和时间都能再改。",
+  "Search assets and projects…": "搜索素材和项目…",
+  "Search brand kits…": "搜索品牌套件…"
 }

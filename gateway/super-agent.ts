@@ -68,6 +68,7 @@ import {
   superAgentErrorSignature,
   toolFinishedFields,
   toolInputFields,
+  type SuperAgentErrorAttribution,
   type SuperAgentFailedStage,
 } from '../tracking/tool-fields.ts';
 import {
@@ -488,6 +489,10 @@ interface ActiveSuperAgentChat {
   revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
+  /** True when this turn was picked up after a process restart (OPEND-6755). */
+  pilotPickedUp?: boolean;
+  /** True once post-commit media artifact URLs have been refreshed for this turn (OPEND-6755). */
+  refreshedPilotMediaArtifacts?: boolean;
   carriedDraftGameId?: string;
   initialGameFingerprints?: Map<string, string>;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
@@ -585,13 +590,17 @@ export function resolveSuperAgentWorkContext(input: {
   return { workType, studio };
 }
 
+function turnFailureMetric(attribution: SuperAgentErrorAttribution) {
+  return attribution.error_detail === 'quota_exhausted' ? 'INSUFFICIENT_BALANCE' : attribution.error_code;
+}
+
 function settledPilotResult(outcome: SettledPilotTurn): string {
   if (outcome.state === 'idle') return 'COMPLETED';
   if (outcome.state === 'cancelled') return 'CANCELLED';
   if (outcome.terminalCode) return outcome.terminalCode;
-  return superAgentError(outcome.pilotFailure
+  return turnFailureMetric(superAgentErrorAttribution(outcome.pilotFailure
     ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
-    : outcome.error);
+    : outcome.error));
 }
 
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
@@ -768,6 +777,17 @@ export function resolveGameArtifactPreviewUrl(gameId: string, cover: unknown): s
     return `/motion-api/games/${encodeURIComponent(gameId)}/play/${trimmed.replace(/^\/+/, '')}`;
   }
   return trimmed.replace(/^\/api\//, '/motion-api/');
+}
+
+function withUrlVersionParam(rawUrl: string, version: string): string {
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    parsed.searchParams.set('v', version);
+    if (/^[a-z][a-z\d+.-]*:/i.test(rawUrl)) return parsed.toString();
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return rawUrl;
+  }
 }
 
 function isCodexBeforeGpt62(userAgent: unknown): boolean {
@@ -5491,7 +5511,7 @@ export class SuperAgentConversations {
    */
   private async saveTurnEnd(
     active: ActiveSuperAgentChat,
-    pilotCode?: StopOptions['pilotTerminalCode'],
+    failureCode?: StopOptions['pilotTerminalCode'] | ReturnType<typeof turnFailureMetric>,
   ): Promise<CloudBridgeTurnFinishedEvent['savedDelivery']> {
     const id = active.chat.id;
     clearTimeout(this.emitTimers.get(id));
@@ -5518,7 +5538,7 @@ export class SuperAgentConversations {
       const result = state === 'idle' ? 'COMPLETED'
         : state === 'cancelled' ? 'CANCELLED'
         : turnLimitReached ? 'TURN_LIMIT'
-        : pilotCode ?? errorCode;
+        : failureCode ?? errorCode;
       countTurnEnd(active.chat, result, active);
     }
     this.scheduleNotify(active, true);
@@ -7172,7 +7192,7 @@ export class SuperAgentConversations {
       // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
       // instead of the image the browser already loaded from the same URL (OPEND-6755).
       const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
-        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        ? withUrlVersionParam(filePreviewUrl, key)
         : filePreviewUrl;
 
       let artifactId: string | undefined;
@@ -8252,6 +8272,8 @@ export class SuperAgentConversations {
       await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    await this.refreshPilotMediaArtifacts(active, outcome);
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
@@ -8259,6 +8281,82 @@ export class SuperAgentConversations {
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
     await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
     await this.indexPilotOutputs(active, outcome);
+  }
+
+  private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
+    return active.chat.artifacts.filter(artifact =>
+      artifact.id.startsWith('pilot-asset:')
+      && (active.turnArtifactIds?.has(artifact.id) || (active.pilotPickedUp === true && artifact.updatedAt >= active.turnStartedAt)),
+    );
+  }
+
+  private applyPilotMediaArtifactVersions(
+    active: ActiveSuperAgentChat,
+    artifacts: readonly SuperAgentArtifact[],
+    versionFor: (artifact: SuperAgentArtifact) => string,
+  ): void {
+    const now = Date.now();
+    const media = active.pilotDelivery?.media.values();
+    const jobs = media ? [...media] : [];
+    for (const artifact of artifacts) {
+      const version = versionFor(artifact);
+      if (artifact.url) {
+        const previousUrl = artifact.url;
+        artifact.url = withUrlVersionParam(previousUrl, version);
+        // The saved-delivery ledger matches retained cards by exact URL, so follow the card it recorded to the
+        // post-commit version. A card a later job already replaced keeps its old URL and stays unmatched.
+        for (const job of jobs) {
+          if (job.card?.id === artifact.id && job.card.url === previousUrl) job.card.url = artifact.url;
+        }
+      }
+      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
+      artifact.updatedAt = Math.max(now, artifact.updatedAt);
+    }
+    active.refreshedPilotMediaArtifacts = true;
+  }
+
+  private refreshPilotMediaArtifactsFallback(active: ActiveSuperAgentChat): void {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, () => fallbackVersion);
+  }
+
+  /**
+   * Pilot commits mounted project writes to Shelf only when the turn ends, whereas `syncPilotMediaJobs` updates
+   * the media card mid-turn as soon as the job finishes inside the sandbox (OPEND-6755). A browser that requested
+   * the card's mid-turn URL therefore read either the previous turn's bytes (on overwrite) or 404 (on a new file)
+   * and kept it under that `v` parameter. Once the turn settles and Shelf holds the committed bytes, advance `v`
+   * to a post-commit version so the thumbnail and lightbox re-fetch the newly committed file without a reload.
+   */
+  private async refreshPilotMediaArtifacts(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<void> {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+
+    const revisions = outcome.state === 'idle' ? outcome.revisions : undefined;
+    const outputsProjectId = chatOutputsShelfProject(active.chat);
+    const outputsRevision = outputsProjectId ? revisions?.[outputsProjectId] : undefined;
+    const gameRevisions = new Map<string, string | undefined>();
+    if (revisions) {
+      const games = gameProjectsFor(this.store.directory);
+      for (const artifact of turnArtifacts) {
+        if (!artifact.projectId || gameRevisions.has(artifact.projectId)) continue;
+        const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
+        gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
+      }
+    }
+    if (active.stopped || active.refreshedPilotMediaArtifacts) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, artifact => {
+      // Prefer the Shelf revision Pilot just committed this turn over `deliveredGameRevisions`, which may still
+      // carry an earlier revision when a cover/media overwrite did not change the playable digest.
+      const committedRevision = artifact.projectId
+        ? (gameRevisions.get(artifact.projectId) ?? active.deliveredGameRevisions?.get(artifact.projectId))
+        : outputsRevision;
+      return committedRevision ? `rev-${committedRevision}` : fallbackVersion;
+    });
   }
 
   /**
@@ -8501,6 +8599,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
+      active.pilotPickedUp = true;
       active.skipPilotTurnMetric = !this.hasPendingPilotTurn(chat);
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
@@ -12714,6 +12813,9 @@ export class SuperAgentConversations {
           && Boolean(item.projectId && active.mutatedGameIds!.has(item.projectId)),
       );
     }
+    if (!active.deleted && active.runtimeId === PILOT_RUNTIME_ID && !active.refreshedPilotMediaArtifacts) {
+      this.refreshPilotMediaArtifactsFallback(active);
+    }
     const finishedAt = Date.now();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);
     const resolvedTurnUsage = active.turnUsage ?? active.chat.turnActivity?.usage ?? active.chat.lastTurnUsage;
@@ -12936,7 +13038,11 @@ export class SuperAgentConversations {
       if (v2Outcome === 'failure') {
         const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
         const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-        if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
+        if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
+          v2FailureStage = 'model';
+          v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
+          v2FailureCategory = 'user';
+        } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
           v2FailureStage = 'runtime_start';
           v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
           v2FailureCategory = 'infra';
@@ -12944,17 +13050,9 @@ export class SuperAgentConversations {
           v2FailureStage = 'timeout';
           v2FailureCode = 'timeout';
           v2FailureCategory = 'infra';
-        } else if (options?.pilotFailure?.code === 'quota_exceeded' || rawErrCode.includes('BALANCE') || rawErrCode.includes('CREDIT') || rawErrDetail.includes('balance') || rawErrDetail.includes('credit')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'insufficient_balance';
-          v2FailureCategory = 'user';
         } else if (options?.pilotFailure?.code === 'model_not_entitled' || rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('RATE_LIMIT')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'rate_limited';
           v2FailureCategory = 'user';
         } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
           v2FailureStage = 'model';
@@ -13093,7 +13191,10 @@ export class SuperAgentConversations {
     const runtimeCtx = active.runtime;
     let savedDelivery: CloudBridgeTurnFinishedEvent['savedDelivery'];
     try {
-      if (!active.deleted) savedDelivery = await this.saveTurnEnd(active, options?.pilotTerminalCode);
+      if (!active.deleted) {
+        const failureCode = options?.pilotTerminalCode ?? (errorAttribution ? turnFailureMetric(errorAttribution) : undefined);
+        savedDelivery = await this.saveTurnEnd(active, failureCode);
+      }
     } finally {
       if (finishBridge && finishEvent) {
         const event = savedDelivery ? { ...finishEvent, savedDelivery } : finishEvent;
