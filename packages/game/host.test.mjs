@@ -118,22 +118,41 @@ test("an earlier abort listener can bind the next mount synchronously", () => {
   release();
 });
 
-test("every registered adapter declares all mapped runtime exports", async () => {
-  const mappings = await readHostMappings();
-  const adapters = [...new Set(Array.from(mappings.values(), (entry) => entry.to))];
-  assert.ok(adapters.length);
-  // Inspect each adapter itself even before the real entry imports it. Keep
-  // its dependencies external here so parallel adapters can land separately.
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    plugins: [resolveHost()],
-    build: {
-      write: false,
-      lib: { entry: adapters, formats: ["es"] },
-      rolldownOptions: { external: (_id, importer) => Boolean(importer) },
-    },
-  });
+async function checkAdapters(directory) {
+  const mappings = await readHostMappings(directory);
+  const adapters = new Set(Array.from(mappings.values(), (entry) => entry.to));
+  assert.ok(adapters.size);
+  // Each entry can be another adapter's dependency. Rolldown forbids treating
+  // the same file as an external dependency and an entry in one build.
+  for (const entry of adapters) {
+    await build({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [resolveHost(directory)],
+      build: {
+        write: false,
+        lib: { entry, formats: ["es"] },
+        rolldownOptions: { external: (_id, importer) => Boolean(importer) },
+      },
+    });
+  }
+}
+
+test("every registered adapter declares all mapped runtime exports", () => checkAdapters());
+
+test("interdependent adapter entries still validate their own exports", async (t) => {
+  const dir = fixture(t);
+  const folder = join(dir, "pair");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "mappings.ts"), "export default " + JSON.stringify([
+    { from: original, to: "./first.ts", exports: ["first"] },
+    { from: "studio/src/gameHostBoundary/account.ts", to: "./second.ts", exports: ["second"] },
+  ]));
+  writeFileSync(join(folder, "first.ts"), 'import { second } from "./second.ts"; export const first = () => second;');
+  writeFileSync(join(folder, "second.ts"), 'import { first } from "./first.ts"; export const second = () => first;');
+  await checkAdapters(dir);
+  writeFileSync(join(folder, "second.ts"), 'export const other = 1;');
+  await assert.rejects(checkAdapters(dir), /must export second/);
 });
 
 test("unmapped Studio host dependencies fail closed for static and lazy imports", async (t) => {
