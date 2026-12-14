@@ -1606,7 +1606,7 @@
 .om-assets-page[data-video-panels] .om-assets-library {
   padding: var(--motion-space-12) var(--motion-space-14) var(--motion-space-14);
   gap: var(--motion-space-16);
-  background: var(--motion-scrim-solid);
+  background: light-dark(var(--motion-neutral-n2), var(--motion-scrim-solid));
 }
 .om-assets-page[data-video-panels] .om-assets-library > :is(.om-creator-pane, .om-assets-main) {
   border: 1px solid light-dark(var(--motion-neutral-n2), var(--motion-panel));
@@ -1655,7 +1655,7 @@
   --create-video-card-fill: color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent);
 }
 .om-assets-page[data-create-video-layout] :is(.om-creator-pane, .om-assets-main, .om-video-sidebar-composer) {
-  background-color: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
+  background-color: var(--motion-bg);
 }
 [data-create-video-layout] :is(.om-hero-model-card, .om-video-mode-tabs, .om-video-media-card, .om-video-feature-card, .om-video-prompt-card, .om-video-param-card) {
   background-color: var(--domain-media-studio-video-sidebar-card);
@@ -1676,7 +1676,7 @@
       color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity)), transparent) 65%, transparent);
   }
   .om-assets-page[data-create-video-layout] .om-assets-main {
-    background:
+    background-image:
       radial-gradient(ellipse 10% 24% at 101% 0%,
         color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
         var(--domain-media-studio-corner-violet) 44%, transparent 91%),
@@ -1686,11 +1686,10 @@
       radial-gradient(ellipse 42% 41% at 35% 84%,
         var(--domain-media-studio-video-floor-blue),
         var(--domain-media-studio-video-floor-blue-fade) 54%, transparent),
-      linear-gradient(to bottom, transparent, light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11)) 61%),
+      linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       linear-gradient(108deg, transparent 14%,
         color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
-        var(--domain-media-studio-overhead-silver) 32%, transparent 43%)
-        light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
+        var(--domain-media-studio-overhead-silver) 32%, transparent 43%);
   }
   .om-assets-page[data-create-video-layout]:is([data-studio-tab="library"], [data-studio-tab="community"]) {
     --video-floor-intensity: .7;
