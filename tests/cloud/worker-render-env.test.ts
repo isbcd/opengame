@@ -1687,11 +1687,14 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
               runRenderCommand: async () => ({
                 code: 1,
                 stdout:
-                  '@hf-diagnostic {"version":1,"operation":"render","code":"SUB_TIMELINE_SCRIPT_FAILURE"}\n',
+                  '@hf-diagnostic {"version":1,"operation":"render","code":"VIDEO_SOURCE_UNRENDERABLE"}\n',
+                // The error box is longer than the persisted error message tail, so its title and
+                // summary line fall outside that tail.
                 stderr:
                   '[WARN] [Browser:REQUESTFAILED] GET http://example.test/lib.js error=net::ERR_FAILED\n\n' +
-                  '\u2717  Render failed\n\n   Render blocked by 1 correctness warning:\n' +
-                  '   - sub_timeline_script_failure: A sub-composition timeline script failed to load\n',
+                  '\u2717  Render failed\n\n' +
+                  '   Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; invalid_media=1] (clip.mp4)\n' +
+                  Array.from({ length: 60 }, (_, index) => `   ffprobe: clip.mp4 frame ${index}: invalid data found when processing input\n`).join(''),
               }),
             },
             {
@@ -1716,7 +1719,7 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
       assert.equal(recorded[0].props.outcome, 'failure');
       // The hyperframes failure diagnostic, not the generic worker code, decides the category.
       assert.equal(recorded[0].props.failure_stage, 'render');
-      assert.equal(recorded[0].props.failure_code, 'invalid_project');
+      assert.equal(recorded[0].props.failure_code, 'missing_assets');
       assert.equal(recorded[0].props.failure_category, 'product');
 
       // 3. Normal non-opted-out render emits export_finished + work_usable_reached with has_manual_edit boolean.

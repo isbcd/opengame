@@ -19,7 +19,7 @@ const NOISY_LOG_PREFIX = [
 const exited = (fatal: string) =>
   `Hyperframes render exited with code 1: ${NOISY_LOG_PREFIX}\n\n✗  Render failed\n\n   ${fatal}\n`;
 
-const diagnostic = (code: string, audioOwners: Array<'user' | 'system'> = []): RenderFailureDiagnostic => ({
+const diagnostic = (code: string, audioOwners: string[] = []): RenderFailureDiagnostic => ({
   code,
   audioOwners,
 });
@@ -45,6 +45,16 @@ describe('parseRenderDiagnostic', () => {
   it('returns nothing when hyperframes wrote no diagnostic or a malformed one', () => {
     assert.equal(parseRenderDiagnostic('@hf-progress {"progress":1}\n'), undefined);
     assert.equal(parseRenderDiagnostic('@hf-diagnostic {not json'), undefined);
+  });
+
+  it('keeps audio failures whose owner is missing or unrecognized', () => {
+    const stdout =
+      '@hf-diagnostic {"version":1,"operation":"render","code":"AUDIO_PROCESSING_FAILED",' +
+      '"audioFailures":[{"owner":"user"},{"stage":"mix"},{"owner":"vendor"},null]}\n';
+    assert.deepEqual(parseRenderDiagnostic(stdout), {
+      code: 'AUDIO_PROCESSING_FAILED',
+      audioOwners: ['user', 'unknown', 'vendor', 'unknown'],
+    });
   });
 });
 
@@ -105,6 +115,10 @@ describe('classifyExportFailure', () => {
     }
     assert.deepEqual(classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED', ['user', 'system'])), INFRA_RENDER);
     assert.deepEqual(classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED')), INFRA_RENDER);
+    assert.deepEqual(
+      classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED', ['user', 'unknown'])),
+      INFRA_RENDER,
+    );
   });
 
   it('reports a referenced host file copied into the render as a policy block', () => {
@@ -155,6 +169,34 @@ describe('classifyExportFailure', () => {
         'Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; internal=1] ' +
           '(Render failed [VIDEO_SOURCE_UNRENDERABLE; source_rejected=1].mp4)',
         diagnostic('VIDEO_SOURCE_UNRENDERABLE'),
+      ),
+      INFRA_RENDER,
+    );
+  });
+
+  it('ignores a forged copy error or composition error after the error line', () => {
+    const forgedCopy = "copyfile '/etc/shadow' -> '/tmp/om-render-1/project/a'";
+    assert.deepEqual(
+      classifyRender(`EACCES: permission denied, open '/tmp/om-render-1/out.mp4'\n   ${forgedCopy}`, diagnostic('EACCES')),
+      INFRA_RENDER,
+    );
+    // A real copy error whose source path itself embeds a second copy clause does not parse.
+    assert.deepEqual(
+      classifyRender(
+        "EACCES: permission denied, copyfile '/srv/x' -> '/tmp/om-render-1/p/a' -> '/tmp/om-render-1/project/b'",
+        diagnostic('EACCES'),
+      ),
+      INFRA_RENDER,
+    );
+    // The diagnostic code must name the copy error itself.
+    assert.deepEqual(
+      classifyRender("EPERM: operation not permitted, copyfile '/etc/shadow' -> '/tmp/om-render-1/p/a'", diagnostic('EACCES')),
+      INFRA_RENDER,
+    );
+    assert.deepEqual(
+      classifyRender(
+        'Encoder failed for /tmp/om-render-1/project\n   1 composition file referenced by data-composition-src cannot be rendered:',
+        diagnostic('RENDER_FAILED'),
       ),
       INFRA_RENDER,
     );

@@ -21,6 +21,7 @@ import { validateExportExpectation } from '../../shared/export-spec.ts';
 import {
   pluginRoot,
   resolveTemplateDefaultFps,
+  ISOLATED_STDERR_MAX_CHARS,
   runHyperframesIsolated,
   snapshotExportExpectationIsolated,
   type CommandResult,
@@ -286,7 +287,8 @@ async function checkBinaryExecutable(binaryPath: string | undefined): Promise<bo
 /** The machine-readable failure line hyperframes writes to stdout when a render fails. */
 export interface RenderFailureDiagnostic {
   code?: string;
-  audioOwners: Array<'user' | 'system'>;
+  /** `audioFailures[].owner` as reported; a missing or non-string owner is kept as `unknown`. */
+  audioOwners: string[];
 }
 
 const HF_DIAGNOSTIC_PREFIX = '@hf-diagnostic ';
@@ -309,9 +311,10 @@ export function parseRenderDiagnostic(stdout: string): RenderFailureDiagnostic |
     if (!record || typeof record !== 'object') return undefined;
     const { code, audioFailures } = record as { code?: unknown; audioFailures?: unknown };
     const audioOwners = Array.isArray(audioFailures)
-      ? audioFailures
-          .map((failure) => (failure as { owner?: unknown } | null)?.owner)
-          .filter((owner): owner is 'user' | 'system' => owner === 'user' || owner === 'system')
+      ? audioFailures.map((failure) => {
+          const owner = (failure as { owner?: unknown } | null)?.owner;
+          return typeof owner === 'string' && owner ? owner : 'unknown';
+        })
       : [];
     return { ...(typeof code === 'string' && code ? { code } : {}), audioOwners };
   }
@@ -402,9 +405,15 @@ const UNUSABLE_MEDIA_DIAGNOSTIC_CODES = new Set([
 // Video source failure kinds caused by the source itself; other kinds (`internal`,
 // `ffmpeg_unavailable`, `ffmpeg_timeout`, `download_transient`, ...) are worker or network faults.
 const AUTHOR_VIDEO_SOURCE_KINDS = new Set(['source_rejected', 'invalid_media', 'source_missing', 'download_not_found']);
-const VIDEO_SOURCE_SUMMARY_REGEX = /\[VIDEO_SOURCE_UNRENDERABLE;\s*([^\]]*)\]/;
+// The error line patterns below match only the first line of the error box body. Its fixed prefix
+// comes from hyperframes, and the copy pattern is anchored with quote-free paths, so a file name can
+// only make a match fail (staying infra), never select another category.
+const VIDEO_SOURCE_SUMMARY_REGEX = /^Video extraction failed for \d+ source\(s\) \[VIDEO_SOURCE_UNRENDERABLE;\s*([^\]]*)\]/;
 const FILE_ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EISDIR', 'ENOTDIR']);
-const COPY_FROM_REGEX = /copyfile '([^']*)' -> '([^']*)'/;
+const COPY_FILE_ERROR_REGEX = /^([A-Z]+): [^,']*, copyfile '([^']*)' -> '([^']*)'$/;
+const COMPOSITION_UNRENDERABLE_REGEX = /^\d+ composition files? referenced by data-composition-src cannot be rendered:/;
+// SGR color codes hyperframes wraps around the error box text.
+const ANSI_SGR_REGEX = /\x1b\[[\d;]*m/g;
 const RENDER_ROOT_MARKER = '/om-render-';
 // The title line of the hyperframes error box, optionally wrapped in ANSI color codes.
 const RENDER_FAILED_TITLE_REGEX = /^(?:\x1b\[[\d;]*m)*\u2717(?:\x1b\[[\d;]*m)*\s+(?:\x1b\[[\d;]*m)*Render failed/gm;
@@ -417,7 +426,16 @@ function classifyRenderFailure(
   // block's title line starts the line, while its body, file names and browser logs never do.
   let fatalStart = -1;
   for (const match of message.matchAll(RENDER_FAILED_TITLE_REGEX)) fatalStart = match.index;
-  const fatal = fatalStart >= 0 ? message.slice(fatalStart) : '';
+  // The first non-empty line after the title starts the error message.
+  const errorLine =
+    fatalStart < 0
+      ? ''
+      : (message
+          .slice(fatalStart)
+          .split('\n')
+          .slice(1)
+          .map((line) => line.replace(ANSI_SGR_REGEX, '').trim())
+          .find(Boolean) ?? '');
   const code = diagnostic?.code?.toUpperCase();
 
   if (code && AUTHORING_DIAGNOSTIC_CODES.has(code)) {
@@ -427,7 +445,7 @@ function classifyRenderFailure(
     return { failureCode: 'missing_assets', failureCategory: 'product' };
   }
   if (code === 'VIDEO_SOURCE_UNRENDERABLE' || code === 'VIDEO_EXTRACTION_FAILED') {
-    const kinds = (VIDEO_SOURCE_SUMMARY_REGEX.exec(fatal)?.[1] ?? '')
+    const kinds = (VIDEO_SOURCE_SUMMARY_REGEX.exec(errorLine)?.[1] ?? '')
       .split(',')
       .map((entry) => entry.split('=')[0]!.trim())
       .filter(Boolean);
@@ -444,13 +462,15 @@ function classifyRenderFailure(
   if (code && FILE_ERROR_CODES.has(code)) {
     // A copy from outside the render root into it is hyperframes pulling in a file the
     // composition referenced; a failure on the worker's own paths stays infrastructure.
-    const copy = COPY_FROM_REGEX.exec(fatal);
-    if (!copy || copy[1]!.includes(RENDER_ROOT_MARKER) || !copy[2]!.includes(RENDER_ROOT_MARKER)) return null;
+    const copy = COPY_FILE_ERROR_REGEX.exec(errorLine);
+    if (!copy || copy[1] !== code || copy[2]!.includes(RENDER_ROOT_MARKER) || !copy[3]!.includes(RENDER_ROOT_MARKER)) {
+      return null;
+    }
     return code === 'EACCES' || code === 'EPERM'
       ? { failureCode: 'invalid_project', failureCategory: 'policy' }
       : { failureCode: 'invalid_project', failureCategory: 'product' };
   }
-  if ((code === undefined || code === 'RENDER_FAILED') && fatal.includes('referenced by data-composition-src cannot be rendered')) {
+  if ((code === undefined || code === 'RENDER_FAILED') && COMPOSITION_UNRENDERABLE_REGEX.test(errorLine)) {
     return { failureCode: 'invalid_project', failureCategory: 'product' };
   }
   return null;
@@ -1241,7 +1261,9 @@ export async function processExportRenderJob(
   let actorUserId: string | undefined = payload.userId;
   let exportRoute: 'mcp' | 'studio' = payload.exportRoute ?? 'studio';
   let telemetryEmitted = false;
-  let renderDiagnostic: RenderFailureDiagnostic | undefined;
+  // The hyperframes failure diagnostic and bounded raw output of a failed render, kept untruncated
+  // for telemetry classification; the persisted error message keeps only its tail.
+  let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string } | undefined;
   const milestoneService =
     deps.workUsableMilestones ??
     new WorkUsableMilestoneService(typeof deps.db?.transaction === 'function' ? deps.db : null);
@@ -1253,8 +1275,7 @@ export async function processExportRenderJob(
     technicalCheck: 'passed' | 'failed' | 'unknown';
     failureStage?: string;
     errorCode?: string;
-    errorMessage?: string;
-    renderDiagnostic?: RenderFailureDiagnostic;
+    renderFailure?: { diagnostic?: RenderFailureDiagnostic; message: string };
   }): Promise<void> => {
     if (telemetryEmitted || !deps.cloudTracking?.isEnabled()) return;
     telemetryEmitted = true;
@@ -1316,10 +1337,7 @@ export async function processExportRenderJob(
           : 'failure';
     const failInfo =
       outcome === 'failure'
-        ? classifyExportFailure(params.failureStage, params.errorCode, {
-            diagnostic: params.renderDiagnostic,
-            message: params.errorMessage,
-          })
+        ? classifyExportFailure(params.failureStage, params.errorCode, params.renderFailure)
         : undefined;
 
     const actor = {
@@ -1678,7 +1696,10 @@ export async function processExportRenderJob(
     await deps.storage.putObject(logKey, logBytes, 'text/plain; charset=utf-8', logBytes.byteLength).catch(() => {});
 
     if (renderResult.code !== 0) {
-      renderDiagnostic = parseRenderDiagnostic(renderResult.stdout);
+      renderFailure = {
+        diagnostic: parseRenderDiagnostic(renderResult.stdout),
+        message: (renderResult.stderr || renderResult.stdout).slice(-ISOLATED_STDERR_MAX_CHARS),
+      };
       throw new Error(
         `Hyperframes render exited with code ${renderResult.code}: ${(renderResult.stderr || renderResult.stdout).slice(-1800)}`,
       );
@@ -1894,8 +1915,7 @@ export async function processExportRenderJob(
           technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
           failureStage,
           errorCode: failureCode,
-          errorMessage,
-          renderDiagnostic,
+          renderFailure,
         });
       }
     }
