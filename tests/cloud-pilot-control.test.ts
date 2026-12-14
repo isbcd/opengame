@@ -1256,6 +1256,45 @@ test('cloud media approvals: close() lets an in-flight decision complete without
   }
 });
 
+test('cloud media approvals: answering an approval still reconciles a concurrent second approval on the next poll', async () => {
+  const sdk = new MockPilotApprovalSdk();
+  const scope = { sessionId: 's-1', requestId: 'req-1' };
+  const controller = new AbortController();
+  const first = {
+    approvalId: 'image-1', revision: 1, status: 'pending' as const, model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+  };
+  const second = { ...first, approvalId: 'image-2', revision: 1 };
+  sdk.seed(scope, { approvalsRevision: 1, approvals: [first] });
+  const decide = sdk.decideApproval.bind(sdk);
+  sdk.decideApproval = async (...args) => {
+    // A concurrent approval arrives on Pilot between the pre-decision read (rev 1) and the decision (rev 3).
+    sdk.seed(scope, { approvalsRevision: 2, approvals: [first, second] });
+    return decide(...args);
+  };
+  let latestPending: string[] = [];
+  const receipts = new Set<string>();
+  const loop = new PilotApprovalLoop({
+    sdk, scope, parent: controller.signal, intervalMs: 10,
+    mayDecide: async () => true,
+    publish: async view => {
+      latestPending = view.pending.map(item => item.id);
+      for (const r of view.receipts) receipts.add(r.id);
+    },
+  });
+  try {
+    await until(() => latestPending.length === 1, 'initial approval card');
+    const firstCardId = latestPending[0]!;
+    await loop.answer(firstCardId, true);
+    assert.ok(receipts.has(firstCardId), 'decided receipt published immediately');
+    await until(() => latestPending.length === 1 && latestPending[0] !== firstCardId, 'concurrent second approval card reconciled');
+    assert.equal(latestPending.length, 1);
+    assert.notEqual(latestPending[0], firstCardId);
+  } finally {
+    controller.abort();
+    await loop.close();
+  }
+});
+
 test('cloud media approvals: tightening auto -> ask during send retry preserves approvalUiEnabled and uses sendControlledInput', () => fixture(async store => {
   const pilot = new FakePilot();
   const controlledSends: Array<{ requestId: string; mode: string; failFast: boolean }> = [];
