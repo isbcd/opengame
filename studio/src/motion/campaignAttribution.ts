@@ -311,7 +311,9 @@ export function campaignPricingUrl(
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studio: context?.studioId ?? defaultStudioForSource[source],
-    workType: context?.modality === 'video' ? 'motion' : context?.studioId === 'game' ? 'game' : undefined,
+    // Caller work type comes only from explicit work identity passed by the caller (not the studio placement
+    // label, nor remembered template attribution); a synced tab context overrides it.
+    workType: context?.gameId && gameId ? 'game' : (context?.templateId && templateId) || context?.modality === 'video' ? 'motion' : undefined,
     persistAuthContext: context?.persistAuthContext,
   });
   url.search = searchParams.toString();

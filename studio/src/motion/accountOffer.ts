@@ -1,7 +1,7 @@
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
-import { appendV2CheckoutParams } from './trackingV2';
+import { appendV2CheckoutParams, type V2CheckoutPageContext } from './trackingV2';
 import type { EntryAttribution } from './entitlementAttribution';
 import { buildLoginUrl } from './accountLogin';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
@@ -126,7 +126,10 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
  * before it lands the plans page, so one click works whether the browser already holds a session or not.
  */
 export function buildCloudSubscriptionUrl(
-  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
+  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'> & {
+    /** Tab the upgrade started from; set when a saved upgrade is replayed after sign-in. */
+    pageContext?: V2CheckoutPageContext;
+  },
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
   options?: { requireAuth?: boolean; persistAuthContext?: boolean },
 ): string {
@@ -150,7 +153,9 @@ export function buildCloudSubscriptionUrl(
     hookId: attribution.hookId,
     entryId: attribution.entryId,
     studio: attribution.studioId,
-    workType: attribution.gameId ? 'game' : attribution.templateId || attribution.modality === 'video' ? 'motion' : attribution.studioId === 'game' ? 'game' : undefined,
+    // Caller work type comes only from explicit work identity; the studio placement label is not a work type.
+    workType: attribution.gameId ? 'game' : attribution.templateId || attribution.modality === 'video' ? 'motion' : undefined,
+    pageContext: attribution.pageContext,
     persistAuthContext: options?.persistAuthContext ?? true,
   });
   const useUpgradeHandoff = !isDesktopApp() && account?.authMode !== 'dev';

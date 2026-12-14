@@ -25,7 +25,7 @@ import { StudioFreeGateCard } from './StudioFreeGateCard';
 import { V2RouteContext } from '../../router/V2RouteContext';
 import { trackMotion } from '../tracking';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from '../entitlementAttribution';
-import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
+import { clearV2ActivePageContext, configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests, syncV2ActivePageContext } from '../trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config.ts';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -523,6 +523,38 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
     expect(cta().textContent).toBe('Upgrade plan');
     expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
+  it('carries v2 checkout attribution of the active tab on the media top-up link', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+      appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+    }));
+    syncV2ActivePageContext({ page: 'studio', scene: 'image', studio: 'design', workType: 'design' });
+    const entryId = crypto.randomUUID();
+    try {
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true, entryId, studioId: 'game' }));
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      const rendered = new URL(link.href).searchParams;
+      expect(rendered.get('billing')).toBe('recharge');
+      expect(rendered.get('surface')).toBe('cloud_web');
+      expect(rendered.get('studio')).toBe('design');
+      expect(rendered.get('scene')).toBe('image');
+      expect(rendered.get('hook_id')).toBeTruthy();
+      expect(rendered.get('entry_id')).toBe(entryId);
+      await act(async () => link.click());
+      const clicked = new URL(link.href).searchParams;
+      expect(clicked.get('billing')).toBe('recharge');
+      expect(clicked.get('studio')).toBe('design');
+      expect(clicked.get('scene')).toBe('image');
+      expect(clicked.get('entry_id')).toBe(entryId);
+    } finally {
+      clearV2ActivePageContext();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('opens subscription usage for an Ultra media quota failure', async () => {
