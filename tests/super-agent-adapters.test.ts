@@ -1151,6 +1151,19 @@ test('AssetAgentRpc classifies spawn failures, exit codes, and private stderr wi
   assert.equal(superAgentError(authErr), 'AUTH_ERROR');
   assert.ok(!authErr.message.includes(secretToken));
 
+  for (const failure of [
+    'HTTP 402 Payment Required',
+    'API Error: 429 {"type":"insufficient_quota"}',
+    'quota_exceeded',
+    'Your cloud model balance or plan quota is used up. Top up or upgrade your plan, then try again.',
+  ]) {
+    const quotaErr = classifyAgentCloseError({ exitCode: 1, privateStderr: failure + ' ' + secretToken });
+    assert.deepEqual(superAgentErrorAttribution(quotaErr), {
+      error_code: 'TURN_FAILED', error_domain: 'user_env', error_detail: 'quota_exhausted',
+    });
+    assert.ok(!quotaErr.message.includes(secretToken));
+  }
+
   const rateErr = classifyAgentCloseError({ exitCode: 1, privateStderr: `429 Too Many Requests: ${secretToken}` });
   assert.equal(superAgentError(rateErr), 'RATE_LIMITED');
   assert.ok(!rateErr.message.includes(secretToken));

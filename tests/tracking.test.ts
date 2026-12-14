@@ -1069,12 +1069,20 @@ test('super_agent_turn_feedback keeps reason tags aligned with shared contract a
   assert.equal(validProperties(omEvents, 'super_agent_turn_feedback', { ...base, reason_tags: 'not valid spaces' }), false);
 });
 
+test('ordinary identifiers containing 402 preserve the underlying failure', () => {
+  assert.equal(superAgentErrorAttribution('HTTP 403 for tenant 402: API key rejected').error_detail, 'auth_rejected');
+  assert.equal(superAgentErrorAttribution('turn 402 timed out').error_detail, 'turn_timeout');
+  assert.equal(superAgentErrorAttribution('HTTP 429 for tenant 402').error_detail, 'rate_limited');
+});
+
 test('super_agent_turn_result separates exhausted balances from request throttling', () => {
   for (const failure of [
     Object.assign(new Error('Rate limit'), { code: 'quota_exceeded' }),
     Object.assign(new Error('Too many requests'), { code: 'insufficient_balance' }),
     Object.assign(new Error('Rate limit'), { status: 402 }),
     'HTTP 402',
+    'API Error: 402',
+    'status code 402',
     'quota_exceeded',
     'insufficient_balance',
     'API Error: 429 {"type":"insufficient_quota"}',

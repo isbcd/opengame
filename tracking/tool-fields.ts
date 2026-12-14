@@ -1,3 +1,4 @@
+import { isAgentQuotaExhausted } from '../shared/agent-quota.ts';
 import { templateEntries } from '../shared/template-attribution.ts';
 import { isGameAssetCatalogKind } from '../shared/registries/types.ts';
 import { uuid } from './core.ts';
@@ -912,7 +913,6 @@ const superAgentClosedModelStream = /stream_closed|stream ended before message_s
 const superAgentIncompatibleCli = /flags? provided but not defined|(?:unknown|unrecognized|unsupported) (?:flag|option)|requires git-bash|needs a cli version that supports/;
 const superAgentSpawnError = /spawn (?:einval|eacces|enoent|eperm|enoexec|enametoolong|unknown)\b|could not start agent process|unsupported cli shim|not a standard npm\/pnpm wrapper/;
 
-const superAgentQuotaExhausted = /usage limit|credit balance|insufficient[_ ](?:quota|balance|credits?|funds)|out of credits|quota[_ ]exceeded|plan quota is used up|exceeded your (?:current )?quota|\b402\b|payment required/;
 const superAgentContextLimit = /context length|context_length|context window|prompt is too long|max_tokens|turn limit|maximum context/;
 // 5xx other than 502/503/504, which stay network/proxy failures.
 const superAgentUpstreamServerError = /(?:api error|status(?: code)?|http(?: status)?)[ :]+5(?:0[015-9]|[1-9][0-9])\b|internal server error/;
@@ -938,7 +938,7 @@ function superAgentErrorFields(error: unknown) {
   const exitSignal = typeof exitSignalRaw === 'string' && /^SIG[A-Z0-9]{1,12}$/.test(exitSignalRaw) ? exitSignalRaw : undefined;
   const rpcCode = Number.isSafeInteger(rpcCodeRaw) ? rpcCodeRaw as number : undefined;
   const text = message.toLowerCase();
-  const quotaExhausted = status === 402 || superAgentQuotaExhausted.test(rawCode.toLowerCase()) || superAgentQuotaExhausted.test(text);
+  const quotaExhausted = isAgentQuotaExhausted(text, rawCode, status);
   return { rawCode: rawCode.toUpperCase(), text, quotaExhausted, status, exitCode, exitSignal, rpcCode };
 }
 
