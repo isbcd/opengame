@@ -21,6 +21,7 @@ const standIns = new Map([
   ['../components/ui/Popover', 'export const Popover = () => null'],
   ['../components/WebPublishPopover', 'export const WebPublishPopover = () => null'],
   ['../motion/game/gameSkins', 'export const resolveRemixOutputRevision = () => null'],
+  ['./gameCatalog', 'export const bundledGames = [], gameApi = {}'],
   ['../design/designClient', 'export const designClient = {}'],
   ['../i18n/I18n', 'export const useI18n = () => ({ t: key => key })'],
   ['../icons/RemixIcons', 'export const RemixIcon = () => null'],
@@ -83,6 +84,7 @@ test('mounted mixed cards omit foreign covers and retain gateway previews and do
     export { createGameApi } from '../src/host/api/index';
     export * as assets from '../../../shared/asset-library';
     export * as publish from '../../../shared/taptap-publish';
+    export const loadSkins = () => import('../../../studio/src/motion/game/gameSkins');
     export { ArtifactDeliverableCard } from '../../../studio/src/super-agent/ArtifactDeliverableCard';
     export { PreviewLink } from '../../../studio/src/super-agent/PreviewLink';
     export { resolveArtifactMediaUrl } from '../../../studio/src/super-agent/MediaPreviewLightbox';
@@ -102,10 +104,16 @@ test('mounted mixed cards omit foreign covers and retain gateway previews and do
   const ui = await import(pathToFileURL(resolve(dir, 'dist/resources.mjs')));
   const { signal } = new AbortController();
   const origin = 'https://game.invalid';
-  const api = ui.createGameApi({ sdk: {}, signal, origin, account: { subscribe: () => () => {} } });
-  t.after(ui.bindGameHost({ api, signal, route: { current: () => new URL('/studios/game', origin) } }));
+  const account = { subscribe: () => () => {}, diskless: () => true, read: () => ({ state: 'signed-out' }) };
+  const api = ui.createGameApi({ sdk: {}, signal, origin, account });
+  t.after(ui.bindGameHost({ api, signal, account, route: { current: () => new URL('/studios/game', origin) } }));
   const base = productApiPrefix('game');
   checkSharedUrls(ui.assets, ui.publish, base);
+  const skins = await ui.loadSkins();
+  assert.equal(skins.gamePlayFileUrl('copy 1', 'skins/sea/hero #1.png', 'v+2'),
+    base + '/games/copy%201/play/.publication/v%2B2/skins/sea/hero%20%231.png');
+  assert.equal(skins.heroPreviewUrl('copy 1', 'heroes/h1.png'), base + '/games/copy%201/play/heroes/h1.png');
+  assert.equal(skins.heroPreviewUrl('copy 1', 'data:image/png;base64,AA'), 'data:image/png;base64,AA');
   const card = (kind, path) => renderToStaticMarkup(createElement(ui.ArtifactDeliverableCard, {
     artifact: { kind, id: kind, title: kind, previewUrl: LEGACY_API_PREFIX + path },
   }));

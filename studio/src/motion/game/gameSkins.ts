@@ -5,6 +5,7 @@
 // Trial choices can change immediately. The remix request persists confirmed choices in the game files.
 import { useSyncExternalStore } from 'react';
 import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { gameResourceUrl } from '../../gameHostBoundary/api';
 import { readStorage, storageLifetime, subscribeStorage, writeStorage, type Area } from '../../gameHostBoundary/storage';
 import type { GameCard, GameCustomization, GameRemixSpec, HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
 import { bundledGames } from './gameCatalog';
@@ -207,7 +208,7 @@ export function playQuery(template: GameSkinTemplate, selection: GameSkinSelecti
 export function gamePlayFileUrl(gameId: string, file: string, publication?: string) {
   const base = `/motion-api/games/${encodeURIComponent(gameId)}/play/`;
   const version = publication ? `.publication/${encodeURIComponent(publication)}/` : '';
-  return base + version + file.split('/').map(encodeURIComponent).join('/');
+  return gameResourceUrl(base + version + file.split('/').map(encodeURIComponent).join('/'));
 }
 
 /** True for a hero picture kept in the game's bundle rather than uploaded by the player. */
