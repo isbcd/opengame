@@ -338,3 +338,142 @@ test('WechatCloudPublishService reads declaredPlacements from GameProjectRecord.
   assert.equal(clearedCfg.defaults?.rewarded, undefined);
   assert.equal(clearedCfg.placements?.revive?.adUnitId, '');
 });
+
+test('inspectWechatProject honors game.json subpackages (4 MiB main / 30 MiB total), excludes private/mock files, and rejects stale port-report manifests', async () => {
+  const makeShelf = (entries: Map<string, Buffer>) => {
+    const shelf = {
+      async getRevision() { return { revision: '9' }; },
+      async list(input: { prefix?: string; revision?: string }) {
+        return {
+          revision: input.revision ?? '9',
+          entries: [...entries]
+            .filter(([p]) => !input.prefix || p.startsWith(input.prefix + '/'))
+            .map(([p, body]) => ({ kind: 'file' as const, path: p, etag: 'etag', size: body.length })),
+        };
+      },
+      async read(input: { path: string; revision?: string }) {
+        const body = entries.get(input.path);
+        if (!body) return { status: 'not_found' as const, revision: input.revision ?? '9' };
+        return { status: 'ok' as const, revision: input.revision ?? '9', etag: 'etag', body };
+      },
+    };
+    return new GameBundleFiles('/unused', shelf as unknown as ShelfClient);
+  };
+  const game = { id: 'subpkg-game', ownerUserId: 'user', workspaceId: 'ws', shelfProjectId: 'shelf-subpkg' };
+  const gameJs = Buffer.from('console.log("subpkg boot");\n');
+  const fiveMib = Buffer.alloc(5 * 1024 * 1024, 1);
+  const threeMibMock = Buffer.alloc(3 * 1024 * 1024, 2);
+
+  // 1. Subpackage missing its entry game.js is not portReady and materialize() rejects with PORT_NOT_READY.
+  const missingEntryMap = new Map<string, Buffer>([
+    ['wechat-minigame/game.js', gameJs],
+    ['wechat-minigame/game.json', Buffer.from(JSON.stringify({ subpackages: [{ name: 'stage2', root: 'stage2/' }] }))],
+    ['wechat-minigame/stage2/level.bin', fiveMib],
+    ['wechat-minigame/mock-wx-test.js', threeMibMock],
+    ['wechat-minigame/port-report.json', Buffer.from('{"smokeTest":"passed"}')],
+  ]);
+  const missingEntryProject = await inspectWechatProject(makeShelf(missingEntryMap), game);
+  assert.equal(missingEntryProject.status.portReady, false);
+  assert.deepEqual(missingEntryProject.status.missingSubpackageEntries, ['stage2/game.js']);
+  assert.equal(missingEntryProject.status.sizeWarning, null);
+  const ciNoop = new DefaultWechatCiRunner(async () => { throw new Error('worker must not run'); });
+  await assert.rejects(
+    ciNoop.run({
+      kind: 'upload',
+      appid: 'wx1234567890abcdef',
+      version: '1.0.0',
+      desc: 'test',
+      materialize: dir => missingEntryProject.materialize(dir),
+      openKey: () => Buffer.from('key'),
+    }),
+    (err: any) => err?.code === 'PORT_NOT_READY' && /stage2\/game\.js/.test(err.message),
+  );
+
+  // 2. With stage2/game.js added, main < 4 MiB + subpackage 5 MiB (total < 30 MiB) succeeds,
+  //    excludes port-report.json & mock-*.js from byte counts AND from materialized CI workspace.
+  const validSubpkgMap = new Map<string, Buffer>(missingEntryMap);
+  validSubpkgMap.set('wechat-minigame/stage2/game.js', Buffer.from(''));
+  validSubpkgMap.set(
+    'wechat-minigame/port-report.json',
+    Buffer.from(JSON.stringify({
+      smokeTest: 'passed',
+      files: [
+        { path: 'game.js', bytes: gameJs.length },
+        // Generated bridge is exempted because preview/upload rewrites it with ad unit IDs.
+        { path: MINIGAME_BRIDGE_SCRIPT_FILE, bytes: 99999 },
+      ],
+    })),
+  );
+  const validSubpkg = await inspectWechatProject(makeShelf(validSubpkgMap), game);
+  assert.equal(validSubpkg.status.portReady, true);
+  assert.deepEqual(validSubpkg.status.subpackageRoots, ['stage2']);
+  assert.deepEqual(validSubpkg.status.missingSubpackageEntries, []);
+  assert.equal(validSubpkg.status.sizeWarning, null);
+  assert.ok((validSubpkg.status.mainPackageBytes ?? 0) < 4096, 'subpackage and mock-*.js excluded from main package');
+  assert.equal(validSubpkg.status.totalBytes, (validSubpkg.status.mainPackageBytes ?? 0) + fiveMib.length);
+  assert.equal(validSubpkg.status.totalLimitBytes, 30 * 1024 * 1024);
+
+  let materializedOk = false;
+  const ciSubpkg = new DefaultWechatCiRunner(async job => {
+    assert.equal(await readFile(path.join(job.projectPath, 'game.js'), 'utf8'), gameJs.toString('utf8'));
+    assert.equal((await stat(path.join(job.projectPath, 'stage2/level.bin'))).size, fiveMib.length);
+    assert.equal((await stat(path.join(job.projectPath, 'stage2/game.js'))).size, 0);
+    await assert.rejects(access(path.join(job.projectPath, 'port-report.json')));
+    await assert.rejects(access(path.join(job.projectPath, 'mock-wx-test.js')));
+    materializedOk = true;
+  });
+  await ciSubpkg.run({
+    kind: 'upload',
+    appid: 'wx1234567890abcdef',
+    version: '1.0.0',
+    desc: 'subpackage upload',
+    materialize: dir => validSubpkg.materialize(dir),
+    openKey: () => Buffer.from('key'),
+  });
+  assert.equal(materializedOk, true);
+
+  // 3. Legacy subPackages key is honored identically.
+  const legacyKeyMap = new Map<string, Buffer>(validSubpkgMap);
+  legacyKeyMap.set('wechat-minigame/game.json', Buffer.from(JSON.stringify({ subPackages: [{ root: 'stage2' }] })));
+  const legacySubpkg = await inspectWechatProject(makeShelf(legacyKeyMap), game);
+  assert.equal(legacySubpkg.status.portReady, true);
+  assert.equal(legacySubpkg.status.sizeWarning, null);
+  assert.deepEqual(legacySubpkg.status.subpackageRoots, ['stage2']);
+
+  // 4. Stale port-report.json whose recorded file byte count mismatches current game.js marks portReady false.
+  const staleReportMap = new Map<string, Buffer>(validSubpkgMap);
+  staleReportMap.set(
+    'wechat-minigame/port-report.json',
+    Buffer.from(JSON.stringify({ smokeTest: 'passed', files: [{ path: 'game.js', bytes: gameJs.length + 1 }] })),
+  );
+  const staleProject = await inspectWechatProject(makeShelf(staleReportMap), game);
+  assert.equal(staleProject.status.portReady, false);
+
+  // 5. Main package > 4 MiB surfaces sizeWarning (matching local Studio "Preview anyway" flow) without hard-failing under 30 MiB.
+  const overMainMap = new Map<string, Buffer>([
+    ['wechat-minigame/game.js', gameJs],
+    ['wechat-minigame/game.json', Buffer.from('{}')],
+    ['wechat-minigame/big.bin', fiveMib],
+    ['wechat-minigame/port-report.json', Buffer.from('{"smokeTest":"passed"}')],
+  ]);
+  const overMain = await inspectWechatProject(makeShelf(overMainMap), game);
+  assert.equal(overMain.status.portReady, true);
+  assert.match(overMain.status.sizeWarning ?? '', /4\.00 MB/);
+
+  // 6. Total package > 30 MiB surfaces 30 MB sizeWarning AND materialize() rejects with 413 PROJECT_TOO_LARGE.
+  const overTotalMap = new Map<string, Buffer>(validSubpkgMap);
+  overTotalMap.set('wechat-minigame/stage2/huge.bin', Buffer.alloc(26 * 1024 * 1024, 3));
+  const overTotal = await inspectWechatProject(makeShelf(overTotalMap), game);
+  assert.match(overTotal.status.sizeWarning ?? '', /30\.00 MB/);
+  await assert.rejects(
+    ciNoop.run({
+      kind: 'upload',
+      appid: 'wx1234567890abcdef',
+      version: '1.0.0',
+      desc: 'too large',
+      materialize: dir => overTotal.materialize(dir),
+      openKey: () => Buffer.from('key'),
+    }),
+    (err: any) => err?.code === 'PROJECT_TOO_LARGE' && err?.status === 413 && /30 MiB/.test(err.message),
+  );
+});

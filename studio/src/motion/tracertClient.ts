@@ -1,13 +1,15 @@
 import type {
-  CaptureOptions,
   ConsentState,
   ContextScope,
   FlushResult,
   Properties,
-  TracertConfig,
-} from '@powerformer/tracert';
+} from '@powerformer/lens';
 import { createWebLens, type WebLensClient } from '@powerformer/lens/web';
 import type { TracertClientLike as LensTracertClientLike } from '@powerformer/lens/plugins/tracert';
+
+export type TracertConfig = Record<string, unknown>;
+export type CaptureOptions = Record<string, unknown>;
+export type TracertContextScope = ContextScope | 'user' | 'custom';
 import {
   PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN,
   addObservabilityBreadcrumb,
@@ -32,8 +34,8 @@ export interface TracertClientLike {
   capture(event: string, props?: Properties, options?: CaptureOptions): unknown;
   identify(id: string, traits?: Properties): void;
   reset(): void;
-  setContext(scope: ContextScope, props: Properties): void;
-  clearContext(scope: ContextScope): void;
+  setContext(scope: TracertContextScope, props: Properties): void;
+  clearContext(scope: TracertContextScope): void;
   setConsent(consent: ConsentState): void;
   flush(options?: { timeoutMs?: number }): Promise<FlushResult>;
   destroy(): void;
@@ -435,7 +437,10 @@ function ensureClientLoading(): void {
   const config = activeConfig;
   const epoch = ++bootEpoch;
   const loader: TracertSdkLoader =
-    customLoader ?? (async () => (await import('@powerformer/tracert')) as unknown as TracertModuleLike);
+    customLoader ??
+    (async () =>
+      (await import('@powerformer/lens/plugins/tracert/sync'))
+        .bundledTracertModule as unknown as TracertModuleLike);
 
   let promise: Promise<TracertModuleLike>;
   try {

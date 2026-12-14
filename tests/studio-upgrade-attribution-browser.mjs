@@ -78,7 +78,8 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
         } catch { return route.fulfill({ status: 404 }); }
       }
       if (pathname === assetRedirectPath) return route.continue();
-      if (pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/')) {
+      if ((pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/'))
+        && (request.resourceType() === 'fetch' || request.resourceType() === 'xhr')) {
         apiRequests.push({ pathname, headers: await request.allHeaders() });
       }
       const json = data => route.fulfill({ json: data });
@@ -94,11 +95,9 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       return json({});
     });
     const page = await context.newPage();
-    // Use a date inside the Year-End campaign window.
+    await context.addCookies([{ name: 'od_bf_yearend_modal_seen_cloud', value: '1', url: origin }]);
     await page.clock.setFixedTime(new Date('2026-12-11T12:00:00Z'));
     await page.goto(origin + '/explore?' + incoming + '&access_token=not-attribution&unknown=not-attribution');
-    // Explore currently uses the full-width campaign hero. The workspace rail
-    // and top campaign banner are mounted on the Agent workspace.
     const hero = page.locator('a[href*="od_entry_source=explore_bf_hero"]').first();
     await hero.waitFor({ timeout: 15000 });
     assertAttribution(await hero.getAttribute('href'), origin);
@@ -107,7 +106,6 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();
     await sidebar.waitFor({ timeout: 15000 });
     assertAttribution(await sidebar.getAttribute('href'), origin);
-    // The Year-End banner replaces the upgrade card when the workspace rail is collapsed.
     await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
     await banner.waitFor();
     assertAttribution(await banner.getAttribute('href'), origin);

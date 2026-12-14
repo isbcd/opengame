@@ -109,6 +109,7 @@ export function McpConnectionPage({
   const community = useCommunityLink();
   const { info, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
@@ -798,7 +799,7 @@ export function McpConnectionPage({
           onScrollTo={scrollTo}
           onOpenSkill={skillId => openSkill('mcp_footer', skillId)}
           onOpenLibrary={openLibrary('mcp_footer')}
-          onOpenProviders={openProviders('mcp_footer')}
+          onOpenProviders={modelProvidersEnabled ? openProviders('mcp_footer') : undefined}
           onCommunityClick={() => click('mcp_footer', 'community')}
           onDocClick={doc => docLink('mcp_footer', doc)()}
           onReportIssue={() => click('mcp_footer', 'report_issue')}

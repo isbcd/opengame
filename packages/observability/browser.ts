@@ -12,6 +12,7 @@ import {
 } from './sanitize.ts';
 
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
+const FIRST_PARTY_CDN_ORIGIN = 'https://r.open-design.ai';
 // These API families can redirect to presigned storage. Trace headers attached
 // on the first hop travel to the bucket and turn a simple GET into a preflight.
 const storageRoutes = [
@@ -42,6 +43,7 @@ export interface SentryBrowserSdkLike {
   addBreadcrumb: typeof SentryTypes.addBreadcrumb;
   flush: typeof SentryTypes.flush;
   metrics: typeof SentryTypes.metrics;
+  withScope?: typeof SentryTypes.withScope;
 }
 
 export interface InitBrowserObservabilityOptions {
@@ -86,6 +88,7 @@ export interface ObservabilityBreadcrumbInput {
 
 type QueuedOperation =
   | { readonly kind: 'exception'; readonly error: unknown; readonly context: CaptureExceptionContext }
+  | { readonly kind: 'render_crash'; readonly event: SentryTypes.ErrorEvent }
   | {
       readonly kind: 'react_boundary';
       readonly error: Error;
@@ -96,6 +99,8 @@ type QueuedOperation =
   | { readonly kind: 'breadcrumb'; readonly breadcrumb: ObservabilityBreadcrumbInput };
 
 let activeSdk: SentryBrowserSdkLike | null = null;
+let renderCrashClient: ReturnType<typeof SentryTypes.init>;
+let activeMonitorReset: (() => void) | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
 let loadPromise: Promise<boolean> | null = null;
@@ -222,6 +227,8 @@ function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
           ...(op.options.unit ? { unit: op.options.unit } : {}),
           ...(op.options.attributes ? { attributes: op.options.attributes } : {}),
         });
+      } else if (op.kind === 'render_crash') {
+        void sendRenderCrash(op.event);
       } else if (op.kind === 'react_boundary') {
         sdk.setTag('error_boundary', op.boundaryName);
         sdk.captureReactException(op.error, {
@@ -274,7 +281,7 @@ function initializeSdkInstance(
       ...sdk,
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
-        return sdk.init({
+        renderCrashClient = sdk.init({
           ...initOptions,
           beforeSendTransaction(event, hint) {
             if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
@@ -285,15 +292,33 @@ function initializeSdkInstance(
               : event;
           },
         });
+        return renderCrashClient;
       },
     };
+    const previewExcludeUrls: Array<string | RegExp> = config.previewOrigin
+      ? [config.previewOrigin]
+      : [];
+    const resourceErrorTargets: Array<string | RegExp> =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? [window.location.origin, /^\//, FIRST_PARTY_CDN_ORIGIN]
+        : [/^\//, FIRST_PARTY_CDN_ORIGIN];
     const monitor = sentryPlugin({
       sdk: wrappedSdk as unknown as LensSentrySdkLike,
       dsn: config.dsn,
       tracesSampleRate: config.tracesSampleRate,
       tracePropagationTargets: resolveTracePropagationTargets(config),
+      storageRedirectPaths: [PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
       previewOrigin: config.previewOrigin ?? null,
       replay: false,
+      captureHttpErrors: {
+        enabled: true,
+        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+      },
+      captureResourceErrors: {
+        enabled: true,
+        targets: resourceErrorTargets,
+        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+      },
     });
 
     monitor.init({
@@ -311,6 +336,7 @@ function initializeSdkInstance(
     sdk.setTag('embedded', isEmbeddedPresentation() ? 'true' : 'false');
 
     activeSdk = sdk;
+    activeMonitorReset = () => monitor.setConsent('denied');
     removeEarlyBootListeners?.();
     removeEarlyBootListeners = null;
     replayQueuedOperations(sdk);
@@ -321,6 +347,8 @@ function initializeSdkInstance(
     enabled = false;
     activeConfig = null;
     activeSdk = null;
+    renderCrashClient = undefined;
+    activeMonitorReset = null;
     pendingContext = {};
     queuedOperations = [];
     return false;
@@ -415,6 +443,121 @@ export function captureBrowserException(
   } catch {
     return undefined;
   }
+}
+
+function isStudioModule(url: string): boolean {
+  return performance.getEntriesByName(url, 'resource').some(entry => {
+    const { initiatorType, responseStatus } = entry as PerformanceResourceTiming;
+    if (responseStatus && responseStatus !== 200 && responseStatus !== 304) return false;
+    // An ordinary preload also produces a timing entry. Vite uses modulepreload.
+    if (initiatorType === 'link') {
+      return Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]'))
+        .some(link => link.href === url);
+    }
+    // Dynamic imports have no script element. Exclude classic scripts.
+    return initiatorType === 'script' && !Array.from(document.scripts)
+      .some(script => script.src === url && script.type !== 'module');
+  });
+}
+
+// A formatted stack can contain a previous, longer message. Even a matching
+// header cannot distinguish that text from frames. Only use native call sites.
+function nativeCrashSite(error: Error): NodeJS.CallSite | undefined {
+  const readStack = Object.getOwnPropertyDescriptor(new Error(), 'stack')?.get;
+  if (!readStack || Object.getOwnPropertyDescriptor(error, 'stack')?.get !== readStack) return;
+  const previous = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+  if (previous && (!previous.configurable || !('value' in previous))) return;
+  if (Error.prepareStackTrace !== undefined) return;
+
+  let site: NodeJS.CallSite | undefined;
+  function restore() {
+    if (previous) Object.defineProperty(Error, 'prepareStackTrace', previous);
+    else Reflect.deleteProperty(Error, 'prepareStackTrace');
+  }
+  // V8 calls the formatter synchronously, only on the first stack read.
+  // Restore it before delegating to V8's built-in string formatting.
+  const collect = (value: Error, frames: NodeJS.CallSite[]) => {
+    restore();
+    if (value === error) site = frames[0];
+    return readStack.call(value);
+  };
+  Object.defineProperty(Error, 'prepareStackTrace', { configurable: true, value: collect });
+  try {
+    readStack.call(error);
+  } finally {
+    if (Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')?.value === collect) restore();
+  }
+  return site;
+}
+
+const studioCrashFrames = new WeakMap<object, {
+  filename: string; lineno: number; colno: number; in_app: true;
+}>();
+
+/** Read before React logs the error. Only report once componentDidCatch commits. */
+export function rememberStudioCrashFrame(error: unknown): void {
+  try {
+    if (!(error instanceof Error) || studioCrashFrames.has(error)) return;
+    const site = nativeCrashSite(error);
+    if (!site || site.isEval() || site.isNative()) return;
+    const url = site.getFileName();
+    const lineno = site.getLineNumber();
+    const colno = site.getColumnNumber();
+    if (!url || !lineno || !colno || !url.startsWith(location.origin + '/')) return;
+    const match = /^\/editor-assets\/[\w.-]+-([\w-]{8})\.js$/.exec(url.slice(location.origin.length));
+    if (!match || !isStudioModule(url)) return;
+    studioCrashFrames.set(error, { filename: 'studio-' + match[1] + '.js', lineno, colno, in_app: true });
+  } catch {
+    // Unsupported engines, inaccessible stacks and unverified sites stay unknown.
+  }
+}
+
+async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
+  try {
+    const client = renderCrashClient;
+    if (!client) return;
+    // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
+    // Apply Lens consent and quota once, then send only the prepared event
+    // without scope attachments, session updates or consecutive deduplication.
+    const allowed = await client.getOptions().beforeSend?.(event, {});
+    if (allowed && client === renderCrashClient) client.sendEvent(event);
+  } catch {
+    // Reporting must never interrupt recovery or trigger another exception.
+  }
+}
+
+/** Returns the same verified location for local diagnostics, even without a DSN. */
+export function captureStudioRenderCrash(
+  error: unknown,
+  boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary',
+): string {
+  const frame = error && typeof error === 'object' ? studioCrashFrames.get(error) : undefined;
+  const site = frame ? [frame.filename, frame.lineno, frame.colno].join(':') : 'unknown';
+  if (!enabled || !activeConfig) return site;
+  try {
+    const event: SentryTypes.ErrorEvent = {
+      type: undefined,
+      event_id: crypto.randomUUID().replaceAll('-', ''),
+      timestamp: Date.now() / 1000,
+      platform: 'javascript',
+      level: 'error',
+      environment: activeConfig.environment,
+      release: activeConfig.release,
+      tags: { app: resolveBrowserAppName(), app_surface: 'studio-web', error_boundary: boundary },
+      fingerprint: ['StudioRenderError', boundary, site],
+      exception: { values: [{
+        type: 'StudioRenderError',
+        value: boundary,
+        mechanism: { type: 'react', handled: true },
+        ...(frame && { stacktrace: { frames: [frame] } }),
+      }] },
+    };
+    if (activeSdk) void sendRenderCrash(event);
+    else enqueueOperation({ kind: 'render_crash', event });
+  } catch {
+    // Even during lazy initialization, never queue the original exception.
+  }
+  return site;
 }
 
 export function captureReactBoundaryError(
@@ -538,9 +681,12 @@ export async function flushBrowserObservability(timeoutMs = 2000): Promise<boole
 
 export function resetBrowserObservabilityForTests(): void {
   bootEpoch += 1;
+  activeMonitorReset?.();
+  activeMonitorReset = null;
   removeEarlyBootListeners?.();
   removeEarlyBootListeners = null;
   activeSdk = null;
+  renderCrashClient = undefined;
   activeConfig = null;
   enabled = false;
   loadPromise = null;

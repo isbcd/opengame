@@ -9,6 +9,7 @@ import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import {
+  designRoutes,
   designScenarios,
   isDesignScenario,
   type DesignSkillSummary,
@@ -44,6 +45,7 @@ import { DesignModuleDeck } from './DesignModuleDeck';
 import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
 import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
 import { getMotionSignedIn } from '../motion/trackingContext';
@@ -102,7 +104,7 @@ import epicOriArt from '../motion/game/hero-art/ori.webp';
 import epicSeaOfStarsArt from '../motion/game/hero-art/sea-of-stars.webp';
 import epicSilksongArt from '../motion/game/hero-art/silksong.webp';
 import epicZeldaArt from '../motion/game/hero-art/zelda.webp';
-import lunarRef from '../motion/scene-art/apollo-11.jpg';
+import lunarRef from '../motion/scene-art/apollo-11.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
@@ -699,7 +701,7 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
     optionsPatch: { imageScene: 'image-blend' },
     referenceImage: {
       url: lunarRef,
-      filename: 'apollo-11.jpg',
+      filename: 'apollo-11.webp',
       title: 'Astronaut reference',
     },
   }));
@@ -934,6 +936,7 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
       item.kind === 'motion-template'
       || item.kind === 'brand-kit'
       || item.kind === 'skill'
+      || item.kind === 'design-skill'
       || (item.kind === 'asset' && item.modality === 'image')
     );
 
@@ -991,6 +994,7 @@ function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceA
     kind: 'design-skill',
     title: skill.title,
     subtitle: skill.description,
+    previewUrl: designRoutes.catalogSkillCover(skill.id),
     scenario: skill.scenario ?? undefined,
     tags: skill.category ? [skill.category] : undefined,
   };
@@ -1211,6 +1215,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
   status,
   canPlay,
   canDeploy,
+  showSharePlayStats,
   registerGameCover,
   readCoverState,
   onCoverSettled,
@@ -1230,6 +1235,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
   status: GameStatusBadge | null;
   canPlay: boolean;
   canDeploy: boolean;
+  showSharePlayStats: boolean;
   registerGameCover: ReturnType<typeof useGameCoverLookahead>;
   readCoverState: (cover: string) => 'loaded' | 'failed' | undefined;
   onCoverSettled: (cover: string, state: 'loaded' | 'failed') => void;
@@ -1358,7 +1364,7 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
         )}
         <strong>{title}</strong>
         <div className="om-sa-game-tile-play-meta">
-          {isMine && game.shareStats?.status === 'published' ? (
+          {showSharePlayStats && isMine && game.shareStats?.status === 'published' ? (
             <span className="om-sa-game-tile-plays" data-testid="sa-game-tile-live-stats">
               {gameSharePlayCounts(game.shareStats).plays > 0 ? (
                 <>
@@ -1432,7 +1438,7 @@ export function ModeResourceShowcase({
   composerText?: string;
   modeOptions?: ModeComposerOptions;
   playingGameId?: string | null;
-  onChangeModeOptions?: (patch: Partial<ModeComposerOptions>) => void;
+  onChangeModeOptions?: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onToggleAttachment: (item: SuperAgentResourceAttachment) => boolean | void;
   onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
   onDeployGame?: (game: GameCard) => void;
@@ -1478,6 +1484,7 @@ export function ModeResourceShowcase({
   const accountEpoch = useCloudAccountEpoch();
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
@@ -1570,9 +1577,12 @@ export function ModeResourceShowcase({
     // An attached built-in template blocks the money-making option while the hero keeps showing it, so
     // picking the shown mode still applies and drops that template.
     const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
-    if (next === gameTheme && !templateBlocksMode) return;
+    if (next === gameTheme && !templateBlocksMode) {
+      onChangeModeOptions({ gamePlayableAd: next === 'money' });
+      return;
+    }
     // Picking a mode also drops a template from the other batch.
-    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null });
+    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null }, ['gamePlayableAd']);
   };
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1603,7 +1613,6 @@ export function ModeResourceShowcase({
           count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
         })),
         { id: 'ai-technology', label: aiTechnologyIndustry, count: hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined },
-        { id: 'black-friday', label: 'Black Friday collection' },
         { id: 'skills', label: 'Skill library', count: motionSkills.length },
         { id: 'brand-kit', label: 'Brand Kits' },
       ];
@@ -1929,14 +1938,14 @@ export function ModeResourceShowcase({
       if (modeOptions?.designFormat !== 'image') {
         void ensure('design-template');
         void ensure('design-project');
-        if (activeFilter === 'design-skill') void ensure('design-skill');
+        void ensure('design-skill');
       }
     } else if (mode.id === 'website' || mode.id === 'deck' || mode.id === 'research' || mode.id === 'visualization') {
       void ensure('design-template');
       if (mode.id === 'research' || mode.id === 'visualization') {
         void ensure('design-project');
       }
-      if (activeFilter === 'design-skill') void ensure('design-skill');
+      void ensure('design-skill');
     } else if (mode.id === 'game' && (!pagedGames || needsGameCatalog)) {
       void gameApi.catalog().then(res => {
         if (!cancelled && Array.isArray(res?.games)) {
@@ -2346,6 +2355,7 @@ export function ModeResourceShowcase({
           status={status}
           canPlay={canPlayGame}
           canDeploy={canDeployGame}
+          showSharePlayStats={sharePlayStatsEnabled}
           registerGameCover={registerGameCover}
           readCoverState={readCoverState}
           onCoverSettled={rememberCoverState}
@@ -2370,6 +2380,7 @@ export function ModeResourceShowcase({
       locale,
       playingGameId,
       readCoverState,
+      sharePlayStatsEnabled,
       registerGameCover,
       rememberCoverState,
       selectedKeys,
@@ -2398,26 +2409,35 @@ export function ModeResourceShowcase({
     onFocusComposer?.();
   }
 
+  const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
+
   useEffect(() => {
-    if (!active || mode.id === 'game' || mode.id === 'coding') return;
+    if (!active || mode.id === 'game' || mode.id === 'coding' || routeCtx.suppressed) return;
     trackV2ElementViewed(
-      { page: 'studio', area: 'template_library', element: 'open_template' },
-      { viewKey: `mode_resource_showcase:${mode.id}`, studio: normalizeStudio(mode.id) },
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'template_library',
+        element: 'open_template',
+      },
+      { viewKey: `mode_resource_showcase:${mode.id}`, studio: routeCtx.studio },
     );
-  }, [active, mode.id]);
+  }, [active, mode.id, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
 
   function renderGameNews() {
     return (
       <GameCommunityFeed
+        suppressed={!active || routeCtx.suppressed}
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
         onRequireSignIn={() => {
           trackV2ElementClicked({
-            page: 'studio',
+            page: routeCtx.page,
+            scene: 'community',
             area: 'game_community',
             element: 'sign_in',
             hook_id: 'onboarding_signin',
             entry_id: newTrackingId(),
-          }, { studio: 'game' });
+          }, { studio: routeCtx.studio, workType: routeCtx.workType });
           void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
         }}
         games={publishedGameTemplates}
@@ -2536,22 +2556,26 @@ export function ModeResourceShowcase({
     </div>
   );
 
+  const pageLabel = mode.id === 'design'
+    ? (modeOptions?.designFormat === 'image'
+      ? 'Image design'
+      : designScenarios.find(scenario => scenario.id === (modeOptions?.designScenario ?? 'prototype'))?.label ?? mode.label)
+    : mode.id === 'image' ? 'Image design'
+      : mode.id === 'audio' ? 'Create audio'
+        : effectiveHeroMode.label;
+
   return (
     <div className="om-sa-mode-showcase">
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && mode.id !== 'motion' && mode.id !== 'design' && (
-          <div className="om-sa-mode-hero-close">
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button"
-              aria-label={t('Close')}
-              onClick={onClose}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
-          </div>
+        {mode.id !== 'game' && (
+          <nav className="om-workspace-breadcrumb om-breadcrumb om-sa-mode-breadcrumb" aria-label={t('Breadcrumb')}>
+            <Button type="button" variant="plain" className="om-text-link" data-quiet onClick={onClose}>{t('New task')}</Button>
+            <RemixIcon name="arrow-right-s-line" size={14} aria-hidden="true" />
+            <span aria-current="page">{t(pageLabel)}</span>
+          </nav>
         )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>
@@ -2669,7 +2693,7 @@ export function ModeResourceShowcase({
                     aria-pressed={selected}
                     data-active={selected || undefined}
                     onClick={() => {
-                      onChangeModeOptions?.(visualizationOptionsPatch(choice.id));
+                      onChangeModeOptions?.(visualizationOptionsPatch(choice.id), ['vizType']);
                       setActiveFilter(vizTypeToFilter(choice.id));
                     }}
                   >
@@ -2695,7 +2719,7 @@ export function ModeResourceShowcase({
               setActiveFilter('all-image');
             }}
             onSelectScenario={scenario => {
-              onChangeModeOptions?.(designScenarioOptionsPatch(scenario));
+              onChangeModeOptions?.(designScenarioOptionsPatch(scenario), ['designScenario']);
               setActiveFilter(scenario);
             }}
           />
@@ -2820,11 +2844,12 @@ export function ModeResourceShowcase({
                     reportGameClick('game_market', 'category_select', null, optionFilter(categoryKey));
                   } else if (mode.id !== 'game' && activeFilter !== id) {
                     trackV2ElementClicked({
-                      page: 'studio',
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                       area: 'template_library',
                       element: 'filter',
                       option_value: sanitizeSnakeEnum(id) ?? 'other',
-                    }, { studio: normalizeStudio(mode.id) });
+                    }, { studio: routeCtx.studio });
                   }
                   setActiveFilter(id);
                   if (mode.id === 'game' && id !== 'all') {
@@ -2842,7 +2867,7 @@ export function ModeResourceShowcase({
                         onChangeModeOptions?.({ imageScene: id });
                       }
                     } else if (isDesignScenario(id)) {
-                      onChangeModeOptions?.(designScenarioOptionsPatch(id));
+                      onChangeModeOptions?.(designScenarioOptionsPatch(id), ['designScenario']);
                     }
                   } else if (mode.id === 'image') {
                     if (
@@ -2856,9 +2881,9 @@ export function ModeResourceShowcase({
                     }
                   } else if (mode.id === 'audio') {
                     if (id === 'music') {
-                      onChangeModeOptions?.({ audioType: 'music', audioModelId: 'auto' });
+                      onChangeModeOptions?.({ audioType: 'music', audioModelId: 'auto' }, ['audioType']);
                     } else if (id === 'speech') {
-                      onChangeModeOptions?.({ audioType: 'voiceover', audioModelId: 'auto' });
+                      onChangeModeOptions?.({ audioType: 'voiceover', audioModelId: 'auto' }, ['audioType']);
                     }
                   }
                 }}

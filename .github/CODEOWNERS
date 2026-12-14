@@ -11,3 +11,9 @@
 /scripts/install-guide.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /scripts/package-npm.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /integrations/dsh/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+
+# Protect cloud backend services, database migrations, auth/security middleware,
+# server entrypoints, and model gateway adapters while keeping Studio UI (`studio/src/`) open.
+/src/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
+/server.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
+/gateway/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018

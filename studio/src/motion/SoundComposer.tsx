@@ -42,10 +42,9 @@ import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPi
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SoundAdvancedParameters, SoundParameters } from './SoundParameters';
 import {
@@ -215,36 +214,49 @@ export function SoundComposer({
   const studioId = studio.destination.studio.id;
   const v2SoundCtx = { studio: 'motion' as const, workType: 'other' as const };
   const signInGateReportedRef = useRef(false);
+  const signInGateEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
-    const showingAccountSignIn = Boolean(unconfiguredPreferred && preferredProvider?.id === 'account');
-    if (!showingAccountSignIn) { signInGateReportedRef.current = false; return; }
+    const showingAccountSignIn = Boolean(active && !studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && unconfiguredPreferred && preferredProvider?.id === 'account');
+    if (!showingAccountSignIn) {
+      signInGateReportedRef.current = false;
+      signInGateEntryIdRef.current = null;
+      return;
+    }
     if (signInGateReportedRef.current) return;
     signInGateReportedRef.current = true;
-    trackV2ElementViewed(
+    const { entryId } = trackV2ElementViewedWithEntryId(
       {
         page: 'studio',
         scene: 'audio',
         area: 'entitlement_gate',
         element: 'gate',
         hook_id: normalizeHookId('studio_generate'),
+        entry_id: tracking.newTrackingId(),
       },
       v2SoundCtx,
     );
+    signInGateEntryIdRef.current = entryId ?? null;
     tracking.reportEntitlementGateView('creative_studio', 'studio_generate', { ...(studioId ? { studio_id: studioId } : {}), modality: 'audio' });
-  }, [unconfiguredPreferred, preferredProvider?.id, studioId]);
-  const guestModelGuideVisible = Boolean(cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked));
+  }, [active, studio.guestPreview, cloudGuestSubmit, hostedPlanUpgrade, unconfiguredPreferred, preferredProvider?.id, studioId]);
+  const guestModelGuideVisible = Boolean(active && cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked));
+  const guestModelGuideEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!guestModelGuideVisible) return;
-    trackV2ElementViewed(
+    if (!guestModelGuideVisible) {
+      guestModelGuideEntryIdRef.current = null;
+      return;
+    }
+    const { entryId } = trackV2ElementViewedWithEntryId(
       {
         page: 'studio',
         scene: 'audio',
         area: 'entitlement_gate',
         element: 'gate',
         hook_id: normalizeHookId('studio_generate'),
+        entry_id: guestModelGuideEntryIdRef.current ?? tracking.newTrackingId(),
       },
       { ...v2SoundCtx, viewKey: 'sound_guest_model_guide' },
     );
+    guestModelGuideEntryIdRef.current = entryId ?? null;
   }, [guestModelGuideVisible]);
   const previewModel = selected ?? (cloudMediaLocked && !studio.guestPreview ? undefined : preferred);
   const parameters = previewModel ? parameterDrafts[previewModel.id] ?? emptyParameters : emptyParameters;
@@ -730,6 +742,7 @@ export function SoundComposer({
                 selected={preferred}
                 providerHeading={providerHeading}
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
+                suppressCampaign
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
                 onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
@@ -749,6 +762,7 @@ export function SoundComposer({
                       variant="ghost"
                       className="om-button h-auto"
                       onClick={() => {
+                        const entryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
                         trackV2ElementClicked(
                           {
                             page: 'studio',
@@ -756,10 +770,11 @@ export function SoundComposer({
                             area: 'entitlement_gate',
                             element: 'sign_in',
                             hook_id: normalizeHookId('studio_generate'),
+                            entry_id: entryId,
                           },
                           v2SoundCtx,
                         );
-                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId });
                       }}
                     >
                       {t('Sign in with OpenDesign')}
@@ -830,7 +845,7 @@ export function SoundComposer({
                 className="om-button h-auto"
                 onClick={() => {
                   if (preferredProvider!.id === 'account') {
-                    const entryId = tracking.newTrackingId();
+                    const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
                     setPendingAttribution('sign_in', 'studio_generate', entryId, { studioId, modality: 'audio' });
                     trackV2ElementClicked(
                       {
@@ -895,18 +910,6 @@ export function SoundComposer({
             ) : (
               <p className="om-muted" role="status">{t('Configure a provider or sign in to use media models.')}</p>
             )
-          )}
-
-          {accountNotIncluded && (
-            <StudioFreeGateCard
-              pageName="creative_studio"
-              studioId={studioId}
-              modality="audio"
-              testId="sound-studio-free-gate"
-              cloudCheckout={cloudWeb ? { modality: 'audio', userPlan: cloudProvider?.plan } : undefined}
-              iconSize={18}
-              onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-            />
           )}
 
           {!studio.guestPreview && accountBalanceLow && (

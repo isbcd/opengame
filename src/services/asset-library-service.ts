@@ -215,6 +215,8 @@ export interface AssetFileMetadata {
   location?: LibraryFileLocation;
 }
 
+type ResolvedAssetReference = AssetFileMetadata & AssetReference & { modality: AssetModality };
+
 /** An opened library file: the bytes to send (all, or the requested range) and the headers that describe them. */
 export interface OpenedAssetFile {
   metadata: AssetFileMetadata;
@@ -2484,8 +2486,9 @@ export class AssetLibraryService {
   }
 
   /**
-   * Queues the media files of a Shelf project for the library (OPEND-6234): a game's files after an Agent turn, or a
-   * conversation upload in the attachments project. Files whose recorded etag is unchanged are skipped here; each
+   * Queues the media files of a Shelf project for the library (OPEND-6234): a game's files after an Agent turn, a
+   * conversation upload in the attachments project, or what the Agent made in a conversation's outputs project
+   * (OPEND-6755). Files whose recorded etag is unchanged are skipped here; each
    * `shelf_index` job is keyed by the file content, so repeating a call queues nothing new. The caller has already
    * checked that the project belongs to `workspaceId`.
    */
@@ -2494,7 +2497,7 @@ export class AssetLibraryService {
     projectId: string;
     revision: string;
     files: readonly ShelfIndexFile[];
-    source: 'game' | 'upload';
+    source: 'game' | 'upload' | 'generated';
     game?: { id: string; title: string };
   }): Promise<{ queued: number }> {
     const media = input.files.filter((file) => INDEXABLE_MEDIA.test(file.path) && file.size > 0 && file.size <= MAX_ASSET_BYTES);
@@ -2539,8 +2542,8 @@ export class AssetLibraryService {
   async resolveReferences(
     ctx: AuthContext,
     references: readonly AssetReference[],
-  ): Promise<Array<AssetFileMetadata & { modality: AssetModality }>> {
-    const resolved: Array<AssetFileMetadata & { modality: AssetModality }> = [];
+  ): Promise<ResolvedAssetReference[]> {
+    const resolved: ResolvedAssetReference[] = [];
     for (const ref of references) {
       const meta = await this.getAssetVersionMetadata(ctx, ref, { allowTrash: false });
       const assetRows = await this.db
@@ -2551,7 +2554,7 @@ export class AssetLibraryService {
       if (assetRows.length === 0) {
         throw new CloudError('ASSET_NOT_FOUND', 'Referenced asset not found', { status: 404 });
       }
-      resolved.push({ ...meta, modality: assetRows[0].modality });
+      resolved.push({ ...meta, modality: assetRows[0].modality, ...(ref.role ? { role: ref.role } : {}) });
     }
     return resolved;
   }

@@ -46,9 +46,9 @@ it.each([
   }
 });
 
-it('renders Follow-up behavior in General settings defaulting to Steer and persists Queue changes', async () => {
+it('renders Follow-up behavior in General settings defaulting to Queue and persists Steer changes', async () => {
   localStorage.removeItem('hf-studio-ui-preferences');
-  expect(savedFollowUpBehavior()).toBe('steer');
+  expect(savedFollowUpBehavior()).toBe('queue');
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -65,24 +65,24 @@ it('renders Follow-up behavior in General settings defaulting to Steer and persi
     expect(container.textContent).toContain('Follow-ups');
     const trigger = container.querySelector<HTMLElement>('[role="combobox"][aria-label="Follow-up behavior"]')!;
     expect(trigger).toBeTruthy();
-    expect(trigger.textContent).toContain('Steer');
+    expect(trigger.textContent).toContain('Queue');
 
     await act(async () => trigger.click());
-    const queueOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-      el => el.textContent?.includes('Queue'),
+    const steerOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      el => el.textContent?.includes('Steer'),
     )!;
-    expect(queueOption).toBeTruthy();
-    await act(async () => queueOption.click());
+    expect(steerOption).toBeTruthy();
+    await act(async () => steerOption.click());
 
-    expect(savedFollowUpBehavior()).toBe('queue');
-    expect(trigger.textContent).toContain('Queue');
+    expect(savedFollowUpBehavior()).toBe('steer');
+    expect(trigger.textContent).toContain('Steer');
   } finally {
     act(() => root.unmount());
     container.remove();
   }
 });
 
-it('defaults Follow-up behavior to Queue in cloud-diskless mode while honoring an explicit Steer override', () => {
+it('defaults Follow-up behavior to Queue across local and cloud modes while honoring an explicit Steer override', () => {
   localStorage.removeItem('hf-studio-ui-preferences');
   setCachedCloudDisklessMode(true);
   expect(savedFollowUpBehavior()).toBe('queue');
@@ -92,7 +92,7 @@ it('defaults Follow-up behavior to Queue in cloud-diskless mode while honoring a
 
   localStorage.removeItem('hf-studio-ui-preferences');
   setCachedCloudDisklessMode(false);
-  expect(savedFollowUpBehavior()).toBe('steer');
+  expect(savedFollowUpBehavior()).toBe('queue');
 });
 
 it('renders Auto-generate multimodal assets toggle in General settings defaulting to ON and syncs updates with backend', async () => {

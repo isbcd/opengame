@@ -8,10 +8,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
+import sharp from 'sharp';
+import { analyzeImageFrame, forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
 import { GAME_RECEIPT_CONFLICT, type GameReceiptRecord, type GameStore, type StoredGameRecord } from '../src/contracts/game-store.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
-import { designProjectsFor } from '../design-projects.ts';
+import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
+import { shelfDesignFiles } from '../gateway/cloud/shelf/design-files.ts';
 import { createCloudGameTools, type CloudGameToolCall, type CloudGameTools } from '../gateway/cloud/game-tools.ts';
 import { checkPilotDelivery } from '../gateway/cloud/pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from '../gateway/cloud/pilot/sessions.ts';
@@ -63,6 +65,7 @@ function gameCall(gameId: string, name: string, args: Record<string, unknown>, r
 function fakeShelf() {
   const { ShelfError } = loadShelfSdk();
   const projects = new Map<string, Array<Map<string, Buffer>>>();
+  const commitRequests = new Map<string, { revision: string; files: [] }>();
   const revisionWaits: Array<{ atLeast?: string; waitMs?: number }> = [];
   let commits = 0;
   const revisionsOf = (projectId: string) => {
@@ -106,6 +109,29 @@ function fakeShelf() {
       const body = files.get(input.path);
       return body ? { path: input.path, size: body.length, etag: `${revision}:${input.path}` } : null;
     },
+    async commit(input: {
+      projectId: string;
+      requestId: string;
+      baseRevision?: string;
+      puts?: Array<{ path: string; body: Uint8Array | string }>;
+      deletes?: string[];
+    }) {
+      const seen = commitRequests.get(input.requestId);
+      if (seen) return seen;
+      const revisions = revisionsOf(input.projectId);
+      const current = at(input.projectId);
+      if (input.baseRevision !== undefined && current.revision !== input.baseRevision) {
+        throw new ShelfError('conflict', `baseRevision ${input.baseRevision} !== ${current.revision}`, { status: 409 });
+      }
+      const next = new Map(current.files);
+      for (const del of input.deletes ?? []) next.delete(del);
+      for (const file of input.puts ?? []) next.set(file.path, Buffer.from(file.body));
+      revisions.push(next);
+      commits += 1;
+      const result = { revision: `r${revisions.length}`, files: [] as [] };
+      commitRequests.set(input.requestId, result);
+      return result;
+    },
   } as unknown as ShelfClient;
   /** What the Agent's sandbox does through Pilot: a new revision with these files. */
   const commit = (projectId: string, files: Record<string, string | Buffer>) => {
@@ -114,7 +140,7 @@ function fakeShelf() {
     commits += 1;
     return `r${revisions.length}`;
   };
-  return { client, commit, revisionWaits, commits: () => commits };
+  return { client, commit, revisionWaits, commits: () => commits, snapshot: at };
 }
 
 /** A canvas game whose square moves right while `d` is held. */
@@ -147,8 +173,8 @@ function pngHeader(width: number, height: number) {
   return bytes;
 }
 
-/** A complete PNG filled with one color, like a screenshot taken before the game paints. */
-function solidPng(width: number, height: number) {
+/** A complete PNG built from a per-row RGB pixel painter. */
+function buildPng(width: number, height: number, paintRow: (row: Buffer, y: number) => void) {
   const chunk = (type: string, data: Buffer) => {
     const head = Buffer.alloc(8);
     head.writeUInt32BE(data.length, 0);
@@ -167,14 +193,35 @@ function solidPng(width: number, height: number) {
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
-  const row = Buffer.alloc(1 + width * 3); // filter 0, black pixels
-  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    paintRow(raw.subarray(y * stride + 1, (y + 1) * stride), y);
+  }
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk('IHDR', ihdr),
     chunk('IDAT', deflateSync(raw)),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+/** A complete PNG filled with one color, like a screenshot taken before the game paints. */
+function solidPng(width: number, height: number) {
+  return buildPng(width, height, () => {});
+}
+
+/** A complete two-tone PNG representing a rendered non-blank game frame. */
+function scenePng(width: number, height: number) {
+  const splitY = Math.max(1, Math.floor(height / 2));
+  return buildPng(width, height, (row, y) => {
+    const [r, g, b] = y < splitY ? [24, 48, 96] : [240, 180, 60];
+    for (let x = 0; x < row.length; x += 3) {
+      row[x] = r;
+      row[x + 1] = g;
+      row[x + 2] = b;
+    }
+  });
 }
 
 const status = (expected: number, code?: string) => (error: unknown) => {
@@ -406,10 +453,61 @@ describe('cloud game tools', () => {
   });
 
   test('acts only on games the conversation mounts, and writes only the writable ones (OPEND-6489)', async () => {
-    await assert.rejects(tools.callGameTool(claims(), gameCall('not-mounted', 'openmotion_game_get', {}, r2)),
-      status(403, 'project_not_mounted'));
-    await assert.rejects(tools.callGameTool(claims({ chatId: 'chat-without-projects' }), call('openmotion_game_get', {}, r2)),
-      status(403, 'project_not_mounted'));
+    await assert.rejects(
+      tools.callGameTool(claims(), gameCall('not-mounted', 'openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /opendesign_project_read\(action="list", studio="game"\)/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: 'chat-without-projects' }), call('openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /0 game projects are currently mounted/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: 'chat-without-projects' }), gameCall('_outputs', 'openmotion_game_validate', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      tools.getDesign(claims({ chatId: 'chat-without-projects' }), '_outputs'),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="design"/);
+        return true;
+      },
+    );
+    const { superAgentConversations } = await import('../gateway/super-agent.ts');
+    const convs = superAgentConversations(await storeFor(OWNER));
+    const outputsChat = await convs.create({ title: 'Generic Entry' });
+    await convs.update(outputsChat.id, { title: 'Generic Entry' });
+    const rawChat = await convs.get(outputsChat.id);
+    rawChat.remote = { outputsShelfProjectId: 'shelf-outputs-proj-99' };
+    await writeFile(
+      path.join((await storeFor(OWNER)).directory, 'super-agent', 'chats', `${outputsChat.id}.json`),
+      JSON.stringify(rawChat, null, 2),
+      'utf8',
+    );
+    await assert.rejects(
+      tools.callGameTool(claims({ chatId: outputsChat.id }), gameCall('shelf-outputs-proj-99', 'openmotion_game_get', {}, r2)),
+      (error: unknown) => {
+        status(403, 'project_not_mounted')(error);
+        assert.match((error as Error).message, /conversation outputs folder \(_outputs\)/);
+        assert.match((error as Error).message, /opendesign_project_write\(action="create", studio="game"/);
+        return true;
+      },
+    );
     const refChat = 'chat-with-reference';
     await projects.forOwner(OWNER).add(refChat, { studio: 'game', projectId: gameId, shelfProjectId: projectId, access: 'ro' });
     const read = await tools.callGameTool(claims({ chatId: refChat }), call('openmotion_game_get', {}, r2)) as any;
@@ -472,6 +570,127 @@ describe('cloud game tools', () => {
     // The new game is the conversation's own: its tools may write it.
     const ready = await creator.callGameTool(claims({ chatId }), gameCall(created.projectId, 'openmotion_game_set_status', { status: 'ready' }, 'r1')) as any;
     assert.equal(ready.status, 'ready');
+  });
+
+  test('Pilot mounts a blank first Shelf revision for solo games unless runtimeKits opts in, and installs runtime kits directly onto Shelf', async () => {
+    const mounted: string[] = [];
+    const creator = createCloudGameTools({
+      storeFor, shelf: shelf.client, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
+      mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> => {
+        mounted.push(project.shelfProjectId!);
+        return { name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true };
+      },
+    });
+    for (const genre of ['casual', 'racing'] as const) {
+      const fields = genre === 'racing'
+        ? { prompt: 'Build a 3D racing game', genre, style: '3d' as const }
+        : { prompt: 'Catch coins for 30 seconds in portrait', genre, orientation: 'portrait' as const };
+      const created = await creator.createGame(claims({ chatId: `blank-${genre}` }), { action: 'create', requestId: genre, fields });
+      const { files } = shelf.snapshot(mounted.at(-1)!, 'r1');
+      assert.equal(created.mount.writable, true);
+      assert.deepEqual([...files.keys()], ['index.html']);
+      assert.doesNotMatch(files.get('index.html')!.toString(), /<script|<canvas/i);
+    }
+
+    // Explicit create-time runtimeKits copies vendor/* directly into Shelf rev 1.
+    const created3d = await creator.createGame(claims({ chatId: 'opt-in-3d' }), {
+      action: 'create',
+      requestId: 'opt-in-3d',
+      fields: { prompt: 'Build a 3D racing game', genre: 'racing', style: '3d', runtimeKits: ['three-3d'] },
+    });
+    const shelf3dId = mounted.at(-1)!;
+    const rev1Files = shelf.snapshot(shelf3dId, 'r1').files;
+    assert.equal(rev1Files.has('vendor/three.module.min.js'), true);
+    assert.equal(rev1Files.has('vendor/HumanoidRigController.js'), true);
+
+    // Post-create server-side install commits runtime kits to Shelf without echoing raw source bytes.
+    const installRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input', 'safe-audio'] },
+      write: true,
+      revisions: { single: 'r1' },
+    }) as Record<string, any>;
+    assert.equal(installRes.projectId, created3d.projectId);
+    assert.equal(installRes.catalogId, 'game-kit:one-hand-input');
+    assert.deepEqual(installRes.kitIds, ['one-hand-input', 'safe-audio']);
+    assert.deepEqual(installRes.installed, ['kits/OneHandInput.js', 'kits/SafeAudioKit.js']);
+    assert.equal(installRes.revision, 'r2');
+    assert.doesNotMatch(JSON.stringify(installRes), /OneHandInput\s*\{|SafeAudioKit\s*\{|createDynamicsCompressor/);
+    const rev2Files = shelf.snapshot(shelf3dId, 'r2').files;
+    assert.match(rev2Files.get('kits/OneHandInput.js')!.toString(), /export class OneHandInput/);
+    assert.match(rev2Files.get('kits/SafeAudioKit.js')!.toString(), /export class SafeAudioKit/);
+    // Delivery metadata advances to r2 while preserving the immutable creation pin r1.
+    const games = gameProjectsFor((await storeFor(OWNER)).directory);
+    const gameAfterRev2 = await games.get(created3d.projectId);
+    assert.equal(gameAfterRev2.deliveredShelfRevision, 'r2');
+    assert.equal(gameAfterRev2.shelfRevision, 'r1');
+
+    // A second install pinned to the stale r1 revision fails fast with 409 revision_conflict instead of losing r2 kits.
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['playable-shell'] },
+        write: true,
+        revisions: { single: 'r1' },
+      }),
+      (err: any) => err?.status === 409 && err?.code === 'revision_conflict',
+    );
+
+    // Chaining a second install with expectedRevision='r2' (even before header updates) commits r3 preserving all kits.
+    const chainedRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['playable-shell'], expectedRevision: 'r2' },
+      write: true,
+      revisions: { single: 'r1' },
+    }) as Record<string, any>;
+    assert.deepEqual(chainedRes.installed, ['kits/PlayableShell.js']);
+    assert.equal(chainedRes.revision, 'r3');
+    const rev3Files = shelf.snapshot(shelf3dId, 'r3').files;
+    assert.equal(rev3Files.has('kits/OneHandInput.js'), true);
+    assert.equal(rev3Files.has('kits/SafeAudioKit.js'), true);
+    assert.equal(rev3Files.has('kits/PlayableShell.js'), true);
+    assert.equal((await games.get(created3d.projectId)).deliveredShelfRevision, 'r3');
+
+    // Re-installing at the new revision is idempotent (no new Shelf commit).
+    const repeatRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input'] },
+      write: true,
+      revisions: { single: 'r3' },
+    }) as Record<string, any>;
+    assert.deepEqual(repeatRes.installed, []);
+    assert.deepEqual(repeatRes.skipped, ['kits/OneHandInput.js']);
+    assert.equal(repeatRes.revision, 'r3');
+
+    // Locally modified kit file fails with 409 instead of clobbering author edits.
+    const r4 = shelf.commit(shelf3dId, { 'index.html': rev3Files.get('index.html')!, 'kits/OneHandInput.js': '// customized by author' });
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['one-hand-input'] },
+        write: true,
+        revisions: { single: r4 },
+      }),
+      (err: any) => err?.status === 409 && err?.code === 'RUNTIME_KIT_CONFLICT',
+    );
+
+    // Read-only mounted conversation cannot install runtime kits onto the game.
+    await projects.forOwner(OWNER).add('chat-ro-kit', { studio: 'game', projectId: created3d.projectId, shelfProjectId: shelf3dId, access: 'ro' });
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'chat-ro-kit' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['playable-shell'] },
+        write: true,
+        revisions: { single: r4 },
+      }),
+      (err: any) => err?.status === 403 && err?.code === 'project_read_only',
+    );
   });
 
   test('create allows at most one new game per turn across different requestIds, preserves same-requestId replay, and allows next turn / duplicate / design (OPEND-6677)', async () => {
@@ -819,7 +1038,7 @@ describe('cloud game tools', () => {
       });
       const turn = claims({ chatId: 'chat-post-shelf-fail', turnId: 'og-turn:post-shelf-fail:1' });
 
-      // Attempt 1 (3D landscape brief -> includes vendor/ files) creates its Shelf project, then fails before games.complete commits.
+      // Attempt 1 (3D landscape brief with explicit runtimeKits -> includes vendor/ files) creates its Shelf project, then fails before games.complete commits.
       await assert.rejects(
         creator.createGame(turn, {
           action: 'create',
@@ -829,6 +1048,7 @@ describe('cloud game tools', () => {
             title: 'Crystal 3D Arena',
             style: '3d',
             orientation: 'landscape',
+            runtimeKits: ['three-3d'],
           },
         }),
         /Simulated DB commit failure after Shelf createProject/,
@@ -876,6 +1096,7 @@ describe('cloud game tools', () => {
           title: 'Crystal 3D Arena',
           style: '3d',
           orientation: 'landscape',
+          runtimeKits: ['three-3d'],
         },
       });
       assert.equal(replayFirst.projectId, takeover.projectId);
@@ -1240,23 +1461,26 @@ describe('cloud game tools', () => {
     await assert.rejects(capture(r2), status(404, 'GAME_COVER_NOT_FOUND'));
     const notImage = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': 'not an image' });
     await assert.rejects(capture(notImage), status(400, 'GAME_COVER_INVALID'));
-    const tooSmall = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(320, 180) });
+    const truncatedHeaderOnly = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(1280, 720) });
+    await assert.rejects(capture(truncatedHeaderOnly), status(400, 'GAME_COVER_INVALID'));
+    const tooSmall = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': scenePng(320, 180) });
     await assert.rejects(capture(tooSmall), status(400, 'GAME_COVER_INVALID'));
     const blank = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': solidPng(1280, 720) });
     await assert.rejects(capture(blank), status(422, 'GAME_BLANK_SCREEN'));
     assert.equal(await coverOf(), before, 'a rejected cover leaves the game unchanged');
 
     // The cover is checked at the revision the call names, not at a later one (OPEND-6489).
-    const pinnedTooSmall = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(320, 180) });
-    shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(1280, 720) });
+    const pinnedTooSmall = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': scenePng(320, 180) });
+    shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': scenePng(1280, 720) });
     await assert.rejects(capture(pinnedTooSmall), status(400, 'GAME_COVER_INVALID'));
     assert.equal(await coverOf(), before);
-    const pinnedGood = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(1280, 720) });
+    const pinnedGood = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': scenePng(1280, 720) });
     shelf.commit(projectId, { 'index.html': playableHtml });
     const pinned = await capture(pinnedGood) as { cover: string };
     assert.equal(pinned.cover, 'assets/cover.png');
 
-    const saved = shelf.commit(projectId, { 'index.html': playableHtml, 'main.js': playableMain, 'assets/cover.png': pngHeader(1280, 720) });
+    const validCoverBytes = scenePng(1280, 720);
+    const saved = shelf.commit(projectId, { 'index.html': playableHtml, 'main.js': playableMain, 'assets/cover.png': validCoverBytes });
     const commits = shelf.commits();
     const coverUrlBefore = (await games.get(gameId)).cover;
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -1269,7 +1493,7 @@ describe('cloud game tools', () => {
     assert.equal(await coverOf(), 'assets/cover.png');
     const served = await games.staticFile(gameId, 'assets/cover.png');
     assert.equal(served.mime, 'image/png');
-    assert.deepEqual(served.data, pngHeader(1280, 720));
+    assert.deepEqual(served.data, validCoverBytes);
     assert.equal(shelf.commits(), commits, 'the tool never writes Shelf');
     assert.deepEqual(await readdir(snapshotDir), [], 'no snapshot is made');
   });
@@ -1277,10 +1501,10 @@ describe('cloud game tools', () => {
   test('validate records selfTestReport + 1–3 gameplayScreenshots, enforces write access, and ignores cover/screenshot churn on delivery', async () => {
     const store = await storeFor(OWNER);
     const games = gameProjectsFor(store.directory);
-    const shot1 = pngHeader(800, 450);
-    const shot2 = pngHeader(800, 450);
-    const shot3 = pngHeader(800, 450);
-    const shot4 = pngHeader(800, 450);
+    const shot1 = scenePng(800, 450);
+    const shot2 = scenePng(800, 450);
+    const shot3 = scenePng(800, 450);
+    const shot4 = scenePng(800, 450);
 
     const revWithShots = shelf.commit(projectId, {
       'index.html': playableHtml,
@@ -1447,7 +1671,7 @@ describe('cloud game tools', () => {
     assert.equal((await games.get(gameId)).selfTestVerification?.outcome, 'verified');
 
     // Follow-up commit adding cover + another playtest screenshot does NOT invalidate selfTestVerification!
-    casFiles.set('assets/cover.png', pngHeader(1280, 720));
+    casFiles.set('assets/cover.png', scenePng(1280, 720));
     casFiles.set('assets/playtest-shot-2.png', shot2);
     casRev = 'cas-2';
     assert.equal(await checkPilotDelivery({ gameId, games, shelf: casShelf, revision: 'cas-2' }), 'delivered');
@@ -1466,6 +1690,118 @@ describe('cloud game tools', () => {
     assert.equal((await games.get(gameId)).selfTestVerification?.outcome, 'unverified_missing');
   });
 
+  test('blank-screen detection rejects solid JPEG/WebP/GIF/AVIF screenshots, corrupt payloads, and non-PNG blank covers', async () => {
+    const makeSolid = (fmt: 'jpeg' | 'webp' | 'gif' | 'avif', bg: { r: number; g: number; b: number }, width = 320, height = 180) =>
+      sharp({ create: { width, height, channels: 3, background: bg } })[fmt]().toBuffer();
+
+    const makeScene = async (fmt: 'jpeg' | 'webp', width = 320, height = 180) => {
+      const raw = Buffer.alloc(width * height * 3);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const offset = (y * width + x) * 3;
+          const stripe = (Math.floor(x / 32) + Math.floor(y / 32)) % 2 === 0;
+          raw[offset] = stripe ? 32 : 220;
+          raw[offset + 1] = stripe ? 64 : 140;
+          raw[offset + 2] = stripe ? 180 : 40;
+        }
+      }
+      return sharp(raw, { raw: { width, height, channels: 3 } })[fmt]().toBuffer();
+    };
+
+    const [blankJpg, blankWebpNavy, blankGif, blankAvif, blankCoverJpg, validJpg, validWebp, largeBlankJpg, largeValidWebp] = await Promise.all([
+      makeSolid('jpeg', { r: 0, g: 0, b: 0 }),
+      // Dark navy WebP triggers lossy chroma dithering (+/-2 per channel) that exact RGBA matching misses.
+      makeSolid('webp', { r: 26, g: 27, b: 38 }),
+      makeSolid('gif', { r: 255, g: 255, b: 255 }),
+      makeSolid('avif', { r: 17, g: 85, b: 153 }),
+      makeSolid('jpeg', { r: 12, g: 16, b: 24 }, 1280, 720),
+      makeScene('jpeg'),
+      makeScene('webp'),
+      makeSolid('jpeg', { r: 0, g: 0, b: 0 }, 1600, 900),
+      makeScene('webp', 1600, 900),
+    ]);
+
+    // Verify bounded downscale path on >1024px images directly.
+    assert.equal((await analyzeImageFrame(largeBlankJpg))?.isBlank, true);
+    assert.equal((await analyzeImageFrame(largeValidWebp))?.isBlank, false);
+
+    for (const [shotName, payload] of [
+      ['assets/playtest-blank.jpg', blankJpg],
+      ['assets/playtest-blank.webp', blankWebpNavy],
+      ['assets/playtest-blank.gif', blankGif],
+      ['assets/playtest-blank.avif', blankAvif],
+    ] as const) {
+      const rev = shelf.commit(projectId, {
+        'index.html': playableHtml,
+        'main.js': playableMain,
+        [shotName]: payload,
+      });
+      await assert.rejects(
+        tools.callGameTool(claims(), {
+          ...call('openmotion_game_validate', {
+            id: gameId,
+            selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }], screenshotPath: shotName },
+          }, rev),
+          write: true,
+        }),
+        status(422, 'GAME_BLANK_SCREEN'),
+        `${shotName} must be rejected as blank`,
+      );
+    }
+
+    // Corrupt non-image payload and bare-IHDR truncated PNG screenshots are rejected with GAME_SCREENSHOT_INVALID.
+    const revCorrupt = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/playtest-corrupt.jpg': Buffer.from('not a real image'),
+      'assets/playtest-truncated.png': pngHeader(800, 450),
+    });
+    for (const invalidShot of ['assets/playtest-corrupt.jpg', 'assets/playtest-truncated.png']) {
+      await assert.rejects(
+        tools.callGameTool(claims(), {
+          ...call('openmotion_game_validate', {
+            id: gameId,
+            selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }], screenshotPath: invalidShot },
+          }, revCorrupt),
+          write: true,
+        }),
+        status(400, 'GAME_SCREENSHOT_INVALID'),
+      );
+    }
+
+    // A monochrome JPEG saved at assets/cover.png is caught by capture_cover's blank-screen check.
+    const revBlankCoverJpg = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/cover.png': blankCoverJpg,
+    });
+    await assert.rejects(
+      tools.callGameTool(claims(), call('openmotion_game_capture_cover', { id: gameId }, revBlankCoverJpg)),
+      status(422, 'GAME_BLANK_SCREEN'),
+    );
+
+    // Real non-blank JPEG and WebP gameplay screenshots pass validation and persist cleanly.
+    const revValidNonPng = shelf.commit(projectId, {
+      'index.html': playableHtml,
+      'main.js': playableMain,
+      'assets/playtest-shot-1.jpg': validJpg,
+      'assets/playtest-shot-2.webp': validWebp,
+    });
+    const accepted = await kernelCall('opendesign_verify', {
+      verifier: 'validate',
+      params: {
+        selfTestReport: {
+          outcome: 'verified',
+          checks: [{ name: 'boot', pass: true }],
+          screenshotPaths: ['assets/playtest-shot-1.jpg', 'assets/playtest-shot-2.webp'],
+        },
+      },
+    }, revValidNonPng);
+    assert.equal(accepted.passed, true);
+    assert.equal(accepted.selfTestVerification.outcome, 'verified');
+    assert.deepEqual(accepted.gameplayScreenshots, ['assets/playtest-shot-1.jpg', 'assets/playtest-shot-2.webp']);
+  });
+
   test('listGames, getGameVersions, getDesign, and indexGameAssets honor conversation mount isolation and real Shelf indexing', async () => {
     const isolatedChatId = '00000000-0000-4000-8000-0000000000c9';
     const isolatedClaims = () => ({ ...claims(), chatId: isolatedChatId });
@@ -1473,7 +1809,7 @@ describe('cloud game tools', () => {
     const games = gameProjectsFor(store.directory);
     const { game } = await games.create({ prompt: 'Arcade Runner', multiplayer: false });
     const shelfProjectId = (await games.getShelfBinding(game.id))!;
-    const heroPng = pngHeader(64, 64);
+    const heroPng = scenePng(64, 64);
     const rev = shelf.commit(shelfProjectId, {
       'index.html': '<!doctype html><html><body></body></html>',
       'assets/hero.png': heroPng,
@@ -1549,6 +1885,151 @@ describe('cloud game tools', () => {
     } finally {
       setLibraryAccess(store.directory, undefined);
     }
+  });
+
+  test('applyDesignSystem writes DESIGN.md + tokens.css + link directly to Cloud Shelf without clobbering user HTML', async () => {
+    const applyChatId = '00000000-0000-4000-8000-0000000000ca';
+    const applyClaims = () => ({ ...claims(), chatId: applyChatId });
+    const store = await storeFor(OWNER);
+    const designs = designProjectsFor(store.directory);
+    designs.setStores({
+      records: diskDesignRecords(path.join(store.directory, 'design')),
+      files: shelfDesignFiles({ client: shelf.client, ownerKey: 'test-cloud-owner' }),
+      local: false,
+    });
+
+    const design = await designs.create({
+      title: 'Cloud Shelf Slide Deck',
+      scenario: 'deck',
+      requestId: 'req-design-apply-shelf-test',
+    });
+    const designShelfId = (await designs.shelfProject(design.id))!;
+    assert.ok(designShelfId, 'cloud design project must be backed by Shelf');
+    await projects.forOwner(OWNER).add(applyChatId, {
+      studio: 'design',
+      projectId: design.id,
+      shelfProjectId: designShelfId,
+      access: 'rw',
+    });
+
+    // Apply a catalog Design System directly onto the Shelf-backed Design project without clobbering user HTML.
+    const customHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Custom Deck</title></head><body><section class="slide active"><h1>Custom Slide Copy</h1></section><script>window.__kept = true;</script></body></html>';
+    const revEdited = shelf.commit(designShelfId, { 'index.html': customHtml });
+    const appliedStripe = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'stripe',
+      requestId: 'req-apply-stripe',
+      revisions: { byProject: { [designShelfId]: revEdited } },
+    });
+    assert.equal(appliedStripe.studio, 'design');
+    assert.equal(appliedStripe.projectId, design.id);
+    assert.equal(appliedStripe.designSystemId, 'stripe');
+    assert.equal(appliedStripe.linkedEntry, 'index.html');
+    assert.deepEqual(appliedStripe.files.sort(), ['DESIGN.md', 'index.html', 'tokens.css']);
+    assert.notEqual(appliedStripe.revision, revEdited);
+    assert.equal('tokensCss' in appliedStripe, false);
+    assert.equal('designMd' in appliedStripe, false);
+
+    const stripeTokensRead = await shelf.client.read({ projectId: designShelfId, path: 'tokens.css', revision: appliedStripe.revision });
+    const stripeMdRead = await shelf.client.read({ projectId: designShelfId, path: 'DESIGN.md', revision: appliedStripe.revision });
+    const linkedHtmlRead = await shelf.client.read({ projectId: designShelfId, path: 'index.html', revision: appliedStripe.revision });
+    assert.equal(stripeTokensRead.status, 'ok');
+    assert.equal(stripeMdRead.status, 'ok');
+    assert.equal(linkedHtmlRead.status, 'ok');
+    assert.ok(Buffer.from(stripeTokensRead.body).toString('utf8').includes('--'));
+    assert.ok(Buffer.from(stripeMdRead.body).toString('utf8').length > 50);
+    const linkedHtmlText = Buffer.from(linkedHtmlRead.body).toString('utf8');
+    assert.ok(linkedHtmlText.includes('<link rel="stylesheet" href="./tokens.css" />'));
+    assert.ok(linkedHtmlText.includes('Custom Slide Copy'));
+    assert.ok(linkedHtmlText.includes('window.__kept = true;'));
+
+    const refreshedDesign = await designs.get(design.id);
+    assert.equal(refreshedDesign.designSystemId, 'stripe');
+    assert.equal(refreshedDesign.versionLabel, 'v2');
+
+    // Switching to a second design system updates DESIGN.md + tokens.css without duplicating the stylesheet link.
+    const appliedApple = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'apple',
+      requestId: 'req-apply-apple',
+      revisions: { byProject: { [designShelfId]: appliedStripe.revision } },
+    });
+    assert.equal(appliedApple.designSystemId, 'apple');
+    assert.deepEqual(appliedApple.files.sort(), ['DESIGN.md', 'tokens.css']);
+    const appleHtmlRead = await shelf.client.read({ projectId: designShelfId, path: 'index.html', revision: appliedApple.revision });
+    assert.equal(appleHtmlRead.status, 'ok');
+    const appleHtmlText = Buffer.from(appleHtmlRead.body).toString('utf8');
+    assert.equal((appleHtmlText.match(/tokens\.css/g) ?? []).length, 1);
+    assert.ok(appleHtmlText.includes('Custom Slide Copy'));
+    assert.equal((await designs.get(design.id)).designSystemId, 'apple');
+
+    // Explicit expectedRevision guards against stale writes both without a Shelf header and when it disagrees with the header.
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'stripe',
+        requestId: 'req-apply-stale-no-header',
+        expectedRevision: revEdited,
+        revisions: {},
+      }),
+      status(409, 'VERSION_CONFLICT'),
+    );
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'stripe',
+        requestId: 'req-apply-disagree-header',
+        expectedRevision: revEdited,
+        revisions: { byProject: { [designShelfId]: appliedApple.revision } },
+      }),
+      status(409, 'VERSION_CONFLICT'),
+    );
+    assert.equal((await designs.get(design.id)).designSystemId, 'apple');
+
+    // Matching explicit expectedRevision succeeds even when no Shelf header revision is provided.
+    const appliedWithExplicitRev = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'stripe',
+      requestId: 'req-apply-explicit-match',
+      expectedRevision: appliedApple.revision,
+      revisions: {},
+    });
+    assert.equal(appliedWithExplicitRev.designSystemId, 'stripe');
+    assert.notEqual(appliedWithExplicitRev.revision, appliedApple.revision);
+    assert.equal((await designs.get(design.id)).designSystemId, 'stripe');
+
+    // Unmounted, read-only, and unknown design system calls fail cleanly.
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: 'unmounted-design',
+        designSystemId: 'stripe',
+        revisions: {},
+      }),
+      status(403, 'project_not_mounted'),
+    );
+    const roDesign = await designs.create({
+      title: 'Read Only Ref',
+      scenario: 'prototype',
+      requestId: 'req-design-ro-test',
+    });
+    const roShelfId = (await designs.shelfProject(roDesign.id))!;
+    await projects.forOwner(OWNER).add(applyChatId, { studio: 'design', projectId: roDesign.id, shelfProjectId: roShelfId, access: 'ro' });
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: roDesign.id,
+        designSystemId: 'stripe',
+        revisions: {},
+      }),
+      status(403, 'project_read_only'),
+    );
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'nonexistent-system-999',
+        revisions: { byProject: { [designShelfId]: appliedApple.revision } },
+      }),
+      (error: Error & { status?: number }) => error.status === 404,
+    );
   });
 });
 
@@ -1751,7 +2232,7 @@ test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, 
         replicaA.createGame(turn3, {
           action: 'create',
           requestId: 'pg-post-shelf-1',
-          fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+          fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape', runtimeKits: ['three-3d'] },
         }),
         /Simulated PG commit failure after Shelf createProject/,
       );
@@ -1786,7 +2267,7 @@ test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, 
       const replayTurn3First = await replicaA.createGame(turn3, {
         action: 'create',
         requestId: 'pg-post-shelf-1',
-        fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+        fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape', runtimeKits: ['three-3d'] },
       });
       assert.equal(replayTurn3First.projectId, turn3Takeover.projectId);
       assert.equal(replayTurn3First.alreadyExists, undefined);

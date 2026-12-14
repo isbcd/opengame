@@ -2,7 +2,7 @@
 
 # Procedural Animation — Non-Humanoid Branch (Three.js)
 
-**Scope:** Optional specialty guide for non-humanoid procedural rigs (dragons, quadrupeds, snakes, spiders, fish, slimes, drones, mechs). Build the creature as a **hierarchy of pivoted Three.js groups** and drive motion analytically in code. (For articulated humanoids, use Mixamo rigging + `vendor/HumanoidRigController.js` per `section="start"` routing.)
+**Scope:** Optional specialty guide for non-humanoid procedural rigs (dragons, quadrupeds, snakes, spiders, fish, slimes, drones, mechs). Build the creature as a **hierarchy of pivoted Three.js groups** and drive motion analytically in code. (For articulated humanoids, use Mixamo rigging + `vendor/HumanoidRigController.js` per `SKILL.md` and `references/game-3d-animation.md`.)
 
 ## 1. Hierarchy & Optional Soft-Body Skinning
 
@@ -36,5 +36,5 @@ Idle for any creature: subtle breathing (`±2–4°`, ~4 s cycle), slow head swa
 
 ## 3. Visual QC & Rigged Non-Humanoid GLBs
 
-- Verify motion in headless browser playtest using `{ type: "burst", count: 4, intervalMs: 110, label: "gait" }` (or non-uniform phase samples `0.0, 0.23, 0.41, 0.68, 0.87` so captures do not alias the period) to confirm phases differ and joints stay connected.
-- If a rigged non-humanoid `.glb` is supplied or generated, inspect it with `scripts/game-glb-inspect.mjs` and drive it with `GLTFLoader` + `AnimationMixer` like any rigged GLB.
+- Verify motion in sandbox headless Chromium across spaced timestamps or non-uniform phase samples (`0.0, 0.23, 0.41, 0.68, 0.87` so captures do not alias the period; within the 3 diagnostic JPEG cap) to confirm phases differ and joints stay connected.
+- If a rigged non-humanoid `.glb` is supplied or generated, inspect its bounds, pivot, bones, and clips via generation/catalog metadata or a quick Node GLB check, and drive it with `GLTFLoader` + `AnimationMixer` like any rigged GLB.

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CHAT_SAVE_CONFLICT, CHAT_TURN_HELD_ELSEWHERE, type StoredChat } from '../../src/contracts/agent-conversations.ts';
 import { createPgConversationStores } from '../../src/services/agent-conversations.ts';
 import { createPgPilotTurnStores } from '../../src/services/agent-turns.ts';
+import type { SuperAgentPilotFailure } from '../../shared/super-agent.ts';
 
 const devConfig = { PILOT_GRANT_ENCRYPTION_KEY: undefined, AUTH_MODE: 'dev', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'test' } as const;
 
@@ -38,7 +39,14 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       const turnsB = createPgPilotTurnStores(handle.db, devConfig, { holder: 'replica-b' }).forOwner(owner);
 
       // Creating, reading and listing.
-      const created = chatWith('chat-1', 'First', [message('m-1', 'hello'), message('m-2', 'there')]);
+      const userTurn = {
+        ...message('m-1', 'Make a 10-second animation'), role: 'user',
+        contextTags: [
+          { kind: 'param', optionKey: 'motionDuration', source: 'default', label: '15s' },
+          { kind: 'param', optionKey: 'motionFps', source: 'explicit', label: '30fps' },
+        ],
+      };
+      const created = chatWith('chat-1', 'First', [userTurn, message('m-2', 'there')]);
       const v1 = await a.chats.save(created, { version: null });
       assert.equal(v1, 1);
       await assert.rejects(b.chats.save(created, { version: null }), { message: CHAT_SAVE_CONFLICT }, 'a conversation is created once');
@@ -52,7 +60,7 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       assert.equal(await turnsA.hold('chat-1'), true);
       const [first] = await messageRows('chat-1');
       await new Promise(resolve => setTimeout(resolve, 20));
-      const streaming = chatWith('chat-1', 'First', [message('m-1', 'hello'), message('m-2', 'there, more')]);
+      const streaming = chatWith('chat-1', 'First', [userTurn, message('m-2', 'there, more')]);
       const v2 = await a.chats.save(streaming, { version: v1, turn: true });
       assert.equal(v2, 2);
       const afterStream = await messageRows('chat-1');
@@ -110,6 +118,15 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       const saved = await a.chats.save({ ...current.chat, title: 'Not a turn' }, { version: current.version });
       assert.equal(saved, current.version + 1, 'a save outside a turn is not fenced');
 
+      // A turn's failure guidance uses the existing conversation data, and is absent on legacy records.
+      const legacy = (await b.chats.read('chat-1'))!;
+      assert.equal(legacy.chat.pilotFailure, undefined);
+      const pilotFailure: SuperAgentPilotFailure = { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' };
+      const failedVersion = await a.chats.save({ ...legacy.chat, state: 'failed', pilotFailure }, { version: legacy.version });
+      assert.deepEqual((await b.chats.read('chat-1'))!.chat.pilotFailure, pilotFailure);
+      await a.chats.save({ ...legacy.chat, state: 'running' }, { version: failedVersion });
+      assert.equal((await b.chats.read('chat-1'))!.chat.pilotFailure, undefined);
+
       // Text jsonb cannot keep is saved as close as it can: U+0000 dropped, half an emoji replaced.
       const halfEmoji = '😀'.slice(0, 1);
       const odd = chatWith('chat-2', `title${halfEmoji}`, [
@@ -146,6 +163,21 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       assert.deepEqual(await b.uploads.read('u-odd'), { id: 'u-odd', name: 'file\ufffd.png' });
       await pool.query('DELETE FROM agent_preferences WHERE workspace_id = $1 AND user_id = $2', [owner.workspaceId, owner.userId]);
       await b.chats.remove('chat-2');
+
+      // listForSummary() omits heavy tool and reasoning rows at the SQL layer while preserving user/assistant rows (OPEND-6708).
+      const mixed = chatWith('chat-summary', 'Summary Test', [
+        { id: 'u-1', role: 'user', text: 'build a game', createdAt: 1 },
+        { id: 'r-1', role: 'reasoning', text: 'thinking...', createdAt: 2 },
+        { id: 't-1', role: 'tool', text: 'tool output', createdAt: 3 },
+        { id: 'a-1', role: 'assistant', text: 'ready!', createdAt: 4 },
+      ]);
+      await a.chats.save(mixed, { version: null });
+      const summaryEntry = (await a.chats.listForSummary!()).find(item => item.chat.id === 'chat-summary');
+      assert.ok(summaryEntry, 'listForSummary returns the saved conversation');
+      assert.deepEqual(summaryEntry.chat.messages.map(item => item.id), ['u-1', 'a-1']);
+      const fullEntry = (await a.chats.list()).find(item => item.chat.id === 'chat-summary');
+      assert.deepEqual(fullEntry?.chat.messages.map(item => item.id), ['u-1', 'r-1', 't-1', 'a-1']);
+      await b.chats.remove('chat-summary');
 
       // Removing a conversation removes its messages.
       await b.chats.remove('chat-1');

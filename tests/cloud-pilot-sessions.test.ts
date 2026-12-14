@@ -537,13 +537,18 @@ describe('Pilot session management', () => {
     assert.equal(chat.threadId, undefined);
   });
 
-  it('reports a model outside the account plan and drops the pending request', async () => {
-    const { pilot, chat, sessions } = setup();
-    pilot.failures.push('model_not_entitled');
-    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), 'model_not_entitled');
-    assert.equal(chat.remote?.session?.pendingRequestId, undefined);
-    assert.equal(chat.threadId, undefined);
-  });
+  for (const code of ['model_not_entitled', 'quota_exceeded'] as const) {
+    it(`reports a create refusal with ${code} and persists the cleared pending request`, async () => {
+      const { pilot, chat, sessions, persisted } = setup();
+      pilot.failures.push(code);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code);
+      assert.equal(chat.remote?.session?.pendingRequestId, undefined);
+      assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, undefined);
+      assert.equal(chat.threadId, undefined);
+      await sessions.ensureSession(userTurn(chat, 'm2', 'Try again after recovery'));
+      assert.deepEqual(pilot.calls.map(call => call.requestId), ['og-chat:chat-1:1', 'og-chat:chat-1:2']);
+    });
+  }
 
   it('reports Skills Pilot cannot load as retryable and keeps the pending request', async () => {
     const { pilot, chat, sessions } = setup();
@@ -687,7 +692,6 @@ describe('Pilot session management', () => {
     assert.match(text, /opendesign_job_read/);
     assert.match(text, /opendesign_job_write/);
     assert.match(text, /filename="assets\/\.\.\."/);
-    assert.match(text, /opendesign_verify/);
     assert.match(text, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(text, /mounted directory/);
     assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write|generate_media|list_media_models/i);
@@ -704,12 +708,12 @@ describe('Pilot session management', () => {
     assert.doesNotMatch(text, /never create a new game|openmotion-game-context|\/workspace\/assets|\/workspace\/index\.html/);
   });
 
-  it('requires a passing self-test suite in the Pilot sandbox before the changed game is ready', () => {
-    const text = buildPilotInstructions();
-    assert.match(text, /`window\.__omGame\.runSelfTests\(\)` in headless Chromium/);
-    assert.match(text, /empty\/malformed result.*failed check/);
-    assert.match(text, /fix it, and rerun before marking `ready`/);
-    assert.doesNotMatch(text, /verifier="(?:playtest|simulate)"/);
+  it('keeps game validation out of the fallback instructions sent to a new session', async () => {
+    const { pilot, chat, sessions } = setup();
+    await sessions.ensureSession(userTurn(chat, 'm1', 'Make a promo video about racing games'));
+    const text = pilot.calls[0].config.instructions;
+    assert.equal(text, buildPilotInstructions());
+    assert.doesNotMatch(text, /runSelfTests|selfTestReport|capture_cover/);
   });
 
   it('gives new sessions the configured Skills package and the OpenGame MCP endpoint', async () => {
@@ -879,5 +883,104 @@ describe('Pilot session management', () => {
     assert.equal(chat.remote?.session?.gameId, 'g1');
     assert.ok(second.projects.some(p => p.projectId === 'g1' && p.access === 'rw'));
     assert.ok(second.projects.some(p => p.projectId === 'g2' && p.access === 'rw'));
+  });
+});
+
+describe('Pilot session outputs project (OPEND-6755)', () => {
+  const outputsMount = { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' as const };
+  const shelfGame = async (gameId: string): Promise<PilotSessionGame> => ({ gameId, shelfProjectId: `shelf-${gameId}` });
+
+  it('mounts the conversation outputs project writable when the conversation has no project to write', async () => {
+    const created: string[] = [];
+    const { pilot, chat, sessions } = setup({ outputsProject: async chatId => { created.push(chatId); return 'shelf-outputs'; } });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a pixel tree'));
+    assert.equal(first.outputs, 'rw');
+    assert.deepEqual(pilot.calls[0].config.projects, [outputsMount]);
+    assert.equal(chat.remote?.outputsShelfProjectId, 'shelf-outputs');
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' }]);
+
+    // The next turn reuses the session and the recorded project without asking Shelf again.
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Another one'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.outputs, 'rw');
+    assert.deepEqual(created, ['chat-1']);
+    assert.equal(pilot.calls.length, 1);
+  });
+
+  it('mounts no outputs project beside a writable game', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: shelfGame, outputsProject: async () => 'shelf-outputs' });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Make a game', 'game-a'));
+    assert.equal(session.outputs, undefined);
+    assert.deepEqual(pilot.calls[0].config.projects, [{ name: 'game-a', shelfProjectId: 'shelf-game-a', access: 'rw' }]);
+    assert.equal(chat.remote?.outputsShelfProjectId, undefined);
+  });
+
+  it('mounts no outputs project for a person who can only read', async () => {
+    const created: string[] = [];
+    const { pilot, chat, sessions } = setup({ canWrite: async () => false, outputsProject: async chatId => { created.push(chatId); return 'shelf-outputs'; } });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.deepEqual(created, []);
+  });
+
+  it('shows a person who can only read what the Agent made earlier, read-only', async () => {
+    const { pilot, chat, sessions } = setup({ canWrite: async () => false, outputsProject: async () => 'shelf-other' });
+    chat.remote = { outputsShelfProjectId: 'shelf-outputs' };
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'What did you draw?'));
+    assert.equal(session.outputs, 'ro');
+    assert.deepEqual(pilot.calls[0].config.projects, [{ name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' }]);
+  });
+
+  it('gives up creating the outputs project at the turn deadline and goes on without it', async () => {
+    const { pilot, chat, sessions, logs } = setup({ deadlineMs: 50, outputsProject: () => new Promise<string>(() => {}) });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
+  });
+
+  it('starts a new session with the outputs project read-only once the conversation takes on a writable game', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: shelfGame, outputsProject: async () => 'shelf-outputs' });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Now make a game', 'game-a'));
+    assert.notEqual(second.sessionId, first.sessionId);
+    // The Agent can still read what it made earlier, but saves new files into the game.
+    assert.equal(second.outputs, 'ro');
+    assert.deepEqual(pilot.calls[1].config.projects, [
+      { name: 'game-a', shelfProjectId: 'shelf-game-a', access: 'rw' },
+      { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' },
+    ]);
+    assert.equal(chat.remote?.outputsShelfProjectId, 'shelf-outputs');
+    // The next turn keeps that session.
+    const third = await sessions.ensureSession(userTurn(chat, 'm3', 'Tweak the game', 'game-a'));
+    assert.equal(third.sessionId, second.sessionId);
+    assert.equal(pilot.calls.length, 2);
+  });
+
+  it('mounts the outputs project into a running session that had none', async () => {
+    let available = false;
+    const { pilot, chat, sessions } = setup({
+      outputsProject: async () => {
+        if (!available) throw new Error('Shelf unavailable');
+        return 'shelf-outputs';
+      },
+    });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(first.outputs, undefined);
+    available = true;
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Again'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.outputs, 'rw');
+    assert.deepEqual(pilot.mountCalls.map(call => call.input), [outputsMount]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' }]);
+  });
+
+  it('goes on without the outputs mount when the project cannot be created', async () => {
+    const { pilot, chat, sessions, logs } = setup({ outputsProject: async () => { throw new Error('Shelf unavailable'); } });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
   });
 });

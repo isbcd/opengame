@@ -189,7 +189,7 @@ export const shelfIndexPayloadSchema = z.object({
   path: z.string().min(1).max(1024),
   etag: z.string().min(1).max(256),
   size: z.number().int().nonnegative(),
-  source: z.enum(['game', 'upload']),
+  source: z.enum(['game', 'upload', 'generated']),
   gameId: z.string().min(1).max(128).optional(),
   gameTitle: z.string().min(1).max(200).optional(),
 });
@@ -233,6 +233,12 @@ export const libraryCopyPayloadSchema = z.object({
   name: z.string().min(1).max(LIBRARY_COPY_NAME_MAX),
 });
 
+export const syncPrismGameBundlesPayloadSchema = z.object({
+  environment: z.enum(['dev', 'prod']),
+  publicationId: uuidSchema,
+  mainUrl: z.string().url().optional(),
+});
+
 export const mediaIngestJobSchemas = {
   upload_commit: uploadCommitPayloadSchema,
   url_fetch: urlFetchPayloadSchema,
@@ -249,6 +255,7 @@ export const mediaIngestJobSchemas = {
   library_move: libraryMovePayloadSchema,
   export_archive: exportArchivePayloadSchema,
   library_copy: libraryCopyPayloadSchema,
+  sync_prism_game_bundles: syncPrismGameBundlesPayloadSchema,
 } as const;
 
 export type MediaIngestJobName = keyof typeof mediaIngestJobSchemas;
@@ -323,6 +330,7 @@ export const exportRenderPayloadSchema = z.object({
   traceId: z.string().min(1).max(128).optional(),
   workId: uuidSchema.optional(),
   exportRoute: z.enum(['mcp', 'studio']).optional(),
+  skipArchive: z.boolean().optional(),
   telemetryOptOut: z.boolean().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   expected: z

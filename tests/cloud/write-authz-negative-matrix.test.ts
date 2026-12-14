@@ -393,6 +393,7 @@ describe('Write authz negative matrix and /share/game header contract', () => {
       workspaceId: wsA,
       role: 'owner',
       email: 'owner-a@example.test',
+      patScopes: ['assets:read'],
     });
     const peerEditorA = await seedActor({
       workspaceId: wsA,
@@ -453,6 +454,111 @@ describe('Write authz negative matrix and /share/game header contract', () => {
     });
     assert.equal(createChatRes.status, 200, await createChatRes.clone().text());
     const chatId = ((await createChatRes.json()) as { conversation: { id: string } }).conversation.id;
+
+    await t.test('private trailer playback rechecks the caller after the owner plays the same URL (OPEND-6533)', async () => {
+      const run = randomUUID();
+      const clip = `${run}-1`;
+      const trailer = path.join(gameRoot, 'trailer');
+      await mkdir(path.join(trailer, 'clips'), { recursive: true });
+      await writeFile(path.join(trailer, 'trailer.mp4'), 'owner video');
+      await writeFile(path.join(trailer, 'clips', clip + '.mp4'), 'owner clip');
+      const root = `/motion-api/games/${gameId}`;
+      const legacyVideo = `${root}/play/trailer/trailer.mp4?run=${run}`;
+      const legacyClip = `${root}/play/trailer/clips/${clip}.mp4`;
+      await writeFile(path.join(trailer, 'job.json'), JSON.stringify({
+        runId: run, status: 'ready', updatedAt: new Date().toISOString(), videoUrl: legacyVideo, clips: [legacyClip],
+      }));
+      const owner = { headers: ownerA.cookieHeaders };
+      const status = await fetch(base + root + '/trailer', owner);
+      assert.equal(status.status, 200);
+      const job = await status.json() as { videoUrl: string; clips: string[] };
+      assert.equal(job.videoUrl, `${root}/trailer/video?run=${run}`);
+      assert.deepEqual(job.clips, [`${root}/trailer/clips/${clip}`]);
+      const assertPrivate = (res: Response) => {
+        assert.equal(res.headers.get('cache-control'), 'private, no-store');
+        assert.equal(res.headers.get('cdn-cache-control'), 'no-store');
+        assert.equal(res.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+      };
+      for (const [legacy, current, expected] of [
+        [legacyVideo, job.videoUrl, 'owner video'],
+        [legacyClip, job.clips[0], 'owner clip'],
+      ]) {
+        const old = await fetch(base + legacy, { ...owner, redirect: 'manual' });
+        assert.equal(old.status, 307);
+        assert.equal(old.headers.get('location'), current);
+        assertPrivate(old);
+        assert.equal(await old.text(), '');
+        const video = await fetch(base + current, owner);
+        assert.equal(video.status, 200);
+        assert.equal(video.headers.get('content-type'), 'video/mp4');
+        assertPrivate(video);
+        assert.equal(await video.text(), expected);
+        const partial = await fetch(base + current, { headers: { ...owner.headers, Range: 'bytes=0-4' } });
+        assert.equal(partial.status, 206);
+        assertPrivate(partial);
+        assert.equal(partial.headers.get('content-range'), `bytes 0-4/${expected.length}`);
+        assert.equal(await partial.text(), 'owner');
+        for (const url of [current, legacy]) {
+          assert.equal((await fetch(base + url, { headers: ownerA.patHeaders!, redirect: 'manual' })).status, 403);
+          for (const method of ['GET', 'HEAD']) {
+            assert.equal((await fetch(base + url, { method, redirect: 'manual' })).status, 401);
+          }
+          for (const actor of [peerEditorA, ownerB]) {
+            assert.equal((await fetch(base + url, { headers: actor.cookieHeaders, redirect: 'manual' })).status, 404);
+          }
+        }
+      }
+      const alias = base + job.videoUrl.replace('/motion-api/', '/cloud-api/');
+      const head = await fetch(alias, { ...owner, method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assertPrivate(head);
+      assert.equal(await head.text(), '');
+      assert.equal((await fetch(alias)).status, 401);
+      const bare = await fetch(base + legacyVideo.split('?')[0], { ...owner, redirect: 'manual' });
+      assert.equal(bare.status, 307);
+      assert.equal(bare.headers.get('location'), job.videoUrl);
+      assertPrivate(bare);
+      assert.equal((await fetch(alias.split('?')[0], owner)).status, 404);
+      assert.equal((await fetch(alias + '&run=' + run, owner)).status, 404);
+      const invalid = await fetch(alias, { headers: { ...owner.headers, Range: 'bytes=100-' } });
+      assert.equal(invalid.status, 416);
+      assertPrivate(invalid);
+      assert.equal(invalid.headers.get('content-range'), 'bytes */11');
+      for (const tail of ['trailer/job.json', 'trailer/video.mp4', 'trailer/clips/' + clip + '.mp4', 'play/trailer/job.json', 'play/trailer/trailer.mp4?revision=1']) {
+        assert.equal((await fetch(`${base}${root}/${tail}`, owner)).status, 404, tail);
+      }
+
+      const replaceTrailer = async (directory: string) => {
+        const runId = randomUUID();
+        const videoUrl = `${root}/trailer/video?run=${runId}`;
+        await writeFile(path.join(directory, 'trailer.mp4'), 'newer video');
+        await writeFile(path.join(directory, 'job.json'), JSON.stringify({
+          runId, status: 'ready', updatedAt: new Date().toISOString(), videoUrl, clips: [],
+        }));
+        return videoUrl;
+      };
+      const peerGame = path.join(cloudDataDir(dataDir, peerEditorA), 'games', gameId);
+      await mkdir(path.join(peerGame, 'trailer'), { recursive: true });
+      try {
+        await writeFile(path.join(peerGame, 'game.json'), JSON.stringify({ id: gameId, title: 'Peer game', source: 'mine' }));
+        const peerVideo = await replaceTrailer(path.join(peerGame, 'trailer'));
+        const peer = { headers: peerEditorA.cookieHeaders, redirect: 'manual' as const };
+        assert.equal(await (await fetch(base + peerVideo, peer)).text(), 'newer video');
+        for (const url of [job.videoUrl, legacyVideo, job.clips[0], legacyClip]) {
+          assert.equal((await fetch(base + url, peer)).status, 404, 'a matching game ID does not authorize another run');
+        }
+      } finally {
+        await rm(peerGame, { recursive: true, force: true });
+      }
+      const nextVideo = await replaceTrailer(trailer);
+      const remainder = { headers: { ...owner.headers, Range: 'bytes=5-' }, redirect: 'manual' as const };
+      for (const url of [job.videoUrl, legacyVideo, job.clips[0], legacyClip]) {
+        const stale = await fetch(base + url, remainder);
+        assert.equal(stale.status, 404, 'a later range cannot switch recordings');
+        assertPrivate(stale);
+      }
+      assert.equal(await (await fetch(base + nextVideo, owner)).text(), 'newer video');
+    });
 
     const assetId = randomUUID();
     const versionId = randomUUID();
@@ -577,7 +683,7 @@ describe('Write authz negative matrix and /share/game header contract', () => {
         method: 'DELETE',
         headers,
       });
-      assert.notEqual(deleteRes.status, 500, `Unexpected 500 for ${label} DELETE`);
+      assert.equal(deleteRes.status, 404, `Expected 404 for ${label} DELETE, got ${deleteRes.status}`);
     }
 
     const ownerChatCheck = await fetch(`${base}/cloud-api/super-agent/chats/${chatId}`, {
@@ -640,7 +746,9 @@ describe('Write authz negative matrix and /share/game header contract', () => {
       headers: { Cookie: ownerA.cookie },
     });
     assert.equal(shareRes.status, 200);
-    assert.equal(shareRes.headers.get('cache-control'), 'no-store');
+    assert.equal(shareRes.headers.get('cache-control'), 'public, max-age=30, stale-while-revalidate=60, no-transform');
+    assert.equal(shareRes.headers.get('cdn-cache-control'), 'public, max-age=60, stale-while-revalidate=120');
+    assert.match(shareRes.headers.get('etag') ?? '', /^"sha256:[a-f0-9]{64}"$/);
     assert.equal(shareRes.headers.get('set-cookie'), null);
     assert.equal(shareRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(shareRes.headers.get('referrer-policy'), 'no-referrer');

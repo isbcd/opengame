@@ -2,7 +2,7 @@
 
 # Feel, Visual Readability, Input Hygiene, and Audio Craft
 
-Load on demand when polishing 2D/3D combat feel, lighting readability, layered UI, or input stability. Every pattern below executes cleanly inside OpenMotion's zero-CDN local bundle and deterministic `logic.js` VM.
+Load on demand when polishing 2D/3D combat feel, lighting readability, layered UI, or input stability. Every pattern below executes cleanly inside a zero-CDN local bundle and deterministic `logic.js` runtime.
 
 ## 1. Proportional Feedback & Per-Actor Hit-Stop
 
@@ -32,7 +32,7 @@ Drive juice from discrete state events (`hit`, `parry`, `clear`, `dodge`, `down`
 - **Max-density portrait verification:** Always inspect `390×844` under worst-case HUD density (full hand of 6–7 cards, 6/7 tray slots + expanded temp slots, or active mobile joystick + skill buttons) — never only on an empty opening frame.
 - **Figure-ground & occlusion clarity (`discrete-ui`):** Keep interactive cards and clickable tiles markedly brighter/higher-contrast than the dark table surface, and dim/desaturate covered layers by `35–45%` with a subtle hatch and clear staggered edge peek (`≥ 25–35%`) so underlying symbols stay scannable for look-ahead planning. Never paint covered items solid opaque black or bury card copy on muddy low-contrast dark fills.
 
-## 4. Zero-Reload Live Tuning (`tuning.json` + game parameter tuning)
+## 4. Zero-Reload Live Tuning (`tuning.json`)
 
 - **Expose 4–8 core feel knobs in `tuning.json`:** Put key physics, pacing, and impact constants (e.g. gravity, jump speed, move speed, hit-stop ms, camera shake scale, spawn rate) in a root `tuning.json` (`{ schemaVersion: 1, values: [...], presets?: {...} }`). Load it non-blockingly with `fetch('./tuning.json')` (never ES `import`, so commits never trigger a rebuild or page reload) and expose `window.__omGame.tuning = { get: () => ({ ...config }), set: (id, value) => { if (id in config) config[id] = value; } }`.
-- **Use game parameter tuning for feel & difficulty tweaks:** When the user asks to adjust jump floatiness, hit-stop, shake, speed, or difficulty on a game that has `tuning.json`, call game parameter tuning(id, action="apply_draft", patch=..., focusIds=[...], note=...)` (or `action="propose_presets"` for 2–3 instant A/B feel presets) instead of rewriting source JS. Studio renders a focused inline tuning card inside the conversation stream and updates the running preview with zero reload; commit via `action="commit"` when the user asks to keep the baseline.
+- **Use the game `tune` studio action for feel & difficulty tweaks:** When the user asks to adjust jump floatiness, hit-stop, shake, speed, or difficulty on a game that has `tuning.json`, invoke the game `tune` studio action with `subAction: "apply_draft"` (passing `patch`, `focusIds`, and `note`) — or `subAction: "propose_presets"` for 2–3 instant A/B feel presets — instead of rewriting source JS. Studio renders a focused inline tuning card inside the conversation stream and updates the running preview with zero reload; commit via `subAction: "commit"` when the user asks to keep the baseline.

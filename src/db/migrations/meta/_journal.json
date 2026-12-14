@@ -169,6 +169,27 @@
       "when": 1797494400000,
       "tag": "0023_render_outputs_in_library",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797580800000,
+      "tag": "0024_tenant_scoped_publications",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797667200000,
+      "tag": "0025_pilot_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797753600000,
+      "tag": "0026_pilot_media_delivery",
+      "breakpoints": true
     }
   ]
 }

@@ -1132,6 +1132,12 @@ test('super_agent_turn_result classifies granular failure codes and rejects arbi
   });
   assert.equal(superAgentErrorAttribution('Agent reached its turn limit before finishing. Click Continue to keep going.').error_detail, 'model_context_limit');
   // Billing keeps its error_code; only the detail now says the user's own Agent quota ran out.
+  assert.deepEqual(superAgentErrorAttribution(Object.assign(new Error('Plan quota is used up'), { code: 'quota_exceeded' })), {
+    error_code: 'TURN_FAILED', error_domain: 'user_env', error_detail: 'quota_exhausted',
+  });
+  assert.deepEqual(superAgentErrorAttribution(Object.assign(new Error('Model request was rejected'), { code: 'model_not_entitled' })), {
+    error_code: 'MODEL_ERROR', error_domain: 'user_env', error_detail: 'unknown',
+  });
   assert.deepEqual(superAgentErrorAttribution('Credit balance is too low'), {
     error_code: 'TURN_FAILED', error_domain: 'user_env', error_detail: 'quota_exhausted',
   });

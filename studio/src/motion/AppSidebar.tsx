@@ -13,6 +13,7 @@ import {
 } from '../../../shared/studio-catalog';
 import type { SuperAgentChatSummary, SuperAgentExternalTaskSummary } from '../../../shared/super-agent';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
+import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -29,7 +30,7 @@ import {
   ExternalTaskRowContent,
   externalTaskTooltip,
 } from '../super-agent/ConversationSidebar';
-import { getDesktopBridge, useDesktopChrome } from '../utils/platformHost';
+import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
@@ -42,8 +43,10 @@ import {
   type StudioDestination,
 } from './studioDestinations';
 import { destinationTarget, reportCreativeClick, type CreativePage } from './exploreTracking';
+import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
 import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
@@ -201,6 +204,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
   taskResultRead?: (item: SuperAgentChatSummary) => boolean;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'home' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const cancelRenameRef = useRef(false);
@@ -271,7 +275,8 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             onClick={() => {
               trackV2ElementClicked(
                 {
-                  page: 'home',
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'select_task',
                   option_value: 'external_game',
@@ -375,7 +380,8 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             onClick={() => {
               trackV2ElementClicked(
                 {
-                  page: 'home',
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'select_task',
                   option_value: 'chat',
@@ -469,7 +475,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
 });
 
 export type AppNavigationProps = {
-  currentPage: 'explore' | 'mcp' | 'agent' | null;
+  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
   activeChatId: string | null;
   activeGameId?: string | null;
   destination: StudioDestination | null;
@@ -484,7 +490,7 @@ export type AppNavigationProps = {
   onNewTask: () => void;
   onOpenAgentStart?: (mode: SuperAgentRouteMode | null) => void;
   onSelectChat: (chatId: string) => void;
-  onOpenPage: (page: 'explore' | 'mcp' | 'agent', client?: McpClient) => void;
+  onOpenPage: (page: 'explore' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
   onNavigate: (destination: StudioDestination | null) => void;
   onNavigateSound?: (destination: StudioDestination, soundTab?: SoundTabId | null) => void;
   onChooseStudio: (studio: CreativeStudio, kind?: Modality) => void;
@@ -616,7 +622,7 @@ export function useEffectiveStudioContext({
   soundTab,
   activeChatIntent,
 }: {
-  currentPage: 'explore' | 'mcp' | 'agent' | null;
+  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
   activeChatId?: string | null;
   specialty?: { id: string } | null;
   motionActive?: boolean;
@@ -641,6 +647,7 @@ export function useEffectiveStudioContext({
   const onExplicitNonStudio =
     currentPage === 'explore'
     || currentPage === 'mcp'
+    || currentPage === 'plugins'
     || Boolean(cinemaActive)
     || Boolean(scenarioActive)
     || Boolean(specialty && specialty.id !== 'game')
@@ -697,14 +704,17 @@ export function AppSidebar({
   onPricingCheckout,
   inDrawer = false,
   workspaceOnly = false,
+  visible = true,
 }: AppNavigationProps & {
   onCollapse: () => void;
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
   workspaceOnly?: boolean;
+  /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
+  visible?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const designEnabled = useCloudFeatureEnabled('designStudio');
@@ -1034,7 +1044,7 @@ export function AppSidebar({
     audio: 'voiceprint-line',
   };
 
-  const v2Page = mapCreativePageToV2Page(trackingPage);
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const renderFlyoutContent = (id: SidebarFlyoutId) => {
     if (id === 'agent') {
       return (
@@ -1043,7 +1053,8 @@ export function AppSidebar({
           onSelect={mode => {
             trackV2ElementClicked(
               {
-                page: v2Page,
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                 area: 'workspace_rail',
                 element: 'nav_item',
                 option_value: sanitizeSnakeEnum(mode),
@@ -1218,7 +1229,8 @@ export function AppSidebar({
               aria-label={brand.editorName}
               onClick={() => {
                 trackV2ElementClicked({
-                  page: v2Page,
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'brand_logo',
                   nav_target: 'explore',
@@ -1259,11 +1271,16 @@ export function AppSidebar({
                 className="motion-icon-button"
                 aria-label={t('Collapse sidebar')}
                 onClick={() => {
-                  trackV2ElementClicked({
-                    page: v2Page,
-                    area: 'workspace_rail',
-                    element: 'toggle_sidebar',
-                  });
+                  trackV2ElementClicked(
+                    {
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'workspace_rail',
+                      element: 'toggle_sidebar',
+                      option_value: 'collapse',
+                    },
+                    { studio: routeCtx.studio },
+                  );
                   closeFlyoutNow();
                   onCollapse();
                 }}
@@ -1283,11 +1300,16 @@ export function AppSidebar({
                 className="motion-icon-button"
                 aria-label={t('Collapse sidebar')}
                 onClick={() => {
-                  trackV2ElementClicked({
-                    page: v2Page,
-                    area: 'workspace_rail',
-                    element: 'toggle_sidebar',
-                  });
+                  trackV2ElementClicked(
+                    {
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'workspace_rail',
+                      element: 'toggle_sidebar',
+                      option_value: 'collapse',
+                    },
+                    { studio: routeCtx.studio },
+                  );
                   closeFlyoutNow();
                   onCollapse();
                 }}
@@ -1311,7 +1333,8 @@ export function AppSidebar({
             onClick={() => {
               trackV2ElementClicked(
                 {
-                  page: v2Page,
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'new_task',
                 },
@@ -1343,7 +1366,8 @@ export function AppSidebar({
               onClick={() => {
                 trackV2ElementClicked(
                   {
-                    page: v2Page,
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                     area: 'workspace_rail',
                     element: 'new_task',
                   },
@@ -1426,10 +1450,11 @@ export function AppSidebar({
               }}
               onClick={() => {
                 trackV2ElementClicked({
-                  page: v2Page,
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'nav_item',
-                  nav_target: 'library',
+                  nav_target: 'home',
                   option_value: 'library',
                 });
                 navigateAndClose(openAssets);
@@ -1649,6 +1674,77 @@ export function AppSidebar({
                 </Button>
               )}
             </div>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-app-sidebar-item"
+              data-active={currentPage === 'plugins' || undefined}
+              aria-current={currentPage === 'plugins' ? 'page' : undefined}
+              onPointerEnter={() => preloadWorkspacePage('plugins')}
+              onFocus={() => preloadWorkspacePage('plugins')}
+              onClick={() => {
+                reportCreativeClick(trackingPage, 'creative_nav', 'nav_more', { navTarget: 'plugins', inOverflow: false });
+                navigateAndClose(() => onOpenPage('plugins'));
+              }}
+            >
+              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                <RemixIcon name="puzzle-line" size={16} />
+              </span>
+              <span className="om-app-sidebar-item-label">{t('Plugins')}</span>
+            </Button>
+            {EXTERNAL_PRODUCT_LINKS.map((link, index) => {
+              const href = externalProductHref(link, locale);
+              const hint = t('Open {value0} in a new tab', { value0: link.label });
+              const hintId = `om-app-sidebar-external-hint-${link.id}-${inDrawer ? 'drawer' : 'rail'}`;
+              const reportExternalClick = () => {
+                reportCreativeClick(
+                  trackingPage,
+                  'creative_nav',
+                  'open_external',
+                  { navTarget: link.id, position: index + 1, inOverflow: inDrawer },
+                  undefined,
+                  { v2Only: true },
+                );
+              };
+              return (
+                <a
+                  key={link.id}
+                  className="om-app-sidebar-item om-app-sidebar-external"
+                  data-external-product={link.id}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={hint}
+                  aria-label={link.label}
+                  aria-describedby={hintId}
+                  onClick={event => {
+                    reportExternalClick();
+                    if (isDesktopApp()) {
+                      event.preventDefault();
+                      void openExternalUrl(href);
+                    }
+                    onAfterNavigate?.();
+                  }}
+                  onAuxClick={event => {
+                    if (event.button !== 1) return;
+                    reportExternalClick();
+                    if (isDesktopApp()) {
+                      event.preventDefault();
+                      void openExternalUrl(href);
+                    }
+                  }}
+                >
+                  <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                    {link.id === 'nano3' ? <NanoBananaMark width={16} height={16} /> : <HappyWanMark width={16} height={16} />}
+                  </span>
+                  <span className="om-app-sidebar-item-label" lang="en">{link.label}</span>
+                  <span className="om-app-sidebar-external-arrow" aria-hidden="true">
+                    <RemixIcon name="arrow-right-up-line" size={12} />
+                  </span>
+                  <span className="sr-only" id={hintId}>{hint}</span>
+                </a>
+              );
+            })}
           </div>
             </>
           )}
@@ -1679,7 +1775,7 @@ export function AppSidebar({
         data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
-        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} />
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} />
       </div>
       {!workspaceOnly && (
         <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
@@ -1762,6 +1858,7 @@ export function AppCollapsedTopBar({
   pageTitle?: string;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const agentTasks = useOptionalAgentTasks();
   const isOverlay = variant === 'overlay';
   const activeChatIntent = currentPage === 'agent' && activeChatId
@@ -1806,7 +1903,19 @@ export function AppCollapsedTopBar({
                 type="button"
                 className="motion-icon-button"
                 aria-label={t('Open sidebar')}
-                onClick={onExpand}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'workspace_rail',
+                      element: 'toggle_sidebar',
+                      option_value: 'expand',
+                    },
+                    { studio: routeCtx.studio },
+                  );
+                  onExpand();
+                }}
                 icon={<RemixIcon name="side-bar-line" size={16} />}
               />
             </Tooltip>

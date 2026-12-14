@@ -125,8 +125,10 @@ export function creationModels(
     ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
     : undefined;
   const nb3Hub = templateModelId === 'hub:nano-banana-3';
+  const nb3Provider = providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
+  const nb3Strict = nb3Hub && (!nb3Provider || nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free');
   const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : nb3Hub ? templateMatch(available) ?? templateMatch(compatible)
+    : nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]

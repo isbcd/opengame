@@ -1432,5 +1432,11 @@
   "Social editorial cover card": "Редакционная обложка для соцсетей",
   "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Создайте удобную для публикации карточку-обложку для соцсетей с чётким заголовком, структурированными акцентами и чистыми безопасными полями.",
   "Exhibition & event key visual": "Ключевой визуал выставки и события",
-  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Создайте готовый к печати выставочный постер с геометрической сеточной композицией, датой/местом проведения и выразительным цветовым контрастом."
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Создайте готовый к печати выставочный постер с геометрической сеточной композицией, датой/местом проведения и выразительным цветовым контрастом.",
+  "The cloud Agent session could not be restored. Try again.": "Не удалось восстановить сессию облачного агента. Повторите попытку.",
+  "Could not find this conversation's game.": "Не удалось найти игру, связанную с этим диалогом.",
+  "A non-empty message is required.": "Требуется непустое сообщение.",
+  "This message is too long for the cloud Agent. Shorten it and try again.": "Сообщение слишком длинное для облачного агента. Сократите его и повторите попытку.",
+  "The cloud Agent could not accept this message. Try again.": "Облачный агент не смог принять это сообщение. Повторите попытку.",
+  "The cloud Agent is not configured.": "Облачный агент не настроен."
 }

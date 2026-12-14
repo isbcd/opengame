@@ -8,7 +8,7 @@ import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 import { createPilotEventTranslator, type PilotMediaJobUpdate } from '../gateway/cloud/pilot/events.ts';
 import { previewJson } from '../gateway/super-agent.ts';
 import { followPilotTurn, type PilotInputClient } from '../gateway/cloud/pilot/run.ts';
-import { checkPilotDelivery, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
+import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shelfFilesDigest, shouldNotifyPilotPresentFailure } from '../gateway/cloud/pilot/delivery.ts';
 import { SHELF_ATTACHMENTS_DIR } from '../gateway/cloud/shelf/client.ts';
 
 const usage = { input: 10, output: 5, total: 15, cost: 0 };
@@ -33,14 +33,21 @@ test('pilot progress: drafts stream into one message, tools get cards, settled e
   ];
   for (const update of updates) await translator.apply(update);
   assert.deepEqual(events.map(event => event.type), [
-    'message.delta', 'message.delta', 'tool.started', 'message.complete', 'usage.update',
+    'message.delta', 'message.delta', 'tool.started', 'message.complete', 'tool.started', 'usage.update',
     'tool.finished', 'message.delta', 'message.complete', 'usage.update',
   ]);
   const deltas = events.filter(event => event.type === 'message.delta') as Extract<AgentRunEvent, { type: 'message.delta' }>[];
   assert.deepEqual(deltas.slice(0, 2).map(event => [event.messageId, event.delta]), [['pilot:turn-1:0', 'Buil'], ['pilot:turn-1:0', 'ding']]);
   const completes = events.filter(event => event.type === 'message.complete') as Extract<AgentRunEvent, { type: 'message.complete' }>[];
-  assert.deepEqual(completes.map(event => [event.messageId, event.text]), [['pilot:turn-1:0', 'Building the game.'], ['pilot:turn-1:1', 'Done. Try it.']]);
-  assert.deepEqual(events.find(event => event.type === 'tool.started'), { type: 'tool.started', callId: 'c1', tool: 'edit_file', title: 'Editing index.html' });
+  assert.deepEqual(completes.map(event => [event.messageId, event.text, event.phase]), [
+    ['pilot:turn-1:0', 'Building the game.', 'commentary'],
+    ['pilot:turn-1:1', 'Done. Try it.', undefined],
+  ]);
+  const started = events.filter(event => event.type === 'tool.started') as Extract<AgentRunEvent, { type: 'tool.started' }>[];
+  assert.deepEqual(started, [
+    { type: 'tool.started', callId: 'c1', tool: 'edit_file', title: 'Editing index.html' },
+    { type: 'tool.started', callId: 'c1', tool: 'edit_file', args: { path: 'index.html' } },
+  ]);
   assert.deepEqual(events.find(event => event.type === 'tool.finished'), {
     type: 'tool.finished', callId: 'c1', tool: 'edit_file', args: { path: 'index.html' }, ok: true, output: 'edited c1', summary: 'edited c1',
   });
@@ -76,7 +83,43 @@ test('pilot progress: a JSON result reaches the card as data, other text stays t
   ] as StreamUpdate[]) await translator.apply(update);
   const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished[0].output, presented);
+  assert.equal(finished[0].summary, undefined, 'structured JSON results omit raw JSON summary strings');
   assert.equal(finished[1].output, '{not json} yet');
+  assert.equal(finished[1].summary, '{not json} yet');
+});
+
+test('pilot progress: filters shell and multi-line draft stdout from tool titles and hydrates args once settled (OPEND-6920)', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-titles');
+  await translator.apply({
+    kind: 'draft',
+    text: 'Starting setup',
+    tools: [
+      { callId: 'c-bash', name: 'bash', status: 'running', text: 'Listening on http://127.0.0.1:4173' },
+      { callId: 'c-multi', name: 'edit_file', status: 'running', text: 'line 1\nline 2' },
+      { callId: 'c-create', name: 'opendesign_project_write', status: 'running', text: '' },
+    ],
+    reset: false,
+  });
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('1', 'Starting setup', [
+      { id: 'c-bash', name: 'bash', arguments: { command: 'node check.mjs' } },
+      { id: 'c-multi', name: 'edit_file', arguments: { path: 'index.html' } },
+      { id: 'c-create', name: 'opendesign_project_write', arguments: { studio: 'game', action: 'create', prompt: 'Tile match' } },
+    ]),
+  });
+
+  const started = events.filter(event => event.type === 'tool.started') as Extract<AgentRunEvent, { type: 'tool.started' }>[];
+  assert.equal(started.find(ev => ev.callId === 'c-bash' && !ev.args)?.title, undefined);
+  assert.equal(started.find(ev => ev.callId === 'c-multi' && !ev.args)?.title, undefined);
+  assert.deepEqual(started.find(ev => ev.callId === 'c-create' && ev.args)?.args, {
+    studio: 'game',
+    action: 'create',
+    prompt: 'Tile match',
+  });
+  const complete = events.find(event => event.type === 'message.complete') as Extract<AgentRunEvent, { type: 'message.complete' }>;
+  assert.equal(complete.phase, 'commentary');
 });
 
 test('pilot progress: media the Agent generated into the game is listed as a created file with a picture preview', async () => {
@@ -100,26 +143,117 @@ test('pilot progress: media the Agent generated into the game is listed as a cre
   assert.equal(finished[3].fileOp, undefined);
 });
 
-test('pilot media policy: only denied generate_media results with recognized codes are blocked', async () => {
+test('pilot progress: media saved into the conversation outputs project gets a card and a file preview (OPEND-6755)', async () => {
+  const events: AgentRunEvent[] = [];
+  const jobs: PilotMediaJobUpdate[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-1', undefined, {
+    outputsFileUrl: path => `/outputs/${path}`,
+    onMediaJobs: updates => { jobs.push(...updates); },
+  });
+  const media = (callId: string, text: string) =>
+    ({ kind: 'settled', event: settled(callId, { type: 'tool', entryId: Number(callId), text, callId, name: 'generate_media', outcome: 'ok' }) });
+  for (const update of [
+    media('1', JSON.stringify({ path: '/workspace/projects/_outputs/assets/tree.png', projectPath: 'assets/tree.png', bytes: 2048, mimeType: 'image/png', kind: 'image' })),
+    media('2', JSON.stringify({ path: '/workspace/projects/_outputs/../secret.png', bytes: 1, kind: 'image' })),
+    media('3', JSON.stringify({ path: '/workspace/projects/game-a/assets/x.png', bytes: 1, kind: 'image' })),
+  ] as StreamUpdate[]) await translator.apply(update);
+  const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
+  assert.deepEqual(finished[0].fileOp, { action: 'create', path: 'assets/tree.png', binary: true, sizeBytes: 2048, previewUrl: '/outputs/assets/tree.png' });
+  assert.equal(finished[1].fileOp, undefined);
+  assert.equal(finished[2].fileOp, undefined);
+  const completed = jobs.filter(job => job.state === 'completed');
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].path, 'assets/tree.png');
+  assert.equal(completed[0].previewUrl, '/outputs/assets/tree.png');
+});
+
+test('pilot progress: opendesign media jobs saved into the conversation outputs project get a card and a file preview (OPEND-6755)', async () => {
+  const events: AgentRunEvent[] = [];
+  const jobs: PilotMediaJobUpdate[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-od', undefined, {
+    outputsFileUrl: path => `/outputs/${path}`,
+    onMediaJobs: updates => { jobs.push(...updates); },
+  });
+  // The job record Pilot reports once a mounted-project save completes: the sandbox path plus the project-relative path.
+  const job = (id: string, state: string, file?: string) => ({
+    id, requestId: `req-${id}`, state, phase: state, modality: 'image', capabilityId: 'text-to-image',
+    ...(file ? { path: `/workspace/projects/_outputs/${file}`, projectPath: file, bytes: 115229, mimeType: 'image/jpeg' } : {}),
+  });
+  await translator.apply({ kind: 'settled', event: assistant('1', '', [
+    { id: 'c-run', name: 'opendesign_capability_run', arguments: { requestId: 'req-tree', capabilityId: 'text-to-image', filename: 'assets/pixel_tree.jpg' } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('2', {
+    type: 'tool', entryId: 2, callId: 'c-run', name: 'opendesign_capability_run', outcome: 'ok',
+    text: JSON.stringify({ ok: true, job: { ...job('tree', 'queued'), outputRole: 'deliverable' } }),
+  }) });
+  const progress = { kind: 'media_job_progress', jobs: [job('tree', 'completed', 'assets/pixel_tree.jpg')] };
+  await translator.apply({ kind: 'draft', text: '', reset: false, tools: [
+    { callId: 'c-wait', name: 'opendesign_job_read', status: 'running', text: JSON.stringify(progress), details: progress },
+  ] } as StreamUpdate);
+  await translator.apply({ kind: 'settled', event: assistant('3', '', [
+    { id: 'c-wait', name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: ['tree', 'escape'] } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('4', {
+    type: 'tool', entryId: 4, callId: 'c-wait', name: 'opendesign_job_read', outcome: 'ok',
+    text: JSON.stringify({ ok: true, jobs: [job('tree', 'completed', 'assets/pixel_tree.jpg'), job('escape', 'completed', '../secret.jpg')] }),
+  }) });
+
+  const submitted = jobs.filter(update => update.submitted);
+  assert.deepEqual(submitted.map(update => [update.jobId, update.outputRole]), [['tree', 'deliverable']]);
+  const live = jobs.filter(update => update.id === 'tree' && update.state === 'completed');
+  assert.deepEqual(live.map(update => [update.jobId, update.settledOk]), [['tree', undefined], ['tree', true]],
+    'a live progress frame may show a preview before the successful settled receipt');
+  assert.ok(live.length > 0, 'the completed job reaches the conversation');
+  for (const update of live) {
+    assert.equal(update.path, 'assets/pixel_tree.jpg');
+    assert.equal(update.previewUrl, '/outputs/assets/pixel_tree.jpg');
+  }
+  const escaped = jobs.filter(update => update.id === 'escape');
+  assert.ok(escaped.every(update => update.path === undefined && update.previewUrl === undefined));
+  const waited = events.find(event => event.type === 'tool.finished' && event.callId === 'c-wait') as Extract<AgentRunEvent, { type: 'tool.finished' }>;
+  assert.deepEqual(waited.fileOp, {
+    action: 'create', path: 'assets/pixel_tree.jpg', binary: true, sizeBytes: 115229, previewUrl: '/outputs/assets/pixel_tree.jpg',
+  });
+});
+
+test('pilot media policy: only denied media tool results with recognized codes are blocked (OPEND-6792)', async () => {
   const events: AgentRunEvent[] = [];
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
+  const forbidSummary = 'Paid media generation is disabled for this message. No paid media request was sent.';
+  const approvalUnavailableSummary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
   const cases = [
-    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
-    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
-    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: '[media_error:permission_denied] paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: 'paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: '[media_error:permission_denied] paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
+    { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '{"code":"paid_media_approval_unavailable"}', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
     { text: 'PAID_MEDIA_FORBIDDEN: unrelated tool', name: 'bash', outcome: 'failed', blocked: false },
     { text: 'PAID_MEDIA_FORBIDDEN: successful result', name: 'generate_media', outcome: 'ok', blocked: false },
+    { text: 'paid_media_forbidden: successful result', name: 'opendesign_capability_run', outcome: 'ok', blocked: false },
     { text: '[media_error:insufficient_quota] Insufficient credits', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: '[media_error:insufficient_quota] Insufficient credits', name: 'opendesign_capability_run', outcome: 'failed', blocked: false },
     { text: 'Unexpected error in text mentioning PAID_MEDIA_FORBIDDEN', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: 'Unexpected error in text mentioning paid_media_forbidden', name: 'opendesign_capability_run', outcome: 'failed', blocked: false },
   ];
   for (const [index, item] of cases.entries()) {
     await translator.apply({ kind: 'settled', event: settled(String(index), {
       type: 'tool', callId: String(index), name: item.name, text: item.text, outcome: item.outcome,
     }) });
   }
-  const finished = events.filter(event => event.type === 'tool.finished');
+  const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished.map(event => event.policyBlocked === true), cases.map(item => item.blocked));
-  assert.match(finished[1].summary ?? '', /Always allow/);
+  for (const [index, item] of cases.entries()) {
+    if (item.summary) {
+      assert.equal(finished[index].summary, item.summary, `case ${index} (${item.name})`);
+    }
+  }
 });
 
 test('tool card output preview: a missing output previews as empty, not as the text "undefined"', () => {
@@ -300,6 +434,20 @@ test('pilot delivery: changed files with the game page deliver; the same files a
   const attached = fakeGames({ projectId: 'p-1', filesDigest: digest });
   const withAttachment = [`${SHELF_ATTACHMENTS_DIR}/u-1/hero.png`, ...files];
   assert.equal(await checkPilotDelivery({ gameId: 'g', games: attached.games, shelf: shelfWith(withAttachment) }), 'unchanged');
+});
+
+test('pilot delivery: a failed analytics observer cannot interrupt game delivery or cause an extra listing', async () => {
+  const { games, recorded } = fakeGames({ projectId: 'p-1' });
+  const shelf = shelfWith(['index.html']);
+  let listings = 0;
+  const result = await checkPilotDelivery({
+    gameId: 'g', games,
+    shelf: { async list() { listings++; return shelf.list(); } },
+    onFiles() { throw new Error('Unavailable measurement'); },
+  });
+  assert.equal(result, 'delivered');
+  assert.equal(listings, 1);
+  assert.equal(recorded.length, 1);
 });
 
 test('pilot delivery: reads the revision Pilot committed this turn rather than the latest one', async () => {
@@ -679,4 +827,163 @@ test('pilot progress: maps Pilot 3D rigging, retargeting, and 3d-world phases on
       ['j-mesh', '3d', 'base'],
     ],
   );
+});
+
+test('pilot delivery: notifies once when opendesign_present(artifact) fails with no delivered card (OPEND-6890)', () => {
+  const presentTool = (status: 'failed' | 'completed', args: Record<string, unknown>, tool = 'opendesign_present') => ({
+    role: 'tool' as const,
+    text: `${tool}: ${status}`,
+    toolEvent: {
+      callId: `c-${status}`,
+      tool,
+      label: tool,
+      status,
+      inputPreview: JSON.stringify(args),
+      startedAt: 1,
+    },
+  });
+
+  // Failed game present with 0 delivered cards -> notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
+
+  // MCP-prefixed tool name also triggers
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }, 'mcp__opendesign__opendesign_present'),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
+
+  // Multiple failed present calls in one turn still return true once; once notice is already present, returns false
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: 'shelf-out-1' }),
+      { role: 'assistant', text: PILOT_DELIVERY_NOTICES.presentFailed },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed then self-healed (succeeded later in the same turn) -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+      presentTool('completed', { target: 'artifact', studio: 'game', projectId: 'game-1' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed present but deliverPilotGame delivered a game card -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+    ],
+    deliveredGameCount: 1,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Failed workspace_surface present (not an artifact) -> do not notify
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'workspace_surface', surface: 'providers' }),
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+
+  // Do not stack presentFailed on top of an existing no-entry or unreadable delivery notice
+  for (const existing of [PILOT_DELIVERY_NOTICES['no-entry'], PILOT_DELIVERY_NOTICES.unreadable]) {
+    assert.equal(shouldNotifyPilotPresentFailure({
+      turnMessages: [
+        presentTool('failed', { target: 'artifact', studio: 'game', projectId: '_outputs' }),
+        { role: 'assistant', text: existing },
+      ],
+      deliveredGameCount: 0,
+      deliveredDesignCount: 0,
+    }), false);
+  }
+
+  // Persisted artifactId on a completed tool message suppresses presentFailed even after process restart
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      presentTool('failed', { target: 'artifact', studio: 'design', projectId: '_outputs' }),
+      {
+        role: 'tool',
+        text: 'opendesign_project_write: completed',
+        toolEvent: {
+          callId: 'c-create-design',
+          tool: 'opendesign_project_write',
+          label: 'opendesign_project_write',
+          status: 'completed',
+          artifactId: 'design:d-1',
+          startedAt: 2,
+        },
+      },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), false);
+});
+
+test('pilot delivery: falls back to error summary when resumed tool lost inputPreview args (OPEND-6890)', () => {
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [{
+      role: 'tool',
+      text: 'opendesign_present: failed',
+      toolEvent: {
+        callId: 'c-resumed',
+        tool: 'opendesign_present',
+        label: 'opendesign_present',
+        status: 'failed',
+        inputPreview: '{}',
+        summary: 'Game _outputs is not mounted in this conversation.',
+        startedAt: 1,
+      },
+    }],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+  }), true);
+});
+
+test('pilot delivery: export-only workspace-file artifact does not suppress failed design present notice (OPEND-6890)', () => {
+  assert.equal(shouldNotifyPilotPresentFailure({
+    turnMessages: [
+      {
+        role: 'tool',
+        text: 'opendesign_studio_action: completed',
+        toolEvent: {
+          callId: 'c-export',
+          tool: 'opendesign_studio_action',
+          label: 'Export design',
+          status: 'completed',
+          artifactId: 'workspace-file:export-1',
+          startedAt: 1,
+        },
+      },
+      {
+        role: 'tool',
+        text: 'opendesign_present: failed',
+        toolEvent: {
+          callId: 'c-present-design',
+          tool: 'opendesign_present',
+          label: 'opendesign_present',
+          status: 'failed',
+          inputPreview: JSON.stringify({ target: 'artifact', studio: 'design', projectId: '_outputs' }),
+          startedAt: 2,
+        },
+      },
+    ],
+    deliveredGameCount: 0,
+    deliveredDesignCount: 0,
+    presentedArtifactIds: new Set(['workspace-file:export-1']),
+  }), true);
 });

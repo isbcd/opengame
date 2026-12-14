@@ -11,6 +11,7 @@ import { canReadGameDraft, type GamePlayContentSource, type GameProjectReadPort,
 import type { GamePublication, GamePublicationStore } from './game-publication-store.ts';
 import { isGameWebFile, type GameBundleFiles } from './game-bundle-files.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from './game-play-service.ts';
+import { fileContentVersion } from '../studio/etag.ts';
 
 const forbidden = () => new CloudError('FORBIDDEN', 'You do not have access to this game.');
 const notFound = () => new CloudError('NOT_FOUND', 'Game share was not found.');
@@ -20,16 +21,27 @@ function locked(error?: unknown) {
     applied: false, details: { retryAfterSeconds: Math.max(1, Math.ceil((ms ?? 3000) / 1000)) },
   });
 }
-export function publicationRecord(row: GamePublication, kind: 'game' | 'motion', origin: string, projectId = row.gameId): WebPublicationRecord {
+export function publicationRecord(
+  row: GamePublication,
+  kind: 'game' | 'motion' | 'design',
+  origin: string,
+  projectId = row.gameId,
+  entryPath = 'index.html',
+): WebPublicationRecord {
+  const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
   return {
     schemaVersion: 1, targetKind: kind, targetId: projectId, projectId, cloudProjectId: row.id,
-    name: row.title, filePath: 'index.html', entryPath: 'index.html', workspaceId: row.workspaceId,
+    name: row.title, filePath: entryPath, entryPath, workspaceId: row.workspaceId,
     ownerMemberId: row.ownerId, resourceId: row.id, sourceFileId: projectId, sourceKey: projectId,
-    slug: row.slug, status: row.status, url: row.status === 'published' ? origin + '/share/' + kind + '/' + row.slug + '/index.html' : null,
+    slug: row.slug, status: row.status, url: row.status === 'published' ? `${origin}/share/${kind}/${row.slug}/${encodedEntry}` : null,
     sourceRevision: row.frozenRevision, version: row.version, versionId: row.frozenRevision,
     publishedAt: row.publishedAt.getTime(), updatedAt: row.updatedAt.getTime(), fileCount: row.fileCount, totalBytes: row.totalBytes,
   };
 }
+
+const MAX_SHARE_ASSET_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_SHARE_ASSET_CACHE_ENTRIES = 512;
+const MAX_SHARE_ASSET_CACHE_ITEM_BYTES = 8 * 1024 * 1024;
 
 export class GameWebPublishService implements GameShareSnapshotPort, GamePlayContentSource {
   readonly kind = 'share' as const;
@@ -40,6 +52,9 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   private readonly retire?: (projectId: string) => Promise<void>;
   private readonly cloudTracking?: CloudTrackingHandle;
   private readonly analytics?: WebFallbackAnalyticsOptions;
+  private readonly assetCache = new Map<string, { data: Buffer; etag: string }>();
+  private assetCacheBytes = 0;
+  private readonly inFlightAssetReads = new Map<string, Promise<{ data: Buffer; etag: string }>>();
   constructor(options: {
     files: GameBundleFiles; projects: GameProjectReadPort; store: GamePublicationStore;
     origin: string; retire?: (projectId: string) => Promise<void>;
@@ -67,7 +82,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
 
   async status(auth: AuthContext, id: string, revision?: string): Promise<WebPublishStatusResponse> {
     const game = await this.project(auth, id);
-    const row = await this.store.byGame(id);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const row = await this.store.byGame(id, owner);
     if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
     const active = row ? publicationRecord(row, 'game', this.origin) : null;
     const list = active ? [active] : [];
@@ -114,7 +130,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     pinnedRevision?: string,
   ) {
     const game = await this.project(auth, id, true);
-    const row = await this.store.byGame(id);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const row = await this.store.byGame(id, owner);
     if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
     const revision = mode === 'publish' || mode === 'new_link'
       ? (await this.files.inspect(game, false, 'web', undefined, pinnedRevision)).revision
@@ -131,6 +148,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     options?: { pinRevision?: boolean },
   ) {
     const game = await this.project(auth, id, true);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
     let updated = false;
     const next = await this.store.mutate(id, async previous => {
       if (previous && (previous.ownerId !== auth.userId || previous.workspaceId !== auth.workspaceId)) throw forbidden();
@@ -161,7 +179,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         frozenRevision: snapshot.revision, webSdkFallback: !game.playableAd, status: 'published', publishedAt: now, updatedAt: now,
         version: (previous?.version ?? 0) + 1, fileCount: snapshot.fileCount, totalBytes: snapshot.totalBytes,
       };
-    });
+    }, owner);
     const publication = publicationRecord(next, 'game', this.origin);
     if ((mode === 'publish' && !updated) || mode === 'new_link') {
       const caller: V2Caller =
@@ -217,31 +235,78 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       externalUrl: `${this.origin}/share/game/${slug}/index.html` };
   }
 
+  private readCachedFrozenAsset(location: { id: string; workspaceId: string; ownerUserId: string; shelfProjectId?: string | null }, asset: string, revision: string): Promise<{ data: Buffer; etag: string }> {
+    const scope = location.shelfProjectId
+      ? `shelf:${location.shelfProjectId}`
+      : `disk:${location.workspaceId}:${location.ownerUserId}:${location.id}`;
+    const key = `${scope}\0${revision}\0${asset}`;
+    const cached = this.assetCache.get(key);
+    if (cached) {
+      // Refresh LRU recency.
+      this.assetCache.delete(key);
+      this.assetCache.set(key, cached);
+      return Promise.resolve(cached);
+    }
+    const existing = this.inFlightAssetReads.get(key);
+    if (existing) return existing;
+    const promise = this.files.read(location, asset, revision).then((buf) => {
+      const entry = { data: buf, etag: fileContentVersion(buf) };
+      if (buf.byteLength <= MAX_SHARE_ASSET_CACHE_ITEM_BYTES) {
+        const prior = this.assetCache.get(key);
+        if (prior) {
+          this.assetCacheBytes -= prior.data.byteLength;
+          this.assetCache.delete(key);
+        }
+        while (
+          this.assetCache.size >= MAX_SHARE_ASSET_CACHE_ENTRIES
+          || (this.assetCacheBytes + buf.byteLength > MAX_SHARE_ASSET_CACHE_BYTES && this.assetCache.size > 0)
+        ) {
+          const oldest = this.assetCache.entries().next().value;
+          if (!oldest) break;
+          this.assetCache.delete(oldest[0]);
+          this.assetCacheBytes -= oldest[1].data.byteLength;
+        }
+        this.assetCache.set(key, entry);
+        this.assetCacheBytes += buf.byteLength;
+      }
+      return entry;
+    }).finally(() => {
+      if (this.inFlightAssetReads.get(key) === promise) {
+        this.inFlightAssetReads.delete(key);
+      }
+    });
+    this.inFlightAssetReads.set(key, promise);
+    return promise;
+  }
+
   private async readShareFile(slug: string, path: string, options?: GameSourceReadOptions) {
     const snapshot = await this.getShareSnapshot(slug);
     if (!snapshot || snapshot.status !== 'active' || (options?.revision && snapshot.revision !== options.revision)) return null;
     if (snapshot.location.shelfProjectId && !this.files.shelf) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.');
     const asset = normalizeGamePlayAssetPath(path);
     if (!isGameWebFile(asset)) throw notFound();
-    const data = await this.files.read(snapshot.location, asset, snapshot.revision);
+    const { data: rawData, etag: rawEtag } = await this.readCachedFrozenAsset(snapshot.location, asset, snapshot.revision);
+    const shouldInjectFallback = asset === 'index.html' && snapshot.webSdkFallback;
+    const data = shouldInjectFallback
+      ? injectWebFallbackSdkHtml(rawData, {
+          gameId: snapshot.gameId,
+          ...(this.analytics
+            ? {
+                publicationId: snapshot.slug,
+                publishVersion: `v${snapshot.version}`,
+                channel: 'web_publish',
+                analytics: this.analytics,
+              }
+            : {}),
+        })
+      : rawData;
     return {
       path: asset,
       revision: snapshot.revision,
       mime: gameMimeForPath(asset),
       gameId: snapshot.gameId,
-      data: asset === 'index.html' && snapshot.webSdkFallback
-        ? injectWebFallbackSdkHtml(data, {
-            gameId: snapshot.gameId,
-            ...(this.analytics
-              ? {
-                  publicationId: snapshot.slug,
-                  publishVersion: `v${snapshot.version}`,
-                  channel: 'web_publish',
-                  analytics: this.analytics,
-                }
-              : {}),
-          })
-        : data,
+      etag: shouldInjectFallback ? undefined : rawEtag,
+      data,
     };
   }
 
@@ -255,6 +320,12 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const file = await this.readShareFile(slug, path);
     if (!file) throw notFound();
     return { data: file.data, projectId: file.gameId };
+  }
+
+  async readShareWithEtag(slug: string, path: string) {
+    const file = await this.readShareFile(slug, path);
+    if (!file) throw notFound();
+    return { data: file.data, etag: file.etag };
   }
 
   async readShare(slug: string, path: string) {

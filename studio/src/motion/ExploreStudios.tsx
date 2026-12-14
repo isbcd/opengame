@@ -7,7 +7,7 @@ import { TemplateIndustryMenu } from './TemplateIndustryMenu';
 import { SkillSubmissionLink } from './SkillSubmissionLink';
 import { templateContributionUrl } from './templateContribution';
 import { MotionIcon } from './icons';
-import { memo, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { exploreCommunities, findMediaStudio, findTechniqueStudio, type CreativeStudio, type ExploreCommunity, type MediaStudio } from '../../../shared/studio-catalog';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import type { ExploreFilters, TemplateCollection } from './workspacePageRouting';
@@ -30,7 +30,7 @@ import { ExploreFableGames, ExploreGameTemplates, ExploreSeedanceBanner, ModelCo
 import { StoryCard } from './ModelStoryGallery';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { ExploreSpotlight, featuredSceneIds } from './ExploreSpotlight';
-import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
+import { ExploreYearEndArcadeHero } from './ExploreYearEndArcadeHero';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { HomeGameShelf } from './HomeGameShelf';
 import { HOME_COMMUNITY_I18N_NAMESPACES, HOME_COMMUNITY_PATH } from './homeRoutes';
@@ -48,6 +48,7 @@ import { skillCategoryId } from './pageTracking';
 import { optionId, send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { queueSuperAgentHandoff } from './superAgentHandoff';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
@@ -69,6 +70,63 @@ const HomeDesignShelf = lazyWithChunkReload(() => import('../design/scenes/HomeD
 const ExploreDesignSection = lazyWithChunkReload(() => import('../design/scenes/ExploreDesignSection').then(m => ({ default: m.ExploreDesignSection })));
 const GameCommunityExploreSection = lazyWithChunkReload(() => import('./game/GameCommunityExploreSection').then(m => ({ default: m.GameCommunityExploreSection })));
 const NewsColumn = lazyWithChunkReload(() => import('./HomeNews').then(m => ({ default: m.NewsColumn })));
+
+/** Defer fetching the ~880 KB community news chunk until the bottom section approaches the viewport. */
+function DeferredNewsColumn({ onOpen }: { onOpen: () => void }) {
+  const placeholderRef = useRef<HTMLElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (shouldLoad) return;
+    const node = placeholderRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setShouldLoad(true);
+      return;
+    }
+    const rect = node.getBoundingClientRect();
+    const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
+    // In headless DOM environments without layout (happy-dom/jsdom) rects are 0x0 and IO never fires.
+    if ((rect.width === 0 && rect.height === 0) || rect.top <= viewportHeight + 600) {
+      setShouldLoad(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldLoad]);
+
+  if (!shouldLoad) {
+    return (
+      <section
+        ref={placeholderRef}
+        className="om-home-card om-home-news"
+        aria-labelledby="om-home-news-title"
+        style={{ minHeight: 220 }}
+      />
+    );
+  }
+  return (
+    <Suspense
+      fallback={
+        <section
+          className="om-home-card om-home-news"
+          aria-labelledby="om-home-news-title"
+          style={{ minHeight: 220 }}
+        />
+      }
+    >
+      <NewsColumn onOpen={onOpen} />
+    </Suspense>
+  );
+}
 
 type ExploreArea = Parameters<typeof reportCreativeClick>[1];
 const track = (area: ExploreArea, element: Parameters<typeof reportCreativeClick>[2], target: CreativeTarget = {}) => reportCreativeClick('explore', area, element, target);
@@ -134,7 +192,7 @@ type ExploreProps = {
   onStartScenario?: (id: ScenarioId) => void;
   onOpenScenarioHub?: () => void;
   onOpenGameStudio?: (gameId?: string, view?: 'templates' | 'news') => void;
-  onBuildGameInSuperAgent?: () => void;
+  onBuildGameInSuperAgent?: (prompt?: string) => void;
   /** Opens a new Super Agent chat in its default mode. */
   onOpenAgent?: () => void;
   /** Owner-provided checkout-return marker so the hero stays covered while Explore is inside `<Activity>`. */
@@ -390,6 +448,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const gateway = useMediaCatalog(active && modelsFor !== null);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
@@ -410,7 +469,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
       {modelsFor === kind && <div className="om-index-models" id="om-explore-models">
         <MediaModelChoices {...gateway} kind={kind} onModel={model => { track('capability_index', 'select_model', { medium: kind, model }); onModel(model); }}
           onNavigate={target => { track('capability_index', 'select_model', { medium: kind, ...destinationTarget(target) }); onNavigate(target); }}
-          openProviders={() => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); }} />
+          openProviders={modelProvidersEnabled ? () => { track('capability_index', 'open_providers', { medium: kind }); openModelSettings(); } : undefined} />
       </div>}
     </div>;
   };
@@ -440,7 +499,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
           <Button variant="plain" className="om-nav-item" onClick={event => { track('capability_index', 'template_library'); openLibrary(event.currentTarget); }}>{t('Template library')}</Button>
           {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_assets'); openAssets(); }}>{t('Workspace assets')}</Button>
-          <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>
+          {modelProvidersEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>}
           {onMcp && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_mcp'); onMcp(); }}>{t('MCP · Connect Agent')}</Button>}
         </div>
       </div>
@@ -655,7 +714,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
     {!medium && <div className="om-explore-features" data-split={showFeatureSplit}>
       {community ? <CommunitySpotlight community={community} skill={skills[0]} onChooseStudio={onChooseStudio} /> :
         blackFridayHero ? <ExploreBlackFridaySpotlight active={active} onOpenBlackFriday={props.onOpenBlackFriday} onNavigate={onNavigate}
-          onOpenMotionEditor={props.onOpenMotionEditor} motionEditorDisabled={props.motionEditorDisabled} onModelHub={props.onModelHub} /> :
+          onOpenMotionEditor={props.onOpenMotionEditor} motionEditorDisabled={props.motionEditorDisabled} onModelHub={props.onModelHub} onOpenGame={openGameStudio} /> :
         <ExploreSpotlight active={active} onOpenBlackFriday={props.onOpenBlackFriday} onNavigate={onNavigate}
           onOpenMotionEditor={props.onOpenMotionEditor} motionEditorDisabled={props.motionEditorDisabled} onModelHub={props.onModelHub} onStartScenario={props.onStartScenario}
           onOpenGameStudio={openGameStudio} onBuildGameInSuperAgent={openGameInSuperAgent} />}
@@ -798,11 +857,12 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const { t, locale } = useI18n();
   const { openLibrary, openSkills } = useWorkspaceChrome();
   const [firstPages] = useState(() => new Map<string, TemplatePage>());
-  const { showHero: showBlackFridayHero, expire: expireHeroCampaign } = props.campaign;
+  const { showHero: showBlackFridayHero, showYearEndHero, expire: expireHeroCampaign } = props.campaign;
   const community = exploreCommunities.find(item => item.id === props.filters.community);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const knownCloudGuest = useIsKnownCloudGuest();
   const isExploreHome = !community && !props.filters.medium;
+  const showArcadeYearEndHero = showYearEndHero && gamesEnabled;
   const openGame = (gameId?: string, view?: 'templates' | 'news') => {
     if (props.onOpenGameStudio) props.onOpenGameStudio(gameId, view);
     else { const studio = findTechniqueStudio('game'); if (studio) props.onChooseStudio(studio); }
@@ -814,12 +874,57 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
     </main>;
   }
   return <main className="om-explore" data-home-landing={isExploreHome || undefined}>
-    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} active={props.active} onExpireCampaign={expireHeroCampaign}
+    {showArcadeYearEndHero && (
+      <ExploreYearEndArcadeHero
+        active={props.active}
+        onExpire={expireHeroCampaign}
+        onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
+        onStartGame={props.onBuildGameInSuperAgent}
+        onSubmitCloudBrief={handoff => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'composer',
+              element: 'try_prompt',
+              option_value: sanitizeSnakeEnum(handoff.mode ?? 'agent'),
+              nav_target: 'home',
+            },
+            { studio: 'super_agent' },
+          );
+          send('ui_click', {
+            page_name: 'explore',
+            area: 'explore_featured',
+            element: 'open_studio',
+            ...slugField('studio_id', handoff.mode ?? 'agent'),
+            nav_target: 'super-agent',
+          });
+          queueSuperAgentHandoff(handoff);
+          if (props.onOpenAgent) props.onOpenAgent();
+          else props.onBuildGameInSuperAgent?.();
+        }}
+        onOpenGameStudio={() => openGame()}
+      />
+    )}
+    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
       onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
+      afterModelsSlot={showArcadeYearEndHero ? (
+        <div className="om-discovery-page om-home-editorial-band">
+          <header className="om-discovery-heading om-discovery-heading-compact">
+            <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
+          </header>
+          <ExploreBlackFridaySpotlight
+            active={props.active}
+            onOpenBlackFriday={props.onOpenBlackFriday}
+            onNavigate={props.onNavigate}
+            onOpenMotionEditor={props.onOpenMotionEditor}
+            motionEditorDisabled={props.motionEditorDisabled}
+            onModelHub={props.onModelHub}
+            onOpenGame={openGame}
+          />
+        </div>
+      ) : undefined}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}
-    {showBlackFridayHero && !isExploreHome && <ExploreBlackFridayHero active={props.active} onExpire={expireHeroCampaign}
-      onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn} />}
     {isExploreHome ? <div className="om-discovery-page om-home-templates" ref={homeTemplatesRoot}>
       {gamesEnabled && <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />}
       {gamesEnabled && <HomeGameShelf active={props.active} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />}
@@ -830,11 +935,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
           <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />
         </Suspense>
       )}
-      {gamesEnabled && (
-        <Suspense fallback={null}>
-          <NewsColumn onOpen={() => openGame(undefined, 'news')} />
-        </Suspense>
-      )}
+      {gamesEnabled && <DeferredNewsColumn onOpen={() => openGame(undefined, 'news')} />}
     </div> :     <div className="om-discovery-page">
       <header className={showBlackFridayHero || isExploreHome ? 'om-discovery-heading om-discovery-heading-compact' : 'om-discovery-heading'}>
         {!showBlackFridayHero && !isExploreHome && <h1 className="om-explore-title">{t(!community && props.filters.medium ? mediaLabels[props.filters.medium] : 'Explore')}</h1>}

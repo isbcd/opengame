@@ -17,6 +17,12 @@ import type { ExploreFilters } from './workspacePageRouting';
  * placed in the address.
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
+/**
+ * Campaign id of the Year-End window below (`blackFridayActive`): the tracking `campaign_id` of touchpoints 02–12,
+ * the Explore Year-End arcade hero and the other entries gated by that window, and the `od_campaign_id` their Pricing
+ * links carry by default.
+ */
+export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
  * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
@@ -53,13 +59,13 @@ export function blackFridayActive(now?: number) {
 }
 
 /**
- * Explore Black Friday hero takeover window: launches 2026-11-25 20:00 Beijing time and ends right after
- * 2026-12-12 23:59:59 Beijing time (2026-12-13 00:00:00+08:00), restoring the previous Explore layout afterwards.
+ * Legacy Explore Black Friday hero takeover window — retired now that the Black Friday promo has ended.
+ * Kept exported for compatibility; always returns false so only the Year-End hero can activate.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
 export const BLACK_FRIDAY_HERO_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
-export function blackFridayHeroActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
+export function blackFridayHeroActive(_now = Date.now()) {
+  return false;
 }
 
 /**
@@ -164,11 +170,18 @@ export function useMinuteCondition(read: () => boolean) {
 }
 const readBlackFridayActive = () => blackFridayActive();
 export const useBlackFridayActive = () => useMinuteCondition(readBlackFridayActive)[0];
-const readBlackFridayHeroActive = () => blackFridayHeroActive();
+const readYearEndHeroActive = () => yearEndHeroActive();
 export function useExploreCampaign(filters: ExploreFilters) {
-  const [active, setActive] = useMinuteCondition(readBlackFridayHeroActive);
-  const expire = useCallback(() => setActive(false), [setActive]);
-  return { showHero: active && !filters.community && !filters.medium, expire };
+  const [yearEndActive, setYearEndActive] = useMinuteCondition(readYearEndHeroActive);
+  const expire = useCallback(() => {
+    setYearEndActive(false);
+  }, [setYearEndActive]);
+  const unfiltered = !filters.community && !filters.medium;
+  return {
+    showHero: yearEndActive && unfiltered,
+    showYearEndHero: yearEndActive && unfiltered,
+    expire,
+  };
 }
 export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();
@@ -177,9 +190,11 @@ export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerD
 export type CampaignEntrySource =
   | 'openmotion_onetap'
   | 'openmotion_bf_banner'
+  | 'openmotion_yearend_modal'
   | 'openmotion_header_pricing'
   | 'opengame_onetap'
   | 'opengame_bf_banner'
+  | 'opengame_yearend_modal'
   | 'opengame_header_pricing'
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
@@ -194,7 +209,7 @@ export type CampaignEntrySource =
   | 'opengame_explore_bf_grid';
 
 /** Product-scoped entry source for shared Studio chrome (One Tap, Black Friday banner, header Pricing). */
-export function productCampaignSource(kind: 'onetap' | 'bf_banner' | 'header_pricing'): CampaignEntrySource {
+export function productCampaignSource(kind: 'onetap' | 'bf_banner' | 'yearend_modal' | 'header_pricing'): CampaignEntrySource {
   return `${currentProductId()}_${kind}`;
 }
 
@@ -202,9 +217,11 @@ export function productCampaignSource(kind: 'onetap' | 'bf_banner' | 'header_pri
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   openmotion_onetap: 'onetap',
   openmotion_bf_banner: 'bf_banner',
+  openmotion_yearend_modal: 'yearend_modal',
   openmotion_header_pricing: 'header_pricing',
   opengame_onetap: 'onetap',
   opengame_bf_banner: 'bf_banner',
+  opengame_yearend_modal: 'yearend_modal',
   opengame_header_pricing: 'header_pricing',
   opengame_balance_gate: 'balance_gate_topup',
   opengame_concurrency_gate: 'concurrency_gate_upgrade',
@@ -222,9 +239,11 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
+  openmotion_yearend_modal: 'explore',
   openmotion_header_pricing: 'header',
   opengame_onetap: 'header',
   opengame_bf_banner: 'header',
+  opengame_yearend_modal: 'explore',
   opengame_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
@@ -248,6 +267,7 @@ export type CampaignPricingContext = {
   recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
+  campaignId?: string;
   persistAuthContext?: boolean;
 };
 
@@ -266,7 +286,8 @@ export function campaignPricingUrl(
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
-  const campaign = campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime());
+  const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
+  const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   const url = new URL((locale ?? '').startsWith('zh') ? 'https://open-design.ai/zh/pricing/' : 'https://open-design.ai/pricing/');
   const searchParams = new URLSearchParams({
@@ -280,7 +301,7 @@ export function campaignPricingUrl(
       context?.studioId ?? defaultStudioForSource[source],
       context?.modality ?? 'all',
     ),
-    ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),

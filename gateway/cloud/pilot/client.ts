@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import type { PilotClient, ClientOptions, SendInputOptions } from '@powerformer-internal/pilot-sdk';
-import type { PilotMediaPolicy } from '../../../shared/super-agent.ts';
+import { isPaidGenerationPolicy, type PilotMediaPolicy } from '../../../shared/super-agent.ts';
 
 export type PilotSendInputOptions = SendInputOptions & {
   mediaPolicy?: PilotMediaPolicy;
@@ -20,22 +20,31 @@ export type PilotSendInputOptions = SendInputOptions & {
   beforeSendAttempt?: () => Promise<boolean>;
 };
 
+function normalizeMediaPolicy(policy: PilotMediaPolicy | undefined): PilotMediaPolicy {
+  return {
+    version: 1,
+    mode: typeof policy === 'object' && policy !== null && policy.version === 1 && isPaidGenerationPolicy(policy.mode)
+      ? policy.mode
+      : 'forbid',
+  };
+}
+
 /**
- * Compatibility for the locked SDK 0.6.0, whose sendInput whitelist drops mediaPolicy.
+ * Compatibility for the locked SDK 0.7.0, whose sendInput whitelist drops mediaPolicy.
  * Reuse its command builder (including authentication, receipts, retries and failover)
  * rather than duplicating its HTTP transport. Remove this shim when adopting a SDK
- * release that serializes mediaPolicy itself. Never fall back to an unprotected send.
+ * release that serializes mediaPolicy itself. Never fall back to an unprotected send:
+ * missing or invalid mediaPolicy fails closed to `{ version: 1, mode: 'forbid' }`.
  */
 function withMediaPolicy(client: PilotClient, beforeSend: AsyncLocalStorage<() => Promise<void>>): PilotClient {
-  const original = client.sendInput.bind(client);
   const wire = client as unknown as {
     command(path: string, fields: object, receiptKey: 'commandId', requestId?: string): ReturnType<PilotClient['sendInput']>;
   };
   client.sendInput = (id: string, text: string, requestId?: string, options?: PilotSendInputOptions) => {
-    if (!options?.mediaPolicy) return original(id, text, requestId, options);
-    const { beforeSendAttempt, ...fields } = options;
+    const { beforeSendAttempt, mediaPolicy, ...fields } = options ?? {};
     const command = wire.command(`/v1/sessions/${encodeURIComponent(id)}/inputs`, {
       ...fields,
+      mediaPolicy: normalizeMediaPolicy(mediaPolicy),
       text,
     }, 'commandId', requestId);
     if (!beforeSendAttempt) return command;

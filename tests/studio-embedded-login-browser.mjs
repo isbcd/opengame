@@ -53,7 +53,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       const writes = [];
       let passwordAttempts = 0, otpAttempts = 0, beginAttempts = 0, startAttempts = 0;
       const cancelledAttempts = [];
-      let returnTo = routePath;
+      const returnTo = routePath + '?draft=login-test';
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
@@ -127,6 +127,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         origin = 'http://127.0.0.1:' + product.address().port;
         idp = 'http://127.0.0.1:' + identity.address().port;
         await context.route('**/*', route => [origin, idp].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+        await context.addCookies([{ name: 'od_bf_yearend_modal_seen_cloud', value: '1', url: origin }]);
         await context.addInitScript(preference => {
           window.__documentMarker = crypto.randomUUID();
           window.__cspViolations = [];
@@ -136,17 +137,18 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const page = await context.newPage();
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
-        const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
+        const homeInputSelector = '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]';
+        const input = home ? page.locator(homeInputSelector).first() : page.locator('.om-sa-composer-editor');
         await input.fill(prompt);
-        // Capture the canonical route before authentication starts.
-        const current = new URL(page.url());
-        returnTo = current.pathname + current.search + current.hash;
         const originalDocument = await page.evaluate(() => window.__documentMarker);
         const cdp = await context.newCDPSession(page);
         await cdp.send('Page.enable');
         let navigations = 0;
         cdp.on('Page.frameNavigated', event => { if (!event.frame.parentId) navigations++; });
-        await page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first().click();
+        const submitButton = home
+          ? page.locator('.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]').first()
+          : page.getByRole('button', { name: 'Sign in to send', exact: true }).first();
+        await submitButton.click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
         await modal.locator('.amr-auth-surface').waitFor();
@@ -325,10 +327,10 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
           assert.equal(navigations, 0);
         }
-        await page.waitForFunction(({ home, prompt }) => {
-          const input = document.querySelector(home ? '.om-home-agent-input' : '.om-sa-composer-editor');
+        await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
+          const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');
           return (home ? input?.value : input?.textContent) === prompt;
-        }, { home, prompt });
+        }, { home, homeInputSelector, prompt });
         assert.equal(page.url(), origin + returnTo);
         assert.equal(context.pages().length, 1);
         assert.equal(writes.length, 0);

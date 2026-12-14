@@ -17,6 +17,8 @@ import { TimelineCaptionsMenu } from './TimelineCaptionsMenu';
 import { ReviewPlayerControls } from './ReviewPlayerControls';
 import { ReviewCommentsPanel } from './ReviewCommentsPanel';
 import { SoundParameters } from './SoundParameters';
+import { MediaGenerator } from './MediaGenerator';
+import { ModeComposerTopBar, DEFAULT_MODE_COMPOSER_OPTIONS } from '../super-agent/ModeComposerControls';
 import { emptyParameters } from './GenerationParameters';
 import { generationOptions } from '../../../shared/generation-options';
 import type { Model } from '../../../shared/gateway';
@@ -157,7 +159,7 @@ describe('Cloud Phase 1 feature gates', () => {
   it('shows executable hosted model cards and sends the campaign claim to attributed Pricing', async () => {
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-08T00:10:00+08:00'));
+    vi.setSystemTime(new Date('2026-12-11T10:00:00+08:00'));
     const model = (id: string) => ({ id: `opendesign:${id}`, modelId: id, label: id, provider: 'opendesign', modality: 'image', mode: 'text-to-image', source: 'live' });
     const available = model('seedream-5.5');
     const preview = model('nano-banana-2');
@@ -180,6 +182,7 @@ describe('Cloud Phase 1 feature gates', () => {
       expect(url.searchParams.get('od_entry_id')).toMatch(/^opengame-[0-9a-f-]{36}$/);
       expect(url.searchParams.get('od_entry_source')).toBe('explore_bf_grid');
       expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__explore__all');
+      expect(url.searchParams.get('od_campaign_id')).toBe('year_end_2026');
       claim.addEventListener('click', event => event.preventDefault(), { once: true });
       await act(async () => claim.click());
       expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ hook_id: 'explore_bf_grid',
@@ -195,7 +198,7 @@ describe('Cloud Phase 1 feature gates', () => {
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');
@@ -210,6 +213,8 @@ describe('Cloud Phase 1 feature gates', () => {
     await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('.om-home-landing')).not.toBeNull();
     expect(container.querySelector('.om-home-agent')).toBeNull();
+    expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+    expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
   });
 
   it.each([
@@ -265,6 +270,8 @@ describe('Cloud Phase 1 feature gates', () => {
 
     // Explore body hides deferred sections while retaining Image creation
     expect(container.querySelector('.om-home-agent')).not.toBeNull();
+    expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+    expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
     expect(container.querySelector('.om-home-templates [aria-label="Design templates"]')).toBeNull();
     expect(container.querySelector('[data-studio="design"]')).toBeNull();
     expect(container.querySelector('[data-studio="game"]')).toBeNull();
@@ -533,5 +540,149 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(history.length).toBe(historyLengthBefore);
     expect(container.querySelector('button[data-sound-tab="sfx"]')).toBeNull();
     expect(container.querySelector('.om-sound-tab[aria-current="page"]')?.getAttribute('data-sound-tab')).toBe('music');
+  });
+
+  it('hides Model providers and Manage providers across /explore footer, story cards, /mcp-setup footer, and /models overview when modelProviders is disabled, and restores them when enabled (OPEND-6658)', async () => {
+    // 1. /explore footer Workspace column & expandable MediaModelChoices dropdown (OPEND-6658 GAP-1.3)
+    await mountApp('/explore');
+    await act(() => vi.dynamicImportSettled());
+    const gatedFooter = container.querySelector('.om-capability-index')!;
+    const gatedFooterButtons = [...gatedFooter.querySelectorAll('button')].map(btn => btn.textContent?.trim());
+    expect(gatedFooterButtons).toContain('Template library');
+    expect(gatedFooterButtons).toContain('Workspace assets');
+    expect(gatedFooterButtons).not.toContain('Model providers');
+
+    const imageModelsToggle = gatedFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
+    await act(async () => imageModelsToggle.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const gatedModelsPanel = gatedFooter.querySelector('#om-explore-models')!;
+    expect(gatedModelsPanel).not.toBeNull();
+    expect(gatedModelsPanel.textContent).not.toContain('Manage providers');
+    expect(gatedModelsPanel.textContent).not.toContain('Connect a provider');
+
+    // 2. /explore?medium=video ModelCollection empty fallback hides Manage providers
+    await mountApp('/explore?medium=video', 1);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.querySelector('.om-model-feature')?.textContent).not.toContain('Manage providers');
+
+    // 3. /mcp-setup site footer hides Manage providers
+    await mountApp('/mcp-setup', 2);
+    await act(() => vi.dynamicImportSettled());
+    const gatedMcpFooter = container.querySelector('.om-mcp-site-footer')!;
+    expect(gatedMcpFooter).not.toBeNull();
+    expect(gatedMcpFooter.textContent).not.toContain('Manage providers');
+
+    // 4. /models/:id ModelOverview hides Manage providers (unavailable) and Model providers (available)
+    await mountApp('/models/opendesign:seedream-5.5', 3);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.textContent).toContain('Model unavailable');
+    expect(container.textContent).not.toContain('Manage providers');
+
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, location.origin).pathname;
+      if (path.endsWith('/models/catalog')) {
+        return Response.json({
+          provider: 'opendesign',
+          mode: 'opendesign',
+          models: [{
+            id: 'opendesign:seedream-5.5',
+            modelId: 'seedream-5.5',
+            label: 'Seedream 5.5',
+            provider: 'opendesign',
+            modality: 'image',
+            mode: 'text-to-image',
+            source: 'live',
+          }],
+          defaults: {},
+        });
+      }
+      return fallback(input, init);
+    });
+    await mountApp('/models/opendesign:seedream-5.5', 4);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.textContent).toContain('Seedream 5.5');
+    expect(container.textContent).not.toContain('Model providers');
+    expect(container.textContent).not.toContain('Setup required');
+
+    // 5. Re-enabling modelProviders restores every gated entry
+    setCloudFeatureOverridesForTest({ modelProviders: true });
+
+    await mountApp('/explore', 5);
+    await act(() => vi.dynamicImportSettled());
+    const enabledFooter = container.querySelector('.om-capability-index')!;
+    const enabledFooterButtons = [...enabledFooter.querySelectorAll('button')].map(btn => btn.textContent?.trim());
+    expect(enabledFooterButtons).toContain('Model providers');
+    const enabledImageToggle = enabledFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
+    await act(async () => enabledImageToggle.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(enabledFooter.querySelector('#om-explore-models')?.textContent).toContain('Manage providers');
+
+    await mountApp('/explore?medium=video', 6);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.querySelector('.om-model-feature')?.textContent).toContain('Manage providers');
+
+    await mountApp('/mcp-setup', 7);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.querySelector('.om-mcp-site-footer')?.textContent).toContain('Manage providers');
+
+    await mountApp('/models/opendesign:seedream-5.5', 8);
+    await act(() => vi.dynamicImportSettled());
+    expect(container.textContent).toContain('Model providers');
+  });
+
+  it('hides Manage providers in ModeComposerTopBar and provider setup buttons in MediaGenerator when modelProviders is disabled (OPEND-6658)', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, location.origin);
+      if (url.pathname.endsWith('/models/capabilities') || url.pathname.endsWith('/models/status')) {
+        return Response.json({ providers: [], routes: {}, agents: [], capabilities: [] });
+      }
+      if (url.pathname.endsWith('/models') || url.pathname.endsWith('/models/catalog')) {
+        return Response.json({ models: [], nextOffset: null, defaults: {} });
+      }
+      return fallback(input, init);
+    });
+
+    const renderControls = async () => {
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en">
+          <ModeComposerTopBar
+            active
+            modeId="image"
+            options={DEFAULT_MODE_COMPOSER_OPTIONS}
+            onChange={vi.fn()}
+            onOpenResourcePicker={vi.fn()}
+            onOpenModelSettings={vi.fn()}
+          />
+          <MediaGenerator
+            request={{ id: 'req-1', modality: 'image' }}
+            onClose={vi.fn()}
+            onSettings={vi.fn()}
+          />
+        </I18nProvider>,
+      ));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    };
+
+    // Disabled in Cloud P1
+    await renderControls();
+    const modelPill = container.querySelector<HTMLButtonElement>('.om-sa-composer-top-pill')!;
+    await act(async () => modelPill.click());
+    const gatedMenuText = document.querySelector('.om-sa-mode-model-popover')?.textContent ?? '';
+    expect(gatedMenuText).not.toContain('Manage providers');
+    expect(gatedMenuText).not.toContain('Connect a provider');
+    expect(container.querySelector('.motion-generator')?.textContent).not.toContain('Model settings');
+    expect(container.querySelector('.motion-generator')?.textContent).not.toContain('Connect a provider to generate this media');
+
+    // Enabled when modelProviders is on
+    setCloudFeatureOverridesForTest({ modelProviders: true });
+    await act(async () => modelPill.click());
+    await renderControls();
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-pill')!.click());
+    const enabledMenuText = document.querySelector('.om-sa-mode-model-popover')?.textContent ?? '';
+    expect(enabledMenuText).toContain('Manage providers');
+    expect(container.querySelector('.motion-generator')?.textContent).toContain('Model settings');
+    expect(container.querySelector('.motion-generator')?.textContent).toContain('Connect a provider to generate this media');
   });
 });

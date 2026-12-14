@@ -103,6 +103,7 @@ export interface McpDomainPorts {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
   wechatPublish?: import('../services/wechat-cloud-publish.ts').WechatCloudPublishService;
+  designPublication?: import('../services/design-web-publish.ts').DesignWebPublishService;
   motionPublication?: import('../services/motion-web-publish.ts').MotionWebPublishService;
   gamePublication?: import('../services/game-web-publish.ts').GameWebPublishService;
   componentFiles?: MotionComponentFiles;
@@ -196,6 +197,17 @@ export interface McpDomainPorts {
     ): Promise<Record<string, unknown>>;
     /** Reads metadata for a design project mounted in the current Pilot conversation. */
     getDesign?(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+    /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+    applyDesignSystem?(
+      claims: PilotTurnClaims,
+      call: {
+        projectId: string;
+        designSystemId: string;
+        requestId?: string;
+        expectedRevision?: string;
+        revisions: PilotShelfRevisions;
+      },
+    ): Promise<Record<string, unknown>>;
     /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
     indexGameAssets?(
       claims: PilotTurnClaims,
@@ -530,7 +542,7 @@ export class McpToolDispatcher {
           ? studioArg
           : isGameTool
             ? 'game'
-            : name === 'openmotion_design_catalog'
+            : name === 'openmotion_design_catalog' || webPublishInput?.targetKind === 'design'
               ? 'design'
               : 'motion';
       const workType: V2WorkType = workId
@@ -1188,7 +1200,7 @@ export class McpToolDispatcher {
       }
 
       case 'openmotion_export_request': {
-        requireToolScopes(auth, args.action === 'save_to_library' ? ['exports:write', 'assets:write'] : ['exports:write']);
+        requireToolScopes(auth, ['exports:write']);
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
@@ -1447,10 +1459,14 @@ export class McpToolDispatcher {
 
     if (action === 'web_publish') {
       requireToolScopes(auth, []);
-      const input = args.webPublish as { targetKind: 'game' | 'motion'; targetId: string; command: string; chinaStore?: boolean; format?: string; deployMode?: 'publish' | 'resume' | 'new_link'; revision?: string; approvalId?: string };
+      const input = args.webPublish as { targetKind: 'game' | 'motion' | 'design'; targetId: string; command: string; chinaStore?: boolean; format?: string; deployMode?: 'publish' | 'resume' | 'new_link'; revision?: string; approvalId?: string };
       const mode = input.command === 'unpublish' ? 'stop' : input.deployMode ?? 'publish';
       if (input.command === 'publish' || input.command === 'unpublish') {
-        const publication = input.targetKind === 'motion' ? this.ports.motionPublication : this.ports.gamePublication;
+        const publication = input.targetKind === 'motion'
+          ? this.ports.motionPublication
+          : input.targetKind === 'design'
+            ? this.ports.designPublication
+            : this.ports.gamePublication;
         if (!publication) throw new CloudError('SERVICE_UNAVAILABLE', 'Publication is unavailable.');
         const revision = input.command === 'publish' ? input.revision : undefined;
         const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, auth,
@@ -1464,6 +1480,12 @@ export class McpToolDispatcher {
         if (!motion) throw new CloudError('SERVICE_UNAVAILABLE', 'Motion publication is unavailable.');
         if (input.command === 'status') return motion.status(auth, input.targetId);
         throw new CloudError('INVALID_ARGUMENT', 'Unsupported Motion publication command.');
+      }
+      if (input.targetKind === 'design') {
+        const design = this.ports.designPublication;
+        if (!design) throw new CloudError('SERVICE_UNAVAILABLE', 'Design publication is unavailable.');
+        if (input.command === 'status') return design.status(auth, input.targetId);
+        throw new CloudError('INVALID_ARGUMENT', 'Unsupported Design publication command.');
       }
       const service = this.ports.gamePublication;
       if (!service) throw new CloudError('SERVICE_UNAVAILABLE', 'Workspace game storage is unavailable.');

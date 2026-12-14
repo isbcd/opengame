@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RenderArchiveStatus } from "./RenderArchiveStatus";
+import { RENDER_ARCHIVE_UPDATED_EVENT, RenderArchiveStatus } from "./RenderArchiveStatus";
 import { readRenderArchive, serverRenderJobs, type RenderArchive } from "./renderQueueState";
 
 const mode = vi.hoisted(() => ({ cloud: true }));
@@ -11,19 +11,21 @@ vi.mock("../../utils/cloudRuntime", async importOriginal => ({
   ...await importOriginal<typeof import("../../utils/cloudRuntime")>(),
   useCloudDisklessMode: () => mode.cloud,
 }));
-vi.mock("../../motion/WorkspaceChromeContext", () => ({ useOptionalWorkspaceChrome: () => null }));
+const chrome = vi.hoisted(() => ({ value: null as null | { openAssets: () => void; openAsset?: (assetId: string, assetVersion: string | null) => void } }));
+vi.mock("../../motion/WorkspaceChromeContext", () => ({ useOptionalWorkspaceChrome: () => chrome.value }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let host: HTMLDivElement;
 let root: Root;
 const onError = vi.fn();
 const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
-const render = (archive?: RenderArchive) => act(() => root.render(
-  <RenderArchiveStatus jobId="export-1" archive={archive} onError={onError} />,
+const render = (archive?: RenderArchive, onNavigate?: () => void) => act(() => root.render(
+  <RenderArchiveStatus jobId="export-1" archive={archive} onError={onError} onNavigate={onNavigate} />,
 ));
 
 beforeEach(() => {
   mode.cloud = true;
+  chrome.value = null;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   onError.mockReset();
 });
@@ -36,6 +38,25 @@ describe("export library save status", () => {
     expect(readRenderArchive({ state: "unknown" })).toBeUndefined();
     expect(serverRenderJobs([{ id: "export-2", filename: "b.mp4" }])[0]).not.toHaveProperty("archive");
     expect(serverRenderJobs([{ id: "export-3", filename: "c.mp4", status: "complete", archive: null }])[0].archive).toBeNull();
+  });
+
+  it("opens the saved video itself from View in Assets", () => {
+    const openAsset = vi.fn(), openAssets = vi.fn();
+    chrome.value = { openAssets, openAsset };
+    render({ state: "completed", assetId: "a1", versionId: "v1", updatedAt: Date.now() });
+    act(() => button("View in Assets")!.click());
+    expect(openAsset).toHaveBeenCalledWith("a1", "v1");
+    expect(openAssets).not.toHaveBeenCalled();
+  });
+
+  it("closes the surrounding Export dialog after opening the saved video", () => {
+    const openAsset = vi.fn(), onNavigate = vi.fn();
+    chrome.value = { openAssets: vi.fn(), openAsset };
+    render({ state: "completed", assetId: "a1", versionId: "v1", updatedAt: Date.now() }, onNavigate);
+    act(() => button("View in Assets")!.click());
+    expect(openAsset).toHaveBeenCalledWith("a1", "v1");
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(openAsset.mock.invocationCallOrder[0]).toBeLessThan(onNavigate.mock.invocationCallOrder[0]);
   });
 
   it("shows a completed save without offering to save again", () => {
@@ -57,22 +78,27 @@ describe("export library save status", () => {
     vi.useRealTimers();
   });
 
-  it("checks the save again after a retry, even once polling for the stuck save has stopped", async () => {
+  it("does not poll per row and dispatches a list-level refresh event on manual retry", async () => {
     vi.useFakeTimers();
-    const stuck = { state: "running", updatedAt: Date.now() - 11 * 60_000 };
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => (
-      String(url).endsWith("/archive")
-        ? new Response(JSON.stringify({ archive: stuck }), { status: 202 })
-        : new Response(JSON.stringify({ job: { archive: stuck } }), { status: 200 })
-    ));
-    render(stuck as RenderArchive);
-    for (let i = 0; i < 200; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-    const polls = () => fetch.mock.calls.filter(([url]) => !String(url).endsWith("/archive")).length;
-    const stopped = polls();
-    await act(async () => { button("Try again")!.click(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-    expect(polls()).toBe(stopped + 1);
-    vi.useRealTimers();
+    const stuck = { state: "running", updatedAt: Date.now() - 71 * 60_000 };
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ archive: { state: "queued", updatedAt: Date.now() } }), { status: 202 }),
+    );
+    const events: unknown[] = [];
+    const listener = (event: Event) => events.push((event as CustomEvent).detail);
+    window.addEventListener(RENDER_ARCHIVE_UPDATED_EVENT, listener);
+    try {
+      render(stuck as RenderArchive);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(fetch).not.toHaveBeenCalled();
+      await act(async () => { button("Try again")!.click(); });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ jobId: "export-1", archive: { state: "queued" } });
+    } finally {
+      window.removeEventListener(RENDER_ARCHIVE_UPDATED_EVENT, listener);
+      vi.useRealTimers();
+    }
   });
 
   it("explains an oversized video and offers no retry", () => {
@@ -81,11 +107,13 @@ describe("export library save status", () => {
     expect(button("Try again")).toBeUndefined();
   });
 
-  it("offers a manual retry for a save left queued or running for more than ten minutes", () => {
+  it("offers a manual retry only after the 70-minute automatic retry window elapses", () => {
     vi.useFakeTimers();
-    render({ state: "queued", updatedAt: Date.now() - 11 * 60_000 });
+    render({ state: "queued", updatedAt: Date.now() - 65 * 60_000 });
+    expect(button("Try again")).toBeUndefined();
+    render({ state: "queued", updatedAt: Date.now() - 71 * 60_000 });
     expect(button("Try again")).toBeDefined();
-    render({ state: "running", updatedAt: Date.now() - 11 * 60_000 });
+    render({ state: "running", updatedAt: Date.now() - 71 * 60_000 });
     expect(button("Try again")).toBeDefined();
     render({ state: "running", updatedAt: Date.now() });
     expect(button("Try again")).toBeUndefined();
