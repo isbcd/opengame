@@ -164,6 +164,7 @@ test('legacy refresh notifications do not invalidate account-scoped storage', as
 });
 
 test('redirect replay is single-use and rejects foreign, stale, mismatched and cancelled intents', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const guest = await mount(t);
   requestInteractionSignIn({ action: 'game_favorite', gameId: 'game', favoriteValue: false, onAuthSuccess: () => assert.fail() });
   await settle();
@@ -175,7 +176,8 @@ test('redirect replay is single-use and rejects foreign, stale, mismatched and c
     const { host, state, abort } = await mount(t, signedIn());
     state.intent = structuredClone(intent);
     if (variant === 'foreign') state.intent.idempotencyKey = 'other:1';
-    if (variant === 'expired') state.intent.data.savedAt = Date.now() - 6 * 60_000;
+    if (variant === 'expired') state.intent.data.savedAt = Date.now() - 16 * 60_000 - 1;
+    if (variant === 'valid') state.intent.data.savedAt = Date.now() - 16 * 60_000;
     if (variant === 'route') state.intent.returnTo = '/studios/game/different';
     if (variant === 'cancelled') host.route.current = () => new URL('https://app.invalid/studios/game/play?game=a&auth_cancelled=1#details');
     assert.deepEqual(await Promise.all([resumeGameInteraction(api), resumeGameInteraction(api)]), [variant === 'valid', false]);
@@ -183,6 +185,18 @@ test('redirect replay is single-use and rejects foreign, stale, mismatched and c
     abort();
   }
   assert.deepEqual(calls, [['game', false, undefined, { suppressAuthRecovery: true }]]);
+});
+
+test('a reaction survives a redirect beyond five minutes within the sign-in window', async t => {
+  const { state } = await mount(t, signedIn());
+  state.intent = {
+    action: 'game_reaction', idempotencyKey: 'game:reaction', returnTo: currentReturnToPath(),
+    data: { gameId: 'game', reactionValue: 1, savedAt: Date.now() - 15 * 60_000 },
+  };
+  const react = t.mock.fn();
+  assert.equal(await resumeGameInteraction({ react, favorite: () => assert.fail() }), true);
+  assert.deepEqual(react.mock.calls[0].arguments, ['game', 1, undefined, { suppressAuthRecovery: true }]);
+  assert.equal(state.intent, null);
 });
 
 test('a cancelled or denied sign-in cannot resume a reaction from an early account event', async t => {

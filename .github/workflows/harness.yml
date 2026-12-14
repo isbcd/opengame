@@ -2,7 +2,7 @@ name: Harness
 
 on:
   pull_request:
-    branches: [pilot/mfe]
+    branches: [main, pilot/mfe]
 
 permissions:
   contents: read

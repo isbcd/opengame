@@ -91,6 +91,7 @@ The manifest declares storage schema version 1. The shell writes Game keys under
 | `om.game-feed.seed.v1` | `feed.seed.v1` | `session` |
 | `om.game-feed.reactions.v1` | `feed.reactions.v1` | `local` |
 | `om.game-feed.reactions.v2:*` | `feed.reactions.v2:*` | `local` |
+| `openmotion.game.community.visitedPending` | `community.visited-pending` | `local` |
 | `openmotion.game.community.seenIds` | `community.seen-ids` | `local` |
 | `openmotion.game.community.following` | `community.following` | `local` |
 | `openmotion.game.community.liked` | `community.liked` | `local` |

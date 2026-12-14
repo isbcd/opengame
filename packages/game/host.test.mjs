@@ -3,11 +3,24 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { build, createServer } from "vite";
+import { build, createServer, loadConfigFromFile } from "vite";
+import { isDisplayableCommunityItem } from "../../shared/game-community-feed.ts";
 import { isLegacyInput } from "./build/legacy-inputs.ts";
 import { readHostMappings, resolveHost } from "./build/resolve-host.ts";
 import { bindGameHost, getGameHost, isCurrentGameHost } from "./src/host/binding.ts";
 import { getGameRoot } from "./src/host/chrome/boundary.ts";
+
+test("Game development, npm and hosted builds expose the displayable Community IDs before the feed loads", async () => {
+  const feed = JSON.parse(readFileSync(resolve("../../shared/game-community-feed.json"), "utf8"));
+  const expected = feed.filter(isDisplayableCommunityItem).map(item => item.id);
+  assert.ok(expected.length > 0);
+  for (const mode of ["development", "production", "hosted"]) {
+    const dev = mode === "development";
+    const { config } = await loadConfigFromFile({ command: dev ? "serve" : "build", mode },
+      resolve(dev ? "vite.dev.config.ts" : "vite.config.ts"));
+    assert.equal(config.define.__GAME_COMMUNITY_ITEM_IDS__, JSON.stringify(expected), mode);
+  }
+});
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "game-host-"));

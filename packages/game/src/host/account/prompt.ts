@@ -2,6 +2,7 @@ import type { PendingIntent } from '@opendesignai/contracts';
 import type { GameInteractionSignInOptions } from '../../../../../studio/src/motion/game/gameAuthPrompt.ts';
 import type { gameApi } from '../../../../../studio/src/motion/game/gameCatalogRuntime.ts';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
+import { SIGN_IN_TIMEOUT_MS } from './signIn.ts';
 import { currentReturnToPath, gameAccount, matchesAuthReturnPath } from './index.ts';
 
 export const isConfirmedCloudGuest = () => gameAccount().read().state === 'signed-out';
@@ -45,9 +46,10 @@ export async function resumeGameInteraction(api: Pick<typeof gameApi, 'react' | 
       (intent.action !== 'game_reaction' && intent.action !== 'game_favorite')) return false;
   const { gameId, gameSource, reactionValue, favoriteValue, savedAt } = intent.data;
   const cleared = await host.session.clearPendingIntent();
+  const now = Date.now();
   if (!active() || !cleared.ok || !matchesAuthReturnPath(intent.returnTo) ||
       host.route.current().searchParams.has('auth_cancelled') ||
-      typeof savedAt !== 'number' || savedAt > Date.now() || Date.now() - savedAt > 5 * 60_000 ||
+      typeof savedAt !== 'number' || savedAt > now || now - savedAt > SIGN_IN_TIMEOUT_MS ||
       typeof gameId !== 'string' || !gameId ||
       (gameSource !== undefined && gameSource !== 'template' && gameSource !== 'community' && gameSource !== 'mine')) return false;
   const options = { suppressAuthRecovery: true };

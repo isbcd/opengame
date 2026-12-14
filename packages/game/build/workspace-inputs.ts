@@ -1,12 +1,17 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { normalizePath } from "vite";
+import { isDisplayableCommunityItem, type CommunityFeedItem } from "../../../shared/game-community-feed.ts";
 import { studioPreviewAssets } from "../../../scripts/studio-preview-assets.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const motion = resolve(root, "studio/src/motion");
 const previews = [...studioPreviewAssets(root)].filter(([name]) => !name.startsWith("hub-"));
 
+const communityFeed: CommunityFeedItem[] = JSON.parse(readFileSync(resolve(root, "shared/game-community-feed.json"), "utf8"));
+
 export const gameDefines = {
+  __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(communityFeed.filter(isDisplayableCommunityItem).map(item => item.id)),
   __STUDIO_PREVIEW_URLS__: JSON.stringify(Object.fromEntries(previews.map(([name, entry]) => [name, entry.lock.url]))),
   __OM_BUILD_PRODUCT__: JSON.stringify("opengame"),
 };

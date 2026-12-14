@@ -3,6 +3,8 @@ import type { AccountSummary } from '../../../../../shared/provider-directory.ts
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import type { GameHost } from '../types.ts';
 
+export const SIGN_IN_TIMEOUT_MS = 16 * 60_000;
+
 type Attempt = {
   started: boolean;
   confirmation?: SessionAccount;
@@ -99,7 +101,7 @@ export function createSignIn(
           if (attempt !== pending) return;
           takeAttempt();
           callbacks.changed();
-        }, 16 * 60_000);
+        }, SIGN_IN_TIMEOUT_MS);
       }
       // Only accountChanged or a fresh account read confirms completion. A synchronous event
       // may have already resumed the publish effect before this request settled.
