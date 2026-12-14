@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
+import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
@@ -207,4 +208,16 @@ test("closing a child route cannot reactivate a shadowed chat or directory view"
   assert.equal(updateGamePage(url, { game: "next" }, "/play/owned"), "/?via=share&game=next#stage");
   assert.equal(updateGamePage(url, { chat: "new" }, "/play/owned"), "/?via=share&chat=new#stage");
   assert.equal(updateGamePage(url, { game: null }), "/?chat=other&view=news&via=share#stage");
+});
+
+test("a root basename keeps the leading slash for home, child links and sign-in returns", async t => {
+  const { route, navigate, document } = mounted(t, "/");
+  await route.go("/");
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/", undefined]);
+  replaceGameUrl("/play/demo?source=card#stage");
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/play/demo?source=card#stage", { replace: true }]);
+  await openWorkspaceLink(resolveWorkspaceLink("/editor/a", route.current().href));
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/editor/a", undefined]);
+  document.defaultView.history.replaceState(null, "", "/play/demo?game=a#return");
+  assert.equal(currentReturnToPath(), "/play/demo?game=a#return");
 });

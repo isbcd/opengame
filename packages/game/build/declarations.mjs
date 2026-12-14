@@ -7,6 +7,13 @@ const fileName = "src/App.tsx";
 const result = ts.transpileDeclaration(readFileSync(fileName, "utf8"), {
   fileName,
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  // CSS is loaded by the emitted JavaScript. There is no source stylesheet
+  // beside the declaration in the package.
+  transformers: {
+    afterDeclarations: [() => (source) => ts.factory.updateSourceFile(source,
+      source.statements.filter(statement => !(ts.isImportDeclaration(statement) &&
+        !statement.importClause && statement.moduleSpecifier.text === "./game.css")))],
+  },
   reportDiagnostics: true,
 });
 if (result.diagnostics?.length) {

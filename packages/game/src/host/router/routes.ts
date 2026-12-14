@@ -56,6 +56,12 @@ export async function navigateShell(host: Pick<GameHost, "chrome" | "signal">, t
   if (!result.ok) throw new Error("Shell navigation unavailable");
 }
 
+export function relativeGamePath(path: string, basePath: string) {
+  if (basePath === "/") return path;
+  if (path === basePath) return "/";
+  return path.startsWith(basePath + "/") ? path.slice(basePath.length) : null;
+}
+
 // Validate the decoded segments but navigate with the original query and fragment.
 export function gameRoutePath(relative: string, basePath: string): string | null {
   if (!isInAppPath(relative)) return null;
@@ -72,7 +78,7 @@ export function gameRoutePath(relative: string, basePath: string): string | null
     if (Array.from(part).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return null;
   }
   const path = decoded.join("/");
-  return path === basePath || path.startsWith(basePath + "/") ? null : path;
+  return basePath !== "/" && relativeGamePath(path, basePath) !== null ? null : path;
 }
 
 type RouteOptions = Pick<GameHost, "root" | "basePath" | "chrome" | "signal"> & {

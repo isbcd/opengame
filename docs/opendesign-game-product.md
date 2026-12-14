@@ -13,7 +13,7 @@ The package name `@opendesignai/game` follows the host's product package convent
 
 ## Local development
 
-Use the Node version pinned in CI. Configure [registry access for the Studio dependencies](opengame-setup.md) and install both lockfiles from the repository root. [CI configuration](../.github/workflows/ci.yml)
+Use the Node version pinned in CI. Configure [registry access for the Studio dependencies](opengame-setup.md) and install both lockfiles from the repository root. The Game source build uses the root installation for Studio imports and the shared Tailwind Vite plugin. [CI configuration](../.github/workflows/ci.yml)
 
 ~~~sh
 sh scripts/cloud-npm-ci.sh --include=optional
@@ -98,7 +98,7 @@ The manifest declares storage schema version 1. The shell writes Game keys under
 | `om:sa-guest-send-draft` | `agent.guest-send-draft` | `session` |
 | `motion.super-agent.viewer-choice.*` | `agent.viewer-choice:*` | `session` |
 
-Motion owns the original sidebar, instructions and Studio preferences claims. Game uses separate runtime keys for those preferences. The mount hydrates known receipt keys after the task list loads. A failed write blocks the pending leave request and shows a save error in the Game root.
+Motion owns the original sidebar, instructions and Studio preferences claims. Game uses separate runtime keys for those preferences. The mount hydrates new receipt keys as the task list grows for each account. Pending or failed writes activate the leave guard. A failed write blocks navigation and shows a save error in the Game root. The next leave request retries failed storage writes. Successful writes release the guard when no other edits are pending.
 
 Remix stores sessions in `sessionStorage` and copies and AI themes in `localStorage`. Cloud diskless mode adds `:<scope>` to all three keys. Build wait uses `localStorage` and adds `:<owner>` in cloud diskless mode when an owner is available. [Remix keys and storage](../studio/src/motion/game/gameSkins.ts) · [Remix scope](../studio/src/motion/game/remixSaveQueue.ts) · [Build wait key](../studio/src/super-agent/buildWaitStore.ts) · [Build wait storage](../studio/src/super-agent/buildWaitStore.ts)
 

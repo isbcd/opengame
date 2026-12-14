@@ -51,6 +51,17 @@ export function remixEditRevision(id: string, selected?: string) {
   return selected && queue?.revisions.has(selected) ? queue.saved?.shelfRevision ?? selected : selected;
 }
 
+// Only the mounted storage scope observes pending edits for its leave guard.
+function reportRemixChanges(scope: { current(): boolean; remixChanged?(snapshot: () => boolean): void } | undefined) {
+  scope?.remixChanged?.(() => {
+    const owner = remixScope();
+    for (const [key, queue] of queues) {
+      if ((queue.running || queue.failed) && JSON.parse(key)[0] === owner) return true;
+    }
+    return false;
+  });
+}
+
 function enqueue(id: string, job: Save): Promise<GameCard> {
   const key = queueKey(id);
   const queue: Queue = queues.get(key) ?? { jobs: [], revisions: new Set(), serial: 0, attempts: 0 };
@@ -92,8 +103,10 @@ function enqueue(id: string, job: Save): Promise<GameCard> {
       return queue.saved!;
     } finally {
       queue.running = undefined;
+      reportRemixChanges(scope);
     }
   });
+  reportRemixChanges(scope);
   return queue.running;
 }
 
@@ -127,6 +140,7 @@ export function reconcileRemixReopen(game: GameCard, openedAfter: number): 'adop
   queue.revisions.clear();
   queue.saved = undefined;
   queue.failed = undefined;
+  reportRemixChanges(captureStorageScope());
   return 'adopt';
 }
 export const hasUnsavedRemixChanges = (id: string) => Boolean(queueFor(id)?.running || queueFor(id)?.failed);

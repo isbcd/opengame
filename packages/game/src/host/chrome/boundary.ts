@@ -1,4 +1,4 @@
-import { gameRoutePath } from "../router/routes.ts";
+import { gameRoutePath, relativeGamePath } from "../router/routes.ts";
 import { getGameHost } from "../binding.ts";
 
 export function getGameRoot(): ParentNode {
@@ -25,10 +25,10 @@ export function replaceGameUrl(url: string | URL): void {
   const { basePath, route } = getGameHost();
   const current = route.current();
   const next = new URL(url, current);
-  if (next.origin !== current.origin || (next.pathname !== basePath && !next.pathname.startsWith(basePath + "/"))) {
+  const path = relativeGamePath(next.pathname, basePath);
+  if (next.origin !== current.origin || path === null) {
     throw new Error("Game URL is outside the mounted route");
   }
-  const path = next.pathname.slice(basePath.length) || "/";
   const relative = path + next.search + next.hash;
   if (gameRoutePath(relative, basePath) === null) throw new Error("Invalid Game route");
   // fail-open: A route that closes during replacement keeps its previous URL.

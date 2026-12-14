@@ -9,8 +9,8 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { gameStorageConfig } from "./src/host/storage/keys.ts";
 import { gameTrackingConfig } from "./src/host/tracking/index.ts";
-import { hostErr, storageKey, productApiPrefix, productBasePath, validateManifest } from "@opendesignai/contracts";
-import { checkProduct, createFakeHost, formatReport, requestFakeLeave } from "@opendesignai/contracts/testing";
+import { hostErr, hostOk, storageKey, productApiPrefix, productBasePath, validateManifest } from "@opendesignai/contracts";
+import { assertContract, checkProduct, createFakeHost, formatReport, requestFakeLeave } from "@opendesignai/contracts/testing";
 import { PropertySymbol, Window } from "happy-dom";
 import { createHash } from "node:crypto";
 import { act } from "react";
@@ -80,9 +80,20 @@ test("the manifest maps to a built ESM mount with declarations for the pinned de
   assert.equal(typeof module.mount, "function");
 });
 
-test("the workspace observes the shell account, reacts to changes, and cleans up on unmount", async (t) => {
-  browser(t);
+test("the public declaration resolves with strict side-effect imports", () => {
+  const tsc = join(import.meta.dirname, "node_modules/typescript/bin/tsc");
+  for (const [module, resolution] of [["ESNext", "Bundler"], ["NodeNext", "NodeNext"]]) {
+    execFileSync(process.execPath, [tsc, "--noEmit", "--noUncheckedSideEffectImports", "--strict",
+      "--types", "node", "--skipLibCheck", "false", "--target", "ES2022", "--module", module, "--moduleResolution", resolution,
+      "dist/App.d.ts"], { cwd: import.meta.dirname });
+  }
+});
 
+test("the workspace observes the shell account, reacts to changes, and cleans up on unmount", async (t) => {
+  const window = browser(t);
+  const callbacks = () => window[PropertySymbol.listeners].capturing.get("textInput") ?? [];
+  let cycles = 0;
+  let timestamp;
   const report = await checkProduct({
     manifest,
     // Allow the loopback transport's 499 ms connection timer to expire before teardown.
@@ -93,11 +104,27 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
       const { mount } = await import(entry);
       return {
         async mount(element, context) {
-          let handle;
-          await act(async () => {
-            handle = await mount(element, context);
-          });
-          return { unmount: () => act(async () => handle.unmount()) };
+          // The contract wraps each callback in a dispatch function and removes
+          // it at the end of a run. Exercise both cycles under one watcher so
+          // the browser can deduplicate Lexical's identical timestamp callback.
+          async function cycle() {
+            let handle;
+            await act(async () => { handle = await mount(element, context); });
+            assert.ok(element.querySelector(".om-super-agent"));
+            assert.equal(callbacks().length, 1);
+            timestamp ??= callbacks()[0];
+            assert.equal(callbacks()[0], timestamp);
+            return async () => {
+              await act(async () => handle.unmount());
+              assert.equal(element.childElementCount, 0);
+              assert.deepEqual(callbacks(), [timestamp]);
+              cycles++;
+            };
+          }
+          const close = await cycle();
+          await act(async () => { await delay(550); });
+          await close();
+          return { unmount: await cycle() };
         },
       };
     },
@@ -113,6 +140,7 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
       assert.ok(reads() > prior, "The account switch reads a new storage partition");
     },
   });
+  assert.equal(cycles, 2, formatReport(report));
   const failures = [...report.checks, ...report.runtimeChecks].filter((check) => check.status === "fail");
   // Lexical registers one timestamp callback per window. This pin must be
   // rechecked on upgrade, including whether the registration is still needed.
@@ -123,6 +151,23 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
     "1c907970cf54c14fa4e4fce4bcaf067389854c0434ad3df654945c857c4074b3");
   assert.deepEqual(failures.map(({ id, details }) => [id, details]),
     [["unmount.releases-listeners", ["window: textInput (capture)"]]], formatReport(report));
+});
+
+test("the native contract runs its full remount checks on a page without a Lexical editor", async (t) => {
+  browser(t, productBasePath(manifest.name) + "/missing");
+  const { mount } = await import(entry);
+  const report = await checkProduct({
+    manifest,
+    async mount(element, context) {
+      let handle;
+      await act(async () => { handle = await mount(element, context); });
+      assert.equal(element.querySelector("h1")?.textContent, "Page not found");
+      return { unmount: () => act(async () => handle.unmount()) };
+    },
+    async settle() { await act(async () => { await delay(document.querySelector("[data-game-root]") ? 550 : 0); }); },
+  });
+  assertContract(report);
+  assert.ok(report.runtimeChecks.some(({ id, status }) => id === "mount.remount" && status === "pass"));
 });
 
 test("five workspace mounts reuse one Lexical textInput capture listener", async (t) => {
@@ -168,7 +213,7 @@ test("a concurrent mount cannot replace the active workspace or mutate another p
     assert.ok(workspace);
     await assert.rejects(mount(other, host.context()), /already mounted/);
     assert.equal(root.querySelector(".om-super-agent"), workspace);
-    assert.equal(host.state.leaveGuards.size, 1);
+    assert.equal(host.state.leaveGuards.size, 0);
   } finally {
     await act(async () => handle.unmount());
   }
@@ -227,7 +272,7 @@ test("remix copies migrate both the exact key and scoped keys without losing rol
   }
 });
 
-test("leave confirmation follows the workspace save exactly once", async (t) => {
+test("an idle workspace does not install a leave guard", async (t) => {
   const window = browser(t);
   const element = window.document.body.appendChild(window.document.createElement("div"));
   const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
@@ -235,9 +280,9 @@ test("leave confirmation follows the workspace save exactly once", async (t) => 
   let handle;
   await act(async () => { handle = await mount(element, host.context()); });
   try {
-    assert.equal(host.state.leaveGuards?.size, 1);
+    assert.equal(host.state.leaveGuards?.size, 0);
     await act(async () => { assert.equal(await requestFakeLeave(host), true); });
-    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 1);
+    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 0);
   } finally {
     await act(async () => handle.unmount());
   }
@@ -275,12 +320,13 @@ test("leaving a chat waits for every remix save and blocks until a failed save i
   let handle;
   await act(async () => { handle = await mount(element, host.context()); });
   try {
-    assert.equal(host.state.leaveGuards.size, 1);
+    assert.equal(host.state.leaveGuards.size, 0);
     const { gameApi, persistGameCopy } = await edits();
     t.mock.method(gameApi, "saveRemixState", (id) => (id === "a" ? first : second).promise);
     const save = id => persistGameCopy({ id }, { skinId: "blue" });
-    const a = save("a");
-    const b = save("b");
+    let a, b;
+    await act(async () => { a = save("a"); b = save("b"); });
+    assert.equal(host.state.leaveGuards.size, 1);
     const confirms = () => host.calls.filter(call => call.method === "confirmLeave").length;
     await act(async () => {
       const leaving = requestFakeLeave(host, "navigate", 2000);
@@ -294,17 +340,36 @@ test("leaving a chat waits for every remix save and blocks until a failed save i
     });
     assert.equal(confirms(), 1);
     gameApi.saveRemixState.mock.mockImplementationOnce(async () => { throw new Error("Save rejected"); });
-    await assert.rejects(save("a"), /Save rejected/);
+    await act(async () => { await assert.rejects(save("a"), /Save rejected/); });
+    assert.equal(host.state.leaveGuards.size, 1);
     await act(async () => { assert.equal(await requestFakeLeave(host, "navigate", 100), false); });
     assert.equal(confirms(), 1);
     assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not save/);
     await act(async () => host.emit("session@1", "accountChanged", { state: "signed-in", user: { id: "other" } }));
     await act(async () => { assert.equal(await requestFakeLeave(host), true); });
-    assert.equal(confirms(), 2);
+    assert.equal(confirms(), 1);
     await act(async () => host.emit("session@1", "accountChanged", account));
-    await save("a");
+    assert.equal(host.state.leaveGuards.size, 1);
+    await act(async () => { await save("a"); });
+    assert.equal(host.state.leaveGuards.size, 0);
     await act(async () => { assert.equal(await requestFakeLeave(host), true); });
-    assert.equal(confirms(), 3);
+    assert.equal(confirms(), 1);
+
+    // The shell can switch products before disposing Game. The queue still
+    // belongs to this workspace, regardless of the new URL or its ID.
+    const pending = Promise.withResolvers();
+    gameApi.saveRemixState.mock.mockImplementationOnce(() => pending.promise);
+    let last;
+    await act(async () => { last = save("last"); });
+    window.history.replaceState(null, "", "/design?id=unrelated");
+    await act(async () => {
+      const disposing = handle.unmount();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(element.querySelector(".om-super-agent"));
+      pending.resolve({ id: "last" });
+      await Promise.all([last, disposing]);
+    });
+    assert.equal(element.childElementCount, 0);
   } finally {
     first.resolve({ id: "a" });
     second.resolve({ id: "b" });
@@ -325,9 +390,18 @@ test("failed storage writes keep the workspace mounted without confirming leave"
   await act(async () => { handle = await mount(element, host.context()); });
   try {
     assert.ok(unavailable.mock.callCount(), "the workspace attempted a write");
-    await act(async () => { assert.equal(await requestFakeLeave(host, "navigate", 100), false); });
-    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 0);
-    assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not save/);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const writes = unavailable.mock.callCount();
+      await act(async () => { assert.equal(await requestFakeLeave(host, "navigate", 100), false); });
+      assert.ok(unavailable.mock.callCount() > writes);
+      assert.equal(host.state.leaveGuards.size, 1);
+      assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 0);
+      assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not save/);
+    }
+    unavailable.mock.mockImplementation(() => hostOk(null));
+    await act(async () => { assert.equal(await requestFakeLeave(host), true); });
+    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 1);
+    assert.equal(host.state.leaveGuards.size, 0);
   } finally {
     await act(async () => handle.unmount());
   }
@@ -368,9 +442,21 @@ test("a failed mount disposes the browser router", async (t) => {
     args[0] === "popstate" && args[1] === registered.arguments[1]), "The router released its popstate listener");
 });
 
-for (const basePath of [productBasePath(manifest.name), "/custom/game"]) {
+test("invalid shell basenames are rejected before connecting or mutating the mount", async (t) => {
+  const window = browser(t);
+  const element = window.document.createElement("div");
+  const host = createFakeHost({ product: manifest.name });
+  const { mount } = await import(entry);
+  for (const basePath of ["", "relative", "/studios/game/", "//outside.example", "/a/../b", "/a?b", "/a#b"]) {
+    await assert.rejects(mount(element, { ...host.context(), basePath }), /Invalid Game base path/);
+  }
+  assert.equal(host.calls.length, 0);
+  assert.equal(element.childElementCount, 0);
+});
+
+for (const basePath of [productBasePath(manifest.name), "/custom/game", "/"]) {
   test(`an unknown route returns to Game at ${basePath} and unmounts only once`, async (t) => {
-    const window = browser(t, `${basePath}/unknown/child`);
+    const window = browser(t, (basePath === "/" ? "" : basePath) + "/unknown/child");
     const removed = t.mock.method(window, "removeEventListener");
     const element = window.document.body.appendChild(window.document.createElement("div"));
     const context = createFakeHost({ product: manifest.name, basePath }).context();

@@ -127,6 +127,11 @@ export function AgentTasksProvider({
   const owner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
   const prevOwnerRef = useRef(owner);
   const refreshSeqRef = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const initialCached = cloudGuest ? undefined : peekCachedSuperAgentChatList();
   const [conversations, setConversations] = useState<SuperAgentChatSummary[]>(() => initialCached ?? []);
   const [loading, setLoading] = useState(() => !cloudGuest && !initialCached);
@@ -232,14 +237,14 @@ export function AgentTasksProvider({
   const dismissExternalTask = useCallback(async (studio: 'game', projectId: string) => {
     const opOwner = superAgentCacheOwner();
     await dismissExternalSuperAgentTask(studio, projectId);
-    if (superAgentCacheOwner() !== opOwner) return;
+    if (!mounted.current || superAgentCacheOwner() !== opOwner) return;
     setExternalTasks(previous => previous.filter(item => !(item.studio === studio && item.projectId === projectId)));
   }, []);
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
     const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { pinned });
-    if (superAgentCacheOwner() === opOwner) {
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
     }
     return updated.conversation;
@@ -248,7 +253,7 @@ export function AgentTasksProvider({
   const rename = useCallback(async (id: string, title: string) => {
     const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { title });
-    if (superAgentCacheOwner() === opOwner) {
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
       setConversations(previous => upsertChatSummary(previous, updated.conversation));
     }
     return updated.conversation;
@@ -257,7 +262,7 @@ export function AgentTasksProvider({
   const remove = useCallback(async (id: string) => {
     const opOwner = superAgentCacheOwner();
     await deleteSuperAgentChat(id);
-    if (superAgentCacheOwner() === opOwner) {
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
       setConversations(previous => previous.filter(item => item.id !== id));
     }
   }, []);

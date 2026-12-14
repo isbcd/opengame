@@ -1,5 +1,5 @@
 import { StudioPortalProvider } from "../../../studio/src/components/ui/PortalContainer";
-import type { MountContext, MountHandle } from "@opendesignai/contracts";
+import { isBasePath, type MountContext, type MountHandle } from "@opendesignai/contracts";
 import { connectShell } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { createRoot } from "react-dom/client";
@@ -25,6 +25,8 @@ function MissingPage() {
 
 let mounting = false;
 export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
+  const { basePath } = ctx;
+  if (typeof basePath !== "string" || !isBasePath(basePath)) throw new Error("Invalid Game base path");
   if (mounting) throw new Error("Game host is already mounted");
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -84,7 +86,6 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     cleanups.push(() => observer.disconnect());
     const sdk = await connectShell(ctx.bridge);
     const { session, billing, chrome, projects, models } = sdk;
-    const { basePath } = ctx;
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
       session, billing, chrome, basePath, signal,
@@ -93,7 +94,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
         else feedback.pending = kind;
       },
     });
-    const storage = await createGameStorage(sdk, account, signal);
+    const storage = await createGameStorage(sdk, account, signal, doc.defaultView ?? undefined);
     const tracking = createGameTracking(ctx, signal);
     const api = createGameApi({ sdk, signal, account, origin: doc.location.origin });
     const route = createGameRoute({

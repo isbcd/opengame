@@ -16,11 +16,12 @@ type Watch = (file: string) => void;
 function workspaceKeys(watch: Watch) {
   const keys = new Set<string>(LEGACY_ZH_EXTRA_SOURCE_KEYS);
   for (const file of globSync([
+    'packages/game/src/**/*.{ts,tsx}',
     'studio/src/{super-agent,motion/game,motion/gameAssetPreview,components/ui}/**/*.{ts,tsx}',
     'studio/src/components/{WebPublishPopover,GameShareStatsCard,WebPublishStatsStrip,StudioToast}.tsx',
     'studio/src/motion/ModelAssetPreview.tsx',
   ], { cwd: root })) {
-    if (file.includes('.test.')) continue;
+    if (file.includes('.test.') || /\/(?:views|agent|feedback)-test-[^/]+\//.test(file)) continue;
     const path = resolve(root, file);
     watch(path);
     const source = ts.createSourceFile(file, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);

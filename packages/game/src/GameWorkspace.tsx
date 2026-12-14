@@ -1,5 +1,5 @@
 import { useLeaveGuard, useRouteDocumentTitle } from "@opendesignai/shell-sdk/react";
-import { useCallback, useEffect, useEffectEvent, useMemo, type ComponentProps } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore, type ComponentProps } from "react";
 import { useLocation } from "react-router";
 import { AgentTasksProvider, useOptionalAgentTasks } from "../../../studio/src/super-agent/AgentTasksContext";
 import { GameBuildReadyNotice } from "../../../studio/src/super-agent/GameBuildReadyNotice";
@@ -30,7 +30,7 @@ export function clearWorkspace() {
 }
 export async function flushWorkspace(host: BoundGameHost) {
   await flushPendingRemixSaves({ workspace: true });
-  await host.storage.flush();
+  await host.storage.flush({ retryFailed: true });
   await host.tracking.flush();
 }
 
@@ -38,14 +38,28 @@ function ReadReceipts({ onFailure }: { onFailure: () => void }) {
   const tasks = useOptionalAgentTasks();
   const { storage, signal } = useGameHost();
   const failed = useEffectEvent(onFailure);
+  const active = useRef(true);
   useEffect(() => {
-    const ids = tasks?.conversations.map(({ id }) => "motion.super-agent.read-result." + id);
-    if (!ids?.length) return;
-    let live = true;
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const hydrated = useRef({ generation: -1, keys: new Set<string>() });
+  useEffect(() => {
+    const generation = storage.generation();
+    if (generation !== hydrated.current.generation) hydrated.current = { generation, keys: new Set() };
+    const { keys } = hydrated.current;
+    const ids: string[] = [];
+    for (const { id } of tasks?.conversations ?? []) {
+      const key = "motion.super-agent.read-result." + id;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      ids.push(key);
+    }
+    if (!ids.length) return;
     void storage.hydrate("local", ids).catch(() => {
-      if (live && !signal.aborted) failed();
+      for (const key of ids) keys.delete(key);
+      if (active.current && !signal.aborted && generation === storage.generation()) failed();
     });
-    return () => { live = false; };
   }, [tasks?.conversations, storage, signal]);
   return null;
 }
@@ -63,7 +77,8 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   }, [signal, showToast, t]);
   // The SDK confirms once all leave handlers resolve. Reject on a failed
   // flush so navigation stays blocked while the recovery notice is visible.
-  useLeaveGuard(t("Saving…"), {
+  const dirty = useSyncExternalStore(host.storage.subscribeChanges, host.storage.hasChanges);
+  useLeaveGuard(dirty ? t("Saving…") : null, {
     async onLeave() {
       try {
         await flushWorkspace(host);

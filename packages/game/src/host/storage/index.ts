@@ -29,7 +29,7 @@ function parseIndex(area: Area, prefix: string, raw?: string | null): string[] {
 
 type Listener = (change: Change) => void;
 type Storage = GameHost["storage"] & {
-  generation(): number;
+  remixChanged(snapshot: () => boolean): void;
   notify(area: Area, key: string): void;
 };
 
@@ -42,7 +42,17 @@ export async function createGameStorage(
   const values = { local: new Map<string, string>(), session: new Map<string, string>() };
   const knownReactions = new Set<string>();
   const pending = new Map<string, { generation: number; done: Promise<void> }>();
-  let failures = new Map<string, Error>();
+  const failures = new Map<string, { area: Area; target: string; value: string | null; error: Error }>();
+  const changeListeners = new Set<() => void>();
+  let remixPending = () => false;
+  function hasChanges() {
+    if (failures.size || remixPending()) return true;
+    for (const write of pending.values()) if (write.generation === generation) return true;
+    return false;
+  }
+  function changed() {
+    for (const listener of changeListeners) listener();
+  }
   const versions = new Map<string, number>();
   let generation = 0;
   let owner = account.owner();
@@ -114,11 +124,15 @@ export async function createGameStorage(
       if (!result.ok) throw new Error("Game storage write failed", { cause: result.error.code });
       if (generation === started) failures.delete(id);
     }).catch(error => {
-      if (generation === started) failures.set(id, error);
+      if (generation === started) failures.set(id, { area, target, value, error });
     }).finally(() => {
-      if (pending.get(id)?.done === task) pending.delete(id);
+      if (pending.get(id)?.done === task) {
+        pending.delete(id);
+        changed();
+      }
     });
     pending.set(id, { generation: started, done: task });
+    changed();
   }
 
   function write(area: Area, name: string, value: string | null) {
@@ -142,7 +156,8 @@ export async function createGameStorage(
     if (owner === account.owner()) return;
     owner = account.owner();
     generation++;
-    failures = new Map();
+    failures.clear();
+    changed();
     versions.clear();
     for (const area of areas) {
       values[area].clear();
@@ -152,6 +167,8 @@ export async function createGameStorage(
   });
   const dispose = () => {
     off();
+    changeListeners.clear();
+    remixPending = () => false;
     focusTarget?.removeEventListener("focus", reload);
     knownReactions.clear();
     for (const area of areas) {
@@ -191,16 +208,29 @@ export async function createGameStorage(
       listeners[area].add(listener);
       return () => { listeners[area].delete(listener); };
     },
-    async flush() {
+    hasChanges,
+    subscribeChanges(listener) {
+      changeListeners.add(listener);
+      return () => { changeListeners.delete(listener); };
+    },
+    remixChanged(snapshot) {
+      remixPending = snapshot;
+      changed();
+    },
+    async flush(options) {
+      signal.throwIfAborted();
       const started = generation;
-      const batch = failures;
+      if (options?.retryFailed) {
+        // Never queue a stale value behind a newer write to the same target.
+        for (const [id, { area, target, value }] of failures) {
+          if (!pending.has(id)) queue(area, target, value);
+        }
+      }
       while (pending.size) await Promise.all(Array.from(pending.values(), write => write.done));
       signal.throwIfAborted();
       if (started !== generation) throw new Error("Game storage scope expired");
-      if (batch.size) {
-        // Concurrent flushes share a receipt. A later flush starts a new batch.
-        if (failures === batch) failures = new Map();
-        throw new AggregateError([...batch.values()], "Game storage writes failed");
+      if (failures.size) {
+        throw new AggregateError(Array.from(failures.values(), item => item.error), "Game storage writes failed");
       }
     },
   };

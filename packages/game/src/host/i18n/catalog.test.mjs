@@ -67,9 +67,12 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     for (const [key, file] of [
       ['All games', 'game-studio-ui'], ['Game asset catalog', 'super-agent-ui/' + locale],
       ['Subscription & usage', 'settings-ui'], ['Asset removed', 'assets-ui'],
+      ['Could not open project', locale],
+      ['Upgrade to Plus to unlock AI game art, SFX & music', 'entitlement-ui'],
+      ['Includes 20 concurrent tasks and hosted multimodal models.', 'entitlement-ui'],
     ]) {
       const original = JSON.parse(readFileSync(resolve(root, '../../studio/src/i18n', file + '.json')));
-      const dictionary = file.includes('/') ? original : original[locale];
+      const dictionary = file === locale || file.includes('/') ? original : original[locale];
       assert.equal(ui.translate(locale, key), dictionary[key] ?? key, locale + ' ' + key);
     }
   }
