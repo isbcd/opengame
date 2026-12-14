@@ -1338,6 +1338,94 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     }
   });
 
+  it('attributes checkout studio and scene to the active tab rather than the caller placement label', () => {
+    const readAuthCtxCookie = (): Record<string, unknown> | undefined => {
+      const match = document.cookie
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('od_v2_auth_ctx='));
+      if (!match) return undefined;
+      const raw = match.slice('od_v2_auth_ctx='.length);
+      if (!raw) return undefined;
+      return JSON.parse(decodeURIComponent(raw)) as Record<string, unknown>;
+    };
+    const signedIn = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_1' } as const;
+    const cloudSub = (studioId: string) =>
+      new URL(
+        buildCloudSubscriptionUrl(
+          { hookId: 'settings_subscription', entryId: 'ent_tab_attr', studioId, modality: 'all' },
+          signedIn,
+        ),
+      );
+
+    configureTrackingV2(v2RuntimeConfig());
+
+    // No active route context: legacy behavior keeps the caller studio and omits scene / none.
+    clearV2ActivePageContext();
+    const legacyGame = cloudSub('game');
+    expect(legacyGame.searchParams.get('studio')).toBe('game');
+    expect(legacyGame.searchParams.has('scene')).toBe(false);
+    const legacyHeader = cloudSub('header');
+    expect(legacyHeader.searchParams.has('studio')).toBe(false);
+    expect(legacyHeader.searchParams.has('scene')).toBe(false);
+    const legacyExplicitScene = new URLSearchParams();
+    appendV2CheckoutParams(legacyExplicitScene, { hookId: 'header_upgrade', studio: 'design', scene: 'image' });
+    expect(legacyExplicitScene.get('scene')).toBe('image');
+    const legacyBogusScene = new URLSearchParams();
+    appendV2CheckoutParams(legacyBogusScene, { hookId: 'header_upgrade', studio: 'design', scene: 'bogus' });
+    expect(legacyBogusScene.has('scene')).toBe(false);
+
+    // Video tab: a shared Agent/model component that hardcodes studioId 'game'.
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    const video = cloudSub('game');
+    expect(video.searchParams.get('studio')).toBe('motion');
+    expect(video.searchParams.get('scene')).toBe('video');
+
+    // Image tab.
+    syncV2ActivePageContext({ page: 'studio', scene: 'image', studio: 'design', workType: 'design' });
+    const image = cloudSub('game');
+    expect(image.searchParams.get('studio')).toBe('design');
+    expect(image.searchParams.get('scene')).toBe('image');
+
+    // Agent home.
+    syncV2ActivePageContext({ page: 'studio', scene: 'composer', studio: 'super_agent', workType: 'none' });
+    const agent = cloudSub('game');
+    expect(agent.searchParams.get('studio')).toBe('super_agent');
+    expect(agent.searchParams.get('scene')).toBe('composer');
+
+    // Explore: studio=none is sent explicitly instead of omitted.
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+    const explore = new URL(
+      campaignPricingUrl('en', 'opengame_header_pricing', 'ent_explore', { studioId: 'explore', modality: 'all' }),
+    );
+    expect(explore.searchParams.get('studio')).toBe('none');
+    expect(explore.searchParams.get('scene')).toBe('gallery');
+
+    // Game tab, persisted on click: cookie carries the corrected studio but never scene.
+    syncV2ActivePageContext({ page: 'studio', scene: 'game', studio: 'game', workType: 'game' });
+    clearAllCookies();
+    const game = new URL(
+      campaignPricingUrl('en', 'opengame_bf_banner', 'ent_game_tab', {
+        studioId: 'header',
+        modality: 'all',
+        persistAuthContext: true,
+      }),
+    );
+    expect(game.searchParams.get('studio')).toBe('game');
+    expect(game.searchParams.get('scene')).toBe('game');
+    const gameCookie = readAuthCtxCookie();
+    expect(gameCookie).toMatchObject({ surface: 'cloud_web', studio: 'game' });
+    expect(gameCookie).not.toHaveProperty('scene');
+
+    // Video tab click-time cookie also reflects the tab, not the caller label.
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    clearAllCookies();
+    cloudSub('game');
+    const videoCookie = readAuthCtxCookie();
+    expect(videoCookie).toMatchObject({ studio: 'motion' });
+    expect(videoCookie).not.toHaveProperty('scene');
+  });
+
   it('propagates local-agent landing UTMs across SPA routes within the same visit, expires on visit rollover, and honors DNT', async () => {
     const batches: Array<{ device_id: string; events: Array<Record<string, unknown>> }> = [];
     vi.stubGlobal(
