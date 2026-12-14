@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NEW_VIEWER_TAB_ID, type SuperAgentArtifact } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import type { MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import * as diagnostics from '../motion/diagnostics';
 import {
   ArtifactBrowserPane,
@@ -102,17 +103,25 @@ vi.mock('../motion/WebBrowser', async () => {
   return { WebBrowser };
 });
 
+const selectMotionPreset = vi.fn();
+
 vi.mock('./MotionProjectArtifactView', async () => {
   const React = await import('react');
   const MotionProjectArtifactView = React.forwardRef(function MockMotionProjectArtifactView(
-    { onToolbarHostChange }: { onToolbarHostChange?: (host: HTMLDivElement | null) => void },
+    { onToolbarHostChange }: { onToolbarHostChange?: (host: MotionToolbarHost | null) => void },
     ref: React.ForwardedRef<any>,
   ) {
     React.useImperativeHandle(ref, () => ({
       captureFrame: vi.fn().mockResolvedValue(undefined),
       attachConsoleErrors: vi.fn(),
     }));
-    return <div data-testid="mock-motion-view">Motion Preview<div ref={onToolbarHostChange} /></div>;
+    const attachToolbar = React.useCallback((slot: HTMLDivElement | null) => {
+      onToolbarHostChange?.(slot ? {
+        slot,
+        layout: { disabled: false, selectedPreset: 'edit', selectPreset: selectMotionPreset },
+      } : null);
+    }, [onToolbarHostChange]);
+    return <div data-testid="mock-motion-view">Motion Preview<div ref={attachToolbar} /></div>;
   });
   return { MotionProjectArtifactView };
 });
@@ -1363,6 +1372,23 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(address()?.value).toBe('');
     await selectTab(motion.id);
     expectSharedToolbar();
+  });
+
+  it('keeps Motion layout presets in More and applies the choice to the embedded editor', async () => {
+    const motion: SuperAgentArtifact = {
+      id: 'motion:m1', kind: 'motion-project', projectId: 'm1', title: 'Intro Trailer', updatedAt: 1005,
+    };
+    await renderViewer([motion], motion.id);
+    const more = container.querySelector<HTMLButtonElement>('button[aria-label="Browser options"]')!;
+    await act(async () => more.click());
+    const menu = document.querySelector<HTMLElement>('.om-sa-browser-menu')!;
+    expect(menu.textContent).toContain('Panels and layout');
+    const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(options.map(option => option.textContent)).toEqual(['Fit timeline to content', 'Focus preview', 'Restore default layout']);
+    expect(options.map(option => option.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    await act(async () => options[1].click());
+    expect(selectMotionPreset).toHaveBeenCalledWith('preview');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('exposes Motion project toolbar actions cleanly and dismisses open topbar popovers on tab switch', async () => {

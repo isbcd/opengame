@@ -7,6 +7,7 @@ import {
   type MotionBridgeIframeMessage,
   type MotionBridgeParentCommand,
   type MotionSelectionSnapshot,
+  type MotionToolbarHost,
 } from '../motion/superAgentMotionBridge';
 import { uploadSuperAgentAnnotationImage } from './superAgentClient';
 
@@ -23,7 +24,7 @@ type MotionProjectArtifactViewProps = {
   collapseProjectListOnOpen?: boolean;
   generating?: boolean;
   requestedFile?: { path: string; seq: number } | null;
-  onToolbarHostChange?: (slot: HTMLDivElement | null) => void;
+  onToolbarHostChange?: (host: MotionToolbarHost | null) => void;
   onSnapshotChange?: (snapshot: MotionSelectionSnapshot | null) => void;
   onAttachAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -84,15 +85,17 @@ export const MotionProjectArtifactView = forwardRef<
     const frame = iframeRef.current;
     if (!frame || !onToolbarHostChange) return;
     const handleToolbar = (event: Event) => {
-      const slot = (event as CustomEvent<HTMLDivElement | null>).detail;
-      if (!slot || slot.ownerDocument === frame.contentDocument) onToolbarHostChange(slot);
+      const host = (event as CustomEvent<MotionToolbarHost | null>).detail;
+      if (host && host.slot.ownerDocument !== frame.contentDocument) return;
+      event.preventDefault();
+      onToolbarHostChange(host);
     };
     frame.addEventListener(SA_MOTION_TOOLBAR_EVENT, handleToolbar);
     return () => {
       frame.removeEventListener(SA_MOTION_TOOLBAR_EVENT, handleToolbar);
       onToolbarHostChange(null);
     };
-  }, [onToolbarHostChange, reloadKey]);
+  }, [onToolbarHostChange, projectId, reloadKey]);
 
   const postCommand = useCallback((cmd: MotionBridgeParentCommand) => {
     const win = iframeRef.current?.contentWindow;

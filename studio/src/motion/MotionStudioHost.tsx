@@ -1,8 +1,8 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { EditorLayoutMenu } from "./EditorLayoutMenu";
+import { EditorLayoutMenu, useEditorLayout } from "./EditorLayoutMenu";
 import { StudioErrorBoundary } from '../components/StudioErrorBoundary';
 import { I18nProvider, useI18n } from "../i18n/I18n";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { TimelineHistoryButtons } from '../components/TimelineHistoryButtons';
 import { MotionHistoryPopover } from './MotionHistoryPopover';
@@ -18,7 +18,7 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
-import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT } from './superAgentMotionBridge';
+import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
 import {
   recordPerformanceMetric,
@@ -164,18 +164,37 @@ function WorkspaceHeaderActions() {
   return <>{chrome?.projectNavigation}<WorkspaceSaveStatus /></>;
 }
 
-function attachViewerTools(slot: HTMLDivElement | null) {
-  window.frameElement?.dispatchEvent(new CustomEvent(SA_MOTION_TOOLBAR_EVENT, { detail: slot }));
+const ViewerHasLayoutMenu = createContext(false);
+
+function WorkspaceLayoutMenu() {
+  return useContext(ViewerHasLayoutMenu) ? null : <EditorLayoutMenu />;
+}
+
+function EmbeddedMotionHeader({ children }: { children: ReactNode }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [hasMenu, setHasMenu] = useState(false);
+  const { disabled, selectedPreset, selectPreset } = useEditorLayout();
+  useLayoutEffect(() => {
+    const frame = window.frameElement;
+    if (!frame || !slot.current) return;
+    // Only viewers providing a More menu claim the layout controls.
+    const event = new CustomEvent<MotionToolbarHost>(SA_MOTION_TOOLBAR_EVENT, {
+      cancelable: true,
+      detail: { slot: slot.current, layout: { disabled, selectedPreset, selectPreset } },
+    });
+    setHasMenu(!frame.dispatchEvent(event));
+    return () => { frame.dispatchEvent(new CustomEvent(SA_MOTION_TOOLBAR_EVENT, { detail: null })); };
+  }, [disabled, selectedPreset, selectPreset]);
+  return (
+    <div className="motion-embedded-header">
+      <div className="motion-viewer-tools" ref={slot} />
+      <ViewerHasLayoutMenu.Provider value={hasMenu}>{children}</ViewerHasLayoutMenu.Provider>
+    </div>
+  );
 }
 
 function MotionHeaderFrame({ children }: { children: ReactNode }) {
-  if (!getSuperAgentMotionEmbedConfig()) return <>{children}</>;
-  return (
-    <div className="motion-embedded-header">
-      <div className="motion-viewer-tools" ref={attachViewerTools} />
-      {children}
-    </div>
-  );
+  return getSuperAgentMotionEmbedConfig() ? <EmbeddedMotionHeader>{children}</EmbeddedMotionHeader> : <>{children}</>;
 }
 
 export const motionEditorHost: StudioHost = {
@@ -186,7 +205,7 @@ export const motionEditorHost: StudioHost = {
   communityAction: <></>,
   historyActions: <WorkspaceHistoryActions />,
   previewAction: <></>,
-  windowMenu: <EditorLayoutMenu />,
+  windowMenu: <WorkspaceLayoutMenu />,
   projectAction: <ProjectAgentAction />,
   themeToggle: false,
 

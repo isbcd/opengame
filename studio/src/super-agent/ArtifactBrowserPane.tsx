@@ -52,7 +52,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import type { MotionSelectionSnapshot } from '../motion/superAgentMotionBridge';
+import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
   bundledGames,
@@ -3085,7 +3085,7 @@ export function ArtifactBrowserPane({
   const [consoleEntriesByArtifact, setConsoleEntriesByArtifact] = useState<Record<string, PreviewConsoleLog>>({});
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const [compactToolbar, setCompactToolbar] = useState(false);
-  const [motionToolbarHost, setMotionToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [motionToolbarHost, setMotionToolbarHost] = useState<MotionToolbarHost | null>(null);
   const [designPanelHost, setDesignPanelHost] = useState<HTMLDivElement | null>(null);
   const [designToolsHost, setDesignToolsHost] = useState<HTMLDivElement | null>(null);
   const [compactDesignTools, setCompactDesignTools] = useState(false);
@@ -4675,6 +4675,32 @@ export function ArtifactBrowserPane({
               </Button>
             )}
 
+            {activeArtifact.kind === 'motion-project' && motionToolbarHost && (
+              <>
+                <div role="separator" />
+                <div className="motion-menu-label">{t('Panels and layout')}</div>
+                {motionLayoutPresets.map(([preset, label]) => (
+                  <Button
+                    key={preset}
+                    variant="plain"
+                    type="button"
+                    role="menuitemradio"
+                    className="om-sa-browser-menu-item"
+                    disabled={motionToolbarHost.layout.disabled}
+                    aria-checked={motionToolbarHost.layout.selectedPreset === preset}
+                    onClick={() => {
+                      setBrowserMenuOpen(false);
+                      motionToolbarHost.layout.selectPreset(preset);
+                    }}
+                  >
+                    <span>{t(label)}</span>
+                    {motionToolbarHost.layout.selectedPreset === preset && <RemixIcon name="check-line" size={14} />}
+                  </Button>
+                ))}
+                <div role="separator" />
+              </>
+            )}
+
             {activeArtifact.kind === 'motion-project' && activeArtifact.projectId && (
               <Button
                 variant="plain"
@@ -5140,7 +5166,7 @@ export function ArtifactBrowserPane({
               <div className="motion-viewer-navigation">{viewerNavigation}{motionToolsNode}</div>
               <div className="motion-viewer-actions">{sharePopoverNode}{browserMenuPopoverNode}</div>
             </>,
-            motionToolbarHost,
+            motionToolbarHost.slot,
           ) : <div className="om-sa-viewer-toolbar" data-design-toolbar={mergeDesignTools || undefined}>
             {mergeDesignTools && <div ref={setDesignPanelHost} className="om-sa-design-panel-slot" />}
             {viewerNavigation}
