@@ -8287,9 +8287,19 @@ export class SuperAgentConversations {
     versionFor: (artifact: SuperAgentArtifact) => string,
   ): void {
     const now = Date.now();
+    const media = active.pilotDelivery?.media.values();
+    const jobs = media ? [...media] : [];
     for (const artifact of artifacts) {
       const version = versionFor(artifact);
-      if (artifact.url) artifact.url = withUrlVersionParam(artifact.url, version);
+      if (artifact.url) {
+        const previousUrl = artifact.url;
+        artifact.url = withUrlVersionParam(previousUrl, version);
+        // The saved-delivery ledger matches retained cards by exact URL, so follow the card it recorded to the
+        // post-commit version. A card a later job already replaced keeps its old URL and stays unmatched.
+        for (const job of jobs) {
+          if (job.card?.id === artifact.id && job.card.url === previousUrl) job.card.url = artifact.url;
+        }
+      }
       if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
       artifact.updatedAt = Math.max(now, artifact.updatedAt);
     }

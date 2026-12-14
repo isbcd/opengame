@@ -1428,7 +1428,8 @@ test('Pilot distinguishes new games from posters and components in the same writ
     });
     assert.equal(second.artifacts.filter(card => card.kind === 'asset-image').length, 5);
     const old = first.artifacts.find(card => card.id === oldId);
-    assert.ok(old?.url?.includes('/file-content?') && old.url.endsWith('v=req-replace'));
+    // The settled turn advances the card to the outputs revision Pilot committed, so a cached mid-turn read is refetched.
+    assert.ok(old?.url?.includes('/file-content?') && old.url.endsWith('v=rev-o1'));
     assert.equal(old.projectId, undefined);
     assert.ok(first.artifacts.some(card => card.filePath === 'assets/old.png' && card.projectId === game.id && card.id !== oldId));
     assert.ok(first.artifacts.find(card => card.id === `pilot-asset:${game.id}:assets/first.png`)?.url?.startsWith(`/motion-api/games/${game.id}/play/`));
