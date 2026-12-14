@@ -430,7 +430,7 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       undefined,
-      { requireAuth: true },
+      { requireAuth: true, persistAuthContext: false },
     )
     : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;

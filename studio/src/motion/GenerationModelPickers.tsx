@@ -236,7 +236,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'plus', label: 'Plus', locked: true };
       }
     }
-    if (signedInAccount && isFreePlanUser && accountBilled && !isModelRunnableOnProvider(model, providers)) {
+    const isCloudHostedModel = model.provider === 'opendesign' && isUnifiedCloudGateway(providers);
+    if (signedInAccount && isFreePlanUser && isCloudHostedModel && !isModelRunnableOnProvider(model, providers)) {
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL

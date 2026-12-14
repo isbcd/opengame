@@ -63,9 +63,10 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
 
   const waitingEntryId = account.signInEntryId;
   useEffect(() => {
-    if (routeCtx.suppressed || !onScreen || authorizing) return;
-    if (viewedEntryIdRef.current === entryId) return;
-    viewedEntryIdRef.current = entryId;
+    if (routeCtx.suppressed || !onScreen || authorizing || busy) return;
+    const viewKey = `header_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
+    if (viewedEntryIdRef.current === viewKey) return;
+    viewedEntryIdRef.current = viewKey;
     trackV2ElementViewed(
       {
         page: routeCtx.page,
@@ -75,9 +76,9 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
         hook_id: 'header_signin',
         entry_id: entryId,
       },
-      { viewKey: `header_signin:${routeCtx.page}:${entryId}` },
+      { viewKey },
     );
-  }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, entryId]);
+  }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, busy, entryId]);
 
   useEffect(() => {
     if (!showWaitingHint || !waitingEntryId || waitingEntryId === countedEntryId) return;
