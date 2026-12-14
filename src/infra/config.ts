@@ -15,6 +15,7 @@ import {
 } from '../../shared/tracking-runtime-config.ts';
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -40,19 +41,8 @@ const optionalUrl = z.preprocess((value) => {
   return value;
 }, z.string().url().optional());
 
-const templateFrameAncestors = z.string().trim().transform((raw, ctx) => {
-  const origins = new Set<string>();
-  for (const item of raw ? raw.split(',') : []) {
-    const value = item.trim();
-    const origin = normalizeStrictHttpsCspOrigin(value);
-    if (!origin || value.endsWith('/') || value.endsWith(':')) {
-      ctx.addIssue({ code: 'custom', message: 'Expected comma-separated HTTPS origins without paths or wildcards' });
-      return z.NEVER;
-    }
-    origins.add(origin);
-  }
-  return [...origins];
-});
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -463,6 +453,14 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
   });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */

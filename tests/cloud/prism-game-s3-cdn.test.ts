@@ -475,6 +475,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     // Non-HTML subresources are globally CDN-cacheable (public + immutable, NO edge no-store!)
     const jsRes = await app.request(`${previewOrigin}/motion-api/games/sort-stack/play/.publication/${pubAId}/game.js`);
     assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers.get('content-security-policy'), `frame-ancestors ${appOrigin};`);
     assert.equal(await jsRes.text(), 'console.log("sort-stack A");');
     assert.equal(jsRes.headers.get('cache-control'), 'public, max-age=86400, s-maxage=604800, immutable');
     assert.equal(jsRes.headers.get('cdn-cache-control'), null);

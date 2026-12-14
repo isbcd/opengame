@@ -13084,11 +13084,6 @@
       "count": 9
     }
   },
-  "tests/cloud/game-play.test.ts": {
-    "od/no-api-path-literal": {
-      "count": 4
-    }
-  },
   "tests/cloud/game-search.test.ts": {
     "od/no-api-path-literal": {
       "count": 8

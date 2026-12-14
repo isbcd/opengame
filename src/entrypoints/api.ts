@@ -321,7 +321,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -4185,9 +4185,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     sources: gameContentSources,
     tokenSecret: previewTokenSecret,
     tokenTtlSec: config.PREVIEW_TOKEN_TTL_SEC,
-    appOrigin: config.APP_PUBLIC_ORIGIN,
-    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
-    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+    ...gamePlayOrigins(config),
     projects: deps.gameProjectReadPort ?? shelfGames ?? undefined,
     draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'owner-only' : undefined,
     shares: deps.gameShareSnapshotPort ?? publication,
