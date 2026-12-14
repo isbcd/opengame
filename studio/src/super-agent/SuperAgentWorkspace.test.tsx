@@ -1190,7 +1190,7 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   expect(modes.map(option => option.textContent)).toEqual([
     '深度研究', '数据可视化', '编程任务', '动态视频', '音频与音效', '电影镜头',
   ]);
-  expect(modes.find(option => option.textContent === '动态视频')?.getAttribute('aria-selected')).toBe('true');
+  expect(modes.find(option => option.textContent === '深度研究')?.getAttribute('aria-selected')).toBe('true');
   const audio = modes.find(option => option.textContent === '音频与音效')!;
   await act(async () => audio.click());
   expect(onChangeRequestedMode).toHaveBeenCalledWith('audio');

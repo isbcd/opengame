@@ -29,12 +29,13 @@ export function MotionEditorLink({ onOpen, disabled, legacy = false }: {
   legacy?: boolean;
 }) {
   const { t } = useI18n();
-  const { workspace } = useWorkspaceChrome();
+  const { workspace, guestMode, startGuestSignIn } = useWorkspaceChrome();
   const savedId = useSyncExternalStore(subscribeStudioSaves, getLastSavedStudioProjectId);
-  const target = resumeTarget(workspace.projects, savedId, workspace.status?.projectId ?? workspace.activeProjectId);
-  if (!target) return null;
+  const target = guestMode ? undefined : resumeTarget(workspace.projects, savedId, workspace.status?.projectId ?? workspace.activeProjectId);
+  if (!target && !(guestMode && startGuestSignIn)) return null;
 
-  const label = isSample(target) ? t('Edit sample') : t('Continue editing “{title}”', { title: target.title });
+  const label = !target ? t('Open Motion Editor')
+    : isSample(target) ? t('Edit sample') : t('Continue editing “{title}”', { title: target.title });
   return (
     <div className={legacy ? 'om-motion-hero-actions' : 'om-sa-motion-landing-actions'}>
       <Button
@@ -44,7 +45,8 @@ export function MotionEditorLink({ onOpen, disabled, legacy = false }: {
         disabled={disabled}
         onClick={() => {
           reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
-          onOpen(target.id);
+          if (target) onOpen(target.id);
+          else startGuestSignIn?.({ action: 'open_editor' });
         }}
       >
         <span className="truncate">{label}</span>

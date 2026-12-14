@@ -19,6 +19,7 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChatSummary,
   type SuperAgentResourceAttachment,
+  type SuperAgentResourceCatalog,
 } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { designClient } from '../design/designClient';
@@ -252,7 +253,7 @@ async function loadCloudMotionTemplatesForMention(locale: string, searchQuery: s
 
 async function enrichCloudMentionCatalog(
   base: SuperAgentResourceCatalog | null,
-  options: { category: MentionMenuCategory; query: string; locale: string },
+  options: { category: MentionMenuCategory | 'motion-project'; query: string; locale: string },
 ): Promise<SuperAgentResourceCatalog | null> {
   if (!getCachedCloudDisklessMode()) return base;
   const { category, query, locale } = options;
@@ -274,7 +275,7 @@ async function enrichCloudMentionCatalog(
     wantProjects
       ? designClient.listProjects({ trashed: false })
       : Promise.resolve(null),
-    wantProjects || (!guest && category === 'assets-projects')
+    wantProjects || (!guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
       : Promise.resolve(null),
   ]);
@@ -593,7 +594,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         query: searchQuery || undefined,
         limit: category === 'all' ? 160 : 120,
       }).catch(() => null).then(base => enrichCloudMentionCatalog(base, {
-        category: category === 'assets-projects' && kind === 'asset' ? 'asset' : category,
+        category: category === 'assets-projects' ? (kind === 'asset' ? 'asset' : 'motion-project') : category,
         query: searchQuery,
         locale,
       })));
