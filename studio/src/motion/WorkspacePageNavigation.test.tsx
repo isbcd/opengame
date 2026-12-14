@@ -1277,7 +1277,7 @@ it('resumes the open project from Explore with browser Back without remounting i
 });
 
 it.each([
-  { name: 'sample only', projects: [{ id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video' }], label: 'Try the sample animation', target: 'project' },
+  { name: 'sample only', projects: [{ id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video' }], label: 'Edit sample', target: 'project' },
   { name: 'recent personal project before the sample', projects: [
     { id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video', openedAt: 300 },
     { id: first, title: 'First project', openedAt: 100 },

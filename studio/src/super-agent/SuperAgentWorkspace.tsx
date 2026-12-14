@@ -1071,23 +1071,26 @@ export function SuperAgentWorkspace({
     || hasOpenGameTab
       ? 'game'
       : 'default';
-  const isStageViewerActive = Boolean(
-    viewerOpen
-    && (
-      viewerStudioMode === 'game'
-      || (
-        currentViewerArtifact
-        && (
-          currentViewerArtifact.kind === 'game-project'
-          || currentViewerArtifact.kind === 'design-project'
-          || currentViewerArtifact.kind === 'motion-project'
-          || currentViewerArtifact.kind === 'motion-export'
-          || currentViewerArtifact.kind === 'asset-video'
-          || currentViewerArtifact.kind === 'asset-3d'
-        )
-      )
-    ),
+  // The opening tab sets the split and sidebar breakpoint for this viewer session.
+  // Keep the layout responsive without letting subsequent tabs move the divider.
+  const prefersStage = viewerStudioMode === 'game'
+    || currentViewerArtifact?.kind === 'design-project'
+    || currentViewerArtifact?.kind === 'motion-project'
+    || currentViewerArtifact?.kind === 'motion-export'
+    || currentViewerArtifact?.kind === 'asset-video'
+    || currentViewerArtifact?.kind === 'asset-3d';
+  const viewerChatId = activeChat?.id ?? null;
+  const [viewerLayout, setViewerLayout] = useState<{ chatId: string | null; stage: boolean } | null>(null);
+  const isStageViewerActive = viewerOpen && (
+    viewerLayout?.chatId === viewerChatId ? viewerLayout.stage : prefersStage
   );
+  useEffect(() => {
+    if (!viewerOpen) {
+      setViewerLayout(null);
+    } else if (viewerLayout?.chatId !== viewerChatId) {
+      setViewerLayout({ chatId: viewerChatId, stage: prefersStage });
+    }
+  }, [viewerOpen, viewerChatId, viewerLayout, prefersStage]);
 
   const sidebarAsDrawer = narrow || (
     viewerOpen

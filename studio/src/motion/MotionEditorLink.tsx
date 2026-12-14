@@ -34,7 +34,7 @@ export function MotionEditorLink({ onOpen, disabled, legacy = false }: {
   const target = resumeTarget(workspace.projects, savedId, workspace.status?.projectId ?? workspace.activeProjectId);
   if (!target) return null;
 
-  const label = isSample(target) ? t('Try the sample animation') : t('Continue editing “{title}”', { title: target.title });
+  const label = isSample(target) ? t('Edit sample') : t('Continue editing “{title}”', { title: target.title });
   return (
     <div className={legacy ? 'om-motion-hero-actions' : 'om-sa-motion-landing-actions'}>
       <Button
