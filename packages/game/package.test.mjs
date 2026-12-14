@@ -85,7 +85,7 @@ test("the public declaration resolves with strict side-effect imports", () => {
   for (const [module, resolution] of [["ESNext", "Bundler"], ["NodeNext", "NodeNext"]]) {
     execFileSync(process.execPath, [tsc, "--noEmit", "--noUncheckedSideEffectImports", "--strict",
       "--types", "node", "--skipLibCheck", "false", "--target", "ES2022", "--module", module, "--moduleResolution", resolution,
-      "dist/App.d.ts"], { cwd: import.meta.dirname });
+      "npm/dist/App.d.ts"], { cwd: import.meta.dirname });
   }
 });
 
@@ -771,10 +771,10 @@ test("npm packs only the product manifest and built files", () => {
     encoding: "utf8",
   }));
   const paths = archive.files.map((file) => file.path);
-  assert.deepEqual(paths.filter((file) => !file.startsWith("dist/")).sort(), [
+  assert.deepEqual(paths.filter((file) => !file.startsWith("npm/dist/")).sort(), [
     "open-design.json",
     "package.json",
   ]);
-  assert.ok(paths.includes("dist/App.js"));
-  assert.ok(paths.includes("dist/App.d.ts"));
+  assert.ok(paths.includes("npm/dist/App.js"));
+  assert.ok(paths.includes("npm/dist/App.d.ts"));
 });

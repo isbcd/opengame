@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkHosted } from "./check-hosted.mjs";
+import { sharedRange } from "./build/hosted.ts";
+import manifest from "./open-design.json" with { type: "json" };
+
+const dist = join(import.meta.dirname, "dist");
+test("the browser entry resolves without a CSS loader and keeps the npm declaration separate", async () => {
+  const hosted = await import("./dist/App.js");
+  assert.equal(typeof hosted.mount, "function");
+  assert.deepEqual(Object.keys(hosted), ["mount"]);
+  assert.match(readFileSync(join(import.meta.dirname, "npm/dist/App.d.ts"), "utf8"), /function mount\(/);
+  for (const family of ["platforms", "providers"]) {
+    const original = join(import.meta.dirname, "../design-system", family, "NOTICE.md");
+    assert.deepEqual(readFileSync(join(dist, "notices", family, "NOTICE.txt")), readFileSync(original));
+  }
+});
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "game-browser-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, ".vite"));
+  const write = (file, source) => writeFileSync(join(dir, file), source);
+  const imports = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  const shared = Object.fromEntries(imports.map(id => [id, sharedRange(id)]));
+  const chunks = {
+    "App.js": { file: "App.js", isEntry: true, imports: [], dynamicImports: ["lazy.js"], css: ["App.css"] },
+    "lazy.js": { file: "lazy.js", imports: [], dynamicImports: [] },
+  };
+  const metadata = () => {
+    write(".vite/manifest.json", JSON.stringify(chunks));
+    write(".vite/game.json", JSON.stringify({ manifest, shared }));
+  };
+  metadata();
+  write("App.js", imports.map(id => `import "${id}";`).join("\n") + '\nexport function mount() { return import("./lazy.js"); }');
+  write("App.css", '[data-od-product="game"] .demo { display: flex }');
+  write("lazy.js", "export const image = new URL('poster.svg', import.meta.url);");
+  write("poster.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  return { dir, write, chunks, shared, metadata };
+}
+
+test("hosted metadata must describe the entire static and lazy graph and its peer ranges", async t => {
+  const { dir, chunks, shared, metadata } = fixture(t);
+  await checkHosted(dir);
+  chunks["lazy.js"].isEntry = true;
+  metadata();
+  await assert.rejects(checkHosted(dir), /one Game entry/);
+  delete chunks["lazy.js"].isEntry;
+  chunks["App.js"].imports.push("missing.js");
+  metadata();
+  await assert.rejects(checkHosted(dir), /App.js imports/);
+  chunks["App.js"].imports = [];
+  shared.react = "1";
+  metadata();
+  await assert.rejects(checkHosted(dir), /shared imports/);
+  shared.react = sharedRange("react");
+  delete shared["react-dom/client"];
+  metadata();
+  await assert.rejects(checkHosted(dir), /shared imports/);
+});
+
+test("unsupported public files cannot be shipped through the gateway", async t => {
+  const { dir, write } = fixture(t);
+  for (const file of ["App.d.ts", "App.js.map", "index.html", "source.mjs.map", "README.md", ".vite/unexpected.js"]) {
+    write(file, "invalid");
+    await assert.rejects(checkHosted(dir), /hosted (asset|path)/);
+    rmSync(join(dir, file));
+  }
+});
+
+test("hosted chunks and styles cannot reference missing assets, other roots or unknown peers", async t => {
+  const { dir, write } = fixture(t);
+  for (const [code, reason] of [
+    ['import "./App.css";', /browser JS import/],
+    ['import "react/private";', /Unsupported Game host import/],
+    ['import("unknown");', /Unsupported Game host import/],
+    ['import(candidate);', /Unexpected computed module/],
+    ['import("./missing.js");', /Missing hosted resource/],
+    ['new URL("../outside.svg", import.meta.url);', /Missing hosted resource/],
+    ['new URL("/image.svg", import.meta.url);', /Non-relative/],
+    ['new URL(candidate, import.meta.url);', /Unknown hosted asset/],
+    ['new URL(`/image.svg`, import.meta.url);', /Non-relative/],
+    ['const src = "/editor-assets/icon.svg";', /Legacy asset/],
+  ]) {
+    write("lazy.js", code);
+    await assert.rejects(checkHosted(dir), reason);
+  }
+  write("lazy.js", "export {};");
+  write("App.css", 'a { background: url("/editor-assets/file.png") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
+});

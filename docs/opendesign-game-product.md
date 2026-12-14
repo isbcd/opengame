@@ -40,7 +40,26 @@ The shell owns the public mount point and the alias rules. The product uses the 
 
 A cached 301 from `/game` can bypass the alias rule. Keep the canonical mount available during rollout and rollback. The standalone router handles historical bookmarks independently. Its exploration and editor aliases continue to use standalone destinations. Test old redirects with cold and warm caches. Only a verified object or trial counts as a successful reopen.
 
-Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+Build the package with `npm run build:game`. It produces `packages/game/npm/dist/App.js` and its type declarations, then scans the artifacts. Consumers continue to import `@opendesignai/game/App`. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+
+## Build a hosted browser release
+
+A hosted build needs the repository root dependencies for the existing Studio workspace, the design system and Tailwind. Installing only the Game subdirectory leaves those imports unresolved. In a clean checkout with the Node version pinned by CI, run these commands from the repository root.
+
+~~~sh
+node packages/game/build/install-hosted.mjs
+npm run build:game:hosted
+~~~
+
+The [hosted installer](../packages/game/build/install-hosted.mjs) stages the root lockfile and npm overrides in a temporary directory. It excludes the two private standalone runtime SDKs, checks public registry URLs and integrity metadata, and installs both dependency sets with lifecycle scripts disabled. It uses no registry credentials and leaves the tracked manifests and locks intact. Use a separate checkout for standalone runtime development.
+
+With the normal development dependencies already installed, run just `npm run build:game:hosted`. The two builds can coexist. The npm package owns `packages/game/npm/dist`. The platform consumes `packages/game/dist` and reads these files before serving a version.
+
+- `.vite/manifest.json` identifies `App.js` as the only entry. Imports refer to chunk keys. The shell attaches `App.css` once for the entry and its lazy views.
+- `.vite/game.json` contains the complete product manifest and ranges for the shared specifiers used by the modules. The host supplies those modules through its import map.
+- The public files use relative release paths. Text versions of the artwork notices retain the original contents. Type declarations stay with the npm package.
+
+The [hosted check](../packages/game/check-hosted.mjs) verifies the graph, peer ranges, stylesheet references and gateway file types, then applies the existing browser isolation checks. To repeat the Game contracts job, run `npm run test:game`, `npm run build:game:hosted` and `node --test packages/game/hosted.test.mjs` in that order.
 
 ## Check the workspace boundary
 
