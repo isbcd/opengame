@@ -406,14 +406,18 @@ const VIDEO_SOURCE_SUMMARY_REGEX = /\[VIDEO_SOURCE_UNRENDERABLE;\s*([^\]]*)\]/;
 const FILE_ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EISDIR', 'ENOTDIR']);
 const COPY_FROM_REGEX = /copyfile '([^']*)' -> '([^']*)'/;
 const RENDER_ROOT_MARKER = '/om-render-';
+// The title line of the hyperframes error box, optionally wrapped in ANSI color codes.
+const RENDER_FAILED_TITLE_REGEX = /^(?:\x1b\[[\d;]*m)*\u2717(?:\x1b\[[\d;]*m)*\s+(?:\x1b\[[\d;]*m)*Render failed/gm;
 
 function classifyRenderFailure(
   diagnostic: RenderFailureDiagnostic | undefined,
   message: string,
 ): { failureCode: V2ExportFailureCode; failureCategory: V2FailureCategory } | null {
-  // Only the final error block is the failure; earlier stderr is progress and warning logs.
-  const markerIndex = message.lastIndexOf('Render failed');
-  const fatal = markerIndex >= 0 ? message.slice(markerIndex) : '';
+  // Only the final error block is the failure; earlier stderr is progress and warning logs. The
+  // block's title line starts the line, while its body, file names and browser logs never do.
+  let fatalStart = -1;
+  for (const match of message.matchAll(RENDER_FAILED_TITLE_REGEX)) fatalStart = match.index;
+  const fatal = fatalStart >= 0 ? message.slice(fatalStart) : '';
   const code = diagnostic?.code?.toUpperCase();
 
   if (code && AUTHORING_DIAGNOSTIC_CODES.has(code)) {

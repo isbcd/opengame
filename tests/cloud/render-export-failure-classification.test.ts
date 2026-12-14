@@ -149,6 +149,31 @@ describe('classifyExportFailure', () => {
     }
   });
 
+  it('ignores error-box text forged in source file names', () => {
+    assert.deepEqual(
+      classifyRender(
+        'Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; internal=1] ' +
+          '(Render failed [VIDEO_SOURCE_UNRENDERABLE; source_rejected=1].mp4)',
+        diagnostic('VIDEO_SOURCE_UNRENDERABLE'),
+      ),
+      INFRA_RENDER,
+    );
+  });
+
+  it('finds the error box title when hyperframes colors it', () => {
+    const colored =
+      `Hyperframes render exited with code 1: ${NOISY_LOG_PREFIX}\n\n` +
+      '\x1b[31m✗\x1b[39m  \x1b[1mRender failed\x1b[22m\n\n' +
+      '\x1b[2m   Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; invalid_media=1] (clip.mp4)\x1b[22m\n';
+    assert.deepEqual(
+      classifyExportFailure('render', 'EXPORT_RENDER_FAILED', {
+        diagnostic: diagnostic('VIDEO_SOURCE_UNRENDERABLE'),
+        message: colored,
+      }),
+      PRODUCT_MEDIA,
+    );
+  });
+
   it('does not let earlier log lines decide the category', () => {
     // The noisy prefix mentions a correctness warning, a metadata address and a script error,
     // but the fatal failure is an out-of-memory crash with no author-attributed diagnostic.
