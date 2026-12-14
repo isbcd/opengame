@@ -22,7 +22,14 @@ const choices = [
   { id: 'gemini', label: 'Gemini CLI', agent: agent('gemini', 'Gemini CLI'), ready: true },
 ];
 
-async function mount(props: { mediaToolsExpected?: boolean; onChangeSelection?: (next: unknown) => void; open?: boolean }, reuse = false) {
+async function mount(props: {
+  compact?: boolean;
+  offline?: boolean;
+  noRunnableAgent?: boolean;
+  mediaToolsExpected?: boolean;
+  onChangeSelection?: (next: unknown) => void;
+  open?: boolean;
+}, reuse = false) {
   if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
@@ -32,7 +39,9 @@ async function mount(props: { mediaToolsExpected?: boolean; onChangeSelection?: 
         selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
         activeAgent={choices[0].agent}
         activeRuntime={undefined}
-        runtimeOnline
+        compact={props.compact}
+        noRunnableAgent={props.noRunnableAgent}
+        runtimeOnline={!props.offline}
         engineChoices={choices}
         browsingEngine="pi"
         inspectingEngine={null}
@@ -44,6 +53,19 @@ async function mount(props: { mediaToolsExpected?: boolean; onChangeSelection?: 
     </I18nProvider>,
   ));
 }
+
+it('reflects Agent availability in the compact trigger and keeps the connection action visible', async () => {
+  await mount({ compact: true, open: false });
+  const trigger = document.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!;
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeTruthy();
+  expect(trigger.getAttribute('aria-label')).toContain('Pi');
+  await mount({ compact: true, open: false, offline: true }, true);
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeNull();
+  expect(trigger.getAttribute('aria-label')).toContain('Unavailable');
+  await mount({ compact: true, open: false, noRunnableAgent: true }, true);
+  expect(trigger.hasAttribute('data-compact')).toBe(false);
+  expect(trigger.textContent).toBe('Connect Agent');
+});
 
 it('names the engine the switch button actually offers for Agents without media tools', async () => {
   const onChangeSelection = vi.fn();

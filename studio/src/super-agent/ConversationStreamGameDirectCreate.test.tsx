@@ -167,6 +167,27 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
   await flush();
 });
 
+it('places random inspiration after Motion cards and replaces the selected suggestion without sending', async () => {
+  const harness = renderStream([], false, 'motion');
+  await flush();
+  expect(container!.querySelector('.om-sa-composer-send .om-sa-model-trigger[data-compact]')).toBeTruthy();
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
+  const row = container!.querySelector('.om-sa-prompt-starters')!;
+  const cards = row.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card');
+  expect(cards).toHaveLength(4);
+  expect(row.lastElementChild?.textContent).toBe('Random inspiration');
+  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
+  await act(async () => cards[1]!.click());
+  const editor = container!.querySelector('.om-sa-composer-editor')!;
+  const prompt = editor.textContent;
+  expect(prompt).toContain('3D orbital brand intro');
+  await act(async () => row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+  expect(editor.textContent).not.toContain(prompt);
+  expect(editor.textContent?.trim()).toBeTruthy();
+  expect(row.querySelector('[data-active="true"]')).toBeNull();
+  expect(harness.sends).toHaveLength(0);
+});
+
 it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
   renderStream([], false, 'motion');
   await flush();
