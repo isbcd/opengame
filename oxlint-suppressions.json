@@ -8662,12 +8662,6 @@
     "od/no-api-path-literal": {
       "count": 5
     },
-    "od/no-raw-fetch": {
-      "count": 3
-    },
-    "od/no-raw-storage": {
-      "count": 3
-    },
     "od/no-swallowed-catch": {
       "count": 8
     },
@@ -8730,17 +8724,8 @@
     "od/no-product-token": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 2
-    },
-    "od/no-raw-storage": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
       "count": 4
-    },
-    "od/no-window-bus": {
-      "count": 2
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -8877,9 +8862,6 @@
     }
   },
   "studio/src/motion/game/heroDrawing.ts": {
-    "od/no-raw-fetch": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 1
     }
@@ -8890,19 +8872,11 @@
     }
   },
   "studio/src/motion/game/themeDrawing.ts": {
-    "od/no-raw-fetch": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 1
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 4
-    }
-  },
-  "studio/src/motion/gameAssetPreview/formats.ts": {
-    "od/no-raw-fetch": {
-      "count": 1
     }
   },
   "studio/src/motion/gatewayAccountInvalidation.test.tsx": {
@@ -10781,19 +10755,13 @@
   },
   "studio/src/super-agent/ArtifactBrowserPane.tsx": {
     "od/no-api-path-literal": {
-      "count": 9
+      "count": 8
     },
     "od/no-product-token": {
       "count": 3
     },
-    "od/no-raw-fetch": {
-      "count": 4
-    },
     "od/no-swallowed-catch": {
       "count": 19
-    },
-    "od/no-window-bus": {
-      "count": 2
     },
     "react-hooks/exhaustive-deps": {
       "count": 14
@@ -10815,10 +10783,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 5
-    },
-    "od/no-raw-fetch": {
-      "count": 1
+      "count": 4
     },
     "od/no-swallowed-catch": {
       "count": 1
@@ -10883,12 +10848,6 @@
     },
     "od/no-product-token": {
       "count": 15
-    },
-    "od/no-raw-fetch": {
-      "count": 4
-    },
-    "od/no-raw-storage": {
-      "count": 5
     },
     "od/no-swallowed-catch": {
       "count": 16
@@ -11003,9 +10962,6 @@
     "od/no-api-path-literal": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 3
     },
@@ -11026,9 +10982,6 @@
   },
   "studio/src/super-agent/GameReplayGuard.tsx": {
     "od/no-api-path-literal": {
-      "count": 1
-    },
-    "od/no-raw-fetch": {
       "count": 1
     }
   },
@@ -11115,9 +11068,6 @@
     },
     "od/no-product-token": {
       "count": 9
-    },
-    "od/no-raw-fetch": {
-      "count": 1
     },
     "od/no-swallowed-catch": {
       "count": 1
@@ -11276,9 +11226,6 @@
     "od/no-product-token": {
       "count": 2
     },
-    "od/no-raw-fetch": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 3
     }
@@ -11317,9 +11264,6 @@
     },
     "od/no-product-token": {
       "count": 7
-    },
-    "od/no-raw-fetch": {
-      "count": 2
     },
     "od/no-swallowed-catch": {
       "count": 17
@@ -11420,9 +11364,6 @@
     "od/no-api-path-literal": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 1
     },
@@ -11441,9 +11382,6 @@
   "studio/src/super-agent/gameTuningStore.ts": {
     "od/no-api-path-literal": {
       "count": 6
-    },
-    "od/no-raw-fetch": {
-      "count": 1
     },
     "od/no-swallowed-catch": {
       "count": 5
@@ -11484,9 +11422,6 @@
     },
     "od/no-product-token": {
       "count": 1
-    },
-    "od/no-raw-fetch": {
-      "count": 6
     },
     "od/no-swallowed-catch": {
       "count": 12
