@@ -53,7 +53,7 @@ import { GameEarningsNews } from './GameEarningsNews';
 import {
   canPromptGameInteractionSignIn,
   isConfirmedCloudGuest,
-  openGameInteractionSignIn,
+  requestInteractionSignIn,
 } from './gameAuthPrompt';
 import {
   apiValueToReaction,
@@ -756,7 +756,7 @@ export function GameFeedStage({
       const desiredApiValue = reactionToApiValue(next);
       const canUseSignInModal = isCloudMode && canPromptGameInteractionSignIn();
       const promptSignInAndReplay = () =>
-        openGameInteractionSignIn({
+        requestInteractionSignIn({
           action: 'game_reaction',
           gameId: targetGameId,
           gameSource: gameSnapshot.source,
