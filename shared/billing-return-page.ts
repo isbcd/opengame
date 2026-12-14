@@ -9,14 +9,22 @@ export const BILLING_RETURN_MARKER = 'billingReturn';
 export function billingReturnPage(path: string | undefined): string | undefined {
   if (!path) return;
   const [withoutFragment] = path.split('#', 1);
-  const [rawPath] = withoutFragment.split('?', 1);
-  if (!/^\/(?:[A-Za-z0-9_:-]+\/)*[A-Za-z0-9_:-]*$/.test(rawPath) ||
-    !isSpaRoutePath(rawPath) || /^\/(?:404|plugins)(?:\/|$)/.test(rawPath) ||
-    rawPath.split('/').some(part => authSegment.test(part))) return;
+  const [encodedPath] = withoutFragment.split('?', 1);
+  let rawPath: string;
+  try {
+    // Studio encodes route IDs (for example `/models/fal%3Afal-ai%2Fsuno`). AMR rejects encoded
+    // separators, so validate and forward the decoded form that the Studio router also serves.
+    rawPath = encodedPath.split('/').map(decodeURIComponent).join('/');
+  } catch {
+    return;
+  }
+  if (!/^\/(?:[A-Za-z0-9_.:-]+\/)*[A-Za-z0-9_.:-]*$/.test(rawPath) ||
+    rawPath.split('/').some(part => part === '.' || part === '..' || authSegment.test(part)) ||
+    !isSpaRoutePath(rawPath) || /^\/(?:404|plugins)(?:\/|$)/.test(rawPath)) return;
 
   const localized = parseLocalizedModelHubPath(rawPath);
   const pathname = localized ? `/models/hub/${localized.slug}` : rawPath;
-  const query = new URLSearchParams(withoutFragment.slice(rawPath.length));
+  const query = new URLSearchParams(withoutFragment.slice(encodedPath.length));
   const safe = new URLSearchParams();
   for (const key of navigationKeys) {
     const values = query.getAll(key);

@@ -16,7 +16,7 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { trackMotion } from './tracking';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
-import { consumeBillingReturn, takeBillingTaskRefresh } from './billingReturn';
+import { consumeBillingReturn } from './billingReturn';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { clearUpgradeIntent, peekUpgradeIntent, resetUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { setPrivateSwrIdentity } from './swrCache';
@@ -1348,8 +1348,6 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
       window.history.replaceState({}, '', page + '&billingReturn=1&outcome=' + outcome);
       consumeBillingReturn(clearUpgradeIntent);
       expect(window.location.search).toBe('?game=project-a&outcome=' + outcome);
-      expect(takeBillingTaskRefresh()).toBe(true);
-      expect(takeBillingTaskRefresh()).toBe(false);
       expect(readAuthPendingDraft()?.instruction).toBe(instruction);
       expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
       expect(hasPendingGuestStudioAutoSubmit('game')).toBe(false);

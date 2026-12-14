@@ -1967,9 +1967,11 @@ function renderAuthPopupCallbackResponse(options: {
 
       const prefersHtml = prefersHtmlResponse(c.req.header('accept'));
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
-      const returnPage = deps.config.OPENDESIGN_BILLING_RETURN_ENABLED && deps.config.APP_PRODUCT === 'opengame'
-        ? c.req.query('studioReturnPage') : undefined;
-      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams, Boolean(returnPage));
+      // The deployment flag, not the client hint, selects the workspace-bound billing flow,
+      // so a Studio tab loaded before the rollout cannot fall back to unbound public pricing.
+      const billingReturnEnabled = deps.config.OPENDESIGN_BILLING_RETURN_ENABLED && deps.config.APP_PRODUCT === 'opengame';
+      const returnPage = billingReturnEnabled ? c.req.query('studioReturnPage') : undefined;
+      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams, billingReturnEnabled);
       const parsedReqUrl = new URL(c.req.url);
       const expectedAppUserIdParam = c.req.query('expectedAppUserId')?.trim() || null;
       const expectedSessionParam = c.req.query('expectedSession')?.trim() || null;
@@ -1983,7 +1985,7 @@ function renderAuthPopupCallbackResponse(options: {
       // A session in another tab may have appeared since Studio rendered this link.
       const ticketTarget = new URL(targetPath, 'https://example.invalid');
       const publicPricing = isPublicPricingTargetPath(targetPath);
-      const campaign = Boolean(returnPage) && publicPricing;
+      const campaign = billingReturnEnabled && publicPricing;
       if (campaign) {
         ticketTarget.pathname = '/dashboard';
         ticketTarget.searchParams.set('billing', 'plan');
@@ -2302,9 +2304,11 @@ function renderAuthPopupCallbackResponse(options: {
           }
           if (billingReturnTo && error.code === 'CHALLENGE_INVALID' && (error.status === 400 || error.status === 403)) {
             const denied = error.status === 403;
+            // A 400 here means AMR rejected the return address or billing target, which a retry cannot fix.
+            if (!denied) oauthLog.warn('AMR rejected the OpenGame billing return handoff', { status: error.status, code: error.code });
             const message = denied
               ? 'You no longer have access to this workspace. Select another workspace in Studio.'
-              : 'This subscription link is invalid. Reopen subscription management in Studio.';
+              : 'Subscription management cannot be opened from Studio right now. Contact support if this continues.';
             return prefersHtml
               ? htmlNoticeResponse(error.status, renderUpgradeHandoffNoticeHtml({
                   title: 'Subscription unavailable', heading: 'Subscription unavailable', message,

@@ -828,6 +828,13 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           assert.equal(url.searchParams.has('studioReturnPage'), false);
           assert.equal(returnPages.at(-1), PUBLIC_ORIGIN + '/agent/project?chat=c1&billingReturn=1');
         }
+        // A Studio tab loaded before the rollout omits the page hint but must stay workspace-bound.
+        const stale = '/auth/upgrade-handoff?' + new URLSearchParams({ targetPath: pathname, od_entry_id: 'entry-1' });
+        assert.equal((await app.request(stale, { headers })).status, 302);
+        const staleTarget = new URL(targets.at(-1)!, environment.console);
+        assert.equal(staleTarget.pathname, pricing ? '/dashboard' : pathname);
+        assert.deepEqual(staleTarget.searchParams.getAll('workspaceId'), ['ws_selected']);
+        assert.equal(returnPages.at(-1), undefined);
       }
       for (const status of [400, 403, 503]) {
         rejection = status;
@@ -847,7 +854,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
             assert.equal(response.headers.has('location'), false);
             const text = await response.text();
             assert.doesNotMatch(text, /internal detail/);
-            assert.match(text, status === 400 ? /invalid/ : /no longer have access/);
+            assert.match(text, status === 400 ? /cannot be opened from Studio/ : /no longer have access/);
           }
         }
       }

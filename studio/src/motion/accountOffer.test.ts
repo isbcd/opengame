@@ -122,8 +122,9 @@ it('carries the selected workspace and project on subscription and campaign link
       expect(params.get('studioReturnPage')).toBe('/studios/game?game=original-project');
       expect(params.get('expectedExternalWorkspaceId')).toBe('ws_selected');
     }
-    window.history.replaceState({}, '', '/login');
-    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.get('studioReturnPage')).toBe('/settings/subscription');
+    // The server owns sanitizing and the fallback page; the browser forwards its location without the fragment.
+    window.history.replaceState({}, '', '/login?next=x#top');
+    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.get('studioReturnPage')).toBe('/login?next=x');
   } finally {
     setHostedSubscriptionAccount(null);
     window.history.replaceState({}, '', previous);
@@ -136,10 +137,13 @@ it('keeps only unambiguous Studio navigation that AMR accepts', () => {
   expect(billingReturnPage('/game?game=a&game=b&task=build')).toBe('/game?task=build');
   expect(billingReturnPage('/game?view=callback&next=https://example.com')).toBe('/game');
   expect(billingReturnPage('/agent/abc?chat=c1')).toBe('/agent/abc?chat=c1');
-  expect(billingReturnPage('/models/fal:fal-ai/suno/v4')).toBe('/models/fal:fal-ai/suno/v4');
+  // Studio encodes model IDs in the path (workspacePageHref); decode them into the routed form.
+  expect(billingReturnPage('/models/fal%3Afal-ai%2Fsuno%2Fv4')).toBe('/models/fal:fal-ai/suno/v4');
+  expect(billingReturnPage('/models/opendesign%3Aseedream-5.5')).toBe('/models/opendesign:seedream-5.5');
+  expect(billingReturnPage('/models/gemini-4.0')).toBe('/models/gemini-4.0');
   expect(billingReturnPage('/zh-CN/models/nano-banana-3')).toBe('/models/hub/nano-banana-3');
-  for (const page of ['//evil.example/x', 'https://evil.example/', '/game/../login', '/game%2fabc',
-    '/game/a%5cb', '/settings/login', '/settings/oidc', '/subscription', '/plugins', '/404']) {
+  for (const page of ['//evil.example/x', 'https://evil.example/', '/game/../login', '/game%2f..%2flogin',
+    '/game/a%5cb', '/game/%E0%A4%A', '/game/./x', '/models/a%2Fb.json', '/settings/login', '/settings/oidc', '/subscription', '/plugins', '/404']) {
     expect(billingReturnPage(page), page).toBeUndefined();
   }
   const origin = 'https://studio.example';
