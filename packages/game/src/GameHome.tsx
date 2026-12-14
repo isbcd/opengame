@@ -1,6 +1,7 @@
 import type { SessionState } from "@opendesignai/contracts";
 import type { ShellSdk } from "@opendesignai/shell-sdk";
 import { useEffect, useState } from "react";
+import manifest from "../open-design.json" with { type: "json" };
 
 const sessionLabels: Record<SessionState, string> = {
   "signed-in": "Signed in",
@@ -29,7 +30,7 @@ export function GameHome({ session }: { session: ShellSdk["session"] }) {
 
   return (
     <main>
-      <h1>OpenGame</h1>
+      <h1>{manifest.title}</h1>
       <p role="status">
         {state === undefined ? "Checking session…" : sessionLabels[state] ?? sessionLabels.unavailable}
       </p>

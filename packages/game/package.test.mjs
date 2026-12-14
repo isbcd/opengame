@@ -166,8 +166,7 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
     writeFileSync(probe, "export { value } from './" + file + "';");
     await assert.rejects(
       buildFixture(probe),
-      (error) => error.message.includes("Legacy Studio, editor, auth, or campaign input") &&
-        error.message.includes(file),
+      new RegExp("Legacy Studio, editor, auth, or campaign input: .*" + RegExp.escape(file)),
     );
   }
 });

@@ -38,9 +38,10 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   } catch (error) {
     try {
       unmount();
-    } finally {
-      throw error;
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Game mount and cleanup failed");
     }
+    throw error;
   }
 
   return { unmount };
