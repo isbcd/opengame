@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -65,6 +65,7 @@ vi.mock('./entitlementAttribution', async importOriginal => {
 
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { Magi2LaunchModal } from './Magi2LaunchModal';
+import { V2RouteContext } from '../router/V2RouteContext';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 
@@ -151,6 +152,11 @@ describe('OpenGame cloud/main Year-End LaunchModal logic & assets', () => {
 
     const posterBytes = statSync(resolve(import.meta.dirname, './black-friday-modal/yearend-hero.webp')).size;
     expect(posterBytes).toBeLessThan(80 * 1024);
+
+    // Dialog container receives initial focus (tabIndex=-1); ensure its focus-visible rule overrides
+    // the global `:root[data-motion-ui] :focus-visible` 1px outline without affecting inner controls.
+    const modalCss = readFileSync(resolve(import.meta.dirname, './Magi2LaunchModal.module.css'), 'utf8');
+    expect(modalCss).toMatch(/:global\(:root\[data-motion-ui\]\)\s+\.modal:is\(:focus,\s*:focus-visible\)\s*\{[^}]*outline:\s*none/);
   });
 
   it('keeps buildMagi2ConsolePlanUrl carrying year_end_2026 and yearend_modal', () => {
@@ -328,5 +334,41 @@ describe('OpenGame cloud/main Year-End LaunchModal visibility, tracking, and dai
 
     const end = endOfLocalDay(new Date(2026, 10, 30, 13, 45, 10));
     expect([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours(), end.getMinutes()]).toEqual([2026, 11, 1, 0, 0]);
+  });
+
+  it('inherits canonical page/scene from V2RouteContext and suppresses v2 exposure when route is suppressed', () => {
+    renderWithI18n(
+      <V2RouteContext.Provider value={{ arrival: null, suppressed: true }}>
+        <Magi2LaunchModal trackingPage="explore" />
+      </V2RouteContext.Provider>,
+    );
+    act(() => vi.advanceTimersToNextFrame());
+    expect(vi.mocked(trackV2ElementViewed)).not.toHaveBeenCalled();
+
+    clearCookies();
+    window.localStorage.clear();
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    renderWithI18n(
+      <V2RouteContext.Provider
+        value={{
+          arrival: { arrivalKey: 'studio:game', page: 'studio', scene: 'game', studio: 'game', workType: 'game' },
+          suppressed: false,
+        }}
+      >
+        <Magi2LaunchModal trackingPage="skills" />
+      </V2RouteContext.Provider>,
+    );
+    act(() => vi.advanceTimersToNextFrame());
+    expect(vi.mocked(trackV2ElementViewed)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'studio',
+        scene: 'game',
+        area: 'modal',
+        element: 'modal',
+        hook_id: 'campaign_cta',
+      }),
+    );
   });
 });

@@ -33,6 +33,7 @@ import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import type { GameSelfTestReport } from '../../shared/game-contract.ts';
+import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { remixStateCustomization } from '../../shared/game-remix-inject.ts';
 import type { WorkspaceStore } from '../../workspace.ts';
 import { superAgentConversations } from '../super-agent.ts';
@@ -46,6 +47,7 @@ export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_get',
   'openmotion_game_search_game_props',
   'openmotion_game_import_game_prop',
+  'openmotion_game_install_runtime_kit',
   'openmotion_game_tune',
   'openmotion_game_customize',
   'openmotion_game_validate',
@@ -74,7 +76,16 @@ export type CloudGameCreateCall = {
   /** The game to copy; `duplicate` only. */
   sourceGameId?: string;
   /** The brief of a new game; `create` only. */
-  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string };
+  fields?: {
+    prompt?: string;
+    title?: string;
+    genre?: string;
+    style?: string;
+    setting?: string;
+    orientation?: string;
+    playableAd?: boolean;
+    runtimeKits?: GameRuntimeKitId[];
+  };
 };
 
 export type CloudGameCreated = {
@@ -106,6 +117,23 @@ export type CloudDesignCreated = {
   scenario: string;
   entry: string;
   mount: { path: string; writable: boolean };
+};
+
+export type CloudDesignApplySystemCall = {
+  projectId: string;
+  designSystemId: string;
+  requestId?: string;
+  expectedRevision?: string;
+  revisions: PilotShelfRevisions;
+};
+
+export type CloudDesignAppliedSystem = {
+  studio: 'design';
+  projectId: string;
+  designSystemId: string;
+  files: string[];
+  linkedEntry: string | null;
+  revision: string;
 };
 
 type ProjectMounter = (
@@ -151,6 +179,8 @@ export type CloudGameTools = {
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
   indexGameAssets(
     claims: PilotTurnClaims,
@@ -263,6 +293,21 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
   }
 
+  /** Waits until Shelf shows `revision` for a Shelf project. */
+  async function waitForShelfRevision(shelfProjectId: string, revision: string): Promise<void> {
+    if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
+      throw fail('A valid Shelf revision is required', 400, 'invalid_revision');
+    }
+    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+    try {
+      const visible = await shelf.getRevision({ projectId: shelfProjectId, atLeast: revision, waitMs });
+      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
+      if (visible.revision !== revision) await shelf.list({ projectId: shelfProjectId, revision, limit: 1 });
+    } catch (error) {
+      throw shelfFailure(error, revision);
+    }
+  }
+
   /** Waits until Shelf shows `revision` for the game and returns the game's Shelf project. */
   async function pinRevision(games: GameProjects, gameId: string, revision: string): Promise<string> {
     if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
@@ -270,14 +315,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
     const projectId = await games.getShelfBinding(gameId);
     if (!projectId) throw fail('This game has no Shelf project, so its files cannot be read at a revision', 409, 'game_not_on_shelf');
-    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
-    try {
-      const visible = await shelf.getRevision({ projectId, atLeast: revision, waitMs });
-      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
-      if (visible.revision !== revision) await shelf.list({ projectId, revision, limit: 1 });
-    } catch (error) {
-      throw shelfFailure(error, revision);
-    }
+    await waitForShelfRevision(projectId, revision);
     return projectId;
   }
 
@@ -602,6 +640,55 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       };
     },
 
+    async applyDesignSystem(claims, call) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId))
+        .find(project => project.studio === 'design' && project.projectId === call.projectId);
+      if (!mounted) throw fail(`Design project ${call.projectId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      if (mounted.access !== 'rw') throw fail(`Design project ${call.projectId} is mounted read-only.`, 403, 'project_read_only');
+      const store = await storeFor(owner);
+      const designs = designProjectsFor(store.directory);
+      const shelfProjectId = mounted.shelfProjectId ?? await designs.shelfProject(call.projectId);
+      if (!shelfProjectId) throw fail('This design project has no Shelf project yet; retry the call.', 409, 'design_not_on_shelf');
+      const incomingRevision = call.revisions.byProject
+        ? call.revisions.byProject[shelfProjectId]
+        : call.revisions.single;
+      const explicitExpectedRevision =
+        typeof call.expectedRevision === 'string' && call.expectedRevision.trim()
+          ? call.expectedRevision.trim()
+          : undefined;
+      if (incomingRevision) {
+        await waitForShelfRevision(shelfProjectId, incomingRevision);
+      }
+      if (explicitExpectedRevision && incomingRevision && explicitExpectedRevision !== incomingRevision) {
+        throw fail(
+          `Expected revision ${explicitExpectedRevision}, current revision is ${incomingRevision}`,
+          409,
+          'VERSION_CONFLICT',
+        );
+      }
+      const expectedRevision = explicitExpectedRevision ?? incomingRevision;
+      const scopedRequestId = call.requestId
+        ? `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.projectId}\n${call.requestId}`).digest('hex')}`
+        : undefined;
+      const applied = await designs.applyDesignSystem(call.projectId, call.designSystemId, {
+        ...(scopedRequestId ? { requestId: scopedRequestId } : {}),
+        ...(expectedRevision ? { expectedRevision } : {}),
+        source: 'agent',
+      });
+      return {
+        studio: 'design',
+        projectId: applied.project.id,
+        designSystemId: applied.designSystemId,
+        files: applied.files,
+        linkedEntry: applied.linkedEntry,
+        revision: applied.revision,
+      };
+    },
+
     async indexGameAssets(claims, call) {
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
@@ -677,7 +764,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
 
       const shelfProjectId = mounted.shelfProjectId ?? await games.getShelfBinding(gameId);
       // A per-project map replaces the single revision, which may belong to another mounted project.
-      const revision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const headerRevision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const explicitRevision = tool === 'install_runtime_kit'
+        && typeof call.args.expectedRevision === 'string'
+        && call.args.expectedRevision.trim()
+        ? call.args.expectedRevision.trim()
+        : undefined;
+      const revision = explicitRevision ?? headerRevision;
       if (!revision) throw fail(`No Shelf revision was sent for game ${gameId}.`, 400, 'shelf_revision_required');
       const projectId = await pinRevision(games, gameId, revision);
       const location: GameFileLocation = { id: gameId, workspaceId: owner.workspaceId, ownerUserId: owner.userId, shelfProjectId: projectId };
@@ -686,6 +779,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await searchGameProps(call.args.query), revision };
       }
       if (tool === 'import_game_prop') return games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
+      if (tool === 'install_runtime_kit') return games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
       if (tool === 'customize') {
         if (call.args.subAction === 'get') {
           const card = await games.getRemixState(gameId);
