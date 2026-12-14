@@ -2,7 +2,7 @@ import type { HostMapping } from '../../../build/resolve-host.ts';
 
 export default [
   { from: 'studio/src/gameHostBoundary/api.ts', to: './boundary.ts',
-    exports: ['gameFetch', 'getGameFetch', 'gameResourceUrl', 'openGameEventSource', 'onGameApiDispose'] },
+    exports: ['gameFetch', 'getGameFetch', 'gameResourceUrl', 'createGameEventSource', 'onGameApiDispose', 'gamePageHideHandler'] },
   { from: 'shared/api-paths.ts', to: './paths.ts',
     exports: ['apiUrl', 'apiRelativePath', 'CLOUD_API_PREFIX', 'LEGACY_API_PREFIX', 'CLOUD_API_GROUPS'] },
   { from: 'studio/src/motion/useWorkspace.ts', to: './client.ts', exports: ['motionApi'] },

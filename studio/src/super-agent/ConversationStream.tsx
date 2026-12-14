@@ -15,12 +15,10 @@ import {
   findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
   summarizeChoiceCardSelections,
-  superAgentChatPresentation,
-  superAgentIntentMeta,
+  superAgentChatPresentation, superAgentIntentMeta,
   type SuperAgentActionCard,
   type SuperAgentArtifact,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
+  type SuperAgentChat, type SuperAgentChatSummary,
   type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
@@ -32,8 +30,7 @@ import {
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
-  type SuperAgentResourceAttachment,
-  type SuperAgentResourceCounts,
+  type SuperAgentResourceAttachment, type SuperAgentResourceCounts,
 } from '../../../shared/super-agent';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Popover } from '../components/ui/Popover';

@@ -1029,8 +1029,7 @@ async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResou
   const res = await gameFetch('/motion-api/brand-kits/catalog', { signal });
   if (!res.ok) return [];
   const data = (await res.json()) as Partial<BrandCatalog> | null;
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
-  return entries.map(brandCatalogEntryToAttachment);
+  return Array.isArray(data?.entries) ? data.entries.map(brandCatalogEntryToAttachment) : [];
 }
 
 function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, modality?: Modality, query = '') {

@@ -20,6 +20,7 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   writeFileSync(entry, `
     export * from '../../../studio/src/i18n/I18n';
     export { isKnownMessage } from '../../../studio/src/i18n/messages';
+    export { systemMessage } from '../../../studio/src/i18n/systemMessages';
     export { catalog } from '../src/locales/catalog';
   `);
   const [bundle] = await build({
@@ -31,7 +32,8 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     },
   });
   const modules = bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}));
-  assert.ok(!modules.some(id => id.endsWith('/i18n/I18n.tsx') || id.includes('localePreference')));
+  assert.ok(!modules.some(id => /studio\/src\/i18n\/(?!assetUploadMessages\.ts$)/.test(id)));
+  assert.ok(!modules.some(id => id.includes('studioSaveDiagnostics')));
   assert.ok(bundle.output.some(chunk => chunk.isDynamicEntry));
   const ui = await import(pathToFileURL(resolve(dir, 'dist/locale.mjs')));
   assert.equal(ui.readLocale(), 'en');
@@ -42,6 +44,8 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.equal(ui.catalog.isLocaleLoaded('ja'), false);
   assert.equal(ui.translate('zh-CN', 'Game asset catalog'), '游戏素材库');
   assert.equal(ui.sourceMessage('游戏素材库', 'zh-CN'), 'Game asset catalog');
+  assert.equal(ui.systemMessage('Uploaded 2.', (key, vars) => ui.translate('zh-CN', key, vars)), '已上传 2 个。');
+  assert.equal(ui.systemMessage('Game asset catalog', key => ui.translate('zh-CN', key)), '游戏素材库');
   for (const { locale } of ui.languages) {
     if (locale === 'en') continue;
     await ui.catalog.ensureLocaleLoaded(locale);

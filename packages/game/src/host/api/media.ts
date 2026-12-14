@@ -30,7 +30,11 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
           try {
             await gatewayRequest('settings/account?refresh=true', 'GET', undefined, { signal, timeoutMs: 8000 });
             if (current()) catalog = await loadGateway({ refresh: true });
-          } catch { /* The existing provider list remains usable without a plan. */ }
+          } catch {
+            // Plan discovery is optional. The original providers remain usable.
+            if (current()) setState({ owner, catalog, failed: false });
+            return;
+          }
         }
         if (current()) setState({ owner, catalog, failed: false });
       } catch {

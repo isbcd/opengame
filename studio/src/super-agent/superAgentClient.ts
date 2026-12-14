@@ -26,7 +26,7 @@ import {
 } from '../../../shared/super-agent';
 import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
 import { uploadLibraryAsset } from '../motion/assetClient';
-import { gameFetch, onGameApiDispose, openGameEventSource } from '../gameHostBoundary/api';
+import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
@@ -297,33 +297,20 @@ export const SILENT_PUBLISH_CHAT_PREFIX = '__opengame_publish_bg__:';
 
 const activeSilentPublishChatIds = new Set<string>();
 const reconcilingSilentPublishChatIds = new Set<string>();
-let pageHideCleanupInstalled = false;
-
-function ensurePageHideSilentChatCleanup(): void {
-  if (pageHideCleanupInstalled || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
-  pageHideCleanupInstalled = true;
-  const stopOnPageHide = () => {
-    for (const id of activeSilentPublishChatIds) {
-      try {
-        void gameFetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/stop`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{}',
-          keepalive: true,
-        }).catch(() => {});
-      } catch {
-        // Best-effort stop during page unload.
-      }
+const ensurePageHideSilentChatCleanup = gamePageHideHandler(() => {
+  for (const id of activeSilentPublishChatIds) {
+    try {
+      void gameFetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/stop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Best-effort stop during page unload.
     }
-  };
-  window.addEventListener('pagehide', stopOnPageHide);
-  onGameApiDispose(() => {
-    window.removeEventListener('pagehide', stopOnPageHide);
-    pageHideCleanupInstalled = false;
-    activeSilentPublishChatIds.clear();
-    reconcilingSilentPublishChatIds.clear();
-  });
-}
+  }
+}, clearSuperAgentCache);
 
 /**
  * Registers an active silent background publish chat for the current page session so
@@ -611,7 +598,7 @@ export function subscribeSuperAgentChat(
   const open = () => {
     current = null;
     currentEventId = '';
-    source = openGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
+    source = createGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
     source.addEventListener('chat', event => {
       if (!isCurrent()) return;
       reopenAttempt = 0;

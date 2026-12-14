@@ -4,36 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { normalizePath, type Plugin } from 'vite';
+import manifest from './publishing.manifest.json' with { type: 'json' };
 
 const root = fileURLToPath(new URL('../../../../../', import.meta.url));
-const guide = 'skills/openmotion-game/references/openpaas-runtime3-port.md';
+const { guide, targets } = manifest;
 const virtual = 'virtual:game-publishing/';
 const devPath = '/@game-publishing/';
-const targets = [
-  {
-    path: 'packages/opengame-sdk/src/bridges/common.ts',
-    name: 'buildStandardSdkModulesSnippet',
-    expressions: [
-      'hostJson', 'storagePrefixJson', "preserveExisting ? 'true' : 'false'",
-      "buildReadOrInitSdkGlobalSnippet('targetHost', 'bridge')", 'analyticsConfigJson',
-      'OPENGAME_SDK_VERSION', 'OPENGAME_SDK_VERSION', "buildInstallSdkGlobalsSnippet('targetHost', 'bridge')",
-    ],
-  },
-  {
-    path: 'shared/game-sdk/playgama-bridge.ts',
-    name: 'buildPlaygamaOpenGameBridgeScript',
-    expressions: [
-      'GAME_SDK_CONFIG.globalName', 'initTimeoutMs', 'showTimeoutMs', 'interstitialCooldownsJson',
-      'standaloneAudioGuardSnippet', 'localPrefixJson', 'pendingJournalKeyJson', 'readExistingSnippet',
-      'primaryNameJson', 'installGlobalsSnippet', 'standardModulesSnippet',
-    ],
-  },
-  {
-    path: 'studio/src/super-agent/gamePublish/gamePublishStore.ts',
-    name: 'buildXiaohongshuSkillInstructions',
-    expressions: null,
-  },
-] as const;
 
 type Target = typeof targets[number];
 function changed(target: Target): never {

@@ -920,10 +920,8 @@ function canFetchRelativeEndpoint(endpointUrl: string, fetcher: typeof fetch): b
   if (fetcher !== globalThis.fetch) return true;
   if (typeof (fetcher as unknown as { mock?: unknown }).mock === 'object') return true;
   if (import.meta.env?.MODE === 'test') return false;
-  if (typeof window !== 'undefined' && (!window.location?.origin || window.location.origin === 'null')) {
-    return false;
-  }
-  return true;
+  const origin = typeof window === 'undefined' ? undefined : window.location?.origin;
+  return typeof window === 'undefined' || (!!origin && origin !== 'null');
 }
 
 export function canAutoFetchProductTrendBoard(): boolean {

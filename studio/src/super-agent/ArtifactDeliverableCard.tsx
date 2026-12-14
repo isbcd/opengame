@@ -542,10 +542,8 @@ export function ArtifactDeliverableCard({
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
   const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
-    ? (artifact.kind === 'motion-export'
-        ? (cloud
-            ? resolveMotionExportPlayUrl(artifact, true)
-            : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/')))
+    ? (artifact.kind === 'motion-export' && cloud
+        ? resolveMotionExportPlayUrl(artifact, true)
         : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
     : null;
   const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);

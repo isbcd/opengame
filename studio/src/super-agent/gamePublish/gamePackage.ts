@@ -18,15 +18,13 @@ import {
   buildMiniGameBridgeScript,
   countConfiguredMiniGameUnits,
   injectMiniGameBridgeHtml,
-  MINIGAME_ADS_CONFIG_FILE,
-  MINIGAME_BRIDGE_SCRIPT_FILE,
+  MINIGAME_ADS_CONFIG_FILE, MINIGAME_BRIDGE_SCRIPT_FILE,
 } from '../../../../shared/game-sdk/minigame-bridge';
 import {
   buildOpenPaaSAdsConfig,
   buildOpenPaaSBridgeScript,
   injectOpenPaaSBridgeHtml,
-  OPENPAAS_ADS_CONFIG_FILE,
-  OPENPAAS_BRIDGE_SCRIPT_FILE,
+  OPENPAAS_ADS_CONFIG_FILE, OPENPAAS_BRIDGE_SCRIPT_FILE,
   type OpenPaaSExportUnits,
 } from '../../../../shared/game-sdk/openpaas-bridge';
 import {

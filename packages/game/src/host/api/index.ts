@@ -56,7 +56,7 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
           || url.username || url.password || (url.origin === origin && /^\/(?:api|auth|.*-api)(?:\/|$)/.test(url.pathname))) {
           throw new Error('Unsupported Game resource');
         }
-        response = await fetch(url, {
+        response = await shellFetch(url, {
           method, signal: scope, credentials: 'omit', referrerPolicy: 'no-referrer',
           cache: init?.cache ?? request?.cache, mode, redirect: init?.redirect ?? request?.redirect,
         });

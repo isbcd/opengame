@@ -34,7 +34,10 @@ async function request<T>(url: string, payload?: unknown, method = 'POST'): Prom
     throw new WebPublishApiError('NETWORK_ERROR', 'Could not reach the cloud service. Check your connection and try again.', 0);
   });
   if (response.ok) return response.json();
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(error => {
+    if (error?.name === 'AbortError') throw error;
+    throw new WebPublishApiError('REQUEST_FAILED', `Request failed (${response.status})`, response.status);
+  });
   throw new WebPublishApiError(data?.error?.code ?? data?.code ?? 'REQUEST_FAILED',
     data?.error?.message ?? (typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`), response.status);
 }

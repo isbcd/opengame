@@ -3,10 +3,14 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { bindGameHost } from '../binding.ts';
-import { gameFetch, getGameFetch, gameResourceUrl, onGameApiDispose } from './boundary.ts';
+import { gameFetch, getGameFetch, gamePageHideHandler, gameResourceUrl, onGameApiDispose } from './boundary.ts';
 import { createGameApi } from './index.ts';
 import { apiRelativePath, apiUrl } from './paths.ts';
 import { assetMediaUrl } from '../../../../../shared/asset-library.ts';
+import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
+import { productApiPrefix } from '@opendesignai/contracts';
+
+const base = productApiPrefix('game');
 
 function mount(t, fetch, origin = 'https://game.invalid', openStream) {
   const controller = new AbortController();
@@ -18,10 +22,34 @@ function mount(t, fetch, origin = 'https://game.invalid', openStream) {
   const signal = controller.signal;
   const api = createGameApi({ sdk: { fetch }, origin, account, signal, openStream });
   const unmount = () => controller.abort();
-  bindGameHost({ api, signal, account });
+  const view = new EventTarget();
+  bindGameHost({ api, signal, account, root: { ownerDocument: { defaultView: view } } });
   t.after(unmount);
-  return { api, listeners, unmount, switchAccount: () => [...listeners].forEach(fn => fn()) };
+  return { api, view, listeners, unmount, switchAccount: () => [...listeners].forEach(fn => fn()) };
 }
+
+test('pagehide stops silent work only for the live owner and reattaches after remount', t => {
+  let stops = 0;
+  let releases = 0;
+  const install = gamePageHideHandler(() => stops++, () => releases++);
+  const first = mount(t);
+  install();
+  install();
+  first.view.dispatchEvent(new Event('pagehide'));
+  assert.equal(stops, 1);
+  first.switchAccount();
+  first.view.dispatchEvent(new Event('pagehide'));
+  assert.equal(stops, 1);
+  install();
+  first.unmount();
+  first.view.dispatchEvent(new Event('pagehide'));
+  assert.equal(stops, 1);
+  assert.equal(releases, 2);
+  const second = mount(t);
+  install();
+  second.view.dispatchEvent(new Event('pagehide'));
+  assert.equal(stops, 2);
+});
 
 test('routes registered groups once and rejects account, project and unregistered APIs', async t => {
   const requests = [];
@@ -36,12 +64,12 @@ test('routes registered groups once and rejects account, project and unregistere
     ['catalog', 'model-catalog/import'], ['catalog', 'models/status'],
     ['publish', 'publish/wechat/state'], ['publish', 'web-publish/game/a'],
   ]) {
-    const expected = '/api/game/' + path;
+    const expected = base + '/' + path;
     assert.equal(api.url(service, path).pathname, expected.split('?')[0]);
     assert.equal(apiRelativePath(expected), '/' + path);
     assert.equal(apiUrl(expected), expected);
     assert.equal(gameResourceUrl('/cloud-api/' + path), expected);
-    await gameFetch('/motion-api/' + path);
+    await gameFetch(LEGACY_API_PREFIX + '/' + path);
     assert.equal(requests.pop(), 'https://game.invalid' + expected);
   }
   for (const path of ['settings/account', 'settings/account/login', 'settings/account/cancel',
@@ -52,8 +80,8 @@ test('routes registered groups once and rejects account, project and unregistere
   assert.throws(() => apiUrl('games/%2e%2e/agent-runtimes'), /Invalid/);
   assert.throws(() => apiUrl('//example.invalid/games'));
   const asset = assetMediaUrl('asset', 'version');
-  assert.equal(gameResourceUrl(asset), '/api/game/assets/asset/versions/version/file');
-  assert.equal(gameResourceUrl('/motion-api/game/assets/a'), '/api/game/assets/a');
+  assert.equal(gameResourceUrl(asset), base + '/assets/asset/versions/version/file');
+  assert.equal(gameResourceUrl(LEGACY_API_PREFIX + '/game/assets/a'), base + '/assets/a');
   assert.equal(gameResourceUrl('https://media.invalid/image.png'), 'https://media.invalid/image.png');
   assert.deepEqual(requests, []);
 });
@@ -90,18 +118,18 @@ test('retains request payloads, caller cancellation, HTTP failures and the mount
   switchAccount();
   assert.equal(released, 1);
   assert.equal(calls[0].init.signal.aborted, true);
-  await assert.rejects(captured('/api/game/games'), { name: 'AbortError' });
+  await assert.rejects(captured(base + '/games'), { name: 'AbortError' });
   unmount();
   assert.equal(released, 2);
   assert.equal(listeners.size, 0);
   mount(t, () => assert.fail('must not reach the replacement mount'));
-  await assert.rejects(captured('/api/game/games'), { name: 'AbortError' });
+  await assert.rejects(captured(base + '/games'), { name: 'AbortError' });
 });
 
 test('ignores responses returned after account invalidation even if transport ignores cancellation', async t => {
   const { promise, resolve } = Promise.withResolvers();
   const { switchAccount } = mount(t, () => promise);
-  const pending = gameFetch('/api/game/super-agent/chats');
+  const pending = gameFetch(base + '/super-agent/chats');
   switchAccount();
   resolve(new Response('stale'));
   await assert.rejects(pending, { name: 'AbortError' });
@@ -114,8 +142,8 @@ test('SDK fallback uses the product URL and external reads never forward host he
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
   const { unmount } = mount(t, undefined, origin);
-  const result = await (await gameFetch('/motion-api/games/one?revision=active')).json();
-  assert.equal(result.url, '/api/game/games/one?revision=active');
+  const result = await (await gameFetch(LEGACY_API_PREFIX + '/games/one?revision=active')).json();
+  assert.equal(result.url, base + '/games/one?revision=active');
   unmount();
   mount(t, () => assert.fail('external media reached the shell transport'));
   const { headers } = await (await gameFetch(origin + '/media', {
@@ -133,7 +161,7 @@ test('named Agent events close once when their account changes', t => {
   let closed = 0;
   source.close = () => closed++;
   const { api, switchAccount } = mount(t, undefined, 'https://game.invalid', url => {
-    assert.equal(url.pathname, '/api/game/super-agent/chats/one/events');
+    assert.equal(url.pathname, base + '/super-agent/chats/one/events');
     return source;
   });
   const events = [];

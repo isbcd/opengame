@@ -1,6 +1,7 @@
 import { accountGatewayRequest, reportAuthFailure } from '../../../../../studio/src/gameHostBoundary/account.ts';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../../../../../studio/src/motion/requestTimeout.ts';
 import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
+import { assetUseTool } from '../../../../../shared/asset-tools.ts';
 import type { AssetListArgs, AssetListResult } from '../../../../../studio/src/motion/assetCache.ts';
 import { getGameHost } from '../binding.ts';
 import { apiUrl } from './paths.ts';
@@ -28,7 +29,11 @@ async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery
     details: data?.currentTitle ? { ...data.details, currentTitle: data.currentTitle } : data?.details,
   });
   if (!suppressAuthRecovery && (status === 401 || status === 403)) {
-    await reportAuthFailure({ status, code: error.code }).catch(() => false);
+    try {
+      await reportAuthFailure({ status, code: error.code });
+    } catch (cause) {
+      error.cause = cause;
+    }
   }
   throw error;
 }
@@ -82,7 +87,7 @@ export async function loadGateway({ refresh = false } = {}) {
 
 export function assetRequest<T>(args: Record<string, unknown>) {
   return gatewayRequest<T>('phase1/call', 'POST', {
-    name: 'openmotion_assets_use', arguments: args, channel: 'gui',
+    name: assetUseTool.name, arguments: args, channel: 'gui',
   }, { suppressAuthRecovery: ['list', 'get', 'jobs'].includes(String(args.action)) });
 }
 

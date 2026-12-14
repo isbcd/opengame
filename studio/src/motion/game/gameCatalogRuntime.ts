@@ -14,11 +14,7 @@ import { readV2ShareReferral } from '../trackingV2';
 import { injectGameAudioBridgeText } from './gameAudioPref';
 import { isLocalGamePreviewUrl } from '../../../../shared/local-game-preview';
 import type { BrowserPickedElement } from '../../../../shared/browser';
-import {
-  sanitizePickedElement,
-  sanitizePreviewBridgeText,
-  sanitizePreviewPageUrl,
-} from '../../../../shared/preview-bridge';
+import { sanitizePickedElement, sanitizePreviewBridgeText, sanitizePreviewPageUrl } from '../../../../shared/preview-bridge';
 
 export const genreLabels: Record<GameGenre, string> = gameGenreLabels;
 export const styleLabels: Record<GameStyle, string> = { pixel: 'Pixel art', minimal: 'Minimalist', ascii: 'ASCII art', voxel: 'Voxel', anime: 'Anime', '3d': '3D' };

@@ -33,7 +33,7 @@ export function gameResourceUrl(url: string): string {
   return target.pathname + target.search + target.hash;
 }
 
-export function openGameEventSource(url: string): EventSource {
+export function createGameEventSource(url: string): EventSource {
   return new EventSource(getGameHost().api.url('agent', url));
 }
 
@@ -54,4 +54,20 @@ export function onGameApiDispose(cleanup: () => void, mountOnly = false): () => 
   }
   signal.addEventListener('abort', dispose, { once: true });
   return off;
+}
+
+export function gamePageHideHandler(listener: () => void, release: () => void) {
+  let installed = false;
+  return () => {
+    if (installed) return;
+    const view = getGameHost().root.ownerDocument.defaultView;
+    if (!view) return;
+    view.addEventListener('pagehide', listener);
+    installed = true;
+    onGameApiDispose(() => {
+      view.removeEventListener('pagehide', listener);
+      installed = false;
+      release();
+    });
+  };
 }
