@@ -20,6 +20,7 @@ import {
 import { PILOT_DELIVERY_NOTICES, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { chatOutputsFileUrl } from '../gateway/cloud/shelf/outputs.ts';
 import { gameProjectsFor } from '../game-projects.ts';
 import { designProjectsFor } from '../design-projects.ts';
@@ -1011,6 +1012,46 @@ test('cloud turn: Stop cancels the input on Pilot and the conversation can send 
     pilot.emit(reply('1', 'Added.'));
     pilot.finish(pilotInputRequestId(chat.id, 'req-2'), 'completed');
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
+test('cloud turn: Stop indexes the outputs revision saved after cancellation without another message', t => fixture(async store => {
+  const pilot = new FakePilot();
+  const indexed: LibraryIndexInput[] = [];
+  const listed: (string | undefined)[] = [];
+  const image = { path: 'assets/drawing.png', size: 94, etag: 'red' };
+  let head = 'empty';
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: 'outputs' }),
+    getRevision: async () => ({ revision: head }),
+    list: async ({ revision }: { revision?: string }) => {
+      listed.push(revision);
+      return { revision: revision ?? head, entries: (revision ?? head) === 'empty' ? [] : [{ kind: 'file', ...image }] };
+    },
+  } as unknown as ShelfClient);
+  setLibraryAccess(store.directory, {
+    index: async input => { indexed.push(input); },
+    versionFile: async () => null,
+  });
+  t.after(() => {
+    setGameShelfForTesting(undefined);
+    setLibraryAccess(store.directory, undefined);
+  });
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await service().start(chat.id, { requestId: 'draw', text: 'Draw a red square' }, runtime);
+    await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'draw')), 'Pilot holds the input');
+    const stopped = await service().stop(chat.id);
+    assert.equal(stopped.state, 'cancelled');
+    await until(() => listed.length > 0, 'the empty project was listed');
+    assert.deepEqual(indexed, []);
+
+    // Pilot only publishes the preserved writes after it reports cancellation.
+    head = 'saved';
+    await until(() => indexed.length > 0, 'the late Shelf commit reached the library');
+    assert.deepEqual(listed, [undefined, 'saved']);
+    assert.deepEqual(indexed, [{ projectId: 'outputs', revision: 'saved', source: 'generated', files: [image] }]);
+    assert.equal(pilot.sent.length, 1);
   });
 }));
 

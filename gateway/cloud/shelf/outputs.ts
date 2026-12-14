@@ -11,9 +11,11 @@
  * with the conversation (`remote.outputsShelfProjectId`), so its files stay reachable after the conversation takes on
  * a game and the project is no longer mounted.
  */
+import timers from 'node:timers/promises';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent.ts';
-import type { ShelfClient } from './client.ts';
+import { listShelfFilesAt, type ShelfClient } from './client.ts';
+import type { LibraryIndexer } from './library-index.ts';
 
 /** The sandbox name of the outputs project. Project IDs never start with `_`. */
 export const OUTPUTS_MOUNT = '_outputs';
@@ -32,6 +34,37 @@ export async function createChatOutputsProject(client: Pick<ShelfClient, 'create
 /** The conversation's outputs project, when one was created. */
 export function chatOutputsShelfProject(chat: Pick<SuperAgentChat, 'remote'> | null | undefined): string | undefined {
   return chat?.remote?.outputsShelfProjectId || undefined;
+}
+
+// Pilot reports cancellation before its single save attempt (up to 15 seconds). Check the head
+// at 0.5, 2, 5, 10 and 16 seconds, even when the first listing already held older files.
+const CANCEL_SAVE_DELAYS_MS = [0, 500, 1_500, 3_000, 5_000, 6_000];
+
+/** Index the visible snapshot immediately, then catch a late cancellation commit (OPEND-6857). */
+export async function indexChatOutputs(input: {
+  shelf: Pick<ShelfClient, 'list' | 'getRevision'>;
+  index: LibraryIndexer;
+  chatId: string;
+  projectId: string;
+  committed?: string;
+  followCancel: boolean;
+}): Promise<void> {
+  const { shelf, projectId, index } = input;
+  let indexedRevision: string | undefined;
+  for (const waitMs of input.followCancel ? CANCEL_SAVE_DELAYS_MS : [0]) {
+    if (waitMs) await timers.setTimeout(waitMs, undefined, { ref: false });
+    try {
+      const target = indexedRevision === undefined ? input.committed : (await shelf.getRevision({ projectId })).revision;
+      if (indexedRevision !== undefined && target === indexedRevision) continue;
+      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, target);
+      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
+      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
+      if (indexedRevision !== undefined) return;
+      indexedRevision = revision;
+    } catch (error) {
+      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: input.chatId, error: (error as Error)?.message });
+    }
+  }
 }
 
 /** The root key the file panel and file reads use for the outputs project: the conversation's own workspace. */

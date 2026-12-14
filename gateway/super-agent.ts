@@ -276,7 +276,7 @@ import {
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
-import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
+import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
@@ -284,7 +284,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, indexChatOutputs, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -8183,13 +8183,10 @@ export class SuperAgentConversations {
     // A turn that did not complete lists the project only when the Agent could write it.
     const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
     if (outcome.state !== 'idle' && !writable) return;
-    try {
-      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
-      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
-      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
-    } catch (error) {
-      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
-    }
+    // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
+    // yields "stopped", but has no pending cancel and must not start watching the project.
+    const followCancel = !active.deleted && (outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop));
+    return indexChatOutputs({ shelf, index, chatId: active.chat.id, projectId, committed, followCancel });
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */
