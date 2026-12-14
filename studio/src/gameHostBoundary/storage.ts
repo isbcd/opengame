@@ -1,8 +1,16 @@
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+
 export type Area = 'local' | 'session';
 export type Change = { key: string | null; newValue: string | null };
 
+function storageFor(area: Area): Storage | null {
+  return area === 'local' ? safeLocalStorage() : safeSessionStorage();
+}
+
 function browserStorage(area: Area): Storage {
-  return area === 'local' ? localStorage : sessionStorage;
+  const storage = storageFor(area);
+  if (!storage) throw new DOMException('Storage unavailable', 'SecurityError');
+  return storage;
 }
 
 export function readStorage(area: Area, key: string): string | null {
@@ -25,33 +33,26 @@ export function storageKeys(area: Area, prefix: string): readonly string[] {
   return keys;
 }
 
+// Native storage events are only sent to other documents.
+const localChanges = { local: new EventTarget(), session: new EventTarget() };
+
 export function subscribeStorage(area: Area, listener: (change: Change) => void): () => void {
   if (typeof window === 'undefined') return () => {};
   function receive(event: StorageEvent) {
-    // Synthetic notifications may have no storageArea.
-    if (event.storageArea) {
-      try {
-        if (event.storageArea !== browserStorage(area)) return;
-      } catch {
-        // Access to the storage area can be denied after subscription.
-        return;
-      }
-    }
-    listener(event);
+    if (!event.storageArea || event.storageArea === storageFor(area)) listener(event);
   }
   window.addEventListener('storage', receive);
-  return () => window.removeEventListener('storage', receive);
+  localChanges[area].addEventListener('storage', receive as EventListener);
+  return () => {
+    window.removeEventListener('storage', receive);
+    localChanges[area].removeEventListener('storage', receive as EventListener);
+  };
 }
 
 export function notifyStorage(area: Area, key: string): void {
   if (typeof window === 'undefined') return;
-  let storageArea: Storage;
-  try {
-    storageArea = browserStorage(area);
-  } catch {
-    return;
-  }
-  window.dispatchEvent(new StorageEvent('storage', { key, storageArea }));
+  const storageArea = storageFor(area);
+  if (storageArea) localChanges[area].dispatchEvent(new StorageEvent('storage', { key, storageArea }));
 }
 
 // Native storage is synchronous and has no pending reads or writes.

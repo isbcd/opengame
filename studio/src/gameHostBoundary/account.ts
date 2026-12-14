@@ -1,7 +1,8 @@
+import { subscribePrivateAccountChanged } from '../motion/swrCache';
+
 export function subscribeAccountChanged(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
-  window.addEventListener('motion:account-changed', listener);
-  return () => window.removeEventListener('motion:account-changed', listener);
+  return subscribePrivateAccountChanged(listener);
 }
 
 export async function accountGatewayRequest(path: string, method?: string, body?: unknown): Promise<unknown> {
