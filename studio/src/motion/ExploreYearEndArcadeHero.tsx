@@ -1370,9 +1370,10 @@ export function ExploreYearEndArcadeHero({
     setEmptyNudge(false);
     setDockIdeasOpen(false);
     setDockEmptyNudge(false);
-    setPromptValue('');
-    onStartGame?.(prompt);
-  }, [onStartGame]);
+    setPromptValue(prompt);
+    const inputRef = dockIdeasOpen ? dockInputRef : promptInputRef;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [dockIdeasOpen]);
 
   const handleSurpriseIdea = useCallback(() => {
     const count = HERO_SURPRISE_PROMPT_KEYS.length;

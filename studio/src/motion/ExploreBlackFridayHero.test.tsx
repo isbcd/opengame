@@ -255,10 +255,22 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
 
   const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
-  act(() => platformerChip.click());
+  act(() => { platformerChip.focus(); platformerChip.click(); });
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(input.value).toContain('像素');
+  expect(document.activeElement).toBe(input);
+  expect(onBuildGameInSuperAgent).not.toHaveBeenCalled();
+  expect(onOpenGameStudio).not.toHaveBeenCalled();
+
+  const edited = input.value + '，加入双人模式';
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, edited);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
-  expect(onBuildGameInSuperAgent.mock.calls[0]?.[0]).toContain('像素');
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledWith(edited);
+  expect(input.value).toBe('');
 
   act(() => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -272,9 +284,15 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   const surpriseChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="surprise"]')!;
-  act(() => surpriseChip.click());
-  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(2);
-  expect((onBuildGameInSuperAgent.mock.calls[1]?.[0] as string).length).toBeGreaterThan(5);
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.7);
+  try {
+    act(() => { surpriseChip.focus(); surpriseChip.click(); });
+  } finally {
+    random.mockRestore();
+  }
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
+  expect(input.value).toContain('咖啡馆');
+  expect(document.activeElement).toBe(input);
 });
 
 it('renders the Hot Games Bento rail without idle animation loops and opens Game Studio on card click', () => {
@@ -303,6 +321,46 @@ it('renders the Hot Games Bento rail without idle animation loops and opens Game
   } finally {
     rafSpy.mockRestore();
   }
+});
+
+it('keeps a game preview open during sibling carousel scrolling and dismisses it when its own rail moves', () => {
+  vi.useFakeTimers();
+  act(() => root.render(
+    <I18nProvider initialLocale="en">
+      <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      <div className="om-fable-marquee-scroller" />
+    </I18nProvider>,
+  ));
+  const card = container.querySelector<HTMLButtonElement>('[data-scene="gold-miner"]')!;
+  const rail = container.querySelector('.om-editorial-rail-scroller')!;
+  const sibling = container.querySelector('.om-fable-marquee-scroller')!;
+  vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(240, 320, 180, 105));
+  const preview = () => document.body.querySelector('.om-editorial-hover-card');
+  const enter = () => act(() => {
+    card.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+  });
+  const advance = () => act(() => { vi.advanceTimersByTime(100); });
+  const scroll = (target: Element) => act(() => { target.dispatchEvent(new Event('scroll')); });
+
+  enter();
+  scroll(sibling);
+  advance();
+  const opened = preview();
+  expect(opened).not.toBeNull();
+  scroll(sibling);
+  expect(preview()).toBe(opened);
+  scroll(rail);
+  expect(preview()).toBeNull();
+  enter();
+  advance();
+  expect(preview()).not.toBeNull();
+  scroll(container);
+  expect(preview()).toBeNull();
+
+  enter();
+  scroll(rail);
+  advance();
+  expect(preview()).toBeNull();
 });
 
 it('keeps the poster visible instead of revealing a failed or JSON hover-preview iframe', async () => {

@@ -69,7 +69,7 @@ export function MotionTemplateShelf({ root, active, maxItems, tracking = { page:
       reportCreativeClick(tracking.page, tracking.area, 'view_all_templates', { studio: 'motion' });
       openLibrary(trigger, undefined, collection ?? undefined);
     }}>
-    {count != null && <span className="om-muted" role="status">{t('{count} templates', { count })}</span>}
+    {!maxItems && count != null && <span className="om-muted" role="status">{t('{count} templates', { count })}</span>}
     {!failed && !catalog && !firstPage && <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
       {Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}</div>}
     <div className="om-studio-template-grid">
@@ -100,7 +100,7 @@ export function MotionTemplateShelf({ root, active, maxItems, tracking = { page:
           </div>} />;
       })}
     </div>
-    {/* Announces each automatically appended batch; the visible count above is the category total. */}
+    {/* Announce the number of cards shown, including on the capped home preview. */}
     {visible.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: visible.length })}</span>}
     {catalog && !matches.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {hasMore && <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />}

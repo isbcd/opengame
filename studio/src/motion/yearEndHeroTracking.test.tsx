@@ -92,7 +92,8 @@ it('reports each hero interaction once with the campaign entry, and every report
   act(() => hero.querySelector<HTMLElement>('[data-hero-idea="neon-racer"]')!.click());
   await flush();
   expect(byElement('try_prompt')).toEqual([expect.objectContaining({ slide_id: 'neon-racer', position: 2, entry_id: entryId })]);
-  expect(onStartGame).toHaveBeenCalledTimes(1);
+  expect(hero.querySelector('input')!.value).toContain('3D neon');
+  expect(onStartGame).not.toHaveBeenCalled();
 
   submitPrompt(hero, '');
   act(() => hero.querySelector<HTMLElement>('[data-hero-idea="surprise"]')!.click());
@@ -100,12 +101,15 @@ it('reports each hero interaction once with the campaign entry, and every report
   act(() => hero.querySelector<HTMLElement>('[data-hero-ideas-studio]')!.click());
   await flush();
   expect(byElement('surprise_me')).toHaveLength(1);
+  expect(byElement('create')).toHaveLength(0);
+  expect(onStartGame).not.toHaveBeenCalled();
   expect(byElement('nav_item')).toHaveLength(1);
   expect(onOpenGameStudio).toHaveBeenCalledTimes(1);
 
   // A typed prompt is reported without its text.
   submitPrompt(hero, 'my secret game idea');
   await flush();
+  expect(onStartGame).toHaveBeenCalledExactlyOnceWith('my secret game idea');
   expect(byElement('create')).toHaveLength(1);
   expect(JSON.stringify(calls())).not.toContain('secret');
 
@@ -264,8 +268,12 @@ it('shows the bottom-floating prompt dock after the hero prompt scrolls out, syn
   // Empty submit on the floating dock opens starter ideas above the pill.
   act(() => { dock().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(dock().querySelector('[data-floating-ideas-popover="true"]')).not.toBeNull();
-  act(() => { dock().querySelector<HTMLButtonElement>('[data-floating-idea="pixel-platformer"]')!.click(); });
-  expect(onStartGame).toHaveBeenCalledTimes(2);
+  const idea = dock().querySelector<HTMLButtonElement>('[data-floating-idea="pixel-platformer"]')!;
+  act(() => { idea.focus(); idea.click(); });
+  expect(onStartGame).toHaveBeenCalledTimes(1);
+  expect(dockInput.value).toContain('pixel');
+  expect(heroInput.value).toBe(dockInput.value);
+  expect(document.activeElement).toBe(dockInput);
   expect(dock().querySelector('[data-floating-ideas-popover="true"]')).toBeNull();
 
   // Scrolling back to the hero while focused inside the dock transfers focus to the hero input even if setting `inert`
