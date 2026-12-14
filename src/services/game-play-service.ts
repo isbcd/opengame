@@ -959,6 +959,10 @@ export class GamePlayService {
   async servePlayFile(input: ServeGamePlayFileInput): Promise<ServedGamePlayResponse> {
     const gameId = normalizeGameId(input.gameId);
     const normalizedPath = normalizeGamePlayAssetPath(input.relativePath);
+    // Trailer media belongs to the authenticated Cloud Bridge, never to a playable bundle or preview token.
+    if (/^trailer\//i.test(normalizedPath)) {
+      throw new CloudError('NOT_FOUND', 'Game file not found', { status: 404, applied: false });
+    }
     const isEntry = normalizedPath === 'index.html';
     const studioEntry = isEntry && Boolean(input.query.gameStartup);
 

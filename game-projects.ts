@@ -2114,6 +2114,16 @@ type StoredTrailer = StoredGameTrailer;
 function trailerOwnerAlive(pid:number|undefined){if(pid===undefined||!Number.isInteger(pid)||pid<=0)return false;try{process.kill(pid,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code==='EPERM';}}
 const trailerRunning = (status:GameTrailerStatus)=>['recording','composing','rendering'].includes(status);
 const publicTrailer = ({runId:_runId,ownerPid:_ownerPid,exportJobId:_exportJobId,claimedAt:_claimedAt,retrying:_retrying,...job}:StoredTrailer):GameTrailer=>job;
+
+// Static MP4 paths can be cached at the edge even when the origin sends no-store.
+export function cloudTrailerMediaUrl(id: string, file: string, runId?: string) {
+  const base = `/motion-api/games/${encodeURIComponent(id)}/trailer`;
+  if (file === 'trailer/trailer.mp4') return base + '/video' + (runId ? '?run=' + encodeURIComponent(runId) : '');
+  const clip = /^trailer\/clips\/([A-Za-z0-9_-]+)\.mp4$/.exec(file);
+  if (!clip) throw new GameError('Unknown trailer media', 404);
+  return base + '/clips/' + clip[1];
+}
+
 export function trailerTransition(previous:GameTrailerStatus,next:GameTrailerStatus) {
   return next==='failed'&&trailerRunning(previous)||({recording:'composing',composing:'rendering',rendering:'ready'} as Record<string,string>)[previous]===next;
 }
@@ -6092,7 +6102,13 @@ server.listen(port, '127.0.0.1', () => {
       job={...job,status:'failed',error:'Trailer interrupted by a service restart. Start again; existing clips were preserved.',updatedAt:new Date().toISOString()};
       await this.trailers.save(resolvedId,job);
     }
-    return publicTrailer(job);
+    const result = publicTrailer(job);
+    // Previously completed jobs still contain the old static URLs. Upgrade the response without rewriting the job.
+    if (runtimeEnv.deploymentMode() === 'cloud' && result.videoUrl?.includes('/play/trailer/')) {
+      result.videoUrl = cloudTrailerMediaUrl(id, 'trailer/trailer.mp4', job.runId);
+      result.clips = result.clips?.map(clip => cloudTrailerMediaUrl(id, 'trailer/clips/' + path.basename(clip)));
+    }
+    return result;
   }
   async trailer(id:string):Promise<GameTrailer> {
     const job=await this.readTrailer(id);if(!job)throw new GameError('No trailer job exists for this game',404);return job;
@@ -8110,6 +8126,8 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const versioned = rest[0] === '.publication';
       const pin = versioned ? rest[1] : selectedPin;
       const relative = (versioned ? rest.slice(2) : rest).join('/') || 'index.html';
+      // Cloud trailer playback is authenticated separately. Never serve its bytes via a static play alias.
+      if (runtimeEnv.deploymentMode() === 'cloud' && /^trailer\//i.test(relative)) throw new GameError('Game file not found', 404);
       const entry = relative === 'index.html';
       const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
       const writeStudioStartupFailure = (error: unknown) => {

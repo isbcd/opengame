@@ -228,7 +228,7 @@ export type GameTrailer = {
   status: GameTrailerStatus;
   /** 0–1 overall progress, when known. */
   progress?: number;
-  /** Served MP4 of the finished trailer (game-relative URL under /api/games/:id/play/). */
+  /** Playback URL of the finished MP4. Cloud playback requires the owner's credentials. */
   videoUrl?: string;
   /** Raw gameplay clips recorded for the trailer. */
   clips?: string[];

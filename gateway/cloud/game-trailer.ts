@@ -3,7 +3,9 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { gameTrailerComposition, SHELF_BINDING_FIELDS, type GameTrailerRunner } from '../../game-projects.ts';
+import { cloudTrailerMediaUrl, GameError, gameTrailerComposition, SHELF_BINDING_FIELDS, type GameProjects, type GameTrailerRunner } from '../../game-projects.ts';
+import { EDGE_NO_STORE_HEADERS } from '../../shared/http-header.ts';
+import { singleByteRange } from '../../src/infra/byte-range.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../../src/contracts/game-media.ts';
@@ -14,6 +16,42 @@ import { isGameWebFile } from '../../src/services/game-bundle-files.ts';
 import type { ExportJobRecord, StartExportOptions } from '../../src/services/export-service.ts';
 import type { CreateProjectInput } from '../../src/services/workspace-service.ts';
 import { GAME_TRAILER_RECORDING_FILE, type GameTrailerRecording } from '../../src/workers/game-trailer-record.ts';
+
+/** Serve only the authenticated owner's trailer. Legacy MP4 links redirect without returning any video bytes. */
+export async function serveCloudTrailerMedia(games: GameProjects, id: string, request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const headers = { ...EDGE_NO_STORE_HEADERS, 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' };
+  const missing = () => new Response(null, { status: 404, headers });
+  try {
+    const legacy = /\/games\/[^/]+\/play\/(trailer\/.*)$/.exec(url.pathname);
+    if (legacy) {
+      const location = cloudTrailerMediaUrl(id, legacy[1], url.searchParams.get('run') ?? undefined);
+      await games.trailer(id);
+      return new Response(null, { status: 307, headers: { ...headers, Location: location } });
+    }
+    const clip = /\/trailer\/clips\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    const file = clip ? `trailer/clips/${clip[1]}.mp4` : url.pathname.endsWith('/trailer/video') ? 'trailer/trailer.mp4' : null;
+    if (!file) return missing();
+    const { data } = await games.staticFile(id, file);
+    const rangeHeader = request.method === 'GET' && !request.headers.has('if-range') ? request.headers.get('range') : null;
+    const range = rangeHeader ? singleByteRange(rangeHeader, data.length) : undefined;
+    if (range === null) {
+      return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${data.length}` } });
+    }
+    const body = range ? data.subarray(range.start, range.end) : data;
+    return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {
+      status: range ? 206 : 200,
+      headers: {
+        ...headers, 'Content-Type': 'video/mp4', 'X-Content-Type-Options': 'nosniff',
+        'Content-Length': String(body.length), 'Accept-Ranges': 'bytes',
+        ...(range ? { 'Content-Range': range.contentRange } : {}),
+      },
+    });
+  } catch (error) {
+    if ((error instanceof GameError && error.status < 500) || (error as NodeJS.ErrnoException)?.code === 'ENOENT') return missing();
+    throw error;
+  }
+}
 
 /** The state of a run's recording job on the render queue. */
 export type TrailerRecordJobState = 'pending' | 'completed' | 'failed' | 'missing';
@@ -200,10 +238,8 @@ export function cloudTrailerRunner(options: {
       ...current,
       status: 'ready',
       progress: 1,
-      // Same prefix as a cloud GameCard's playUrl: cloud serves game files under /motion-api, not /api.
-      clips: recording.clips.map(clip => `/motion-api/games/${card.publicId}/play/${clip}`),
-      // The file name is fixed, so the run versions the URL and a cached copy of an earlier run is never played.
-      videoUrl: `/motion-api/games/${card.publicId}/play/trailer/trailer.mp4?run=${job.runId}`,
+      clips: recording.clips.map(clip => cloudTrailerMediaUrl(card.publicId, clip)),
+      videoUrl: cloudTrailerMediaUrl(card.publicId, 'trailer/trailer.mp4', job.runId),
       exportJobId: undefined,
       claimedAt: undefined,
       retrying: undefined,

@@ -328,8 +328,8 @@ test('a finished export is kept with the game in Shelf, earlier clips are droppe
   const ready = trailers.current;
   assert.equal(ready.status, 'ready');
   // The file name stays fixed, so the run ID versions the URL: a CDN copy of an earlier run is never served (OPEND-6533).
-  assert.equal(ready.videoUrl, `/motion-api/games/${GAME}/play/trailer/trailer.mp4?run=${runId}`);
-  assert.deepEqual(ready.clips, [1, 2, 3].map(index => `/motion-api/games/${GAME}/play/trailer/clips/${runId}-${index}.mp4`));
+  assert.equal(ready.videoUrl, `/motion-api/games/${GAME}/trailer/video?run=${runId}`);
+  assert.deepEqual(ready.clips, [1, 2, 3].map(index => `/motion-api/games/${GAME}/trailer/clips/${runId}-${index}`));
   assert.equal(ready.exportJobId, undefined);
   assert.equal(kept.get('trailer/trailer.mp4')?.toString(), 'mp4');
   assert.ok(!kept.has('trailer/clips/old-run-1.mp4'));

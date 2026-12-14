@@ -59,7 +59,7 @@ import {
   type CloudMotionProjectSummary,
 } from './cloud/motion-projects.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
-import { cloudTrailerRunner, type CloudTrailerServices } from './cloud/game-trailer.ts';
+import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices } from './cloud/game-trailer.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
@@ -183,6 +183,7 @@ export type CloudBridge = {
   installGameRuntimeKits(owner: CloudDataOwner, gameId: string, kits: unknown): ReturnType<import('../game-projects.ts').GameProjects['installRuntimeKits']>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
+  serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
@@ -582,6 +583,11 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) return undefined;
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
+    },
+    async serveTrailerMedia(owner, gameId, request) {
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      return serveCloudTrailerMedia(games.gameProjectsFor(store.directory), gameId, request);
     },
     async previewDesignFile(owner, projectId, filePath, params) {
       if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');

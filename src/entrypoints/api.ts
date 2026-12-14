@@ -649,6 +649,7 @@ interface CloudBridge {
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): Promise<Record<string, unknown>>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
+  serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
@@ -5935,6 +5936,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return toCloudBridge(c);
   };
   const gallery = new Hono<AuthEnv>();
+  if (cloudBridgeEnabled) {
+    for (const route of ['/:id/trailer/video', '/:id/trailer/clips/:clip', '/:id/play/trailer/*']) {
+      gallery.get(route, authMiddleware, requireScope('projects:read'), async c => {
+        const { workspaceId, userId } = getAuthContext(c);
+        const bridge = await loadCloudBridge(config, authStore, authCache);
+        return bridge.serveTrailerMedia({ workspaceId, userId }, c.req.param('id')!, c.req.raw);
+      });
+    }
+  }
   gallery.get('/:id/remix-state', authMiddleware, requireScope('projects:read'), toCloudBridge);
   gallery.post('/:id/remix-state', authMiddleware, writeBridgeArtifact);
   gallery.post('/random-trial', optionalGameAuth(authMiddleware), async (c, next) => {

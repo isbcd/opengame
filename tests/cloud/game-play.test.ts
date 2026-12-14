@@ -623,6 +623,9 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
       await mkdir(tplDir, { recursive: true });
       await writeFile(path.join(tplDir, 'game.json'), JSON.stringify({ id: 'sample-tpl', title: 'Sample Tpl' }));
       await writeFile(path.join(tplDir, 'index.html'), '<!doctype html><html><body>tpl</body></html>');
+      // Even if an old bundle contains a trailer, it must never enter the public template asset cache.
+      await mkdir(path.join(tplDir, 'trailer'));
+      await writeFile(path.join(tplDir, 'trailer/trailer.mp4'), 'private bytes');
 
       const play = new GamePlayService({
         sources: [new BuiltinTemplateGameSource({ templatesRoot: tempRoot, cacheDir: null })],
@@ -655,7 +658,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
         assert.equal(remixRes.status, 200);
         assert.equal((await remixRes.json()).handledBy, 'cloud-bridge');
 
-        // Workspace-recorded trailer missing from template dir falls through on main origin
+        // Only the authenticated Cloud Bridge may handle a recorded trailer on the main origin.
         const trailerRes = await app.request(`${APP_ORIGIN}${prefix}/sample-tpl/play/trailer/trailer.mp4`);
         assert.equal(trailerRes.status, 200);
         assert.equal((await trailerRes.json()).handledBy, 'cloud-bridge');
