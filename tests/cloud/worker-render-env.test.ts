@@ -1684,7 +1684,15 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
               workerId: 'render-test-optout',
               tmpBaseDir: tmpBase,
               cloudTracking: mockCloudTracking as never,
-              runRenderCommand: async () => ({ code: 1, stdout: '', stderr: 'render boom' }),
+              runRenderCommand: async () => ({
+                code: 1,
+                stdout:
+                  '@hf-diagnostic {"version":1,"operation":"render","code":"SUB_TIMELINE_SCRIPT_FAILURE"}\n',
+                stderr:
+                  '[WARN] [Browser:REQUESTFAILED] GET http://example.test/lib.js error=net::ERR_FAILED\n\n' +
+                  '\u2717  Render failed\n\n   Render blocked by 1 correctness warning:\n' +
+                  '   - sub_timeline_script_failure: A sub-composition timeline script failed to load\n',
+              }),
             },
             {
               jobId: JID_FAIL,
@@ -1706,9 +1714,10 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
       );
       assert.equal(recorded[0].actor.accountId, 'amr_user_fail');
       assert.equal(recorded[0].props.outcome, 'failure');
-      assert.ok(recorded[0].props.failure_stage);
-      assert.ok(recorded[0].props.failure_code);
-      assert.ok(recorded[0].props.failure_category);
+      // The hyperframes failure diagnostic, not the generic worker code, decides the category.
+      assert.equal(recorded[0].props.failure_stage, 'render');
+      assert.equal(recorded[0].props.failure_code, 'invalid_project');
+      assert.equal(recorded[0].props.failure_category, 'product');
 
       // 3. Normal non-opted-out render emits export_finished + work_usable_reached with has_manual_edit boolean.
       recorded.length = 0;

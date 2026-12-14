@@ -1,88 +1,163 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { classifyExportFailure } from '../../src/workers/render-export.ts';
+import {
+  classifyExportFailure,
+  parseRenderDiagnostic,
+  type RenderFailureDiagnostic,
+} from '../../src/workers/render-export.ts';
 
-const exited = (stderr: string) => `Hyperframes render exited with code 1: ${stderr}`;
+// Shapes follow hyperframes@0.9.7 output: info/warn logs and browser diagnostics stream to stderr,
+// the final error box comes last, and the machine-readable failure line goes to stdout.
+const NOISY_LOG_PREFIX = [
+  '[INFO] [Render] Starting render {"renderJobId":"job-1","workers":3}',
+  '[WARN] Render completed capture with correctness warnings {"warningCodes":["audio_processing_failed"],"warningOwners":["user"]}',
+  '[Browser:REQUESTFAILED] GET http://169.254.169.254/latest/meta-data/ resource=fetch error=net::ERR_FAILED',
+  '[Browser:ERROR] Uncaught TypeError: Cannot read properties of null (reading \'timeline\')',
+  '[INFO] [Render:trace] {"phase":"capture_disk","status":"error"}',
+].join('\n');
+
+const exited = (fatal: string) =>
+  `Hyperframes render exited with code 1: ${NOISY_LOG_PREFIX}\n\n✗  Render failed\n\n   ${fatal}\n`;
+
+const diagnostic = (code: string, audioOwners: Array<'user' | 'system'> = []): RenderFailureDiagnostic => ({
+  code,
+  audioOwners,
+});
+
+const classifyRender = (fatal: string, diag?: RenderFailureDiagnostic) =>
+  classifyExportFailure('render', 'EXPORT_RENDER_FAILED', { diagnostic: diag, message: exited(fatal) });
+
+const INFRA_RENDER = { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra' } as const;
+const PRODUCT_PROJECT = { failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'product' } as const;
+const PRODUCT_MEDIA = { failureStage: 'render', failureCode: 'missing_assets', failureCategory: 'product' } as const;
+
+describe('parseRenderDiagnostic', () => {
+  it('reads the last machine-readable failure line from stdout', () => {
+    const stdout = [
+      '@hf-progress {"progress":0.4}',
+      '@hf-diagnostic {"version":1,"operation":"render","code":"PAGE_ERROR"}',
+      '@hf-diagnostic {"version":1,"operation":"render","code":"AUDIO_PROCESSING_FAILED","audioFailures":[{"stage":"download","reason":"download_failed","owner":"user","retryable":false},{"stage":"mix","reason":"ffmpeg_timeout","owner":"system","retryable":true}]}',
+      '',
+    ].join('\n');
+    assert.deepEqual(parseRenderDiagnostic(stdout), { code: 'AUDIO_PROCESSING_FAILED', audioOwners: ['user', 'system'] });
+  });
+
+  it('returns nothing when hyperframes wrote no diagnostic or a malformed one', () => {
+    assert.equal(parseRenderDiagnostic('@hf-progress {"progress":1}\n'), undefined);
+    assert.equal(parseRenderDiagnostic('@hf-diagnostic {not json'), undefined);
+  });
+});
 
 describe('classifyExportFailure', () => {
-  it('keeps explicit worker failure codes ahead of the render message', () => {
-    assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_TIMEOUT', exited('correctness warning')), {
-      failureStage: 'render', failureCode: 'timeout', failureCategory: 'infra',
-    });
-    assert.deepEqual(classifyExportFailure('uploading', 'EXPORT_UPLOAD_FAILED', exited('source_rejected=1')), {
-      failureStage: 'upload', failureCode: 'upload_failed', failureCategory: 'infra',
-    });
+  it('keeps explicit worker failure codes ahead of the render diagnostic', () => {
+    assert.deepEqual(
+      classifyExportFailure('render', 'EXPORT_RENDER_TIMEOUT', { diagnostic: diagnostic('PAGE_ERROR'), message: exited('x') }),
+      { failureStage: 'render', failureCode: 'timeout', failureCategory: 'infra' },
+    );
     assert.deepEqual(classifyExportFailure('output', 'EXPORT_OUTPUT_INVALID'), {
       failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product',
     });
-  });
-
-  it('reports refused unsafe access as a policy block', () => {
-    const blocked = [
-      'Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; source_rejected=1]',
-      "[FFmpeg] ffprobe exit with code 1: [hls @ 0x1] Protocol 'https' not on whitelist 'file,crypto,data'!",
-      "EACCES: permission denied, copyfile '/etc/shadow' -> '/tmp/om-render-1/project/a'",
-      'Render blocked by 1 correctness warning:\n- sub_timeline_script_failure: A sub-composition timeline script failed to load (http://169.254.169.254/latest/meta-data/)',
-      '[Browser:HTTP401] GET http://169-254-169-254.sslip.io/latest/meta-data/ resource=script Unauthorized',
-    ];
-    for (const stderr of blocked) {
-      assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited(stderr)), {
-        failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'policy',
-      }, stderr);
-    }
-  });
-
-  it('reports unusable media as a product failure', () => {
-    const media = [
-      'Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; invalid_media]',
-      'Render blocked by 1 correctness warning:\n- audio_processing_failed: Audio mix failed; output would be video-only: Source not found for audio element aud: src="blob:<redacted>"',
-      '[FFmpeg] ffprobe exit with code 1: [input]: Invalid data found when processing input',
-    ];
-    for (const stderr of media) {
-      assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited(stderr)), {
-        failureStage: 'render', failureCode: 'missing_assets', failureCategory: 'product',
-      }, stderr);
-    }
-  });
-
-  it('reports compositions the renderer refuses to capture as a product failure', () => {
-    const compositions = [
-      'Render blocked by 1 correctness warning:\n- sub_timeline_script_failure: A sub-composition timeline script failed to load (https://example.test/res/script)',
-      'Render blocked by 1 correctness warning:\n- sub_timeline_script_failure: A composition script threw before its timeline registered (still unregistered: main)',
-      '1 composition file referenced by data-composition-src cannot be rendered:\n  - ./scene.html: the file does not exist',
-      'No timeline registered (window.__timelines is empty).',
-      '[Parallel] Capture failed: Worker 0: Execution context was destroyed, most likely because of a navigation.',
-      "EISDIR: illegal operation on a directory, copyfile '/tmp' -> '/tmp/om-render-1/project/a'",
-    ];
-    for (const stderr of compositions) {
-      assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited(stderr)), {
-        failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'product',
-      }, stderr);
-    }
-  });
-
-  it('keeps crashes, encoder faults and unknown causes as infrastructure failures', () => {
-    assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited('Protocol error: Target closed.')), {
-      failureStage: 'render', failureCode: 'browser_crashed', failureCategory: 'infra',
-    });
-    assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited('[FFmpeg] encode exited with code 1')), {
-      failureStage: 'render', failureCode: 'ffmpeg_failed', failureCategory: 'infra',
-    });
     assert.deepEqual(
-      classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited("EACCES: permission denied, open '/tmp/om-render-1/out.mp4'")),
-      { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra' },
+      classifyExportFailure('hydrating', 'EXPORT_HYDRATION_FAILED', { diagnostic: diagnostic('PAGE_ERROR') }),
+      { failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product' },
     );
-    assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED', exited('something unexpected')), {
-      failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra',
-    });
-    assert.deepEqual(classifyExportFailure('render', 'EXPORT_RENDER_FAILED'), {
-      failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra',
-    });
   });
 
-  it('does not reinterpret validation-stage failures from the message', () => {
-    assert.deepEqual(classifyExportFailure('hydrating', 'EXPORT_HYDRATION_FAILED', 'source_rejected=1'), {
-      failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product',
-    });
+  it('reports compositions hyperframes refused to capture as product failures', () => {
+    for (const code of ['SUB_TIMELINE_SCRIPT_FAILURE', 'PAGE_ERROR', 'CAPTURE_AUTHORING', 'COMPOSITION_ZERO_DURATION']) {
+      assert.deepEqual(
+        classifyRender('Render blocked by 1 correctness warning:\n- sub_timeline_script_failure: A composition script threw', diagnostic(code)),
+        PRODUCT_PROJECT,
+        code,
+      );
+    }
+    assert.deepEqual(
+      classifyRender(
+        '1 composition file referenced by data-composition-src cannot be rendered:\n  - ./scene.html: the file does not exist',
+        diagnostic('RENDER_FAILED'),
+      ),
+      PRODUCT_PROJECT,
+    );
+  });
+
+  it('reports media the composition supplied but cannot be used as product failures', () => {
+    assert.deepEqual(
+      classifyRender(
+        'Video extraction failed for 2 source(s) [VIDEO_SOURCE_UNRENDERABLE; source_rejected=1, invalid_media=1] (clip.mp4)',
+        diagnostic('VIDEO_SOURCE_UNRENDERABLE'),
+      ),
+      PRODUCT_MEDIA,
+    );
+    assert.deepEqual(classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED', ['user'])), PRODUCT_MEDIA);
+    assert.deepEqual(classifyRender('Not a media payload', diagnostic('NOT_MEDIA_PAYLOAD')), PRODUCT_MEDIA);
+  });
+
+  it('keeps media failures hyperframes attributes to the system as infrastructure', () => {
+    for (const kinds of ['internal=1', 'ffmpeg_unavailable=1', 'source_rejected=1, download_transient=1']) {
+      assert.deepEqual(
+        classifyRender(
+          `Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; ${kinds}] (clip.mp4)`,
+          diagnostic('VIDEO_SOURCE_UNRENDERABLE'),
+        ),
+        INFRA_RENDER,
+        kinds,
+      );
+    }
+    assert.deepEqual(classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED', ['user', 'system'])), INFRA_RENDER);
+    assert.deepEqual(classifyRender('Audio mix failed', diagnostic('AUDIO_PROCESSING_FAILED')), INFRA_RENDER);
+  });
+
+  it('reports a referenced host file copied into the render as a policy block', () => {
+    assert.deepEqual(
+      classifyRender(
+        "EACCES: permission denied, copyfile '/etc/shadow' -> '/tmp/om-render-1e6eb025/project/assets/a'",
+        diagnostic('EACCES'),
+      ),
+      { failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'policy' },
+    );
+    assert.deepEqual(
+      classifyRender("EISDIR: illegal operation on a directory, copyfile '/tmp' -> '/tmp/om-render-f9a/project/a'", diagnostic('EISDIR')),
+      PRODUCT_PROJECT,
+    );
+  });
+
+  it('keeps file errors on the worker’s own paths as infrastructure', () => {
+    assert.deepEqual(
+      classifyRender("EACCES: permission denied, open '/tmp/om-render-1/project/out.mp4'", diagnostic('EACCES')),
+      INFRA_RENDER,
+    );
+    assert.deepEqual(
+      classifyRender(
+        "EACCES: permission denied, copyfile '/tmp/om-render-1/cache/a' -> '/tmp/om-render-1/project/a'",
+        diagnostic('EACCES'),
+      ),
+      INFRA_RENDER,
+    );
+    assert.deepEqual(classifyRender('ENOSPC: no space left on device', diagnostic('ENOSPC')), INFRA_RENDER);
+  });
+
+  it('keeps browser crashes and transient browser faults as infrastructure despite earlier warning logs', () => {
+    for (const code of ['CAPTURE_TRANSIENT_BROWSER', 'CAPTURE_MEMORY_EXHAUSTION', 'CAPTURE_PROTOCOL_TIMEOUT', 'VFX_FAILURE', 'ENCODER_INTERRUPTED']) {
+      assert.deepEqual(
+        classifyRender(
+          '[Parallel] Capture failed: Worker 0: Execution context was destroyed, most likely because of a navigation.; Page crashed',
+          diagnostic(code),
+        ),
+        INFRA_RENDER,
+        code,
+      );
+    }
+  });
+
+  it('does not let earlier log lines decide the category', () => {
+    // The noisy prefix mentions a correctness warning, a metadata address and a script error,
+    // but the fatal failure is an out-of-memory crash with no author-attributed diagnostic.
+    assert.deepEqual(classifyRender('The browser page crashed, most likely out of memory: Protocol error: Target closed.'), INFRA_RENDER);
+    assert.deepEqual(
+      classifyExportFailure('render', 'EXPORT_RENDER_FAILED', {
+        message: `Hyperframes render exited with code 1: ${NOISY_LOG_PREFIX}\n1 composition file referenced by data-composition-src cannot be rendered`,
+      }),
+      INFRA_RENDER,
+    );
   });
 });
