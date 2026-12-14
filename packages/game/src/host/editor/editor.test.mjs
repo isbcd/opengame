@@ -6,6 +6,7 @@ import { diagnosticsActive, getStudioSaveStatusCode, recordBrowserDiagnostic } f
 import { designClient } from "./design.ts";
 import { canvasPresets } from "./ratios.ts";
 import { canvasPresets as source } from "../../../../../shared/composition-canvas.ts";
+import { formatMotionSelectionLabel as originalLabel } from "../../../../../studio/src/motion/superAgentMotionBridge.ts";
 import { formatMotionSelectionLabel, formatTimeShort, hasRichMotionSelection } from "./selection.ts";
 import { externalPage, isolatedPreviewOrigin } from "./preview.ts";
 
@@ -57,9 +58,20 @@ test("selection summaries keep labels and valid times without an editor runtime"
   assert.equal(formatTimeShort(Number.NaN), "0.0s");
   assert.equal(hasRichMotionSelection(null), false);
   assert.equal(formatMotionSelectionLabel(null), "Attach selection");
-  const selection = { timelineClips: [{ label: "Intro" }], groupSelections: [], currentTime: 1.2 };
-  assert.equal(hasRichMotionSelection(selection), true);
-  assert.equal(formatMotionSelectionLabel(selection), "Intro · 1.2s");
+  const clip = { label: "Intro", start: 3, duration: 1.5 };
+  const base = { timelineClips: [], groupSelections: [], currentTime: 1.2, duration: 6, inPoint: null, outPoint: null };
+  assert.equal(hasRichMotionSelection({ ...base, timelineClips: [clip] }), true);
+  for (const patch of [
+    {}, { duration: 0 }, { inPoint: 2.5 }, { outPoint: 4.2 },
+    { domSelection: { label: "Heading" }, groupSelections: [{}, {}] },
+    { domSelection: { selector: "main" }, timelineClips: [clip] },
+    { timelineClips: [clip] },
+    { timelineClips: [clip, { label: "Title", start: 0.5, duration: 5 }] },
+    { rangeSelection: { start: 0.5, end: 4 } },
+  ]) {
+    const selection = { ...base, ...patch };
+    assert.equal(formatMotionSelectionLabel(selection), originalLabel(selection));
+  }
 });
 
 test("diagnostics stay off and fallback warnings never include message content", (t) => {

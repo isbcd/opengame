@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { build } from "vite";
 import { gameResolve } from "../../../build/resolve-host.ts";
@@ -43,8 +43,7 @@ test("dismissing failed settings releases the same agent for another launch", as
   const { root, window } = renderer(t);
   const openSettings = t.mock.fn(async () => ({ ok: false }));
   const portalRoot = window.document.body.appendChild(window.document.createElement("section"));
-  const stack = portalRoot.appendChild(window.document.createElement("div"));
-  stack.dataset.gameToasts = "";
+  assert.equal(portalRoot.childElementCount, 0);
   const host = { portalRoot, signal: new AbortController().signal, chrome: { openSettings }, i18n: { useI18n: () => ({ t: text => "translated " + text }) } };
   const close = t.mock.fn(() => root.render(null));
   const launch = () => root.render(createElement(GameHostProvider, { value: host },
@@ -52,7 +51,9 @@ test("dismissing failed settings releases the same agent for another launch", as
   for (let attempt = 1; attempt <= 2; attempt++) {
     await act(async () => launch());
     assert.equal(openSettings.mock.callCount(), attempt);
-    assert.ok(stack.querySelector('[role="alert"]'));
+    const stack = portalRoot.querySelector("[data-game-toasts]");
+    assert.equal(portalRoot.childElementCount, 1);
+    assert.ok(stack?.querySelector('[role="alert"]'));
     assert.match(stack.textContent, /^translated Could not load settings/);
     const dismiss = attempt === 1
       ? stack.querySelector('[aria-label="translated Dismiss notification"]')
@@ -68,6 +69,7 @@ test("dismissing failed settings releases the same agent for another launch", as
     try { await act(async () => dismiss.click()); } finally { hook.disable(); }
     assert.deepEqual(exits, []);
     assert.equal(close.mock.callCount(), attempt);
+    assert.deepEqual(close.mock.calls.at(-1).arguments, []);
     assert.equal(window.document.querySelector("button"), null);
     openSettings.mock.mockImplementation(async () => { throw new Error("Unavailable"); });
   }
@@ -102,6 +104,7 @@ test("lazy editor imports use the mounted views and ignore late shell failures",
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, [
     'export { GameHostProvider } from "../../context";',
+    'export { EditorFeedback } from "../feedback";',
     'export const code = () => import("../../../../../../studio/src/design/CodeViewer");',
     'export const design = () => import("../../../../../../studio/src/design/DesignProjectEditor");',
     'export const web = () => import("../../../../../../studio/src/motion/WebBrowser");',
@@ -115,22 +118,46 @@ test("lazy editor imports use the mounted views and ignore late shell failures",
   assert.ok(chunks.some(item => item.isDynamicEntry));
   assert.ok(inputs.some(name => name.endsWith("/editor/views.tsx")));
   assert.ok(!inputs.some(name => /\/studio\/src\/(?:design|player)\/|\/packages\/edit-core\//.test(name)));
-  const { GameHostProvider, code, design, web } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
+  const { GameHostProvider, EditorFeedback, code, design, web } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
   const { CodeViewer } = await code();
   const { DesignProjectEditor } = await design();
-  const { WebBrowser } = await web();
+  const { WebBrowser, MotionProjectArtifactView } = await web();
   const { root, window } = renderer(t);
   const { document } = window;
   const controller = new AbortController();
   const openProject = t.mock.fn(async () => { throw new Error("unavailable"); });
   const host = { signal: controller.signal, route: { openProject }, i18n: { useI18n: () => ({ t: String }) } };
-  const show = (view, props) => act(async () => root.render(createElement(GameHostProvider, { value: host }, createElement(view, props))));
+  const notice = t.mock.fn();
+  const show = (view, props) => act(async () => root.render(createElement(GameHostProvider, { value: host },
+    createElement(EditorFeedback.Provider, { value: notice }, createElement(view, props)))));
   await show(CodeViewer, { content: "<strong>code</strong>" });
   assert.equal(document.querySelector("code").textContent, "<strong>code</strong>");
   await show(WebBrowser, { url: "javascript:void(0)" });
   assert.equal(document.querySelector("a"), null);
-  await show(WebBrowser, { url: "https://example.org/page" });
+  const webRef = createRef();
+  await show(WebBrowser, { url: "https://example.org/page", ref: webRef });
   assert.equal(document.querySelector("a").rel, "noopener noreferrer");
+  const browser = webRef.current;
+  for (const command of ["back", "forward", "reload"]) {
+    assert.equal((await browser.command(command)).error, "Preview unavailable");
+  }
+  await browser.clearConsole();
+  assert.equal(notice.mock.callCount(), 4);
+  for (const command of ["clear-cache", "clear-cookies", "set-zoom", "navigate"]) {
+    await assert.rejects(browser.command(command), /Preview unavailable/);
+  }
+  await assert.rejects(browser.screenshot(), /Preview unavailable/);
+  await assert.rejects(browser.inspectAt(1, 2), /Preview unavailable/);
+  assert.equal(browser.getRenderedImage(), null);
+  const ref = createRef();
+  await show(MotionProjectArtifactView, { ref, onNotify: notice, artifact: { projectId: "motion" } });
+  assert.equal(webRef.current, null);
+  const motion = ref.current;
+  motion.attachSelection();
+  await motion.captureFrame();
+  motion.attachConsoleErrors();
+  motion.openFile("index.html");
+  assert.equal(notice.mock.callCount(), 8);
   const onNotify = t.mock.fn();
   await show(DesignProjectEditor, { projectId: "p", onNotify });
   await act(async () => document.querySelector("button").click());
@@ -141,4 +168,7 @@ test("lazy editor imports use the mounted views and ignore late shell failures",
     controller.abort();
   });
   assert.equal(onNotify.mock.callCount(), 1);
+  motion.attachSelection();
+  await browser.clearConsole();
+  assert.equal(notice.mock.callCount(), 8);
 });

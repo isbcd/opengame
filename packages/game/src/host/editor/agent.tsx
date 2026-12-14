@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { getGameToastStack } from "../chrome/feedback";
 import { useGameHost } from "../context";
 import { StudioToast } from "../../../../../studio/src/components/StudioToast";
 
@@ -23,11 +24,9 @@ export function AgentLaunchDialog({ onClose }: { onClose: () => void }) {
   }, [chrome, signal]);
   if (!failed) return null;
   // Both controls close the owner immediately. A queued exit would outlive it.
-  const stack = portalRoot.querySelector("[data-game-toasts]");
-  if (!stack) throw new Error("Missing Game toast stack");
   return createPortal(
     <StudioToast message="Could not load settings" tone="error" presentation="feedback"
-      onDismiss={onClose} action={{ key: "game-settings", label: t("Close"), onClick: onClose }} />,
-    stack,
+      onDismiss={() => onClose()} action={{ key: "game-settings", label: t("Close"), onClick: onClose }} />,
+    getGameToastStack(portalRoot),
   );
 }
