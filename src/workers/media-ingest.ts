@@ -26,7 +26,7 @@ import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
-import { syncPrismGameTemplatesToS3 } from '../services/prism-game-s3-sync.ts';
+import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
   libraryCopyName,
@@ -442,6 +442,7 @@ export interface SafeFetchResult {
 }
 
 export interface MediaIngestDeps {
+  readonly prismPublicationIndex?: SyncPrismGameS3Deps['publicationIndex'];
   readonly db: Database;
   readonly storage: StoragePort;
   readonly eventBus: Pick<RedisEventBus, 'publish'>;
@@ -4047,10 +4048,11 @@ export async function handleSyncPrismGameBundlesJob(
 ) {
   const store = createStoragePrismGameObjectStore(deps.storage);
   const summary = await syncPrismGameTemplatesToS3(
-    { store, logger: deps.logger },
+    { store, logger: deps.logger, publicationIndex: deps.prismPublicationIndex },
     {
       environment: payload.environment,
       publicationId: payload.publicationId,
+      mainUrl: payload.mainUrl,
       concurrency: 4,
     },
   );

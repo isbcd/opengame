@@ -3958,9 +3958,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   ) {
     // Automatically pre-unpack new Prism game publications into S3 CAS via low-priority BullMQ job
     // deduplicated by publicationId across all API replicas (zero external webhook / manual CLI needed).
-    setPrismGamePublicationObserver(async ({ environment, publicationId }) => {
+    setPrismGamePublicationObserver(async ({ environment, publicationId, mainUrl }) => {
       try {
-        await queues.enqueueMediaIngest('sync_prism_game_bundles', { environment, publicationId });
+        await queues.enqueueMediaIngest('sync_prism_game_bundles', { environment, publicationId, mainUrl });
       } catch (error) {
         logger.warn('Failed to enqueue Prism game S3 pre-unpack job', { environment, publicationId, error });
       }

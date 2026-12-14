@@ -2,6 +2,8 @@ import { isMain } from '../shared/entry.ts';
 import { isGamePublicationId } from '../shared/prism-game-templates.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { createLogger } from '../src/infra/logger.ts';
+import { createRedisClient } from '../src/infra/redis.ts';
+import { RedisPrismPublicationIndex } from '../src/services/prism-publication-index.ts';
 import { StorageService } from '../src/infra/storage.ts';
 import { createStoragePrismGameObjectStore } from '../src/services/prism-game-s3-store.ts';
 import {
@@ -110,7 +112,18 @@ async function main(): Promise<void> {
     forcePathStyle: envBoolean(process.env.S3_FORCE_PATH_STYLE, Boolean(process.env.S3_ENDPOINT?.trim())),
   });
   const store = createStoragePrismGameObjectStore(storage);
-  const summary = await syncPrismGameTemplatesToS3({ store, logger }, options);
+  const redisUrl = process.env.REDIS_URL;
+  const publicationIndex = redisUrl ? {
+    async lookup(environment: string, publicationId: string) {
+      const redis = createRedisClient(redisUrl);
+      try {
+        return await new RedisPrismPublicationIndex(redis).lookup(environment, publicationId);
+      } finally {
+        redis.disconnect();
+      }
+    },
+  } : undefined;
+  const summary = await syncPrismGameTemplatesToS3({ store, logger, publicationIndex }, options);
   console.log(JSON.stringify(summary, null, 2));
   if (summary.failures.length > 0) {
     process.exitCode = 1;

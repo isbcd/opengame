@@ -14,6 +14,7 @@ import {
   publishedPrismGameSource,
   versionMainUrl,
   type PrismGameRawCard,
+  type PrismPublicationIndex,
 } from '../../shared/prism-game-templates.ts';
 import { matchesPrismPublication, optionalPrismInternalOrigin, prismCatalogUrl } from '../../shared/prism-publication.ts';
 import { boundedMediaBody } from '../../shared/repository-media.ts';
@@ -26,6 +27,7 @@ const GAME_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export interface SyncPrismGameS3Options {
   environment: 'dev' | 'prod';
   publicationId?: string;
+  mainUrl?: string;
   gameIds?: readonly string[];
   concurrency?: number;
   dryRun?: boolean;
@@ -35,6 +37,7 @@ export interface SyncPrismGameS3Options {
 
 export interface SyncPrismGameS3Deps {
   store: PrismGameObjectStore;
+  publicationIndex?: Pick<PrismPublicationIndex, 'lookup'>;
   logger?: Logger;
 }
 
@@ -83,9 +86,10 @@ export async function syncPrismGameTemplatesToS3(
 
   let versionUrl: URL;
   let expectedPublicationId: string;
-  if (options.publicationId) {
+  if (options.mainUrl) {
+    assert(isGamePublicationId(options.publicationId), 'A version URL requires a publication ID');
     expectedPublicationId = options.publicationId;
-    versionUrl = versionMainUrl(channel, `versions/${options.publicationId}/main.json`);
+    versionUrl = versionMainUrl(channel, options.mainUrl);
   } else {
     const manifestRes = await fetchImpl(new URL('manifest.json', channel).href, {
       redirect: 'error',
@@ -97,8 +101,12 @@ export async function syncPrismGameTemplatesToS3(
         && isGamePublicationId(manifest.publicationId),
       'Invalid game manifest',
     );
-    expectedPublicationId = manifest.publicationId;
-    versionUrl = versionMainUrl(channel, manifest.mainUrl);
+    expectedPublicationId = options.publicationId ?? manifest.publicationId;
+    const mainUrl = expectedPublicationId === manifest.publicationId
+      ? manifest.mainUrl
+      : await deps.publicationIndex?.lookup(options.environment, expectedPublicationId);
+    assert(mainUrl, `No recorded version URL for Prism publication ${expectedPublicationId}`);
+    versionUrl = versionMainUrl(channel, mainUrl);
   }
 
   const mainRes = await fetchImpl(versionUrl.href, {

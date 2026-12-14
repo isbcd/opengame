@@ -236,6 +236,7 @@ export const libraryCopyPayloadSchema = z.object({
 export const syncPrismGameBundlesPayloadSchema = z.object({
   environment: z.enum(['dev', 'prod']),
   publicationId: uuidSchema,
+  mainUrl: z.string().url().optional(),
 });
 
 export const mediaIngestJobSchemas = {

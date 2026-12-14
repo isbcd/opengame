@@ -154,6 +154,7 @@ export interface CloudPrismGameFile {
 export type PrismGamePublicationObserver = (event: {
   readonly environment: 'dev' | 'prod';
   readonly publicationId: string;
+  readonly mainUrl: string;
 }) => void | Promise<void>;
 
 let activeObjectStore: PrismGameObjectStore | undefined;
@@ -604,7 +605,7 @@ async function fetchActiveCloudPublication(environment: string, state: EnvCatalo
     const release = toPrismGameRelease(built);
     state.activeRelease = release;
     if (publicationObserver && previousPublicationId !== built.publicationId && (environment === 'dev' || environment === 'prod')) {
-      void Promise.resolve(publicationObserver({ environment, publicationId: built.publicationId })).catch(() => {});
+      void Promise.resolve(publicationObserver({ environment, publicationId: built.publicationId, mainUrl: versionUrl.href })).catch(() => {});
     }
     return release;
   } catch (error) {

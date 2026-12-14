@@ -191,8 +191,12 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
       [sortStackB.url, sortStackB.bytes],
     ]);
 
+    const versionPath = (id: string) => {
+      const version = [pubAId, pubBId, pubCId].indexOf(id) + 1;
+      return `versions/0.20261211.${version}/main.json`;
+    };
     const mainDocs = new Map<string, object>([
-      [new URL(`versions/${pubAId}/main.json`, channel).href, {
+      [new URL(versionPath(pubAId), channel).href, {
         resourceId: PRISM_GAME_RESOURCE_ID,
         environment: 'dev',
         channel: 'default',
@@ -216,7 +220,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
           },
         },
       }],
-      [new URL(`versions/${pubBId}/main.json`, channel).href, {
+      [new URL(versionPath(pubBId), channel).href, {
         resourceId: PRISM_GAME_RESOURCE_ID,
         environment: 'dev',
         channel: 'default',
@@ -240,7 +244,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
           },
         },
       }],
-      [new URL(`versions/${pubCId}/main.json`, channel).href, {
+      [new URL(versionPath(pubCId), channel).href, {
         resourceId: PRISM_GAME_RESOURCE_ID,
         environment: 'dev',
         channel: 'default',
@@ -276,7 +280,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
           environment: 'dev',
           channel: 'default',
           publicationId: activePubId,
-          mainUrl: `versions/${activePubId}/main.json`,
+          mainUrl: versionPath(activePubId),
         });
       }
       const mainDoc = mainDocs.get(url);
@@ -373,7 +377,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     assert.equal(listRes.status, 200);
     // Loading a new Prism publication automatically enqueues one deduplicated low-priority background S3 sync job.
     assert.deepEqual(enqueuedSyncJobs, [
-      { name: 'sync_prism_game_bundles', payload: { environment: 'dev', publicationId: pubAId } },
+      { name: 'sync_prism_game_bundles', payload: { environment: 'dev', publicationId: pubAId, mainUrl: new URL(versionPath(pubAId), channel).href } },
     ]);
     assert.equal(buildPrismGameSyncJobId('dev', pubAId), `prismsync__dev__${pubAId}`);
     assert.deepEqual(
@@ -392,6 +396,9 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
       putBlobIfAbsent: async (key: string, body: Buffer, contentType: string) => store.putBlobIfAbsent(key, body, contentType),
       headObject: async (key: string) => store.headObject(key),
     } as unknown as MediaIngestDeps['storage'];
+    // A queued pin still names A after the channel rotates to B.
+    activePubId = pubBId;
+    const queuedPayload = validateMediaIngestPayload('sync_prism_game_bundles', enqueuedSyncJobs[0]!.payload);
     const workerSummary = await processMediaIngestJob(
       {
         db: {} as MediaIngestDeps['db'],
@@ -401,11 +408,20 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
         workerId: 'test-media-worker',
       },
       'sync_prism_game_bundles',
-      { environment: 'dev', publicationId: pubAId },
+      queuedPayload,
     ) as { alreadyInS3: number; unpacked: number; failures: unknown[] };
     assert.equal(workerSummary.alreadyInS3, 2);
     assert.equal(workerSummary.unpacked, 0);
     assert.equal(workerSummary.failures.length, 0);
+    const indexed = await syncPrismGameTemplatesToS3(
+      { store, publicationIndex: { lookup: async () => new URL(versionPath(pubAId), channel).href } },
+      { environment: 'dev', publicationId: pubAId, dryRun: true },
+    );
+    assert.equal(indexed.publicationId, pubAId);
+    await assert.rejects(syncPrismGameTemplatesToS3({ store }, {
+      environment: 'dev', publicationId: pubAId, mainUrl: new URL(versionPath(pubBId), channel).href,
+    }), /Publication ID mismatch/);
+    activePubId = pubAId;
     const listBody = await listRes.json() as { templateSource: string; games: Array<{ id: string; cover: string | null }> };
     assert.equal(listBody.templateSource, 'prism');
     const sortCard = listBody.games.find(g => g.id === 'sort-stack')!;
