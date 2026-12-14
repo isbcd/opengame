@@ -165,7 +165,7 @@ test("the artifact scan distinguishes publishing text from executable Web Storag
     'const files = new Map(); files.set("guide.md", "Never rely on localStorage");',
     'files.set("sdk.js", guide); files.get("id", "Avoid sessionStorage");',
     'setTimeout(() => {}, 0, "Do not use localStorage");',
-    'const key = /localStorage/; files[key];',
+    'const pattern = /localStorage/; files[pattern];',
     'const sdk = `window.localStorage.getItem("${key}"); sessionStorage.setItem("old", "1");`;',
     'export { guide, sdk };',
   ].join("\n");
@@ -190,6 +190,8 @@ test("the artifact scan distinguishes publishing text from executable Web Storag
     'setInterval(getCode(), 1000)', 'Function(unknownBody)',
     'function lookup(k = "localStorage") { return window[k] }',
     'const a = "localStorage"; const b = a; window[b]',
+    'const key = "localStorage"; window[`${key}`]',
+    'const code = "localStorage.clear()"; eval.call(null, code)',
     'const [k] = ["sessionStorage"]; window[k]',
     'const cfg = { k: "localStorage" }; window[cfg.k]',
     'new Function("v=localStorage", "return v")',
