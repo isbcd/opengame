@@ -692,6 +692,36 @@ it('renders Super Agent empty home, opens Resource Picker, and applies selected 
   await flush();
 
   expect(document.querySelector('.om-sa-composer .om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+
+  // A home example moves an explicitly mentioned resource to the tray. Undo restores its inline position.
+  const pick = async (label: string) => {
+    const button = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+      .find(item => item.textContent?.includes(label))!;
+    await act(async () => button.click());
+    await flush();
+  };
+  const editor = getComposerEditor();
+  await pick('Launch film');
+  expect(container.querySelector('.om-sa-composer-chips')?.textContent).toContain('Neon Arcade');
+  await act(async () => {
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }));
+  });
+  await flush();
+  expect(editor.querySelector('.om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+
+  await pick('Launch film');
+  await typeInComposer(editor, ' Use the gold logo.');
+  const edited = editor.textContent;
+  expect(edited).toContain('Use the gold logo.');
+  await pick('Brand site');
+  const undo = [...container.querySelectorAll('button')].find(item => item.textContent === 'Undo')!;
+  await act(async () => undo.click());
+  await flush();
+  expect(editor.textContent).toBe(edited);
+  expect(container.querySelector('.om-sa-prompt-starter-card[aria-pressed="true"]')?.textContent).toContain('Launch film');
+  await pick('Launch film');
+  expect(editor.textContent).toBe(edited);
+  expect(container.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
 });
 
 it('keeps background task status in one slot and shows a dot only for an unread result', async () => {
@@ -4378,7 +4408,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   expect(chatCreateCalls).toBe(0);
 
-  // Clicking "Remix" in the game feed rail adds a template chip and editable prompt.
+  // Clicking "Remix" in the game feed rail adds a template chip and an optional editing hint.
   const viewerUseBtn = viewer?.querySelector<HTMLButtonElement>('.om-gf-rail button[aria-label="Remix"]')!;
   expect(viewerUseBtn).toBeTruthy();
   expect(viewerUseBtn.textContent).toContain('Remix');
@@ -4391,7 +4421,8 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(container.querySelector('.om-sa-composer-chips .om-sa-chip-clear')).toBeNull();
 
   const gameInput = getComposerEditor(container);
-  expect(gameInput.textContent).toBe('Make a game based on The Little Prince: Star Journey.');
+  expect(gameInput.textContent).toBe('');
+  expect(gameInput.getAttribute('data-placeholder')).toBe('How would you change this game? Try a new theme or difficulty…');
   expect((container.querySelector('.om-sa-send-btn') as HTMLButtonElement).disabled).toBe(false);
   const topBarAfterRemix = container.querySelector('.om-sa-composer-top-bar')!;
   expect(topBarAfterRemix.querySelector('.om-sa-composer-top-pill')?.textContent).toBe('Genre');
@@ -4405,8 +4436,9 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   expect(container.querySelector('.om-sa-composer-chips')).toBeNull();
   expect(gameInput.textContent).toBe('');
+  expect(gameInput.getAttribute('data-placeholder')).not.toBe('How would you change this game? Try a new theme or difficulty…');
 
-  // Selecting a gallery template fills an editable draft and preserves user edits across toggles.
+  // Toggling a gallery template changes the hint and preserves user edits.
   // The list pages its results, so search for this community racer.
   const racingGame = communityGames.find(game => game.id === 'community-turbo-kart')!;
   const searchInput = container.querySelector<HTMLInputElement>('.om-sa-game-search input')!;
@@ -4417,7 +4449,8 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   const racingRemixBtn = container.querySelector<HTMLButtonElement>(`.om-sa-game-tile-remix[aria-label="Remix: ${racingGame.title}"]`)!;
   await act(async () => racingRemixBtn.click());
-  expect(gameInput.textContent).toBe(`Make a game based on ${racingGame.title}.`);
+  expect(gameInput.textContent).toBe('');
+  expect(gameInput.getAttribute('data-placeholder')).toBe('How would you change this game? Try a new theme or difficulty…');
   expect(container.querySelectorAll('[data-testid="composer-remix-glow"]')).toHaveLength(1);
   await act(async () => racingRemixBtn.click());
   expect(container.querySelector('.om-sa-composer-chips')).toBeNull();
@@ -4606,7 +4639,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
 });
 
-it('stages a built-in template as a reference chip with an editable prompt on Remix from both the template tile and the viewer feed without copying immediately', async () => {
+it('stages a built-in Remix chip without inserting text or copying the game from the tile or viewer feed', async () => {
   const localTemplate = {
     id: 'local-lantern-hop',
     title: 'Lantern Hop',
@@ -4713,7 +4746,7 @@ it('stages a built-in template as a reference chip with an editable prompt on Re
     expect(localRemixBtn.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip')?.textContent).toContain('Lantern Hop');
     const editor = getComposerEditor();
-    expect(editor.textContent?.trim()).toBe('Make a game based on Lantern Hop.');
+    expect(editor.textContent?.trim()).toBe('');
     expect(document.activeElement === editor || editor.contains(document.activeElement)).toBe(true);
     expect(container.querySelector('.om-sa-viewer')).toBeNull();
 
@@ -4740,7 +4773,7 @@ it('stages a built-in template as a reference chip with an editable prompt on Re
     expect(chatCreateCalls).toBe(0);
     expect(container.querySelectorAll('.om-sa-composer-chips .om-sa-game-remix-chip')).toHaveLength(1);
     expect(container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip')?.textContent).toContain('Lantern Hop');
-    expect(getComposerEditor().textContent?.trim()).toBe('Make a game based on Lantern Hop.');
+    expect(getComposerEditor().textContent?.trim()).toBe('');
     const sweeps = container.querySelectorAll('.om-sa-template-sweep');
     expect(sweeps).toHaveLength(1);
     expect(sweeps[0]).not.toBe(prevSweep);
@@ -4894,7 +4927,7 @@ async function sendAfterTemplateRemix(options: { pickPortrait: boolean }) {
     await flush();
     await flush();
     expect(container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip')?.textContent).toContain('Lantern Hop');
-    expect(getComposerEditor().textContent?.trim()).toBe('Make a game based on Lantern Hop.');
+    expect(getComposerEditor().textContent?.trim()).toBe('');
     expect(remixBodies).toEqual([]);
 
     if (options.pickPortrait) {
@@ -4925,7 +4958,7 @@ it('materializes the built-in template remix only when the user confirms and sen
   expect(run.createGameCalls).toBe(0);
   expect(run.remixBodies).toEqual([{}]);
   expect(run.createChatBody?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: run.COPY_ID });
-  expect(run.turnBody?.text).toContain('Swap the hero for a rubber duck');
+  expect(run.turnBody?.text).toBe('Swap the hero for a rubber duck');
   expect(run.turnBody?.hiddenInstructions).toContain(run.fastPathInstruction);
   expect(run.turnBody?.hiddenInstructions).toContain('The user wrote custom text in this turn');
 });

@@ -72,7 +72,7 @@ function renderForSubmit(options: {
   engine: string;
   onSendResult: boolean;
   chat?: SuperAgentChat;
-  requestedMode?: SuperAgentCreationModeId;
+  requestedMode?: SuperAgentCreationModeId | null;
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
@@ -80,6 +80,7 @@ function renderForSubmit(options: {
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
   const draftSeedId = nextDraftSeedId++;
+  const onError = vi.fn();
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
@@ -87,7 +88,7 @@ function renderForSubmit(options: {
           key={draftSeedId}
           active
           chat={options.chat ?? null}
-          requestedMode={options.requestedMode ?? 'game'}
+          requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
           requestedDesignModule={options.requestedDesignModule ?? null}
           loading={false}
           loadFailed={false}
@@ -120,12 +121,12 @@ function renderForSubmit(options: {
           onCopyText={vi.fn()}
           onOpenAgentSettings={vi.fn()}
           onOpenMcp={vi.fn()}
-          onError={vi.fn()}
+          onError={onError}
         />
       </I18nProvider>,
     );
   });
-  return { sends };
+  return { sends, onError };
 }
 
 async function clickSend() {
@@ -137,6 +138,124 @@ async function clickSend() {
   await flush();
   await flush();
 }
+
+function renderHome(promptText?: string, onSendResult = true) {
+  return renderForSubmit({
+    requestedMode: null,
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult,
+    promptText,
+    attachments: [{ id: 'logo', kind: 'file', title: 'logo.png' }],
+  });
+}
+
+async function pickHomeCard(label: string) {
+  const cards = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')];
+  const card = cards.find(item => item.textContent?.includes(label));
+  expect(card).toBeTruthy();
+  await act(async () => { card!.click(); });
+  await flush();
+  expect(container!.querySelector('.om-sa-home')).toBeTruthy();
+  expect(container!.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(4);
+  expect(container!.querySelector('.om-sa-composer-top-bar, .om-sa-active-mode-pill')).toBeNull();
+}
+
+it('switches and cancels examples at home and restores a replaced draft without losing files', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const { sends } = renderHome('Keep my original draft.');
+  await flush();
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const tray = () => container!.querySelector('.om-sa-composer-chips')?.textContent;
+  const selected = () => container!.querySelector('.om-sa-prompt-starter-card[aria-pressed="true"]')?.textContent;
+  await pickHomeCard('Apex Drift 3D');
+  expect(editor.textContent).toContain('3D drift racer');
+  expect(document.activeElement === editor || editor.contains(document.activeElement)).toBe(true);
+  expect(selected()).toContain('Apex Drift 3D');
+  await pickHomeCard('Launch film');
+  expect(tray()).toContain('Launch film');
+  expect(tray()).not.toContain('Remix');
+  expect(editor.textContent).toContain('product launch motion template');
+  await pickHomeCard('Brand site');
+  expect(tray()).not.toContain('Launch film');
+  expect(tray()).toContain('Brand site');
+  expect(editor.textContent).toContain('SaaS landing');
+  const undo = [...container!.querySelectorAll('button')].find(item => item.textContent === 'Undo')!;
+  await act(async () => { undo.click(); });
+  await flush();
+  expect(editor.textContent).toBe('Keep my original draft.');
+  expect(selected()).toBeUndefined();
+  expect(tray()).toBe('logo.png');
+  await pickHomeCard('Archero Legend');
+  expect(editor.textContent).toContain('roguelike shooter');
+  await pickHomeCard('Archero Legend');
+  expect(editor.textContent).toBe('');
+  expect(tray()).toBe('logo.png');
+  expect(selected()).toBeUndefined();
+  expect(sends).toHaveLength(0);
+  await pickHomeCard('Launch film');
+  const random = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-inspire-btn')]
+    .find(item => item.textContent?.includes('Random inspiration'))!;
+  await act(async () => { random.click(); });
+  await flush();
+  expect(editor.textContent).not.toContain('product launch motion template');
+  expect(selected()).toBeUndefined();
+  expect(tray()).toBe('logo.png');
+  await clickSend();
+  expect(sends[0].meta?.mode).toBeUndefined();
+  expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+});
+
+it('keeps the entire draft when the template would exceed the attachment limit', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const { sends, onError } = renderForSubmit({
+    requestedMode: null,
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult: true,
+    attachments: Array.from({ length: 30 }, (_, i) => ({ id: String(i), kind: 'file', title: i + '.png' })),
+  });
+  await flush();
+  await pickHomeCard('Launch film');
+  await clickSend();
+  expect(onError).toHaveBeenCalledWith('Remove an attachment to make room for the template.');
+  expect(sends).toHaveLength(0);
+  expect(container!.querySelectorAll('.om-sa-attachment-chip')).toHaveLength(31);
+});
+
+it.each([
+  ['Apex Drift 3D', 'apex-drift-3d'],
+  ['Archero Legend', 'archero-bow-legend'],
+])('remixes only the final home game %s on Send and restores its association on failure', async (label, id) => {
+  const remixes: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).includes('/remix')) {
+      remixes.push(String(input));
+      return Response.json({
+        game: { ...externalCommunityTemplate, id: 'copy', title: label, source: 'mine', status: 'ready', remixOf: id },
+        agentInstruction: 'Edit the playable copy.',
+      });
+    }
+    return Response.json({ games: [] });
+  }));
+  const { sends } = renderHome(undefined, false);
+  await flush();
+  await pickHomeCard('Launch film');
+  await pickHomeCard(label);
+  const text = container!.querySelector('.om-sa-composer-editor')?.textContent;
+  expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toContain(label);
+  expect(remixes).toEqual([]);
+  expect(sends).toEqual([]);
+  await clickSend();
+  expect(remixes).toEqual([expect.stringContaining('/games/' + id + '/remix')]);
+  expect(sends[0].text).toBe(text);
+  expect(sends[0].meta?.mode).toBe('game');
+  expect(sends[0].meta?.overrideAttachments).toEqual([
+    expect.objectContaining({ id: 'logo' }), expect.objectContaining({ kind: 'game-project' }),
+  ]);
+  expect(container!.querySelector('.om-sa-prompt-starter-card[aria-pressed="true"]')?.textContent).toContain(label);
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(text);
+});
 
 const externalCommunityTemplate: GameCard = {
   id: 'community-orb-dash',
@@ -217,6 +336,7 @@ it('stages the selected remix in an existing chat and sends its template with th
   await clickSend();
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.mode).toBe('game');
+  expect(sends[0].text).toBe('Make a game based on Orb Dash.');
   expect(sends[0].meta?.hiddenInstructions).toContain('Template: Orb Dash');
 });
 
@@ -475,6 +595,33 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
     expect(motionCreates).toHaveLength(1);
     expect(motionCreates[0].templateId).toBe('kinetic-launch');
     expect(motionReady.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project', projectId: 'mproj-tpl-1' });
+
+    // The home composer should reuse the same template paths only after Send.
+    const motionHome = renderHome();
+    await pickHomeCard('Apex Drift 3D');
+    await pickHomeCard('Launch film');
+    expect(motionCreates).toHaveLength(1);
+    expect(motionHome.sends).toHaveLength(0);
+    await clickSend();
+    expect(motionCreates).toHaveLength(2);
+    expect(motionCreates[1].templateId).toBe('motion-e6ac921a-f56f-4170-a2be-938cec5d028b');
+    expect(motionHome.sends[0].meta?.mode).toBe('motion');
+    expect(motionHome.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project' });
+
+    const designHome = renderHome();
+    await pickHomeCard('Launch film');
+    await pickHomeCard('Brand site');
+    expect(createDesignSpy).toHaveBeenCalledTimes(1);
+    await clickSend();
+    expect(motionCreates).toHaveLength(2);
+    expect(createDesignSpy).toHaveBeenLastCalledWith(expect.objectContaining({ scenario: 'prototype', templateId: 'saas-landing' }));
+    expect(designHome.sends[0].meta?.mode).toBe('design');
+    expect(designHome.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'design-project' });
+    expect(designHome.sends[0].meta?.overrideAttachments).toEqual([
+      expect.objectContaining({ kind: 'design-template' }),
+      expect.objectContaining({ id: 'logo' }),
+      expect.objectContaining({ kind: 'design-project' }),
+    ]);
   } finally {
     createDesignSpy.mockRestore();
   }
