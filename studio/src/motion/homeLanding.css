@@ -38,6 +38,10 @@
 }
 .om-home-landing > .om-home-editorial-band {
   padding: 12px 0 8px;
+  row-gap: var(--motion-space-16);
+}
+.om-home-editorial-band > .om-discovery-heading {
+  margin-bottom: 0;
 }
 [data-desktop='true'] .om-home-topnav {
   -webkit-app-region: drag;
