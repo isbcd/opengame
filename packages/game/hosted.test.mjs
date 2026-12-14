@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -91,4 +92,31 @@ test("hosted chunks and styles cannot reference missing assets, other roots or u
   write("lazy.js", "export {};");
   write("App.css", 'a { background: url("/editor-assets/file.png") }');
   await assert.rejects(checkHosted(dir), /Non-relative/);
+});
+
+test("the clean installer calls the npm JavaScript entry directly for both dependency sets", t => {
+  const root = mkdtempSync(join(tmpdir(), "game install "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const game = join(root, "packages/game");
+  mkdirSync(join(game, "build"), { recursive: true });
+  const installer = join(game, "build/install-hosted.mjs");
+  copyFileSync(join(import.meta.dirname, "build/install-hosted.mjs"), installer);
+  for (const file of ["package.json", "package-lock.json"]) {
+    copyFileSync(join(import.meta.dirname, "../..", file), join(root, file));
+    copyFileSync(join(import.meta.dirname, file), join(game, file));
+  }
+  const npm = join(root, "npm cli.mjs");
+  writeFileSync(npm, `
+    import assert from "node:assert/strict";
+    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    assert.equal(process.argv[2], "ci");
+    assert.ok(process.argv.includes("--ignore-scripts"));
+    assert.ok(!readFileSync("package-lock.json", "utf8").includes("@powerformer-internal/"));
+    mkdirSync("node_modules");
+    writeFileSync("node_modules/installed", process.execPath);
+  `);
+  execFileSync(process.execPath, [installer], { cwd: root, env: { npm_execpath: npm, PATH: "" } });
+  for (const dir of [root, game]) {
+    assert.equal(readFileSync(join(dir, "node_modules/installed"), "utf8"), process.execPath);
+  }
 });
