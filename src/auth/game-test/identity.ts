@@ -29,6 +29,7 @@ export async function authorizeGame(
   if (live.active !== true || live.status !== 'active' || live.accessRevokedAt != null ||
       live.authUserId !== user.oidcSub || live.appUserId !== sub || ws?.workspaceId !== wid ||
       !ws.workspaceMemberId.trim() || !AMR_WORKSPACE_ROLES.includes(ws.role)) throw new Denied(403);
+  if (ws.workspaceType !== 'personal' && ws.workspaceType !== 'team') throw new Denied(503);
   const role = [claims.role, local.role, mapAmrRoleToMotionRole(ws.role)]
     .reduce((a, b) => ROLE_RANK[a] < ROLE_RANK[b] ? a : b);
   const writable = ws.effectiveWriteAccess === 'writable';

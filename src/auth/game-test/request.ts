@@ -5,7 +5,6 @@ import type { GameTestConfig } from '../../infra/game-test-config.ts';
 import { Denied, verifyAssertion } from './assertion.ts';
 
 export const assertionHeader = 'x-od-game-assertion';
-const shell = 'https://apps-test.powerformer.net';
 const root = '/cloud-api/games';
 const reserved = new Set([
   'external-feed', 'external-cover', 'import', 'random-trial', 'interactions', 'search',
@@ -42,7 +41,7 @@ function validateQuery(names: string[], raw: string | undefined) {
   if (params.toString() !== raw) throw new Denied(400);
 }
 
-function checkHeaders(req: IncomingMessage, write: boolean) {
+function checkHeaders(req: IncomingMessage, write: boolean, shell: string) {
   const headers = req.headersDistinct;
   for (const [name, values] of Object.entries(headers)) {
     if (!allowedHeaders.has(name) || values?.length !== 1) throw new Denied(400);
@@ -56,7 +55,12 @@ function checkHeaders(req: IncomingMessage, write: boolean) {
 }
 
 function validateBody(target: string, bytes: Buffer) {
-  const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  } catch {
+    throw new Denied(400);
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       ['userId', 'workspaceId', 'appUserId', 'externalWorkspaceId', 'role', 'scopes', '_method']
         .some(name => Object.hasOwn(body, name))) throw new Denied(400);
@@ -86,9 +90,7 @@ async function readOnce(req: IncomingMessage, write: boolean, target: string) {
       if (total > limit) throw new Denied(413);
       chunks.push(chunk);
     }
-    const bytes = Buffer.concat(chunks);
-    if (write) validateBody(target, bytes);
-    return bytes;
+    return Buffer.concat(chunks);
   } catch (error) {
     throw error instanceof Denied ? error : new Denied(400);
   }
@@ -98,12 +100,13 @@ export async function readSignedRequest(req: IncomingMessage, config: GameTestCo
   const { method, url } = req;
   if (!url || !method || /[^!-~]|[#\\]/.test(url)) throw new Denied(400);
   const [path, query, extra] = url.split('?');
-  if (extra !== undefined) throw new Denied(400);
+  if (extra !== undefined || !path.startsWith('/') || /%|\.\.|\/\/|\/$|\/\.(?:\/|$)/.test(path)) throw new Denied(400);
   validateQuery(queryNames(method, path), query);
   const write = method !== 'GET';
-  const claims = verifyAssertion(config, checkHeaders(req, write), method, url, write ? shell : '');
+  const claims = verifyAssertion(config, checkHeaders(req, write, config.shellOrigin), method, url, write ? config.shellOrigin : '');
   const bytes = await readOnce(req, write, url);
   if (createHash('sha256').update(bytes).digest('base64url') !== claims.body) throw new Denied(401);
+  if (write) validateBody(url, bytes);
   if (!claims.scopes.includes('projects:read') ||
       (write && (claims.role === 'viewer' || !claims.scopes.includes('projects:write')))) throw new Denied(403);
   return { claims, bytes };

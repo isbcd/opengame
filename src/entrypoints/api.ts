@@ -4359,7 +4359,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const app = new Hono<AuthEnv>();
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
-    bridge: () => loadCloudBridge(config, authStore, authCache),
+    bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
   });
 
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,

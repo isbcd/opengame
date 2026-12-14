@@ -12,7 +12,6 @@ import { authorizeGame } from '../../src/auth/game-test/identity.ts';
 import type { AuthEnv } from '../../src/auth/middleware.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
-import { gameOrigin } from '../../src/infra/game-test-config.ts';
 
 // Synthetic Ed25519 seed shared with the gateway unit tests only.
 const key = createPrivateKey({
@@ -20,7 +19,8 @@ const key = createPrivateKey({
   key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 42)]),
 });
 const iat = 1800000000;
-const origin = 'https://apps-test.powerformer.net';
+const origin = 'https://shell.example.test';
+const gameOrigin = 'https://game.example.test';
 const header = 'x-od-game-assertion';
 const root = '/cloud-api/games';
 const commit = root + '/g1/tuning/commit';
@@ -32,6 +32,7 @@ const env = {
   DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', OPENDESIGN_INTERNAL_API_TOKEN: 'fixture',
 };
 const verifier = {
+  GAME_TEST_VERIFIER_SHELL_ORIGIN: origin,
   GAME_TEST_VERIFIER_ENABLED: 'true', GAME_TEST_VERIFIER_KID: 'fixture',
   GAME_TEST_VERIFIER_PUBLIC_KEY: createPublicKey(key).export({ format: 'pem', type: 'spki' }).toString(),
   GAME_TEST_VERIFIER_START: String(iat), GAME_TEST_VERIFIER_END: String(iat + 86400),
@@ -136,7 +137,11 @@ it('requires complete fixed Test markers and explicit verifier settings', () => 
   for (const change of [
     { APP_TRACKING_ENV: 'prod' }, { APP_TRACKING_ENV: 'staging' }, { APP_TRACKING_ENV: undefined },
     { APP_PRODUCT: undefined }, { APP_PRODUCT: 'openmotion' }, { WORKER_ROLE: undefined }, { WORKER_ROLE: 'render' },
-    { APP_PUBLIC_ORIGIN: 'https://other.invalid' }, { AUTH_MODE: 'dev' }, { APP_DEPLOYMENT_MODE: 'local' },
+    { GAME_TEST_VERIFIER_SHELL_ORIGIN: undefined }, { GAME_TEST_VERIFIER_SHELL_ORIGIN: gameOrigin },
+    { GAME_TEST_VERIFIER_SHELL_ORIGIN: 'http://shell.example.test' }, { GAME_TEST_VERIFIER_SHELL_ORIGIN: origin + '/path' },
+    { GAME_TEST_VERIFIER_SHELL_ORIGIN: origin + '?x=1' }, { GAME_TEST_VERIFIER_SHELL_ORIGIN: origin + '#fragment' },
+    { SENTRY_ENVIRONMENT: 'production' }, { SENTRY_ENVIRONMENT: 'staging' }, { GAME_RUNTIME_TRACERT_ENVIRONMENT: 'prod' },
+    { APP_PUBLIC_ORIGIN: 'http://game.example.test' }, { AUTH_MODE: 'dev' }, { APP_DEPLOYMENT_MODE: 'local' },
     { OPENDESIGN_INTERNAL_API_TOKEN: undefined }, { REDIS_URL: undefined }, { REDIS_URL: 'invalid' }, { GAME_TEST_VERIFIER_KID: 'a b' },
     { GAME_TEST_VERIFIER_PUBLIC_KEY: 'bad' }, { GAME_TEST_VERIFIER_END: String(iat + 86401) },
     { GAME_TEST_VERIFIER_START: '0.1' }, { GAME_TEST_VERIFIER_ENABLED: undefined },
@@ -173,6 +178,8 @@ it('binds gateway vectors to the exact bridge stream and preserves conflicts wit
 it('denies unlisted and normalized paths and noncanonical queries before replay or AMR', async t => {
   const { call, state, app } = await fixture(t);
   assert.equal((await app.request(root, { headers: { [header]: '' } })).status, 400);
+  for (const path of routes.malformed) assert.equal(await call(path), 400, path);
+  assert.equal(await call(root + '/g1', 'DELETE'), 404);
   for (const path of routes.denied) {
     assert.equal(await call(path), 404, path);
   }
@@ -203,6 +210,7 @@ it('rejects duplicate headers, mixed credentials, cross-site writes and unbounde
   assert.equal(await call(root, 'GET', 'x', { 'content-length': '1' }), 400);
   assert.equal(await call(root, 'POST', 'x'.repeat(524289)), 413);
   assert.equal(await call(commit, 'POST', 'x'.repeat(65537)), 413);
+  assert.equal(await call(root + '/g1/tuning/draft', 'PUT', 'x'.repeat(65537)), 413);
   for (const body of ['[]', 'null', '{', '{}', '{"expectedRevision":"1","userId":"other"}']) {
     assert.equal(await call(commit, 'POST', body), 400);
   }
@@ -225,6 +233,7 @@ it('rejects invalid signatures, claims, raw bindings, time and duplicate fields'
     signed(read, { ...protectedHeader, jwk: {} }), signed(JSON.stringify(read).replace('{', '{"role":"viewer",')),
     valid + '=', valid.slice(0, -4) + 'abcd', 'x'.repeat(4097),
   ]) assert.equal(await call(root, 'GET', '', { [header]: token }), 401);
+  assert.equal(await call(commit, 'POST', '{', { [header]: signed(claims(commit, 'POST', bytes)) }), 401);
   assert.equal(await call(commit, 'POST', bytes + ' ', { [header]: signed(claims(commit, 'POST', bytes)) }), 401);
   assert.equal(await call(root, 'GET', '', { [header]: signed({ ...read, scopes: [] }) }), 403);
   assert.equal(state.lookups, 0);
@@ -266,7 +275,7 @@ it('checks expiry after replay and again before bridge dispatch', async t => {
 it('validates raw AMR identifiers before defaults and never projects a missing mapping', async t => {
   const { call, state, store } = await fixture(t);
   for (const change of [{ authUserId: undefined }, { appUserId: 42 }, { status: null }, { active: 'true' },
-    { workspace: { ...workspace, workspaceMemberId: 42 } }]) {
+    { workspace: { ...workspace, workspaceType: 'unexpected' } }, { workspace: { ...workspace, workspaceMemberId: 42 } }]) {
     state.live = Object.assign({}, live, change);
     assert.equal(await call(), 503);
   }
@@ -300,4 +309,31 @@ it('caps project scopes by all three roles and explicit write access', async t =
   state.live = live;
   await store.projectAmrUserAndWorkspace({ ...mapping, role: 'viewer' });
   assert.equal(await call(commit, 'POST', bytes), 403);
+});
+
+it('does not load a disabled cloud bridge', async t => {
+  const { call, state } = await fixture(t, { bridge: undefined });
+  assert.equal(await call(), 503);
+  assert.equal(state.lookups, 0);
+});
+
+it('distinguishes missing AMR records from invalid upstream responses', async t => {
+  let response = new Response('not found', { status: 404 });
+  const amr = new AmrIdentityClient({
+    apiUrl: 'https://amr.invalid', internalToken: 'fixture', logger: { warn() {} },
+    fetcher: async () => response,
+  });
+  const { call, state } = await fixture(t, { amr });
+  assert.equal(await call(), 503);
+  for (const status of [201, 302, 404, 500]) {
+    response = Response.json({ active: false }, { status });
+    assert.equal(await call(), 503);
+  }
+  response = new Response(JSON.stringify(live), { headers: { 'Content-Type': 'text/html' } });
+  assert.equal(await call(), 503);
+  for (const error of ['workspace_not_found', 'user_not_found']) {
+    response = Response.json({ error }, { status: 404 });
+    assert.equal(await call(), 403);
+  }
+  assert.equal(state.calls, 0);
 });

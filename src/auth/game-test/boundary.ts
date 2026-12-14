@@ -5,7 +5,7 @@ import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import type { Hono } from 'hono';
 import { Redis } from 'ioredis';
 import type { CloudBridgeRequestHandler } from '../../contracts/cloud-bridge-request.ts';
-import { gameOrigin, type GameTestConfig } from '../../infra/game-test-config.ts';
+import type { GameTestConfig } from '../../infra/game-test-config.ts';
 import type { AuthEnv } from '../middleware.ts';
 import { checkTime, Denied, type Claims } from './assertion.ts';
 import { authorizeGame } from './identity.ts';
@@ -19,7 +19,7 @@ type Dependencies = {
   redis?: ReplayStore;
   store: Parameters<typeof authorizeGame>[0];
   amr?: Parameters<typeof authorizeGame>[1];
-  bridge(): Promise<CloudBridgeRequestHandler>;
+  bridge?(): Promise<CloudBridgeRequestHandler>;
 };
 
 export async function connectReplayStore(url: string) {
@@ -46,7 +46,7 @@ async function consume(redis: ReplayStore, config: GameTestConfig, claims: Claim
   checkTime(config, claims);
 }
 
-function replay(incoming: IncomingMessage, claims: Claims, bytes: Buffer) {
+function replay(incoming: IncomingMessage, claims: Claims, bytes: Buffer, gameOrigin: string) {
   const headers = {
     host: new URL(gameOrigin).host, accept: 'application/json', 'content-length': String(bytes.length),
     ...(claims.method !== 'GET' && { origin: gameOrigin, 'content-type': 'application/json' }),
@@ -62,7 +62,7 @@ async function dispatch(deps: Dependencies, bindings: HttpBindings | undefined) 
   const { config, redis, amr } = deps;
   if (!config) throw new Denied(401);
   if (!bindings?.incoming?.headersDistinct || !bindings.outgoing) throw new Denied(400);
-  if (!redis || !amr) throw new Denied(503);
+  if (!redis || !amr || !deps.bridge) throw new Denied(503);
   const { incoming, outgoing } = bindings;
   const { claims, bytes } = await readSignedRequest(incoming, config);
   await consume(redis, config, claims);
@@ -71,7 +71,7 @@ async function dispatch(deps: Dependencies, bindings: HttpBindings | undefined) 
       (!auth.writable || auth.role === 'viewer' || !auth.scopes.includes('projects:write')))) throw new Denied(403);
 
   const bridge = await deps.bridge();
-  const copy = replay(incoming, claims, bytes);
+  const copy = replay(incoming, claims, bytes, config.gameOrigin);
   const cancel = () => {
     copy.aborted = true;
     copy.emit('aborted');
