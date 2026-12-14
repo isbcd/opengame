@@ -40,6 +40,20 @@ const optionalUrl = z.preprocess((value) => {
   return value;
 }, z.string().url().optional());
 
+const templateFrameAncestors = z.string().trim().transform((raw, ctx) => {
+  const origins = new Set<string>();
+  for (const item of raw ? raw.split(',') : []) {
+    const value = item.trim();
+    const origin = normalizeStrictHttpsCspOrigin(value);
+    if (!origin || value.endsWith('/') || value.endsWith(':')) {
+      ctx.addIssue({ code: 'custom', message: 'Expected comma-separated HTTPS origins without paths or wildcards' });
+      return z.NEVER;
+    }
+    origins.add(origin);
+  }
+  return [...origins];
+});
+
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
     const trimmed = value.trim().toLowerCase();
@@ -67,6 +81,7 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.

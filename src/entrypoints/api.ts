@@ -4187,6 +4187,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     tokenTtlSec: config.PREVIEW_TOKEN_TTL_SEC,
     appOrigin: config.APP_PUBLIC_ORIGIN,
     previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
     projects: deps.gameProjectReadPort ?? shelfGames ?? undefined,
     draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'owner-only' : undefined,
     shares: deps.gameShareSnapshotPort ?? publication,

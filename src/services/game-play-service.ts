@@ -666,6 +666,7 @@ export interface GamePlayServiceOptions {
   readonly sources: readonly GamePlayContentSource[];
   readonly tokenSecret: string;
   readonly appOrigin: string;
+  readonly publicTemplateExtraFrameAncestors?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly projects?: GameProjectReadPort;
   readonly shares?: GameShareSnapshotPort;
@@ -683,6 +684,7 @@ export class GamePlayService {
   private readonly sources = new Map<GamePlayKind, GamePlayContentSource>();
   private readonly tokenSecret: string;
   private readonly appOrigin: string;
+  private readonly publicTemplateFrameAncestors: string;
   private readonly previewOrigin: string | null;
   private readonly projects?: GameProjectReadPort;
   private readonly shares?: GameShareSnapshotPort;
@@ -699,6 +701,9 @@ export class GamePlayService {
     }
     this.tokenSecret = options.tokenSecret;
     this.appOrigin = new URL(options.appOrigin).origin;
+    this.publicTemplateFrameAncestors = [...new Set([
+      this.appOrigin, ...(options.publicTemplateExtraFrameAncestors ?? []),
+    ])].join(' ');
     this.previewOrigin = options.previewOrigin ? new URL(options.previewOrigin).origin : null;
     this.projects = options.projects;
     this.shares = options.shares;
@@ -1137,6 +1142,10 @@ export class GamePlayService {
     const playOrigins = `${trustedPlayOrigin}/api/games/${encodedId}/play/ ${trustedPlayOrigin}/motion-api/games/${encodedId}/play/ ${trustedPlayOrigin}/cloud-api/games/${encodedId}/play/`;
     const executable = /^(?:text\/html|image\/svg\+xml)/.test(file.mime);
     const sandbox = input.isolatedPreview ? ' allow-same-origin' : '';
+    // The signed preview redirects to a tokenless, publication-pinned document.
+    const isPublicTemplatePreview = input.isolatedPreview && isEntry && file.mime.startsWith('text/html')
+      && resolved.entry.kind === 'template' && isPinnedPublicTemplateRequest
+      && resolved.entry.templatePublicationId === input.templatePublicationId;
     const csp = [
       `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}`,
       `default-src 'self' data: blob: ${playOrigins}`,
@@ -1149,7 +1158,7 @@ export class GamePlayService {
       `worker-src 'none'`,
       `object-src 'none'`,
       `base-uri 'none'`,
-      `frame-ancestors ${this.appOrigin}`,
+      `frame-ancestors ${isPublicTemplatePreview ? this.publicTemplateFrameAncestors : this.appOrigin}`,
     ].join('; ');
 
     // Public, tokenless, publication-pinned non-HTML template subresources are content-immutable
