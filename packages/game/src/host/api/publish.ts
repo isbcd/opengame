@@ -26,8 +26,8 @@ export function webPublishErrorKind(error: unknown) {
   return 'other';
 }
 
-async function request<T>(url: string, payload?: unknown, method = 'POST'): Promise<T> {
-  const response = await getGameHost().api.request(url, payload === undefined ? {} : {
+async function request<T>(url: string, method: 'GET' | 'POST' | 'DELETE', payload?: unknown): Promise<T> {
+  const response = await getGameHost().api.request(url, payload === undefined ? { method } : {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }).catch(error => {
     if (error?.name === 'AbortError') throw error;
@@ -45,7 +45,7 @@ async function request<T>(url: string, payload?: unknown, method = 'POST'): Prom
 type Client = typeof StudioClient;
 export const webPublishClient: Client = {
   async list() {
-    return normalizeWebPublishList(await request(webPublishRoutes.list));
+    return normalizeWebPublishList(await request(webPublishRoutes.list, 'GET'));
   },
   async getStatus(kind, id, options) {
     const query = new URLSearchParams();
@@ -53,14 +53,14 @@ export const webPublishClient: Client = {
       if (value) query.set(key, value === true ? '1' : value);
     }
     const base = webPublishRoutes.target(kind, id);
-    return normalizeWebPublishStatus(await request(base + (query.size ? '?' + query : '')));
+    return normalizeWebPublishStatus(await request(base + (query.size ? '?' + query : ''), 'GET'));
   },
   async publish(kind, id, payload = {}) {
-    const result = await request<Awaited<ReturnType<Client['publish']>>>(webPublishRoutes.target(kind, id), payload);
+    const result = await request<Awaited<ReturnType<Client['publish']>>>(webPublishRoutes.target(kind, id), 'POST', payload);
     return { ...result, publication: normalizeWebPublicationRecord(result.publication), deployment: normalizeWebPublicationRecord(result.deployment) };
   },
   async unpublish(kind, id, payload = {}) {
-    const result = await request<Awaited<ReturnType<Client['unpublish']>>>(webPublishRoutes.target(kind, id), payload, 'DELETE');
+    const result = await request<Awaited<ReturnType<Client['unpublish']>>>(webPublishRoutes.target(kind, id), 'DELETE', payload);
     return { ...result, publication: normalizeWebPublicationRecord(result.publication), deployment: normalizeWebPublicationRecord(result.deployment) };
   },
 };

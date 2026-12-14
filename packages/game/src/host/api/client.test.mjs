@@ -8,6 +8,7 @@ import { productApiPrefix } from '@opendesignai/contracts';
 import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
 import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
+import { mount } from '../account/fixture.mjs';
 
 test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
   const root = resolve(import.meta.dirname, '../../..');
@@ -29,24 +30,29 @@ test('mounted clients route account operations to the host and isolate late tuni
   `);
   const [bundle] = await build({
     configFile: false, root, logLevel: 'silent',
-    plugins: [{
-      name: 'fixture:account', enforce: 'pre',
-      resolveId(id) { if (id.endsWith('/gameHostBoundary/account.ts')) return '\0fixture:account'; },
-      load(id) {
-        if (id === '\0fixture:account') return `
-          export const accountGatewayRequest = async (...args) => args;
-          export const reportAuthFailure = async () => true;
-        `;
-      },
-    }, await resolveHost()],
+    plugins: [await resolveHost()],
     build: {
       outDir: resolve(dir, 'dist'), lib: { entry, formats: ['es'], fileName: () => 'client.mjs' },
       rolldownOptions: { external: ['react'] },
     },
   });
   const modules = bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}));
+  assert.ok(modules.some(id => id.endsWith('/host/account/boundary.ts')));
+  assert.ok(!modules.some(id => id.endsWith('/gameHostBoundary/account.ts')));
   assert.ok(!modules.some(id => /motion\/(useWorkspace|gatewayClient|assetClient|useMediaCatalog|gatewayCache|diagnosticRequests)\.ts$/.test(id)));
   const ui = await import(pathToFileURL(resolve(dir, 'dist/client.mjs')));
+  const accountMount = await mount(t);
+  const detachAccount = ui.bindGameHost(accountMount.host);
+  try {
+    assert.equal((await ui.gatewayRequest('settings/account?refresh=true')).state, 'signed-out');
+    const login = await ui.gatewayRequest('settings/account/login', 'POST', { hookId: 'game_publish_signin' });
+    assert.equal(login.state, 'authorizing');
+    assert.equal(accountMount.state.calls.at(-1)[0], 'login');
+    assert.equal((await ui.gatewayRequest('settings/account/cancel', 'POST')).state, 'signed-out');
+  } finally {
+    detachAccount();
+    accountMount.abort();
+  }
   const controller = new AbortController();
   const subscribers = new Set();
   const change = () => [...subscribers].forEach(fn => fn());
@@ -87,9 +93,6 @@ test('mounted clients route account operations to the host and isolate late tuni
   assert.equal(ui.resolveMotionExportDownloadUrl(clip, true), base + '/exports/one/download');
   assert.equal(ui.resolveMotionExportPlayUrl(clip, false), base + '/exports/one/file');
   assert.equal(ui.resolveMotionExportDownloadUrl(clip, false), base + '/exports/one/file');
-  for (const path of ['settings/account?refresh=true', 'settings/account/login', 'settings/account/cancel']) {
-    assert.deepEqual(await ui.gatewayRequest(path, 'POST', {}), [path, 'POST', {}]);
-  }
   assert.deepEqual(calls, []);
   await assert.rejects(ui.studioApiFetch('/__hyperframes_config'), /mapping/);
   await assert.rejects(ui.studioApiFetch('https://other.invalid/api/games'), /mapping/);
@@ -103,12 +106,17 @@ test('mounted clients route account operations to the host and isolate late tuni
   assert.equal(JSON.parse(calls.at(-1).init.body).arguments.action, 'list');
   await ui.motionApi('/games?limit=3', {}, 'one two');
   assert.equal(calls.at(-1).url, base + '/games?limit=3&projectId=one%20two');
+  await assert.rejects(ui.webPublishClient.list(), ui.WebPublishApiError);
+  assert.deepEqual(calls.at(-1), { url: webPublishRoutes.list, init: { method: 'GET' } });
   await assert.rejects(ui.webPublishClient.getStatus('game', 'a', { revision: 'one', refresh: true }),
     error => ui.webPublishErrorKind(error) === 'conflict');
   assert.match(calls.at(-1).url, /revision=one/);
+  assert.deepEqual(calls.at(-1).init, { method: 'GET' });
   assert.equal(ui.supportsHostedWebPublish('html'), false);
   for (const kind of ['game', 'motion', 'design']) {
     assert.equal(ui.supportsHostedWebPublish(kind), true);
+    await assert.rejects(ui.webPublishClient.publish(kind, 'a'), ui.WebPublishApiError);
+    assert.equal(calls.at(-1).init.method, 'POST');
     await assert.rejects(ui.webPublishClient.unpublish(kind, 'a', { filePath: 'index.html' }), ui.WebPublishApiError);
     assert.equal(calls.at(-1).url, webPublishRoutes.target(kind, 'a'));
     assert.equal(calls.at(-1).init.method, 'DELETE');
