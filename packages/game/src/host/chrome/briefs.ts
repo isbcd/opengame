@@ -6,7 +6,7 @@ import type { GameHost } from "../types.ts";
 const briefs: Record<string, unknown> = Object.create(null);
 export default briefs;
 
-export async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">) {
+async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">) {
   if (Object.keys(briefs).length) return;
   const response = await host.api.request(new URL(href, import.meta.url), {
     credentials: "omit", redirect: "error", signal: host.signal,
@@ -18,4 +18,10 @@ export async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">
     throw new Error("Invalid community template catalog");
   }
   Object.assign(briefs, data);
+}
+
+export async function loadGameWorkspace<T>(host: Pick<GameHost, "api" | "signal">, load: () => Promise<T>) {
+  await loadCommunityBriefs(host);
+  host.signal.throwIfAborted();
+  return load();
 }

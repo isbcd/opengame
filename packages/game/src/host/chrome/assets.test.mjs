@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,4 +94,29 @@ test("the development shell serves only recognized local draft preview paths", a
   assert.deepEqual(result.bytes, original.subarray(0, 32));
   const nested = await request("/game-preview-drafts/extra/hero-screw-puzzle.mp4");
   assert.notEqual(nested.type, "video/mp4");
+});
+
+test("a failed catalog load can retry before the synchronous community consumer is evaluated", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "game-briefs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = join(dir, "entry.ts");
+  writeFileSync(entry, [
+    'export { loadGameWorkspace } from "' + resolve("src/host/chrome/briefs.ts") + '";',
+    'export const load = () => import("' + resolve("../../shared/community-games.ts") + '");',
+  ].join("\n"));
+  await build({ logLevel: "silent", build: { outDir: join(dir, "dist"), lib: { entry, formats: ["es"] } } });
+  const { loadGameWorkspace, load } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
+  const signal = new AbortController().signal;
+  const evaluate = t.mock.fn(load);
+  const unavailable = { request: async () => new Response(null, { status: 503 }) };
+  await assert.rejects(loadGameWorkspace({ api: unavailable, signal }, evaluate), /Failed to load templates/);
+  assert.equal(evaluate.mock.callCount(), 0);
+  const api = { request: async (url) => new Response(readFileSync(url)) };
+  const { COMMUNITY_GAME_BRIEFS, hasCommunityShowcaseBrief } = await loadGameWorkspace({ api, signal }, evaluate);
+  const original = JSON.parse(readFileSync(resolve("../../shared/community-game-briefs.json"), "utf8"));
+  const id = Object.keys(original)[0];
+  assert.equal(hasCommunityShowcaseBrief("community-" + id), true);
+  assert.deepEqual(COMMUNITY_GAME_BRIEFS[id], original[id]);
+  await assert.rejects(loadGameWorkspace({ api, signal: AbortSignal.abort() }, evaluate), { name: "AbortError" });
+  assert.equal(evaluate.mock.callCount(), 1);
 });
