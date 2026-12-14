@@ -84,6 +84,11 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  // Optional outbound feedback delivery. Supply only to media workers.
+  FEISHU_APP_ID: optionalNonEmptyString,
+  FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
+  FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['development', 'test', 'production']).default('development'),

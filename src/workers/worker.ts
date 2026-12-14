@@ -46,6 +46,7 @@ import { RedisEventBus, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
+import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
   processMediaGenerateJob,
@@ -818,6 +819,8 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
         cloudTracking,
         shutdown,
       });
+      const stopFeedbackSync = startFeedbackSync(config, dbHandle.db, logger);
+      if (stopFeedbackSync) shutdown.register('feedback-sync', stopFeedbackSync);
     } else {
       const started = await startRenderWorker({
         config,
