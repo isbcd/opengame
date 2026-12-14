@@ -23,6 +23,7 @@
  */
 import { shelfGameTuning } from './shelf/game-tuning.ts';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { PilotShelfRevisions, PilotTurnClaims } from '../../src/auth/pilot-turn-token.ts';
 import type { ChatProjectRecord, ChatProjectStores } from '../../src/contracts/agent-chat-projects.ts';
@@ -30,7 +31,7 @@ import { GameBundleFiles, type GameFileLocation } from '../../src/services/game-
 import { designProjectsFor } from '../../design-projects.ts';
 import { analyzeImageFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
 import { projectMountPath } from '../../shared/agent-projects.ts';
-import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { cloudDataKey, isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import type { GameSelfTestReport } from '../../shared/game-contract.ts';
 import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
@@ -38,7 +39,7 @@ import { remixStateCustomization } from '../../shared/game-remix-inject.ts';
 import type { WorkspaceStore } from '../../workspace.ts';
 import { superAgentConversations } from '../super-agent.ts';
 import { playableFilesDigest } from './pilot/delivery.ts';
-import { PilotSessionError, type PilotProjectMount } from './pilot/sessions.ts';
+import { PilotSessionError, PROTOTYPE_CHECKS_SCOPE, verifyPinnedReference, type PilotProjectMount } from './pilot/sessions.ts';
 import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from './shelf/client.ts';
 import { gameMediaFiles, libraryAccessFor } from './shelf/library-index.ts';
 import { chatOutputsShelfProject, OUTPUTS_MOUNT } from './shelf/outputs.ts';
@@ -140,6 +141,7 @@ type ProjectMounter = (
   owner: CloudDataOwner,
   claims: PilotTurnClaims,
   project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+  pinnedRevision?: string,
 ) => Promise<PilotProjectMount>;
 
 export type CloudGameToolsOptions = {
@@ -170,6 +172,8 @@ export type CloudGameTools = {
   createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<CloudGameCreated>;
   /** Creates a design project for the turn's conversation, records it there as writable and mounts it, as `createGame`. */
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
+  /** Exposes the packaged CLI as a session-only read-only reference. */
+  preparePrototypeChecks(claims: PilotTurnClaims): Promise<{ runner: string }>;
   /** Lists the games mounted in this Pilot conversation with their current metadata and mount access. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision info for a mounted game. */
@@ -217,10 +221,38 @@ function shelfFailure(error: unknown, revision: string): unknown {
   return fail(`Shelf request failed (${error.code})`, 502, 'shelf_error');
 }
 
+/** Shelf request keys expire. Bind a permanent scope to the owner and the exact bytes of the bundled runner. */
+async function prototypeChecksProject(shelf: ShelfClient, owner: CloudDataOwner) {
+  const source = await readFile(new URL('./pilot/prototype-checks.mjs', import.meta.url));
+  const digest = createHash('sha256').update(cloudDataKey(owner)).update('\n').update(source).digest('hex');
+  const scope = PROTOTYPE_CHECKS_SCOPE + digest;
+  // Initial files are committed atomically, so no caller can observe an empty project.
+  const project = await shelf.getProjectByScope({ scope }) ?? await shelf.createProject({
+    scopePath: scope,
+    requestId: `og-prototype-checks:${digest}`,
+    files: [{ path: 'run.mjs', body: source, contentType: 'text/javascript' }],
+  });
+  const { projectId, revision } = project;
+  if (!projectId || project.scopePath !== scope || !/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))) {
+    throw fail('Invalid prototype check project.', 409, 'project_binding_unverified');
+  }
+  // Never expose other files, a changed runner or an unverified revision, including on a cache hit.
+  const [tree, runner] = await Promise.all([
+    shelf.list({ projectId, recursive: true, limit: 2 }),
+    shelf.read({ projectId, path: 'run.mjs', revision }),
+  ]);
+  if (
+    tree.revision !== revision || tree.nextCursor || tree.entries.length !== 1
+    || tree.entries[0].kind !== 'file' || tree.entries[0].path !== 'run.mjs'
+    || runner.status !== 'ok' || runner.revision !== revision || !source.equals(runner.body)
+  ) throw fail('Invalid prototype check files.', 409, 'project_binding_unverified');
+  return { projectId: `_checks_${digest}`, shelfProjectId: projectId, access: 'ro' as const, revision };
+}
+
 export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameTools {
   const { storeFor, shelf, projects } = options;
-  const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project) =>
-    superAgentConversations(await storeFor(owner)).mountPilotProject(claims.chatId, claims.turnId, project));
+  const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project, revision) =>
+    superAgentConversations(await storeFor(owner)).mountPilotProject(claims.chatId, claims.turnId, project, undefined, revision));
   const waitMs = options.revisionWaitMs ?? DEFAULT_REVISION_WAIT_MS;
   const turnCreateWaitMs = options.turnCreateWaitMs ?? DEFAULT_TURN_CREATE_WAIT_MS;
   // Shelf-bound games only: the data directory argument is used for games kept on disk, never here.
@@ -447,21 +479,47 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     };
   }
 
+  async function isPilotTurnActive(claims: PilotTurnClaims, requireSession = false) {
+    const owner = ownerOf(claims);
+    if (!isCloudDataOwner(owner)) return false;
+    const store = await storeFor(owner);
+    let chat;
+    try {
+      chat = await superAgentConversations(store).get(claims.chatId);
+    } catch (error) {
+      if ((error as Error).message === 'CONVERSATION_NOT_FOUND') return false;
+      throw error;
+    }
+    // A turn that has ended keeps its input recorded until the next message settles it (OPEND-6671).
+    const input = chat.state === 'running' ? chat.remote?.activeInput : undefined;
+    if (requireSession && (!chat.threadId || input?.sessionId !== chat.threadId)) return false;
+    return Boolean(input && !input.stopRequested && input.requestId === claims.turnId);
+  }
+
   return {
-    async isPilotTurnActive(claims) {
+    isPilotTurnActive,
+
+    async preparePrototypeChecks(claims) {
+      if (!await isPilotTurnActive(claims, true)) throw fail('The Pilot turn is not active.', 403, 'pilot_turn_ended');
+      if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
       const owner = ownerOf(claims);
-      if (!isCloudDataOwner(owner)) return false;
-      const store = await storeFor(owner);
-      let chat;
+      const { revision, ...project } = await prototypeChecksProject(shelf, owner).catch(error => {
+        if (error instanceof GameError) throw error;
+        throw fail('The prototype check runner is unavailable.', 503, 'prototype_checks_unavailable');
+      });
       try {
-        chat = await superAgentConversations(store).get(claims.chatId);
+        // Do not register the helper as a user project or put its files in a deliverable.
+        const mount = await mountProject(owner, claims, project, revision);
+        return { runner: verifyPinnedReference(mount, project, revision).path + 'run.mjs' };
       } catch (error) {
-        if ((error as Error).message === 'CONVERSATION_NOT_FOUND') return false;
-        throw error;
+        const code = (error as { code?: string })?.code;
+        if (error instanceof PilotSessionError && code === 'project_binding_unverified') throw fail(error.message, 409, code);
+        if (code === 'pilot_turn_ended' || code === 'session_expired') throw fail('The Pilot turn is not active.', 403, 'pilot_turn_ended');
+        if (code === 'authentication' || code === 'ticket_expired' || code === 'unauthorized' || code === 'workspace_forbidden') {
+          throw fail('The Pilot grant cannot access this session.', 403, 'pilot_access_denied');
+        }
+        throw fail('The prototype check runner is unavailable.', 503, 'prototype_checks_unavailable');
       }
-      // A turn that has ended keeps its input recorded until the next message settles it (OPEND-6671).
-      const input = chat.state === 'running' ? chat.remote?.activeInput : undefined;
-      return Boolean(input && !input.stopRequested && input.requestId === claims.turnId);
     },
 
     async stopPilotTurn(claims, reason) {

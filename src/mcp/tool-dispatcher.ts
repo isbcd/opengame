@@ -197,6 +197,8 @@ export interface McpDomainPorts {
     ): Promise<Record<string, unknown>>;
     /** Reads metadata for a design project mounted in the current Pilot conversation. */
     getDesign?(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+    /** Mounts the built-in check runner read-only for this Pilot turn without executing it. */
+    preparePrototypeChecks?(claims: PilotTurnClaims): Promise<{ runner: string }>;
     /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
     applyDesignSystem?(
       claims: PilotTurnClaims,

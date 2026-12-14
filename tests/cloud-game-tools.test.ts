@@ -358,6 +358,97 @@ describe('cloud game tools', () => {
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), true, 'a turn without a session game');
   });
 
+  test('prototype checks expose only the bundled runner, once per owner and source, outside user projects', async () => {
+    async function active(owner: CloudDataOwner) {
+      const conversations = superAgentConversations(await storeFor(owner));
+      const chat = await conversations.create({ title: 'Prototype' });
+      const file = await conversations.file(chat.id);
+      const turnId = `og-turn:${chat.id}:1`;
+      await writeFile(file, JSON.stringify({
+        ...JSON.parse(await readFile(file, 'utf8')), state: 'running', engine: 'pilot', threadId: 's1',
+        remote: { session: { seq: 1 }, activeInput: { requestId: turnId, sessionId: 's1', startedAt: Date.now() } },
+      }));
+      return { ...owner, chatId: chat.id, turnId };
+    }
+    const source = await readFile(new URL('../gateway/cloud/pilot/prototype-checks.mjs', import.meta.url));
+    const byScope = new Map<string, { projectId: string; revision: string; scopePath: string; createdAt: string; updatedAt: string }>();
+    const client: ShelfClient = {
+      ...shelf.client,
+      async getProjectByScope({ scope }) { return byScope.get(scope) ?? null; },
+      async createProject({ scopePath, requestId, files }) {
+        assert.match(requestId, /^og-prototype-checks:[0-9a-f]{64}$/);
+        assert.equal(scopePath, 'og/prototype-checks/' + requestId.split(':')[1]);
+        assert.deepEqual(files?.map(file => file.path), ['run.mjs']);
+        assert.deepEqual(files?.[0].body, source);
+        assert.equal(byScope.has(scopePath!), false);
+        const project = { projectId: 'runner-' + byScope.size, revision: '1', scopePath: scopePath!, createdAt: '', updatedAt: '' };
+        byScope.set(scopePath!, project);
+        return project;
+      },
+      async list() {
+        return { revision: '1', entries: [{ path: 'run.mjs', kind: 'file', size: source.length, etag: 'runner' }] };
+      },
+      async read({ revision, path }) {
+        assert.equal(path, 'run.mjs');
+        assert.ok(revision);
+        return { status: 'ok', revision, body: source, etag: 'runner' };
+      },
+    };
+    const mounted: string[] = [];
+    const checker = createCloudGameTools({
+      storeFor, shelf: client, projects,
+      async mountProject(owner, claims, project, revision) {
+        assert.equal(claims.workspaceId, owner.workspaceId);
+        assert.equal(claims.userId, owner.userId);
+        assert.equal(revision, '1');
+        assert.equal(project.access, 'ro');
+        mounted.push(project.shelfProjectId!);
+        return { name: project.projectId, shelfProjectId: project.shelfProjectId!, access: 'ro', revision,
+          writable: false, path: `/workspace/refs/${project.projectId}/` };
+      },
+    });
+    const first = await active(OWNER);
+    const prepare = checker.preparePrototypeChecks;
+    for (const stale of [{ ...first, turnId: 'old-turn' }, { ...first, workspaceId: LOCAL_OWNER.workspaceId }, { ...first, userId: 'invalid' }]) {
+      await assert.rejects(prepare(stale), status(403, 'pilot_turn_ended'));
+    }
+    await assert.rejects(createCloudGameTools({ storeFor, projects, shelf: undefined }).preparePrototypeChecks(first), status(503, 'shelf_unavailable'));
+    assert.equal(byScope.size, 0);
+    const result = await prepare(first);
+    assert.match(result.runner, /^\/workspace\/refs\/_checks_[0-9a-f]{64}\/run\.mjs$/);
+    assert.deepEqual(Object.keys(result), ['runner']);
+    assert.deepEqual(await prepare(first), result);
+    assert.deepEqual(await prepare(await active(OWNER)), result);
+    assert.notEqual((await prepare(await active({ ...OWNER, workspaceId: LOCAL_OWNER.workspaceId }))).runner, result.runner);
+    assert.notEqual((await prepare(await active({ ...OWNER, userId: LOCAL_OWNER.userId }))).runner, result.runner);
+    assert.deepEqual(mounted, ['runner-0', 'runner-0', 'runner-0', 'runner-1', 'runner-2']);
+    assert.equal(byScope.size, 3);
+    assert.deepEqual(await projects.forOwner(OWNER).list(first.chatId), []);
+
+    // No stored grant exists in this fixture. The real mounter must refuse the turn even with a verified project.
+    await assert.rejects(createCloudGameTools({ storeFor, projects, shelf: client }).preparePrototypeChecks(first), status(403, 'pilot_turn_ended'));
+    for (const code of ['authentication', 'workspace_forbidden', 'ticket_expired']) {
+      const denied = createCloudGameTools({ storeFor, projects, shelf: client,
+        async mountProject() { throw Object.assign(new Error('Invalid grant'), { code }); },
+      });
+      await assert.rejects(denied.preparePrototypeChecks(first), status(403, 'pilot_access_denied'));
+    }
+    const valid = byScope.values().next().value!;
+    for (const invalid of [
+      { scopePath: 'different' }, { revision: 'NaN' }, { revision: '2' },
+    ]) {
+      const checked = createCloudGameTools({ storeFor, projects, shelf: { ...client, async getProjectByScope() { return { ...valid, ...invalid }; } } });
+      await assert.rejects(checked.preparePrototypeChecks(first), status(409, 'project_binding_unverified'));
+    }
+    const list = client.list;
+    client.list = async input => ({ ...await list(input), nextCursor: 'more-user-files' });
+    await assert.rejects(prepare(first), status(409, 'project_binding_unverified'));
+    client.list = list;
+    client.read = async () => ({ status: 'ok', revision: '1', body: Buffer.from('changed'), etag: 'runner' });
+    await assert.rejects(prepare(first), status(409, 'project_binding_unverified'));
+    assert.equal(mounted.length, 5);
+  });
+
   test('stops only the running turn the token names, once its person lost write access (OPEND-6489)', async () => {
     const store = await storeFor(OWNER);
     const conversations = superAgentConversations(store);

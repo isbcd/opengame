@@ -128,7 +128,12 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   assert.match(review, /at most three JPEGs.*across all viewports combined/);
   assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
   assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
-  assert.match(review, /independent flows in short stages.*timeout.*record each result/i);
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*opendesign_asset_write.*prototype-checks:v1/);
+  assert.equal(skillPackage.instructions!.content.match(/prototype-checks:v1/g)?.length, 1);
+  assert.match(review, /independent flows.*stage.*timeout/i);
+  assert.match(review, /exit nonzero/i);
+  assert.match(review, /unavailable.*standalone/i);
+  assert.match(review, /completion.*assertions/i);
   assert.match(review, /retry only the incomplete stage/i);
   assert.match(review, /check the current state.*preconditions.*visible and enabled/i);
   assert.match(review, /confirm the expected visible result before continuing/i);
@@ -140,6 +145,7 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   for (const name of ['game', 'video', 'media', 'poster']) {
     const skill = skillPackage.skills.find(item => item.name === name)!;
     const entry = skill.files.find(file => file.path === `${name}/SKILL.md`)!.content;
+    assert.doesNotMatch(entry, /prototype-checks|stage runner/);
     if (name === 'game') {
       assert.match(entry, /window\.__omGame\.runSelfTests\(\)/);
       assert.match(entry, /params\.selfTestReport/);
