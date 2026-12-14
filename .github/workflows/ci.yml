@@ -307,6 +307,8 @@ jobs:
         run: |
           npm ci --prefix packages/game
           npm run test:game
+          npm run build:game:hosted
+          node --test packages/game/hosted.test.mjs
 
   windows-agent-launch:
     name: Windows Agent launch

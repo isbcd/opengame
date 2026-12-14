@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { productBasePath } from "@opendesignai/contracts";
 import { checkProduct } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
@@ -237,16 +237,16 @@ async function checkCssScope(stylesheets) {
   }
 }
 
-export async function checkDist(directory) {
+export async function checkDist(directory, entryStyles = []) {
   directory = resolve(directory);
-  const entry = pkg.exports["./App"].import.replace("./dist/", "");
+  const entry = basename(pkg.exports["./App"].import);
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((file) => file.isFile() && /\.(?:[cm]?js|css|html)$/.test(file.name))
     .map((file) => join(file.parentPath, file.name));
   assert.ok(files.includes(join(directory, entry)), "Missing built mount entry");
 
   const imports = new Set();
-  const cssImports = new Set();
+  const cssImports = new Set(entryStyles.map(file => resolve(directory, file)));
   const stylesheets = new Map();
   for (const file of files) {
     const source = readFileSync(file, "utf8");
@@ -282,6 +282,6 @@ export async function checkDist(directory) {
 }
 
 if (import.meta.main) {
-  const count = await checkDist(join(import.meta.dirname, "dist"));
+  const count = await checkDist(join(import.meta.dirname, "npm/dist"));
   console.log("Checked " + count + " Game artifact file(s) for host peers, browser isolation, and stylesheet references and scope.");
 }

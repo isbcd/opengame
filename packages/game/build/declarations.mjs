@@ -19,4 +19,4 @@ const result = ts.transpileDeclaration(readFileSync(fileName, "utf8"), {
 if (result.diagnostics?.length) {
   throw new Error(result.diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
 }
-writeFileSync("dist/App.d.ts", result.outputText);
+writeFileSync("npm/dist/App.d.ts", result.outputText);

@@ -1,4 +1,5 @@
 import tailwindcss from "@tailwindcss/vite";
+import { hostedGame } from "./build/hosted.ts";
 import { gameLocalePlugin } from "./src/locales/plugin.ts";
 import { productCss } from "./build/product-css.ts";
 import { gameDefines } from "./build/workspace-inputs.ts";
@@ -43,43 +44,47 @@ function gameCssImports(): Plugin {
   };
 }
 
-export default defineConfig({
-  root: import.meta.dirname,
-  base: "./",
-  publicDir: false,
-  css: { postcss: { plugins: [productCss()] }, modules: { generateScopedName: "game-[local]-[hash:base64:6]" } },
-  define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
-  resolve: gameResolve,
-  plugins: [
-    tailwindcss(), gameLocalePlugin(),
-    resolveHost(), gamePackageGraph(), gameCssImports(),
-    {
-      name: "game:artwork-notices",
-      generateBundle(_options, bundle) {
-        if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
-        for (const name of [
-          "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
-          "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",
-          "remix-icon-LICENSE.txt", "remix-icon-NOTICE.txt",
-        ]) {
-          const source = readFileSync(resolve(import.meta.dirname, "../design-system", name));
-          this.emitFile({ type: "asset", fileName: "notices/" + name, source });
-        }
+export default defineConfig(({ mode }) => {
+  const hosted = mode === "hosted";
+  return {
+    root: import.meta.dirname,
+    base: "./",
+    publicDir: false,
+    css: { postcss: { plugins: [productCss()] }, modules: { generateScopedName: "game-[local]-[hash:base64:6]" } },
+    define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
+    resolve: gameResolve,
+    plugins: [
+      tailwindcss(), gameLocalePlugin(),
+      resolveHost(), gamePackageGraph(), hosted ? hostedGame() : gameCssImports(),
+      {
+        name: "game:artwork-notices",
+        generateBundle(_options, bundle) {
+          if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
+          for (const name of [
+            "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
+            "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",
+            "remix-icon-LICENSE.txt", "remix-icon-NOTICE.txt",
+          ]) {
+            const source = readFileSync(resolve(import.meta.dirname, "../design-system", name));
+            this.emitFile({ type: "asset", fileName: "notices/" + (hosted ? name.replace(/\.md$/, ".txt") : name), source });
+          }
+        },
       },
-    },
-    {
-      name: "game:store-react-peer",
-      enforce: "pre",
-      resolveId(id, importer) {
-        if (storeReact(id, importer)) return resolve(import.meta.dirname, "build/react-peer.js");
+      {
+        name: "game:store-react-peer",
+        enforce: "pre",
+        resolveId(id, importer) {
+          if (storeReact(id, importer)) return resolve(import.meta.dirname, "build/react-peer.js");
+        },
       },
+      esmExternalRequirePlugin({ external: peers }),
+    ],
+    worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
+    build: {
+      lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
+      outDir: hosted ? "dist" : "npm/dist",
+      cssCodeSplit: !hosted,
+      rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
     },
-    esmExternalRequirePlugin({ external: peers }),
-  ],
-  worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
-  build: {
-    lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
-    cssCodeSplit: true,
-    rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
-  },
+  };
 });
