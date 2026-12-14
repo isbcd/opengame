@@ -26,6 +26,7 @@ import {
 } from '../../../shared/super-agent';
 import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { gameFetch, onGameApiDispose, openGameEventSource } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
@@ -201,7 +202,7 @@ export function prefetchSuperAgentWorkspace(): void {
 
 async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const owner = synchronizeCacheOwner();
-  const response = await fetch(`${SUPER_AGENT_API}${path}`, {
+  const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
     ...(signal ? { signal } : {}),
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -301,10 +302,10 @@ let pageHideCleanupInstalled = false;
 function ensurePageHideSilentChatCleanup(): void {
   if (pageHideCleanupInstalled || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
   pageHideCleanupInstalled = true;
-  window.addEventListener('pagehide', () => {
+  const stopOnPageHide = () => {
     for (const id of activeSilentPublishChatIds) {
       try {
-        void fetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/stop`, {
+        void gameFetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/stop`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: '{}',
@@ -314,6 +315,13 @@ function ensurePageHideSilentChatCleanup(): void {
         // Best-effort stop during page unload.
       }
     }
+  };
+  window.addEventListener('pagehide', stopOnPageHide);
+  onGameApiDispose(() => {
+    window.removeEventListener('pagehide', stopOnPageHide);
+    pageHideCleanupInstalled = false;
+    activeSilentPublishChatIds.clear();
+    reconcilingSilentPublishChatIds.clear();
   });
 }
 
@@ -579,6 +587,7 @@ export function subscribeSuperAgentChat(
   let reopenTimer: ReturnType<typeof setTimeout> | null = null;
   let reopenAttempt = 0;
   let unsubscribeOwner = () => {};
+  let unsubscribeDispose = () => {};
   const close = () => {
     if (closed) return;
     closed = true;
@@ -586,6 +595,7 @@ export function subscribeSuperAgentChat(
     reopenTimer = null;
     source.close();
     unsubscribeOwner();
+    unsubscribeDispose();
   };
   const isCurrent = () => {
     if (closed) return false;
@@ -601,7 +611,7 @@ export function subscribeSuperAgentChat(
   const open = () => {
     current = null;
     currentEventId = '';
-    source = new EventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
+    source = openGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
     source.addEventListener('chat', event => {
       if (!isCurrent()) return;
       reopenAttempt = 0;
@@ -663,6 +673,7 @@ export function subscribeSuperAgentChat(
     }, delay);
   };
   open();
+  unsubscribeDispose = onGameApiDispose(close);
   unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
   return close;
 }
@@ -684,7 +695,7 @@ export function closeSuperAgentBrowserTab(
   tabId: string,
   previewSessionId = 'preview',
 ): Promise<void> {
-  return fetch(superAgentBrowserEndpoint(chatId, tabId, previewSessionId), { method: 'DELETE' }).then(
+  return gameFetch(superAgentBrowserEndpoint(chatId, tabId, previewSessionId), { method: 'DELETE' }).then(
     () => undefined,
     () => undefined,
   );
@@ -700,7 +711,7 @@ export async function uploadSuperAgentAnnotationImage(
   const endpoint = chatId
     ? `${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/annotations`
     : `${SUPER_AGENT_API}/preview-annotations/${encodeURIComponent(previewSessionId)}`;
-  const response = await fetch(endpoint, {
+  const response = await gameFetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dataUrl }),
@@ -751,7 +762,7 @@ export async function captureSuperAgentPreviewSnapshot(
   height?: number,
   signal?: AbortSignal,
 ): Promise<BrowserScreenshotResult> {
-  const response = await fetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/preview-snapshot`, {
+  const response = await gameFetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/preview-snapshot`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -815,7 +826,7 @@ export async function uploadSuperAgentFile(
     throw new Error('Uploaded file cannot be empty');
   }
   const chatId = options?.chatId?.trim();
-  const response = await fetch(`${SUPER_AGENT_API}/uploads`, {
+  const response = await gameFetch(`${SUPER_AGENT_API}/uploads`, {
     method: 'POST',
     headers: {
       'Content-Type': file.type || 'application/octet-stream',

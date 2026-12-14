@@ -7,6 +7,7 @@
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
 import { useSyncExternalStore } from 'react';
+import { onGameApiDispose } from '../../gameHostBoundary/api';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { buildHostedChannelPackage, buildPlatformPackage, buildPlayablePackage, buildTaptapPackage, gamePackageFetch, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
 import { getCopySyncedVersion, hasUnsavedRemixChanges, remixEditRevision, resolveRemixOutputRevision } from '../../motion/game/remixSaveQueue';
@@ -153,6 +154,22 @@ const listeners = new Set<() => void>();
 /** Monotonically bumped whenever a platform run starts or cancels, so stale async work can never touch a newer run. */
 const platformRuns = new Map<string, number>();
 let runSeq = 0;
+let publishScope = 0;
+let cleanupRegistered = false;
+function ensurePublishCleanup() {
+  if (cleanupRegistered) return;
+  cleanupRegistered = true;
+  onGameApiDispose(() => {
+    cleanupRegistered = false;
+    publishScope++;
+    platformRuns.clear();
+    for (const detach of autoFixCleanups.values()) detach(true);
+    autoFixCleanups.clear();
+    for (const key of wechatPolls.keys()) stopWechatPoll(key);
+    sessions.clear();
+    emit();
+  });
+}
 function bumpPlatformRun(artifactId: string): number {
   const next = ++runSeq;
   platformRuns.set(artifactId, next);
@@ -223,7 +240,7 @@ function patchWechat(artifactId: string, patch: Partial<GamePublishWechatState>)
 }
 
 /** Active background adaptation tasks per artifact so switching platforms cancels and cleans them up cleanly. */
-const autoFixCleanups = new Map<string, () => void>();
+const autoFixCleanups = new Map<string, (detachOnly?: boolean) => void>();
 const AUTO_FIX_POLL_MS = 2000;
 const AUTO_FIX_MAX_POLLS = 90;
 const OPENPAAS_AUTO_FIX_MAX_POLLS = 150;
@@ -504,6 +521,7 @@ export interface GamePublishChooseOptions { signedIn?: boolean; deferLink?: bool
 
 export const gamePublishActions = {
   open(input: GamePublishOpenInput) {
+    ensurePublishCleanup();
     const revision = input.revision ?? input.link?.revision;
     const existing = sessions.get(input.artifactId);
     if (existing) {
@@ -752,7 +770,8 @@ export const gamePublishActions = {
     // Store art is built from the cover and metadata; changing game files cannot fix its checks.
     const allowAutoFix = target !== 'taptap-store' && !manualTarget && (typeof options !== 'object' || options.allowAutoFix !== false);
     const run = platformRuns.get(artifactId);
-    const isCurrent = () => platformRuns.get(artifactId) === run;
+    const scope = publishScope;
+    const isCurrent = () => scope === publishScope && platformRuns.get(artifactId) === run;
     update(artifactId, {
       package: { state: 'building', target, autoFixAttempted: !allowAutoFix },
       status: { tone: 'running', key: 'Building the package' },
@@ -801,7 +820,7 @@ export const gamePublishActions = {
           mode: 'game',
         });
         if (!isCurrent()) {
-          if (started.ok) {
+          if (started.ok && scope === publishScope) {
             void stopSuperAgentChat(started.chat.id).catch(() => {});
             void deleteSuperAgentChat(started.chat.id).catch(() => {});
           }
@@ -817,17 +836,18 @@ export const gamePublishActions = {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-        const cleanup = (stopRunning: boolean) => {
+        const cleanup = (stopRunning: boolean, detachOnly = false) => {
           if (cancelled) return;
           cancelled = true;
           if (timer) clearTimeout(timer);
           if (deadlineTimer) clearTimeout(deadlineTimer);
           autoFixCleanups.delete(artifactId);
           untrackSilentChat();
+          if (detachOnly) return;
           if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
           void deleteSuperAgentChat(tempChatId).catch(() => {});
         };
-        autoFixCleanups.set(artifactId, () => cleanup(true));
+        autoFixCleanups.set(artifactId, detachOnly => cleanup(true, detachOnly));
 
         let polls = 0;
         const finishAndRebuild = (stopRunning: boolean, conversation?: SuperAgentChat) => {
@@ -1425,6 +1445,7 @@ export const gamePublishActions = {
     const MAX_PORT_ATTEMPTS = 3;
     const MAX_PORT_POLLS = 150;
     let cancelled = false;
+    const scope = publishScope;
     let activeCleanup: (() => void) | null = null;
     autoFixCleanups.set(artifactId, () => {
       cancelled = true;
@@ -1444,7 +1465,7 @@ export const gamePublishActions = {
         mode: 'game',
       });
       if (cancelled || !isCurrent()) {
-        if (started.ok) {
+        if (started.ok && scope === publishScope) {
           void stopSuperAgentChat(started.chat.id).catch(() => {});
           void deleteSuperAgentChat(started.chat.id).catch(() => {});
         }
@@ -1470,8 +1491,10 @@ export const gamePublishActions = {
           if (timer) clearTimeout(timer);
           activeCleanup = null;
           untrackSilentChat();
-          if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
-          void deleteSuperAgentChat(tempChatId).catch(() => {});
+          if (scope === publishScope) {
+            if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
+            void deleteSuperAgentChat(tempChatId).catch(() => {});
+          }
           resolve(result);
         };
         activeCleanup = () => finishAttempt(true, { kind: 'cancelled' });

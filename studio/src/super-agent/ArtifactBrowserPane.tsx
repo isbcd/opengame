@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -542,8 +544,7 @@ function ProjectPreviewCodeView({
   useEffect(() => {
     if (
       !hasFrameSource
-      || (!previewUrl.startsWith('/motion-api/games/')
-        && !previewUrl.startsWith('/cloud-api/games/')
+      || (!apiRelativePath(previewUrl)?.startsWith('/games/')
         && !isIsolatedGameFrame(previewUrl))
     ) {
       return;
@@ -1564,7 +1565,7 @@ function GameProjectArtifactView({
     }
     if (instantMeta) {
       const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
-        ? instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+        ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
         : null;
       onGameMeta?.({
         game: instantMeta,
@@ -1588,7 +1589,7 @@ function GameProjectArtifactView({
       .then(found => {
         if (cancelled) return;
         const trailerUrl = found?.trailer?.status === 'ready' && found.trailer.videoUrl
-          ? found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+          ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
           : null;
         onGameMeta?.({
           game: found ?? instantMeta ?? undefined,
@@ -1687,7 +1688,7 @@ function GameProjectArtifactView({
   }, [projectId, isDraftOrFailed, isMultiplayer]);
 
   const trailerUrl = gameMeta?.trailer?.status === 'ready' && gameMeta.trailer.videoUrl
-    ? gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+    ? gameResourceUrl(gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
     : null;
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
@@ -1800,7 +1801,7 @@ function GameProjectArtifactView({
     loadErrorFallback: t('Could not load game files'),
     loadFiles: async () => {
       const query = selectedRevision ? '?revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
+      const res = await gameFetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
       if (!res.ok) throw new Error(t('Could not load game files'));
       const data = (await res.json()) as { files?: Array<{ path: string; bytes?: number }> };
       const allFiles = data.files ?? [];
@@ -1814,7 +1815,7 @@ function GameProjectArtifactView({
     readFile: async filePath => {
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const pinned = selectedRevision ? '&revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
+      const res = await gameFetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
       if (!res.ok) throw new Error(t('Could not read file'));
       return res.text();
     },
@@ -2373,7 +2374,7 @@ function BrandKitArtifactView({
     setError(null);
     const load = async () => {
       if (isCatalog) {
-        const res = await fetch('/motion-api/brand-kits/catalog');
+        const res = await gameFetch('/motion-api/brand-kits/catalog');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { entries: BrandCatalogEntry[] };
         const found = data.entries.find(item => item.id === catalogId) ?? null;
@@ -2383,7 +2384,7 @@ function BrandKitArtifactView({
           setSavedKit(null);
         }
       } else {
-        const res = await fetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
+        const res = await gameFetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { kit: BrandKit };
         if (!cancelled) {
@@ -2454,11 +2455,11 @@ function BrandKitArtifactView({
         </div>
       ) : savedKit?.preview ? (
         <div className="om-sa-brand-showcase">
-          <ManagedMediaElement kind="video" src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`} />
+          <ManagedMediaElement kind="video" src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`)} />
         </div>
       ) : savedKit?.poster ? (
         <div className="om-sa-brand-showcase">
-          <img src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`} alt={title} />
+          <img src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`)} alt={title} />
         </div>
       ) : null}
 
@@ -2608,7 +2609,7 @@ function WorkspaceFileArtifactView({
   const previewPath = data?.previewUrl ? apiRelativePath(data.previewUrl) : null;
   const isFileContentPreview = Boolean(previewPath?.startsWith('/super-agent/file-content?'));
   const previewUrl = previewPath && (isFileContentPreview || previewPath.startsWith('/super-agent/uploads/'))
-    ? data!.previewUrl : undefined;
+    ? gameResourceUrl(data!.previewUrl!) : undefined;
   const documentRootKey = previewUrl && isFileContentPreview
     ? new URL(previewUrl, location.origin).searchParams.get('rootKey') ?? artifact.rootKey : undefined;
   const documentRootId = previewUrl?.startsWith(`${SUPER_AGENT_API}/file-content?`)
@@ -3707,8 +3708,7 @@ export function ArtifactBrowserPane({
       setCloudAddressGameSearch(null);
       setCloudGameSearchAttempt(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, [cloud]);
 
   useEffect(() => {

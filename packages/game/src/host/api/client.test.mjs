@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test } from 'node:test';
+import { build } from 'vite';
+import { resolveHost } from '../../../build/resolve-host.ts';
+
+test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
+  const root = resolve(import.meta.dirname, '../../..');
+  const dir = mkdtempSync(resolve(root, '.game-client-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = resolve(dir, 'entry.ts');
+  writeFileSync(entry, `
+    export { bindGameHost } from '../src/host/binding';
+    export { gatewayRequest } from '../../../studio/src/motion/gatewayClient';
+    export { assetRequest } from '../../../studio/src/motion/assetClient';
+    export { motionApi } from '../../../studio/src/motion/useWorkspace';
+    export { useMediaCatalog } from '../../../studio/src/motion/useMediaCatalog';
+    export { studioApiFetch, studioProjectUrl } from '../../../studio/src/utils/studioApiFetch';
+    export { readPreviewBytes } from '../../../studio/src/motion/gameAssetPreview/formats';
+    export { webPublishClient, webPublishErrorKind } from '../../../studio/src/components/webPublishClient';
+    export { gameTuningActions, gameTuningSession } from '../../../studio/src/super-agent/gameTuningStore';
+    export { resolveMotionExportPlayUrl, resolveMotionExportDownloadUrl } from '../../../studio/src/super-agent/motionExportUrls';
+  `);
+  const [bundle] = await build({
+    configFile: false, root, logLevel: 'silent',
+    plugins: [{
+      name: 'fixture:account', enforce: 'pre',
+      resolveId(id) { if (id.endsWith('/gameHostBoundary/account.ts')) return '\0fixture:account'; },
+      load(id) {
+        if (id === '\0fixture:account') return `
+          export const accountGatewayRequest = async (...args) => args;
+          export const reportAuthFailure = async () => true;
+        `;
+      },
+    }, await resolveHost()],
+    build: {
+      outDir: resolve(dir, 'dist'), lib: { entry, formats: ['es'], fileName: () => 'client.mjs' },
+      rolldownOptions: { external: ['react'] },
+    },
+  });
+  const modules = bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}));
+  assert.ok(!modules.some(id => /motion\/(useWorkspace|gatewayClient|assetClient|useMediaCatalog|gatewayCache|diagnosticRequests)\.ts$/.test(id)));
+  const ui = await import(pathToFileURL(resolve(dir, 'dist/client.mjs')));
+  const controller = new AbortController();
+  const subscribers = new Set();
+  const change = () => [...subscribers].forEach(fn => fn());
+  const pending = [];
+  const calls = [];
+  const release = ui.bindGameHost({
+    signal: controller.signal,
+    route: { current: () => new URL('https://game.invalid/studios/game') },
+    account: { subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); } },
+    api: {
+      url(service, path) {
+        assert.equal(service, 'media');
+        return new URL('/api/game' + path, 'https://game.invalid');
+      },
+      request(url, init) {
+        calls.push({ url, init });
+        if (url.endsWith('/tuning/commit')) {
+          const task = Promise.withResolvers();
+          pending.push(task);
+          return task.promise;
+        }
+        if (url.includes('web-publish')) return Promise.resolve(Response.json({ code: 'STALE' }, { status: 409 }));
+        return Promise.resolve(Response.json({ ok: true }));
+      },
+    },
+  });
+  t.after(release);
+  const clip = { kind: 'motion-export', url: '/api/exports/one/file' };
+  assert.equal(ui.resolveMotionExportPlayUrl(clip, true), '/api/game/exports/one/view');
+  assert.equal(ui.resolveMotionExportDownloadUrl(clip, true), '/api/game/exports/one/download');
+  for (const path of ['settings/account?refresh=true', 'settings/account/login', 'settings/account/cancel']) {
+    assert.deepEqual(await ui.gatewayRequest(path, 'POST', {}), [path, 'POST', {}]);
+  }
+  assert.deepEqual(calls, []);
+  await assert.rejects(ui.studioApiFetch('/__hyperframes_config'), /mapping/);
+  await assert.rejects(ui.studioApiFetch('https://other.invalid/api/games'), /mapping/);
+  await ui.studioApiFetch(ui.studioProjectUrl('/api/games/a', 'b'));
+  assert.equal(calls.at(-1).url, '/api/game/games/a?projectId=b');
+  await assert.rejects(ui.readPreviewBytes('/api/game/assets/a', controller.signal, 1), /File too large/);
+  assert.equal(calls.at(-1).init.mode, 'same-origin');
+  assert.equal(calls.at(-1).init.redirect, 'error');
+  await ui.assetRequest({ action: 'list' });
+  assert.equal(calls.at(-1).url, '/api/game/phase1/call');
+  assert.equal(JSON.parse(calls.at(-1).init.body).arguments.action, 'list');
+  await ui.motionApi('/games?limit=3', {}, 'one two');
+  assert.equal(calls.at(-1).url, '/api/game/games?limit=3&projectId=one%20two');
+  await assert.rejects(ui.webPublishClient.getStatus('game', 'a', { revision: 'one', refresh: true }),
+    error => ui.webPublishErrorKind(error) === 'conflict');
+  assert.match(calls.at(-1).url, /revision=one/);
+  const { gameTuningActions: tuning, gameTuningSession: session } = ui;
+  const old = tuning.commit('same');
+  change();
+  pending.shift().reject(new Error('old account'));
+  await old;
+  assert.equal(session('same'), null, 'late failure cannot recreate a session');
+  const previous = tuning.commit('same');
+  change();
+  const current = tuning.commit('same');
+  pending.shift().reject(new Error('previous generation'));
+  await previous;
+  assert.equal(session('same').saving, true, 'old save token is never reused');
+  assert.equal(session('same').error, undefined);
+  pending.shift().reject(new Error('current generation'));
+  await current;
+  assert.equal(session('same').error, 'current generation');
+  controller.abort();
+  assert.equal(session('same'), null);
+  assert.equal(subscribers.size, 0);
+});

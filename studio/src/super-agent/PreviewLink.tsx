@@ -1,6 +1,7 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { assetMediaUrl, parseLibraryAssetRef } from '../../../shared/asset-library';
+import { gameResourceUrl } from '../gameHostBoundary/api';
 import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { LocalPreviewFile } from '../../../shared/platform-host';
 import { getDesktopBridge } from '../utils/platformHost';
@@ -51,9 +52,9 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
   const libraryRef = (path ? parseLibraryAssetRef(path, origin) : null)
     ?? (href ? parseLibraryAssetRef(href, origin) : null);
   if (artifact?.assetId && artifact.versionId) {
-    target = { href: assetMediaUrl(artifact.assetId, artifact.versionId), file: { kind: 'library-asset', assetId: artifact.assetId, versionId: artifact.versionId } };
+    target = { href: gameResourceUrl(assetMediaUrl(artifact.assetId, artifact.versionId)), file: { kind: 'library-asset', assetId: artifact.assetId, versionId: artifact.versionId } };
   } else if (libraryRef) {
-    target = { href: assetMediaUrl(libraryRef.assetId, libraryRef.versionId), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
+    target = { href: gameResourceUrl(assetMediaUrl(libraryRef.assetId, libraryRef.versionId)), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
   } else if (isLocalPath && (chatId || rootId)) {
     const params = new URLSearchParams({ path, raw: '1' });
     const key = path.startsWith('/') || windowsDrive ? undefined : artifact?.rootKey || rootKey;

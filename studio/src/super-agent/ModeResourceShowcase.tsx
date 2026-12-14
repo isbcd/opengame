@@ -1,4 +1,5 @@
 import { useGameGallery } from '../motion/game/useGameGallery';
+import { gameFetch } from '../gameHostBoundary/api';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
@@ -1025,7 +1026,7 @@ async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment
 }
 
 async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
-  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
+  const res = await gameFetch('/motion-api/brand-kits/catalog', { signal });
   if (!res.ok) return [];
   const data = (await res.json()) as Partial<BrandCatalog> | null;
   const entries = Array.isArray(data?.entries) ? data.entries : [];
