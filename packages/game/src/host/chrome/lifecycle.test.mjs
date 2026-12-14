@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { act, Component, createElement as h, Suspense } from "react";
+import { act, Component, createElement as h, createRef, Suspense, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { bindGameHost } from "../binding.ts";
@@ -146,3 +146,26 @@ test("Toast feedback requires a stack under the supplied portal root", async (t)
   await render(null);
   assert.equal(stack.textContent, "");
 });
+
+for (const factory of [lazyWithChunkReload, preloadableLazyWithChunkReload]) {
+  test(factory.name + " forwards a handle to the loaded child and leaves an unsupported ref null", async (t) => {
+    bind(t);
+    const { render } = renderRoot(t);
+    const ref = createRef();
+    function Browser({ ref, url }) {
+      useImperativeHandle(ref, () => ({ command: () => url }), [url]);
+      return null;
+    }
+    const BrowserView = factory(async () => ({ default: Browser }));
+    const show = (view, url) => render(h(Suspense, { fallback: null }, h(view, { ref, url })));
+    await show(BrowserView, "first");
+    assert.equal(ref.current?.command(), "first");
+    await show(BrowserView, "second");
+    assert.equal(ref.current?.command(), "second");
+    await render(null);
+    assert.equal(ref.current, null);
+    const LinkOnly = factory(async () => ({ default: () => null }));
+    await show(LinkOnly, "external");
+    assert.equal(ref.current, null);
+  });
+}

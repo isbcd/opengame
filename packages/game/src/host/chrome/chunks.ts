@@ -22,21 +22,27 @@ export function preloadableLazyWithChunkReload<T extends ComponentType<any>>(imp
   // React.lazy retains rejections. Keep one attempt through Suspense retries,
   // then retire it when React commits the error or the product remounts.
   const attempts = new WeakMap<BoundGameHost, ReturnType<typeof lazy<T>>>();
-  class View extends Component<CustomComponentPropsWithRef<T>> {
+  type Props = CustomComponentPropsWithRef<T>;
+  class Attempt extends Component<{ viewProps: Props }> {
     private readonly host = getGameHost();
     componentDidCatch(error: unknown) {
       attempts.delete(this.host);
       throw error;
     }
     render() {
-      if (loaded) return createElement(loaded, this.props);
+      if (loaded) return createElement(loaded, this.props.viewProps);
       let attempt = attempts.get(this.host);
       if (!attempt) {
         attempt = lazy(preload);
         attempts.set(this.host, attempt);
       }
-      return createElement(attempt, this.props as CustomComponentPropsWithRef<T>);
+      return createElement(attempt, this.props.viewProps);
     }
+  }
+  // React 19 passes ref to function components as a prop. Keep it off the
+  // error boundary instance so only the actual view can expose a handle.
+  function View(props: Props) {
+    return createElement(Attempt, { viewProps: props });
   }
   return Object.assign(View, { preload });
 }
