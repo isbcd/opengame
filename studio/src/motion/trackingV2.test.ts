@@ -65,7 +65,7 @@ import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommu
 import { GameCommunityFeed } from './game/GameCommunityFeed';
 import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { gatewayRequest } from './gatewayClient';
@@ -1885,9 +1885,8 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
     await act(async () => {
-      writeWorkspaceHistory('/explore/community');
+      await navigateWorkspaceHistory('/explore/community');
     });
-    await act(async () => { await Promise.resolve(); });
     await flushTrackingV2();
 
     expect(observedInEffect[observedInEffect.length - 1]).toEqual({
