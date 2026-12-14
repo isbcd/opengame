@@ -1339,7 +1339,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {archives.manager}
     <Dialog.Root open={sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
-      <div className="om-app-shell" data-unified-nav={unifiedTopNav || undefined}>
+      <div
+        className="om-app-shell"
+        data-unified-nav={unifiedTopNav || undefined}
+        data-agent-landing={navSuperAgentActive && !navPage.superAgentChat ? navPage.superAgentMode ?? undefined : undefined}
+      >
         {bfBannerVisible && (!unifiedTopNav || !desktopApp) && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
