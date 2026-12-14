@@ -1128,17 +1128,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
-  const emeraldPrimary = isVideoSidebar || isDock;
-  const generate = hostedGuest ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    disabled={busy || uploadingReferences} onClick={() => void signInToGenerate()}>
-    <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(featureRule?.actionLabel ?? kind.action)}
-    {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}
-  </Button> : !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  const generateAction = hostedGuest
+    ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
+    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
+  const generateLabel = t(!hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
+  const generate = !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
-  </Button> : <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
-    <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
-    {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}
+  </Button> : isVideoSidebar ? <Button variant="primary" className="om-creation-submit-button" icon={<RemixIcon name="sparkling-fill" size={16} />} {...generateAction}>
+    {generateLabel}
+  </Button> : <Button variant="plain" className={cn('om-button om-creation-submit-button', isDock && 'om-emerald-cta')} data-primary {...generateAction}>
+    <RemixIcon name="sparkling-fill" size={isDock ? 16 : 19} />{generateLabel}
+    {!isDock && <RemixIcon name="arrow-right-line" size={18} />}
   </Button>;
 
   const renderReferenceThumbnails = () => draft.references.length > 0 && (
