@@ -143,6 +143,10 @@ export const ENV = {
   devBackendProxy: 'APP_DEV_BACKEND_PROXY',
   devVitePort: 'APP_DEV_VITE_PORT',
   devStudioBackend: 'APP_DEV_STUDIO_BACKEND',
+  devLocalBackend: 'APP_DEV_LOCAL_BACKEND',
+  remoteStudioOrigin: 'APP_REMOTE_STUDIO_ORIGIN',
+  remoteStudioCookie: 'APP_REMOTE_STUDIO_COOKIE',
+  remoteStudioToken: 'APP_REMOTE_STUDIO_TOKEN',
 } as const satisfies Record<string, string>;
 
 export type EnvKey = keyof typeof ENV;

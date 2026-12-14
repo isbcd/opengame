@@ -1,5 +1,5 @@
-import { defineConfig, mergeConfig, type Plugin } from 'vite';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defineConfig, mergeConfig, type Plugin, type ProxyOptions } from 'vite';
+import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import studioConfig from './vite.config';
 import { isReservedBackendPath } from '../shared/spa-routes.ts';
 import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
@@ -7,6 +7,8 @@ import {
   DEFAULT_CLOUD_SHELL_TAGS,
   applyRemoteAuthState,
   extractCloudShellTags,
+  expiredDevSessionCookies,
+  isLocalStudioRequest,
   hasCloudSessionCookie,
   mergeCookieHeader,
   normalizeExtraCookie,
@@ -76,8 +78,8 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
 function openmotionStudioDevBackendPlugin(): Plugin {
   let cloudProxyMode = false;
   let targetOrigin = '';
-  let runtimeCookie = process.env.APP_REMOTE_STUDIO_COOKIE?.trim() || process.env.DEV_CLOUD_COOKIE?.trim() || '';
-  let runtimeToken = process.env.APP_REMOTE_STUDIO_TOKEN?.trim() || process.env.DEV_CLOUD_TOKEN?.trim() || '';
+  let runtimeCookie = runtimeEnv.get('remoteStudioCookie') || '';
+  let runtimeToken = runtimeEnv.get('remoteStudioToken') || '';
   let cachedTags: { tags: string[]; fetchedAt: number } | null = null;
   let inflightFetch: Promise<string[]> | null = null;
 
@@ -119,19 +121,24 @@ function openmotionStudioDevBackendPlugin(): Plugin {
 
         if (cloudProxyMode && pathname === '/__dev-auth') {
           if (req.method === 'POST') {
+            if (!isLocalStudioRequest(req.headers, req.socket.localPort)) {
+              res.statusCode = 403;
+              res.end('Local Studio origin required');
+              return;
+            }
             try {
               const raw = await readRequestBody(req);
               const form = new URLSearchParams(raw);
               if (form.get('clear') === '1') {
                 runtimeCookie = '';
                 runtimeToken = '';
-                res.setHeader('Set-Cookie', 'om_session=; Path=/; Max-Age=0');
+                res.setHeader('Set-Cookie', expiredDevSessionCookies(req.headers.cookie));
               } else {
                 const nextCookie = form.get('cookie')?.trim() || '';
                 const nextToken = form.get('token')?.trim() || '';
-                if (nextCookie) runtimeCookie = nextCookie;
-                if (nextToken) runtimeToken = nextToken;
                 const normalized = normalizeExtraCookie(nextCookie);
+                runtimeCookie = normalized ?? '';
+                runtimeToken = nextToken;
                 if (normalized) {
                   const firstCookie = normalized.split(';')[0]?.trim();
                   if (firstCookie) res.setHeader('Set-Cookie', `${firstCookie}; Path=/; SameSite=Lax`);
@@ -173,23 +180,30 @@ function openmotionStudioDevBackendPlugin(): Plugin {
     },
     // Static analysis imports this file without starting a development server.
     config() {
-      const remoteOrigin = process.env.APP_REMOTE_STUDIO_ORIGIN?.trim() || '';
+      const remoteOrigin = runtimeEnv.get('remoteStudioOrigin') || '';
       if (remoteOrigin) {
         const target = parseRemoteOrigin(remoteOrigin);
         cloudProxyMode = true;
         targetOrigin = target.origin;
         void loadCloudShellTags();
 
-        const backendProxy = {
+        const backendProxy: ProxyOptions = {
           target: target.origin,
           changeOrigin: true,
           secure: true,
           ws: true,
-          configure(proxy: {
-            on(event: 'proxyReq', cb: (proxyReq: { setHeader(name: string, value: string): void }, req: IncomingMessage) => void): void;
-            on(event: 'proxyRes', cb: (proxyRes: IncomingMessage) => void): void;
-          }) {
-            proxy.on('proxyReq', (proxyReq, req) => {
+          bypass(req) {
+            if (isLocalStudioRequest(req.headers, req.socket.localPort)) return;
+            // Keep anonymous, non-browser read-only probes usable.
+            const anonymousProbe = (req.method === 'GET' || req.method === 'HEAD')
+              && !req.headers.origin && !req.headers.referer && !req.headers['sec-fetch-site']
+              && !req.headers.upgrade && !req.headers.cookie && !req.headers.authorization
+              && !runtimeToken && !runtimeCookie;
+            if (!anonymousProbe) return false;
+          },
+          configure(proxy) {
+            const prepareRequest = (proxyReq: ClientRequest, req: IncomingMessage) => {
+              if (!isLocalStudioRequest(req.headers, req.socket.localPort)) return;
               // Rewrite Origin / Referer to the target origin so cookie-authenticated writes pass
               // backend CSRF checks without weakening target environment security.
               if (req.headers.origin) {
@@ -210,7 +224,9 @@ function openmotionStudioDevBackendPlugin(): Plugin {
                 const merged = mergeCookieHeader(req.headers.cookie, runtimeCookie);
                 if (merged) proxyReq.setHeader('cookie', merged);
               }
-            });
+            };
+            proxy.on('proxyReq', prepareRequest);
+            proxy.on('proxyReqWs', prepareRequest);
             proxy.on('proxyRes', (proxyRes) => {
               const rewritten = rewriteSetCookieForLocalhost(proxyRes.headers['set-cookie']);
               if (rewritten) {

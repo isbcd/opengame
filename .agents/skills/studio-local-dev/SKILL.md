@@ -15,7 +15,7 @@ Follow this workflow whenever starting Studio locally or guiding UI edits destin
   3. Run `npm run dev` (starts Vite HMR on `http://127.0.0.1:5173/explore` proxied to the staging cloud backend with automatic cloud shell `<meta>` sync).
   4. If the user needs signed-in views or write actions, direct them to `http://127.0.0.1:5173/__dev-auth` to apply their staging `om_session` cookie or Bearer token.
 - **Full-stack backend edits (`src/` routes, services, DB migrations):**
-  - Run `docker compose -f deploy/docker-compose.services.yml up -d`, `npm run db:migrate && npm run s3:init`, and `npm run dev -- --local-backend`.
+  - Follow the host environment and backing service setup in `docs/local-studio-dev.md`, then run `npm run dev -- --local-backend`.
 - **Never** tell contributors to run legacy standalone `server.ts` when verifying cloud UI—that diverges from the deployed cloud shell.
 
 ## 2. Enforce Cloud Safety & Load Guardrails Before Editing

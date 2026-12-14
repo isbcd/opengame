@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   applyRemoteAuthState,
   extractCloudShellTags,
+  expiredDevSessionCookies,
+  isLocalStudioRequest,
   hasCloudSessionCookie,
   mergeCookieHeader,
   normalizeExtraCookie,
@@ -65,6 +67,8 @@ test('rewriteSetCookieForLocalhost strips Domain, Secure, and downgrades SameSit
 });
 
 test('cookie normalization, detection, and merging preserve browser prefs while overriding session', () => {
+  assert.equal(normalizeExtraCookie('Cookie: om_session=abc; theme=light'), 'om_session=abc; theme=light');
+  assert.equal(normalizeExtraCookie('"cOoKiE: om_session=abc"'), 'om_session=abc');
   assert.equal(normalizeExtraCookie('tok123'), 'om_session=tok123');
   assert.equal(normalizeExtraCookie('om_session=tok123'), 'om_session=tok123');
   assert.equal(hasCloudSessionCookie('theme=dark; om_session=abc'), true);
@@ -79,11 +83,31 @@ test('parseEnvFile parses local env lines with quotes and optional export', () =
     # comment
     APP_REMOTE_STUDIO_ORIGIN="https://staging.example.com"
     export APP_REMOTE_STUDIO_COOKIE='om_session=abc123'
-    REMOTE_STUDIO_PORT=5175
+    APP_DEV_VITE_PORT=5175
   `);
   assert.deepEqual(parsed, {
     APP_REMOTE_STUDIO_ORIGIN: 'https://staging.example.com',
     APP_REMOTE_STUDIO_COOKIE: 'om_session=abc123',
-    REMOTE_STUDIO_PORT: '5175',
+    APP_DEV_VITE_PORT: '5175',
   });
+});
+
+test('guest mode expires every session variant and intent while preserving preferences', () => {
+  const silent = 'om_sso_session_' + 'a'.repeat(32);
+  const names = expiredDevSessionCookies(`theme=dark; om_session=x; om_sso_session=y; ${silent}=z; om_oidc_intent=i`);
+  assert.deepEqual(names, ['om_session', 'om_oidc_intent', 'om_sso_session', silent]
+    .map(name => `${name}=; Path=/; Max-Age=0`));
+});
+
+test('Studio proxy checks request provenance against the actual loopback listener', () => {
+  const host = '127.0.0.1:5173';
+  const origin = `http://${host}`;
+  assert.equal(isLocalStudioRequest({ host, origin }, 5173), true);
+  assert.equal(isLocalStudioRequest({ host, referer: origin + '/explore' }, 5173), true);
+  assert.equal(isLocalStudioRequest({ host, 'sec-fetch-site': 'same-origin' }, 5173), true);
+  assert.equal(isLocalStudioRequest({ host }, 5173), false);
+  assert.equal(isLocalStudioRequest({ host, origin }, 5174), false);
+  assert.equal(isLocalStudioRequest({ host, origin, 'sec-fetch-site': 'cross-site' }, 5173), false);
+  assert.equal(isLocalStudioRequest({ host, origin: 'null' }, 5173), false);
+  assert.equal(isLocalStudioRequest({ host, origin, referer: 'http://example.invalid/' }, 5173), false);
 });

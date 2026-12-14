@@ -38,7 +38,15 @@ Open `http://127.0.0.1:5173/explore`:
 Use `--local-backend` only when modifying backend routes, services, or database migrations under `src/`:
 
 ```bash
-docker compose -f deploy/docker-compose.services.yml up -d
+docker compose -f deploy/docker-compose.services.yml -f deploy/docker-compose.studio-dev.yml up -d --wait postgres redis s3
+
+# Host-process settings for the default local Compose credentials and ports.
+export DATABASE_URL=postgresql://openmotion:openmotion_local_dev@127.0.0.1:5432/openmotion
+export REDIS_URL=redis://127.0.0.1:6379
+export S3_ENDPOINT=http://127.0.0.1:9000 S3_BUCKET=openmotion
+export S3_ACCESS_KEY_ID=openmotion S3_SECRET_ACCESS_KEY=openmotion_local_dev
+export MODEL_GATEWAY_MODE=mock APP_PUBLIC_ORIGIN=http://127.0.0.1:4174
+export S3_CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173
 npm run db:migrate && npm run s3:init
 npm run dev -- --local-backend
 ```

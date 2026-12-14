@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { parseEnvFile, parseRemoteOrigin } from '../studio/remoteDevProxy.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -55,11 +55,15 @@ function spawnChild(command, commandArgs, options = {}) {
     shell: process.platform === 'win32' && command.endsWith('.cmd'),
   });
   children.add(child);
+  child.once('error', error => {
+    console.error(`[dev] Failed to start ${options.name || command}:`, error.message);
+    shutdown(1);
+  });
   child.on('exit', code => {
     children.delete(child);
-    if (!shuttingDown && code !== 0) {
+    if (!shuttingDown) {
       console.error(`[dev] ${options.name || command} exited with code ${code}`);
-      shutdown(code || 1);
+      shutdown(code ?? 1);
     }
   });
   return child;
@@ -84,7 +88,7 @@ async function waitForUrl(url, timeoutMs = 45_000) {
     if (shuttingDown) return;
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (res.ok || res.status < 500) return;
+      if (res.ok && (await res.json()).status === 'ready') return;
     } catch {
       // Wait for local cloud API startup.
     }
@@ -100,12 +104,13 @@ async function main() {
   const argv = process.argv.slice(2);
   const localEnv = loadLocalEnvDefaults();
   const env = { ...localEnv, ...process.env };
+  const settings = new RuntimeEnv(env);
 
-  const localBackend = argv.includes('--local-backend') || env.APP_DEV_LOCAL_BACKEND === '1';
-  const targetArg = readArgValue(argv, '--target') ?? env.APP_REMOTE_STUDIO_ORIGIN;
-  const portRaw = readArgValue(argv, '--port') ?? env.REMOTE_STUDIO_PORT ?? String(runtimeEnv.number('devVitePort', 5173));
-  const cookieArg = readArgValue(argv, '--cookie') ?? env.APP_REMOTE_STUDIO_COOKIE ?? env.DEV_CLOUD_COOKIE;
-  const tokenArg = readArgValue(argv, '--token') ?? env.APP_REMOTE_STUDIO_TOKEN ?? env.DEV_CLOUD_TOKEN;
+  const localBackend = argv.includes('--local-backend') || settings.get('devLocalBackend') === '1';
+  const targetArg = readArgValue(argv, '--target') ?? settings.get('remoteStudioOrigin');
+  const portRaw = readArgValue(argv, '--port') ?? String(settings.number('devVitePort', 5173));
+  const cookieArg = readArgValue(argv, '--cookie') ?? settings.get('remoteStudioCookie');
+  const tokenArg = readArgValue(argv, '--token') ?? settings.get('remoteStudioToken');
 
   const port = Number.parseInt(portRaw, 10);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -126,23 +131,24 @@ async function main() {
 
   let backendOrigin;
   if (localBackend) {
-    const backendPort = runtimeEnv.number('devBackendPort', 4174);
+    const backendPort = settings.number('devBackendPort', 4174);
     backendOrigin = `http://127.0.0.1:${backendPort}`;
     console.log(`[dev] Starting local cloud backend (${backendOrigin}) with AUTH_MODE=dev…`);
     spawnChild(process.execPath, ['--experimental-strip-types', 'src/entrypoints/api.ts'], {
       name: 'cloud-api',
       env: {
-        ...localEnv,
-        ...process.env,
+        ...env,
+        BIND_HOST: '127.0.0.1',
         ...RuntimeEnv.childEnv({
           port: backendPort,
           host: '127.0.0.1',
-          publicOrigin: runtimeEnv.get('publicOrigin') || backendOrigin,
+          publicOrigin: settings.get('publicOrigin') || backendOrigin,
         }),
-        AUTH_MODE: process.env.AUTH_MODE || 'dev',
+        AUTH_MODE: env.AUTH_MODE || 'dev',
       },
     });
-    await waitForUrl(`${backendOrigin}/healthz`).catch(() => waitForUrl(`${backendOrigin}/motion-api/health`));
+    await waitForUrl(`${backendOrigin}/api/health/ready`);
+    if (shuttingDown) return;
     console.log(`[dev] Local cloud backend ready at ${backendOrigin}`);
   } else {
     if (!targetArg) {
@@ -157,7 +163,7 @@ async function main() {
           '  npm run dev -- --target=https://<your-staging-host>',
           '',
           'Option 2 — Full local cloud stack (requires Docker Postgres/Redis/S3):',
-          '  docker compose -f deploy/docker-compose.services.yml up -d',
+          '  Configure backing services and host variables as described in docs/local-studio-dev.md.',
           '  npm run dev -- --local-backend',
         ].join('\n'),
       );
@@ -177,11 +183,7 @@ async function main() {
     ['--config', 'studio/vite.dev.config.ts', '--host', '127.0.0.1', '--port', String(port)],
     {
       name: 'vite-studio',
-      env: {
-        APP_REMOTE_STUDIO_ORIGIN: backendOrigin,
-        ...(cookieArg ? { APP_REMOTE_STUDIO_COOKIE: cookieArg } : {}),
-        ...(tokenArg ? { APP_REMOTE_STUDIO_TOKEN: tokenArg } : {}),
-      },
+      env: RuntimeEnv.childEnv({ remoteStudioOrigin: backendOrigin, remoteStudioCookie: cookieArg, remoteStudioToken: tokenArg }),
     },
   );
 }

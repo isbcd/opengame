@@ -80,6 +80,30 @@ export function hasCloudSessionCookie(cookieHeader: string | undefined): boolean
   return /(?:^|;\s*)(?:om_session|om_sso_session(?:_[a-f0-9]{32})?)=[^;\s]+/i.test(cookieHeader);
 }
 
+export function expiredDevSessionCookies(cookieHeader = ''): string[] {
+  const names = new Set(['om_session', 'om_oidc_intent']);
+  for (const part of cookieHeader.split(';')) {
+    const name = part.split('=', 1)[0]!.trim();
+    if (/^om_sso_session(?:_[a-f0-9]{32})?$/.test(name)) names.add(name);
+  }
+  return [...names].map(name => `${name}=; Path=/; Max-Age=0`);
+}
+
+/** Verify provenance against this listener before forwarding a credentialed request. */
+export function isLocalStudioRequest(
+  headers: { host?: string; origin?: string; referer?: string; 'sec-fetch-site'?: string | string[] },
+  port: number | undefined,
+): boolean {
+  if (!port || !['127.0.0.1', 'localhost', '[::1]'].some(host =>
+    headers.host === (port === 80 ? host : `${host}:${port}`))) return false;
+  const local = `http://${headers.host}`;
+  const site = headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
+  if (headers.origin !== undefined && headers.origin !== local) return false;
+  if (headers.referer !== undefined && URL.parse(headers.referer)?.origin !== local) return false;
+  return Boolean(headers.origin || headers.referer || site === 'same-origin' || site === 'none');
+}
+
 /** Adjust the `<meta name="openmotion-auth">` hint when local proxy auth is active. */
 export function applyRemoteAuthState(tags: readonly string[], hasAuth: boolean): string[] {
   if (!hasAuth) return [...tags];
@@ -111,9 +135,11 @@ export function rewriteSetCookieForLocalhost(
  * and merge it on top of incoming browser cookies without discarding browser-only preferences.
  */
 export function normalizeExtraCookie(raw: string | undefined): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  return trimmed.includes('=') ? trimmed : `om_session=${trimmed}`;
+  const unquote = (s: string) => s.replace(/^(["'])(.*)\1$/, '$2').trim();
+  const value = unquote(unquote(raw?.trim() ?? '').replace(/^cookie:\s*/i, ''));
+  if (!value) return undefined;
+  if (/[\r\n]/.test(value)) throw new Error('Expected one Cookie header');
+  return value.includes('=') ? value : `om_session=${value}`;
 }
 
 export function mergeCookieHeader(
