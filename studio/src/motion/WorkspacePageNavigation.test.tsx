@@ -1688,7 +1688,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库']);
+  expect(railDestinations).toEqual(['资产库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
@@ -2594,17 +2594,20 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
-const creationBreadcrumb = () => container.querySelector<HTMLElement>('.om-sa-mode-breadcrumb');
-const returnToCreationHome = async () => {
-  const parent = creationBreadcrumb()?.querySelector('button');
-  expect(parent?.textContent).toBe('New task');
-  await act(async () => parent!.click());
+const creationBreadcrumb = () => container.querySelector('.om-sa-mode-hero .om-breadcrumb');
+const creationExit = () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero button[aria-label="Back to home"]');
+const selectedDesignModule = () => container.querySelector('.om-sa-design-deck-card[aria-pressed="true"]')?.textContent?.trim();
+
+const openNewTaskFromSidebar = async () => {
+  expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
 };
 
-it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New task after feature-menu navigation from %s without changing browser Back', async source => {
+it.each(['/motion', '/explore?medium=video', '/assets'])('preserves browser Back to %s after opening a creation mode and then New task', async source => {
   history.replaceState(null, '', source);
   await mount();
   const sourceIndex = workspaceHistoryIndex()!;
@@ -2613,16 +2616,20 @@ it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New
   await act(async () => writeWorkspaceHistory('/agent?mode=image', false, {
     page: null, settings: null, selectedAgentMode: 'image',
   }));
-  await waitForMount(() => creationBreadcrumb(), 'creation breadcrumb');
+  await waitForMount(selectedDesignModule, 'selected design module');
   expect(location.pathname + location.search).toBe('/agent?mode=image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   const modeIndex = workspaceHistoryIndex();
   expect(modeIndex).toBe(sourceIndex + 1);
 
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(modeIndex);
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(modeIndex + 1);
+  await traverse(-1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(-1);
   expect(location.pathname + location.search).toBe(source);
+  await traverse(1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(1);
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
@@ -2634,9 +2641,9 @@ it('returns home from a local audio mode without adding a history entry', async 
   const index = workspaceHistoryIndex();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Create audio');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Create audio');
+  expect(container.querySelector('.om-sa-stream[data-mode="audio"]')).not.toBeNull();
   expect(location.pathname + location.search).toBe('/agent');
-  await returnToCreationHome();
+  await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
@@ -2675,13 +2682,14 @@ it('keeps the update check running without showing the notice on creation landin
 
 it.each([
   ['image', 'Image design'],
-  ['audio', 'Create audio'],
-  ['media', 'Cinema Video'],
+  ['motion', null],
+  ['audio', null],
+  ['media', null],
   ['deck', 'Slide deck'],
   ['website', 'Prototype'],
-  ['coding', 'Coding'],
-  ['research', 'Research'],
-  ['visualization', 'Visualization'],
+  ['coding', null],
+  ['research', null],
+  ['visualization', null],
   ['document', 'Document'],
   ['design&scene=prototype', 'Prototype'],
   ['design&scene=mobile-app', 'Mobile App'],
@@ -2689,16 +2697,17 @@ it.each([
   ['design&scene=live-artifact', 'Live artifact'],
   ['design&scene=poster', 'Poster'],
   ['design&scene=webgl', 'WebGL'],
-])('returns home from a direct and refreshed %s deep link with the sidebar collapsed', async (mode, label) => {
+])('omits the hero exit and breadcrumb on a direct and refreshed %s deep link with the sidebar collapsed', async (mode, designModule) => {
   history.replaceState(null, '', `/agent?mode=${mode}`);
   localStorage.setItem('openmotion.app-sidebar.open', '0');
-  await mount();
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  await mount(1);
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  for (const revision of [0, 1]) {
+    await mount(revision);
+    expect(creationBreadcrumb()).toBeNull();
+    expect(creationExit()).toBeNull();
+    expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe(designModule ? 'design' : mode);
+    if (designModule) expect(selectedDesignModule()).toBe(designModule);
+  }
+  await openNewTaskFromSidebar();
 });
 
 it('returns home from Image design selected inside New task and reflects module changes', async () => {
@@ -2706,28 +2715,33 @@ it('returns home from Image design selected inside New task and reflects module 
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Generate image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Slide deck');
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  expect(selectedDesignModule()).toBe('Slide deck');
+  const index = workspaceHistoryIndex()!;
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(index + 1);
+  // Picking a module changes local controls. Back restores the route opened from New task.
+  await traverse(-1);
+  expect(selectedDesignModule()).toBe('Image design');
 });
 
-it('returns from the local Make a video mode via the sidebar without a breadcrumb', async () => {
+it('opens AI Video from the creation home and returns without adding a history entry', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
+  const index = workspaceHistoryIndex();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Make a video'))!.click());
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
   expect(location.pathname + location.search).toBe('/agent');
-  await click('New task');
-  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(index);
 });
 
-it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
+it.each(['New task', 'Clear mode'])('handles the unsent draft and attachment when leaving a mode via %s', async action => {
   history.replaceState(null, '', '/agent?mode=audio');
   const baseFetcher = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
@@ -2753,17 +2767,20 @@ it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and
   expect(editor().textContent).toContain('notes.txt');
   const attachedDraft = editor().textContent;
   const index = workspaceHistoryIndex();
-  if (action === 'breadcrumb') {
-    await returnToCreationHome();
+  if (action === 'New task') {
+    await openNewTaskFromSidebar();
+    expect(editor().textContent).toBe('');
+    expect(editor().querySelector('.om-sa-inline-mention')).toBeNull();
+    return;
   } else {
     await click('Clear mode');
     expect(location.pathname + location.search).toBe('/agent');
     expect(container.querySelector('.om-sa-home')).not.toBeNull();
+    expect(workspaceHistoryIndex()).toBe(index);
+    await waitForMount(() => document.activeElement === editor(), 'composer focus');
   }
-  expect(workspaceHistoryIndex()).toBe(index);
   expect(editor().textContent).toBe(attachedDraft);
   expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
-  await waitForMount(() => document.activeElement === editor(), 'composer focus');
 });
 
 it('does not put a creation breadcrumb on the Game Studio landing', async () => {
@@ -2771,6 +2788,7 @@ it('does not put a creation breadcrumb on the Game Studio landing', async () => 
   await mount();
   expect(container.querySelector('.om-sa-stream[data-mode="game"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
 });
 
 it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {

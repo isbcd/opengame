@@ -479,6 +479,12 @@ function sanitizeUserHomePath(raw?: string): string | undefined {
 }
 
 function normalizeInternalJargon(text: string, t: Translate): string {
+  const compacted = /^Compacted (\d+) messages into a concise context summary\. Your next message will continue seamlessly on a fresh thread\.$/.exec(text);
+  if (compacted) {
+    return t('Compacted {count} messages into a concise context summary. Your next message will continue seamlessly on a fresh thread.', {
+      count: Number(compacted[1]),
+    });
+  }
   const replacement = t('Game creation workflow');
   const protectedPattern = /(```[\s\S]*?```|`[^`\n]+`|!\[[^\]]*\]\((?:<[^>\n]+>|[^)\n]+)\)|\[[^\]]+\]\((?:<[^>\n]+>|[^)\n]+)\))/g;
   return text

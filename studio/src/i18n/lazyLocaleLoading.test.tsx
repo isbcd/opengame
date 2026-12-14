@@ -305,7 +305,7 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
-  it('localizes creation breadcrumbs with only Agent route namespaces loaded', async () => {
+  it('localizes creation controls and modes with only Agent route namespaces loaded', async () => {
     const agentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
     for (const locale of NON_ENGLISH_LOCALES) {
       await ensureLocaleNamespaces(locale, ['core', ...agentNamespaces]);
