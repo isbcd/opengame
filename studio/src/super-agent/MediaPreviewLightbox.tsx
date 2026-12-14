@@ -12,6 +12,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
+import { gameResourceUrl } from '../gameHostBoundary/api';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -26,7 +27,7 @@ const LIGHTBOX_ZOOM_STEP = 0.25;
 export function normalizeMediaUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
-  return trimmed.replace(/^\/api\//, '/motion-api/');
+  return gameResourceUrl(trimmed.replace(/^\/api\//, '/motion-api/')) || null;
 }
 
 export function resolveArtifactMediaUrl(artifact: SuperAgentArtifact): string | null {
