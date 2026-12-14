@@ -8,6 +8,9 @@ import type {
 
 export const SA_MOTION_REQUEST_ATTACH_EVENT = 'om:sa-motion-request-attach';
 
+// The same-origin editor exposes a slot only while its header is mounted.
+export const SA_MOTION_TOOLBAR_EVENT = 'om:sa-motion-toolbar';
+
 export type MotionClipSummary = SuperAgentMotionClipSelection;
 
 export interface MotionDomElementSummary {

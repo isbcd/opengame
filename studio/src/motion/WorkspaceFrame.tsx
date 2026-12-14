@@ -70,7 +70,6 @@ import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, us
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
-import { getSuperAgentMotionEmbedConfig } from './superAgentMotionBridge';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
@@ -177,8 +176,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const detailOnly = Boolean(page.template) && !libraryRequested;
   const connectionsOpen = libraryRequested || detailOnly;
   const hostChrome = window.parent !== window && new URLSearchParams(routerLocation.search).get('hostChrome') === '1';
-  const superAgentEmbed = getSuperAgentMotionEmbedConfig(routerLocation.search);
-  const showProjectNavigation = !hostChrome || Boolean(superAgentEmbed);
+  const showProjectNavigation = !hostChrome;
   const templatesPage = libraryRequested && !hostChrome;
   const creationLanding = !templatesPage && !settings && (
     (page.superAgent && !page.superAgentChat) || (page.specialty?.id === 'game' && !skillsOpen)
@@ -486,11 +484,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
-      if (editorActive && event.altKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleSidebar(); }
+      if (showProjectNavigation && editorActive && event.altKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleSidebar(); }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [editorActive, openSettings, toggleSidebar]);
+  }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
+  const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
@@ -810,6 +809,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     guestMode,
     startGuestSignIn,
     setSourceUpdateAnchor,
+    setSidebarTriggerHost,
     saveState: effectiveSaveState,
     registerEditor,
     beforeViewChange,
@@ -1337,7 +1337,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
-    <Dialog.Root open={sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
+    <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       <div
         className="om-app-shell"
@@ -1404,6 +1404,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 <AppCollapsedTopBar
                   {...appNavProps}
                   underTopNav={unifiedTopNav}
+                  triggerHost={showCollapsedWorkspaceBar && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
                   variant={exploreShowsHero && !unifiedTopNav ? 'overlay' : 'bar'}
                   overDarkHero={exploreShowsHero && !unifiedTopNav}
@@ -1419,7 +1420,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
         </Dialog.Popup>
       </Dialog.Portal>
-      {!narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
+      {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
       <div className="motion-workspace-content" hidden={!desktopEditorVisible} aria-hidden={!desktopEditorVisible} inert={!desktopEditorVisible}>

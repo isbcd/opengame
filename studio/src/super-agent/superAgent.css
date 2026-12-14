@@ -766,6 +766,23 @@
   box-shadow: none;
 }
 
+.om-sa-sidebar-trigger-host {
+  display: inline-flex;
+  flex: none;
+}
+
+.om-sa-sidebar-trigger-host:empty {
+  display: none;
+}
+
+/* Motion landing has no conversation header. Keep the toggle out of the page flow. */
+.om-sa-stream > .om-sa-sidebar-trigger-host {
+  position: absolute;
+  inset-block-start: var(--motion-space-8);
+  inset-inline-start: var(--motion-space-14);
+  z-index: 2;
+}
+
 .om-sa-stream-head-left {
   display: flex;
   align-items: center;
@@ -883,14 +900,8 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-sa-head-icon-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
-  color: var(--motion-strong);
-}
-
-.om-sa-head-icon-btn[data-active],
+.om-sa-head-icon-btn:hover,
 .om-sa-head-icon-btn[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
   color: var(--motion-strong);
 }
 
@@ -3597,7 +3608,7 @@
 }
 
 /* Split-pane top bar visual separation: align left chat header and right viewer bar to a shared
-   44px rail with distinct surface contrast and hairlines across the divider. */
+   44px rail. In dark mode both panes share the workspace surface. */
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-center-slot .om-sa-stream-head {
   min-height: 44px;
   background: var(--motion-bg);
@@ -3611,12 +3622,12 @@
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-tabs-bar {
   min-height: 44px;
   padding: var(--motion-space-6) var(--motion-space-10);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-bg));
   border-bottom: 1px solid var(--motion-border-subtle);
 }
 
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-toolbar {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-bg));
 }
 
 .om-sa-viewer-tabs-group {
@@ -3657,13 +3668,13 @@
 }
 
 .om-sa-viewer-tab:hover:not([data-active]) {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--design-card));
   color: var(--motion-text);
 }
 
 .om-sa-viewer-tab[data-active],
 .om-sa-viewer-tab[data-active]:hover {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-nav-hover));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
 }
@@ -3739,6 +3750,10 @@
 .om-sa-new-tab-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.om-super-agent:not([data-viewer-expanded]):has(> .om-sa-center-slot .om-sa-viewer-toggle) .om-sa-close-viewer {
+  display: none;
 }
 
 .om-sa-viewer-win-actions {
@@ -3873,6 +3888,7 @@
 }
 
 .om-sa-context-actions {
+  margin-inline-start: auto;
   gap: 4px;
 }
 
@@ -3899,7 +3915,7 @@
   padding: 0 var(--motion-space-10);
   border-radius: 999px;
   border: 0;
-  background: color-mix(in srgb, var(--motion-text) 4%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 4%, transparent), var(--design-card));
   color: var(--motion-muted);
   transition: background var(--motion-duration-fast) var(--motion-ease-out), box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
@@ -4099,35 +4115,6 @@
   padding: 0;
   width: 100%;
   height: 100%;
-}
-
-.om-sa-motion-attach-btn {
-  max-width: 220px;
-  border: 0;
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
-  color: var(--motion-text);
-}
-
-.om-sa-motion-attach-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
-  color: var(--motion-strong);
-}
-
-.om-sa-motion-attach-btn[data-has-selection='true'] {
-  background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
-  color: var(--motion-accent);
-}
-
-.om-sa-motion-attach-btn[data-has-selection='true']:hover {
-  background: color-mix(in srgb, var(--motion-accent) 20%, transparent);
-  color: var(--motion-accent);
-}
-
-.om-sa-motion-attach-btn > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .om-sa-iframe-stage[data-viewport='tablet'],
@@ -5188,10 +5175,6 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-}
-
-.om-super-agent:not([data-viewer-expanded]):has(> .om-sa-center-slot .om-sa-viewer-toggle) .om-sa-game-close-viewer {
-  display: none;
 }
 
 .om-sa-viewer:has(.om-gf-rail) {
@@ -9900,7 +9883,7 @@
 }
 
 .om-sa-deliverable-card[data-layout='hero'] {
-  background: var(--motion-panel);
+  background: var(--design-card);
   box-shadow:
     var(--motion-shadow-sm),
     inset 0 1px 0 color-mix(in srgb, var(--motion-strong) 6%, transparent);
@@ -13166,7 +13149,8 @@
 
 .om-sa-error-copy,
 .om-sa-interrupted-copy {
-  flex: 1 1 auto;
+  /* Keep the icon beside the first line when the action wraps below. */
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;

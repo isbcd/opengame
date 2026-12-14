@@ -302,30 +302,16 @@ it('shows the workspace without a separate rail on direct editor links', async (
   expect(container.querySelector('.om-home-topnav button[aria-label="账户菜单"]')).not.toBeNull();
 });
 
-it.each([false, true])('restores the workspace from the Super Agent editor toolbar (automatic open: %s)', automaticallyOpened => {
+it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
   const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);
   try {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-    const projectList = automaticallyOpened ? '&projectList=collapsed' : '';
-    history.replaceState(null, '', `/?embed=1&hostChrome=1&superAgent=1&saBridge=fixture${projectList}#project/demo`);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    history.replaceState(null, '', '/?embed=1&hostChrome=1&superAgent=1&saBridge=fixture#project/demo');
     render();
-
-    const sidebar = container.querySelector<HTMLElement>('#om-project-navigation')!;
-    const toolbarToggle = container.querySelector<HTMLElement>('.motion-project-navigation-trigger')!;
-    const close = sidebar.querySelector<HTMLButtonElement>('[aria-label="关闭项目列表"]')!;
-    expect(sidebar.hasAttribute('inert')).toBe(true);
-    expect(toolbarToggle.hidden).toBe(false);
-    const reopen = toolbarToggle.querySelector<HTMLButtonElement>('[aria-label="打开项目列表"]')!;
-    expect(reopen.getAttribute('aria-controls')).toBe(sidebar.id);
-    expect(reopen.getAttribute('aria-expanded')).toBe('false');
-
-    act(() => reopen.click());
-    expect(sidebar.hasAttribute('inert')).toBe(false);
-    expect(toolbarToggle.hidden).toBe(true);
-
-    act(() => close.click());
-    expect(sidebar.hasAttribute('inert')).toBe(true);
-    expect(toolbarToggle.hidden).toBe(false);
+    expect(container.querySelector('.motion-studio-header')).not.toBeNull();
+    expect(container.querySelector('.motion-project-navigation-trigger')).toBeNull();
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', altKey: true })); });
+    expect(document.querySelector('#om-project-navigation')).toBeNull();
   } finally {
     parent.mockRestore();
   }

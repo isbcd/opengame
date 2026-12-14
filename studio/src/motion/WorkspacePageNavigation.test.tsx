@@ -2649,6 +2649,33 @@ it('returns home from a local audio mode without adding a history entry', async 
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
+it('keeps the collapsed workspace toggle in the Motion conversation header without a second title bar', async () => {
+  const chat = {
+    id: 'motion-chat', title: 'Launch film', intent: 'video', projectKind: 'motion', engine: 'codex',
+    state: 'idle', createdAt: 1000, updatedAt: 2000, artifacts: [], approvals: [],
+    messages: [{ id: 'u1', role: 'user', text: 'Make a film', createdAt: 1000 }],
+  };
+  const baseFetcher = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+    const { pathname } = new URL(input, location.origin);
+    if (pathname.endsWith('/super-agent/chats/motion-chat')) return Response.json({ conversation: chat });
+    if (pathname.endsWith('/super-agent/chats')) return Response.json({ conversations: [chat] });
+    return baseFetcher(input, init);
+  });
+  history.replaceState(null, '', '/agent/motion-chat');
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  await mount();
+  const toggle = () => container.querySelector('.om-sa-stream-head-left button[aria-label="Open sidebar"]');
+  await waitForMount(toggle, 'inline sidebar toggle');
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+  await click('Open sidebar');
+  expect(toggle()).toBeNull();
+  expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(false);
+  await click('Collapse sidebar');
+  expect(toggle()).not.toBeNull();
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+});
+
 it('returns from a refreshed Motion landing through the sidebar without a breadcrumb', async () => {
   history.replaceState(null, '', '/agent?mode=motion');
   localStorage.setItem('openmotion.app-sidebar.open', '0');
@@ -2657,6 +2684,8 @@ it('returns from a refreshed Motion landing through the sidebar without a breadc
   await mount(1);
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+  expect(container.querySelector('.om-sa-stream > .om-sa-sidebar-trigger-host button')).not.toBeNull();
   await click('Open sidebar');
   await click('New task');
   expect(location.pathname + location.search).toBe('/agent');

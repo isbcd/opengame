@@ -2,7 +2,7 @@ import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { EditorLayoutMenu } from "./EditorLayoutMenu";
 import { StudioErrorBoundary } from '../components/StudioErrorBoundary';
 import { I18nProvider, useI18n } from "../i18n/I18n";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { TimelineHistoryButtons } from '../components/TimelineHistoryButtons';
 import { MotionHistoryPopover } from './MotionHistoryPopover';
@@ -18,6 +18,7 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
 import {
   recordPerformanceMetric,
@@ -138,11 +139,23 @@ function HistoryRestoreFeedback() {
 
 function WorkspaceHistoryActions() {
   const operation = useMotionHistoryOperation();
-  return <div className="motion-history-actions motion-header-history-actions">
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!getSuperAgentMotionEmbedConfig()) return;
+    const query = window.matchMedia('(max-width: 420px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const editActions = (
     <div className="motion-history-actions">
       <TimelineHistoryButtons canUndo={operation.busy ? false : undefined} canRedo={operation.busy ? false : undefined} />
     </div>
-    <MotionHistoryPopover />
+  );
+  return <div className="motion-history-actions motion-header-history-actions">
+    {!compact && editActions}
+    <MotionHistoryPopover actions={compact ? editActions : null} />
   </div>;
 }
 
@@ -151,7 +164,22 @@ function WorkspaceHeaderActions() {
   return <>{chrome?.projectNavigation}<WorkspaceSaveStatus /></>;
 }
 
+function attachViewerTools(slot: HTMLDivElement | null) {
+  window.frameElement?.dispatchEvent(new CustomEvent(SA_MOTION_TOOLBAR_EVENT, { detail: slot }));
+}
+
+function MotionHeaderFrame({ children }: { children: ReactNode }) {
+  if (!getSuperAgentMotionEmbedConfig()) return <>{children}</>;
+  return (
+    <div className="motion-embedded-header">
+      <div className="motion-viewer-tools" ref={attachViewerTools} />
+      {children}
+    </div>
+  );
+}
+
 export const motionEditorHost: StudioHost = {
+  HeaderFrame: MotionHeaderFrame,
   mvpEditor: true,
   headerActions: <WorkspaceHeaderActions />,
   projectLabel: <WorkspaceProject />,

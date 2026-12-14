@@ -14,6 +14,10 @@
   border-bottom: 1px solid light-dark(var(--motion-border-subtle), color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent));
 }
 
+:root[data-motion-studio]:not([data-theme='paper']) :is(.om-home-topnav, .om-home-topnav-placeholder) {
+  box-shadow: var(--motion-shadow-sm);
+}
+
 /* Pure pitch-black first-screen canvas & top bar on Explore when Year-End arcade hero is active */
 :where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])):has(.om-explore-host:not([hidden]) [data-bf-hero='true']),
 :where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])):has(.om-explore-host:not([hidden]) [data-bf-hero='true']) body {

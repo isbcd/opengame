@@ -12,17 +12,26 @@
     background-color: var(--motion-hover);
     color: var(--motion-strong);
 
-    &:hover:where(.om-app-shell[data-agent-landing="motion"] *) {
+    &:hover:where(.om-app-shell[data-agent-landing="motion"] *, .om-sa-composer .om-sa-model-trigger, .om-sa-composer .om-sa-composer-icon-btn, .motion-embedded-header .om-sa-motion-header-attach-btn, .motion-viewer-tools .motion-icon-button) {
       background-color: light-dark(var(--motion-hover), var(--motion-nav-hover));
     }
 
-    &:hover:where(.om-home-topnav-actions .motion-community-link) {
+    &:hover:where(.om-home-topnav-actions .motion-community-link, .om-sa-viewer-toggle, .om-sa-sidebar-trigger-host *, .om-sa-viewer-tabs-bar *, .om-sa-viewer-toolbar *) {
       background-color: light-dark(var(--motion-hover), var(--design-card));
+    }
+
+    /* The tab wrapper paints the whole tab, including its close affordance. */
+    &.om-sa-viewer-tab-btn {
+      background-color: light-dark(var(--motion-hover), transparent);
+    }
+
+    &:hover:where(.om-sa-viewer-tab-close, .motion-header-history-actions *, .hf-dock-side-rail *, .motion-preview-header-actions *, .motion-timeline-icon-controls *) {
+      background-color: light-dark(var(--motion-hover), var(--motion-nav-hover));
     }
   }
 
   /* Primary actions keep their semantic surface instead of a neutral wash. */
-  &:is(.hf-od-primary, .motion-button-primary):not(:disabled):not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  &:is(.hf-od-primary, .motion-button-primary, .motion-viewer-actions .om-sa-share-trigger):not(:disabled):not([aria-disabled="true"]):is(:hover, :focus-visible) {
     background-color: var(--motion-action-hover);
     color: var(--motion-on-action);
   }

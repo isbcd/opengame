@@ -105,15 +105,14 @@ vi.mock('../motion/WebBrowser', async () => {
 vi.mock('./MotionProjectArtifactView', async () => {
   const React = await import('react');
   const MotionProjectArtifactView = React.forwardRef(function MockMotionProjectArtifactView(
-    _props: any,
+    { onToolbarHostChange }: { onToolbarHostChange?: (host: HTMLDivElement | null) => void },
     ref: React.ForwardedRef<any>,
   ) {
     React.useImperativeHandle(ref, () => ({
-      attachSelection: vi.fn(),
       captureFrame: vi.fn().mockResolvedValue(undefined),
       attachConsoleErrors: vi.fn(),
     }));
-    return <div data-testid="mock-motion-view">Motion Preview</div>;
+    return <div data-testid="mock-motion-view">Motion Preview<div ref={onToolbarHostChange} /></div>;
   });
   return { MotionProjectArtifactView };
 });
@@ -508,6 +507,19 @@ it('waits for the isolated trial origin before navigating the game iframe', asyn
   expect(iframe.getAttribute('src')).toContain(previewUrl + '?');
   expect(iframe.getAttribute('src')).toContain('gameStartup=1');
   expect(iframe.getAttribute('sandbox')?.split(' ')).toContain('allow-same-origin');
+});
+
+it('mounts design tools in the viewer toolbar without a duplicate title or annotation trigger', async () => {
+  const { DesignProjectEditor } = await import('../design/DesignProjectEditor');
+  await renderViewer([{
+    id: 'design:landing', projectId: 'landing', kind: 'design-project', title: 'Landing', createdAt: 1, updatedAt: 1,
+  }]);
+  const toolbar = vi.mocked(DesignProjectEditor).mock.lastCall![0].toolbar;
+  const row = container.querySelector('.om-sa-viewer-toolbar')!;
+  expect(row.querySelector('.om-sa-address-form')).toBeNull();
+  expect(toolbar?.panel).toBe(row.querySelector('.om-sa-design-panel-slot'));
+  expect(toolbar?.actions).toBe(row.querySelector('.om-sa-design-tools-slot'));
+  expect(row.querySelector('.om-sa-annotate-btn')).toBeNull();
 });
 
 it('clears the console and disables Fix with Agent when a design preview reloads', async () => {
@@ -1329,6 +1341,30 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(endpointAfter).toBe('/cloud-api/super-agent/browser/preview-session-1/web-ref-1');
   });
 
+  it('shows the address input on web and new tabs without repeating the active Motion project name', async () => {
+    const motion: SuperAgentArtifact = {
+      id: 'motion:m1', kind: 'motion-project', projectId: 'm1', title: 'Intro Trailer', updatedAt: 1005,
+    };
+    const { selectTab } = await renderViewer([motion, WEB_REF_ARTIFACT], motion.id);
+    const address = () => container.querySelector<HTMLInputElement>('.om-sa-address-form input');
+    const expectSharedToolbar = () => {
+      const editor = container.querySelector('[data-testid="mock-motion-view"]')!;
+      expect(container.querySelector('.om-sa-viewer-toolbar')).toBeNull();
+      expect(editor.querySelector('button[aria-label="Attach selection"]')).toBeNull();
+      for (const action of ['Reload', 'Capture frame', 'Browser options']) {
+        expect(editor.querySelector(`button[aria-label="${action}"]`)).not.toBeNull();
+      }
+      expect(address()).toBeNull();
+    };
+    expectSharedToolbar();
+    await selectTab(WEB_REF_ARTIFACT.id);
+    expect(address()?.value).toBe(WEB_REF_ARTIFACT.url);
+    await selectTab(NEW_VIEWER_TAB_ID);
+    expect(address()?.value).toBe('');
+    await selectTab(motion.id);
+    expectSharedToolbar();
+  });
+
   it('exposes Motion project toolbar actions cleanly and dismisses open topbar popovers on tab switch', async () => {
     const motionArtifact: SuperAgentArtifact = {
       id: 'motion:m1',
@@ -1347,7 +1383,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(switcher.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="mock-motion-view"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="Capture frame"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Attach selection"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Attach selection"]')).toBeNull();
   });
 
   it('reloads the current page on unchanged address submit and opens a search tab for new non-URL queries', async () => {
