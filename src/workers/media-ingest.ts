@@ -2127,7 +2127,13 @@ export async function handleExportArchiveJob(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Saving the export to the library failed';
     const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
-    const isPermanent = errorCode === 'ASSET_TOO_LARGE' || errorCode === 'EXPORT_NOT_FOUND' || errorCode === 'NOT_FOUND';
+    // A Shelf storage limit rejects every queue retry the same way (OPEND-6960); the user saves again from the export
+    // once the limit changes, and that save reuses the same asset and version IDs.
+    const isPermanent =
+      errorCode === 'ASSET_TOO_LARGE' ||
+      errorCode === 'LIBRARY_STORAGE_LIMIT' ||
+      errorCode === 'EXPORT_NOT_FOUND' ||
+      errorCode === 'NOT_FOUND';
     const willRetry = !isPermanent && deps.isFinalAttempt === false;
     const now = new Date();
     try {
@@ -2166,7 +2172,7 @@ export async function handleExportArchiveJob(
     } catch {
       // Keep the original error; the queue retry or a later save request records the failure again.
     }
-    // Permanent failures cannot succeed on retry; stop BullMQ from burning the ~1h retry window.
+    // Permanent failures cannot succeed on a queue retry; stop BullMQ from burning the ~1h retry window.
     if (isPermanent) {
       throw Object.assign(new UnrecoverableError(message), {
         code: errorCode,

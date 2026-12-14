@@ -31,6 +31,7 @@ import {
 import type { Database } from '../../src/db/client.ts';
 import { assets, assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
+import { libraryStorageLimit } from '../../src/services/shelf-asset-store.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import {
   projectFiles,
@@ -4525,6 +4526,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     bytes?: Buffer;
     streamError?: Error;
     isFinalAttempt?: boolean;
+    libraryFailure?: Error;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
@@ -4551,6 +4553,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     const inserts: Array<{ table: unknown; values: Record<string, unknown> }> = [];
     const updates: Array<Record<string, unknown>> = [];
     const library = new FakeLibraryFileStore();
+    if (options.libraryFailure) library.failNextPut = options.libraryFailure;
     const db = createFakeDb({
       selectQueue: [[options.archiveRow ?? { state: 'queued', resultJson: null }], exportRow ? [exportRow] : []],
       onInsert: (table, values) => {
@@ -4687,6 +4690,44 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
       } finally {
         await rm(ctx.tmpRoot, { recursive: true, force: true });
       }
+    }
+  });
+
+  it('stops queue retries when Shelf refuses the save under its storage limit, and a later save writes one version (OPEND-6960)', async () => {
+    const refused = await runArchive({ libraryFailure: libraryStorageLimit(), isFinalAttempt: false });
+    try {
+      await assert.rejects(() => refused.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' &&
+        (err as { code?: string }).code === 'LIBRARY_STORAGE_LIMIT' && (err as { status?: number }).status === 413
+      ));
+      const failed = refused.updates.at(-1);
+      assert.deepEqual(
+        [failed?.state, failed?.errorCode, failed?.failureStage],
+        ['failed', 'LIBRARY_STORAGE_LIMIT', 'export_archive'],
+        'the save is reported as failed at once instead of waiting through the retry window',
+      );
+      assert.ok(failed?.terminalAt instanceof Date);
+      assert.equal(refused.inserts.length, 0, 'no asset or version is recorded for the refused write');
+      assert.equal(refused.library.files.size, 0);
+      await assert.rejects(() => access(path.join(refused.tmpRoot, `om-ingest-${ARCHIVE_JOB}`)));
+
+      // Once the limit no longer applies, saving again writes the IDs the refused save would have used, so repeated
+      // saves of the export record one version.
+      const first = await runArchive({});
+      const second = await runArchive({});
+      try {
+        const saved = await first.run();
+        assert.deepEqual(refused.library.trace, [`put:${saved.assetId}/${saved.versionId}`]);
+        const again = await second.run();
+        assert.deepEqual([again.assetId, again.versionId], [saved.assetId, saved.versionId]);
+        assert.equal(first.inserts.filter((entry) => entry.table === assetVersions).length, 1);
+        assert.equal(first.library.files.size, 1);
+      } finally {
+        await rm(first.tmpRoot, { recursive: true, force: true });
+        await rm(second.tmpRoot, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(refused.tmpRoot, { recursive: true, force: true });
     }
   });
 
