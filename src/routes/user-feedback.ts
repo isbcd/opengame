@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
 import { parseCookies, readBrowserSessionToken } from '../auth/session.ts';
 import type { AuthStore } from '../auth/store.ts';
@@ -53,6 +54,7 @@ export function createFeedbackStore(db: Database) {
 
 export function createUserFeedbackRoutes(deps: {
   authenticate: MiddlewareHandler<AuthEnv>;
+  amrIdentity?: Pick<AmrIdentityClient, 'lookupBillingPlanTier'>;
   authStore: Pick<AuthStore, 'findUserById'>;
   trustProxyHops: number;
   limiter: Pick<WindowedRateLimiter, 'allow'>;
@@ -86,7 +88,13 @@ export function createUserFeedbackRoutes(deps: {
     try {
       const user = auth ? await deps.authStore.findUserById(auth.userId) : null;
       if (auth && !user) return c.json({ code: 'UNAUTHORIZED' }, 401);
-      const userId = auth?.appUserId ?? user?.appUserId ?? auth?.userId ?? null;
+      const appUserId = auth?.appUserId ?? user?.appUserId;
+      const userId = appUserId ?? auth?.userId ?? null;
+      // OIDC users may have no local tier. Resolve the same billing snapshot as
+      // desktop handoff. A transient billing outage must not discard feedback.
+      const tier = appUserId && deps.amrIdentity
+        ? await deps.amrIdentity.lookupBillingPlanTier(appUserId).catch(() => 'unknown')
+        : 'unknown';
       const { requestId, message, source, sourceDetail, contact, context } = parsed.data;
       const optOut = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1';
       // Standalone Studio's analytics ID is the installation, while cloud v2
@@ -103,7 +111,7 @@ export function createUserFeedbackRoutes(deps: {
         requestHash: createHash('sha256').update(JSON.stringify(payload)).digest('hex'),
         userEmail: user?.email ?? auth?.email ?? null,
         userName: user?.displayName ?? auth?.displayName ?? null,
-        plan: user?.planTier ?? null,
+        plan: tier === 'unknown' ? user?.planTier ?? null : tier,
       }));
       if (!saved) return c.json({ code: 'IDEMPOTENCY_CONFLICT' }, 409);
       return c.json({ feedbackId: saved.feedbackId }, saved.created ? 201 : 200);

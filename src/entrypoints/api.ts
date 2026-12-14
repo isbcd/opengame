@@ -5243,6 +5243,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/user-feedback', createUserFeedbackRoutes({
     authenticate: authMiddleware,
     authStore,
+    amrIdentity,
     limiter: requestRateLimiter,
     trustProxyHops: config.TRUST_PROXY_HOPS,
     save: createFeedbackStore(db),
