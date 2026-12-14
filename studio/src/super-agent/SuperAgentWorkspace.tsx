@@ -3925,7 +3925,13 @@ export function SuperAgentWorkspace({
         'feedback',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Failed to compact conversation'), 'error', 'feedback');
+      const message = err instanceof Error ? err.message : '';
+      const reason = message === 'Cannot compact while the Agent is running'
+        ? t('Wait for the current run to finish before compacting.')
+        : message === 'No conversation history to compact yet'
+          ? t('No conversation history to compact yet')
+          : t('Failed to compact conversation');
+      showToast(reason, 'error', 'feedback');
     }
   }, [activeChat, applyChatSnapshot, showToast, t]);
 
@@ -4034,9 +4040,16 @@ export function SuperAgentWorkspace({
       });
       setFeedbackOpen(false);
       setFeedbackNote('');
-      showToast(t('Feedback saved with session diagnostics.'), 'info', 'feedback');
+      showToast(
+        activeChat && feedbackIncludeLogs ? t('Feedback saved with session diagnostics.') : t('Feedback saved.'),
+        'info',
+        'feedback',
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Failed to submit feedback'), 'error', 'feedback');
+      const reason = err instanceof Error && err.message === 'Feedback note is too long'
+        ? t('Feedback must be at most 8,000 characters.')
+        : t('Failed to submit feedback');
+      showToast(reason, 'error', 'feedback');
     } finally {
       setFeedbackSubmitting(false);
     }

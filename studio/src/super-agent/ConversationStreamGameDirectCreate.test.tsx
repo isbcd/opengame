@@ -156,7 +156,14 @@ it('uses the composer model picker on the Game Studio landing and keeps a way to
   renderStream([], true);
   await flush();
   expect(container!.querySelector('.om-sa-stream-head')).toBeNull();
-  expect(container!.querySelector('.om-sa-composer .om-sa-model-trigger')).toBeTruthy();
+  const picker = container!.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger[data-compact]')!;
+  expect(picker.querySelector('.om-sa-status-dot')).toBeTruthy();
+  expect(picker.getAttribute('aria-label')).toContain('GPT-5');
+  const actions = container!.querySelectorAll('.om-sa-composer-send button');
+  expect(actions[0]).toBe(picker);
+  expect(actions[1].classList.contains('om-sa-settings-trigger')).toBe(true);
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
+  expect(container!.querySelector('.om-sa-composer-top-bar')).toBeTruthy();
 
   renderStream();
   await flush();
@@ -284,6 +291,25 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
 
   await act(async () => { harness.releaseSend(); });
   await flush();
+});
+
+it('places random inspiration after the Game Studio examples and fills the draft without sending', async () => {
+  const harness = renderStream();
+  await flush();
+  const row = container!.querySelector('.om-sa-prompt-starters')!;
+  const inspiration = row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!;
+  expect(row.lastElementChild).toBe(inspiration);
+  expect(inspiration.previousElementSibling?.classList.contains('om-sa-prompt-starter-card')).toBe(true);
+  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
+  const editor = container!.querySelector('.om-sa-composer-editor')!;
+  await act(async () => inspiration.click());
+  const first = editor.textContent;
+  expect(first?.trim()).toBeTruthy();
+  await act(async () => inspiration.click());
+  expect(editor.textContent?.trim()).toBeTruthy();
+  expect(editor.textContent).not.toBe(first);
+  expect(harness.sends).toHaveLength(0);
 });
 
 it('places random inspiration after Motion cards and replaces the selected suggestion without sending', async () => {

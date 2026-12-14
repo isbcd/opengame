@@ -154,6 +154,7 @@ import {
   buildModeContextTags,
   buildModeHiddenDirective,
   DEFAULT_MODE_COMPOSER_OPTIONS,
+  designReferenceUrl,
   designScenarioOptionsPatch,
   formatModePromptPrefix,
   getModeComposerPlaceholder,
@@ -1095,6 +1096,7 @@ export function ConversationStream({
     else focusEditor();
   }, [focusEditor]);
   const composerShellRef = useRef<HTMLDivElement>(null);
+  const attachmentTriggerRef = useRef<HTMLButtonElement>(null);
   const getGameRemixPrompt = useCallback((game: GameCard) => (
     t('Make a game based on {title}.', { title: localizedGameTitle(game, locale) })
   ), [locale, t]);
@@ -1407,14 +1409,15 @@ export function ConversationStream({
   const showHostHandoff = !cloud && Boolean(hostAppLabel(launchHostAgent))
     && (activeMode ? activeMode.id === 'game' : !chat?.messages.length || chat.intent === 'game')
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
-  const hasDraft = Boolean(text.trim()) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
+  const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
+  const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = cloudGuest && !editingQueuedId;
   const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id]);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   async function startSignInToSend() {
@@ -1456,7 +1459,7 @@ export function ConversationStream({
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate);
+    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
@@ -2554,7 +2557,7 @@ export function ConversationStream({
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
       const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
-        || annotationSummary || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
+        || annotationSummary || cloneUrl || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
         || snap.mentions.map(item => `@${item.title}`).join(' ');
       const bodySegments = outgoingSegments && communityRemix
         ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${communityRemix}` }]
@@ -3022,7 +3025,8 @@ export function ConversationStream({
   const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !pendingSubmission && !isExternalHandoffReady;
   const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady;
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
-  const integratedComposer = designIntegratedComposer || motionIntegratedComposer;
+  const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
+  const compactAgentPicker = integratedComposer || isGameStudioRoute;
   // Inside a Game Studio conversation the composer stays plain (attach, agent, send): the game's options
   // were picked on the landing page and still travel with each message.
   const gameConversation = activeMode?.id === 'game' && !gameHeroOnScreen;
@@ -3051,7 +3055,7 @@ export function ConversationStream({
         onOpenModelSettings={openTopBarModelSettings}
       />
   ) : null;
-  const designHeaderBar = designIntegratedComposer ? (
+  const designHeaderBar = designIntegratedComposer && !hasModeLanding ? (
     <ModeComposerTopBar
       active={active}
       modeId="design"
@@ -3082,7 +3086,7 @@ export function ConversationStream({
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
       selection={selection}
-      compact={integratedComposer}
+      compact={compactAgentPicker}
       activeAgent={activeAgent}
       activeRuntime={activeRuntime}
       runtimes={runtimes}
@@ -3463,7 +3467,6 @@ export function ConversationStream({
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
               onStartMotionScenario={onStartMotionScenario}
-              onClose={exitActiveMode}
             />
           ) : (
             <CreationHome
@@ -3777,7 +3780,7 @@ export function ConversationStream({
           </div>
         )}
 
-        {activeMode?.id !== 'game' && !integratedComposer && modeTopBar}
+        {!integratedComposer && modeTopBar}
 
         <div
           ref={composerShellRef}
@@ -4015,7 +4018,7 @@ export function ConversationStream({
             ref={mentionMenuRef}
             open={mentionMenuOpen && !hasPendingApproval}
             source={mentionMenuSource}
-            anchorRef={composerShellRef}
+            anchorRef={mentionMenuSource === 'design-attachments' ? attachmentTriggerRef : composerShellRef}
             query={mentionQuery}
             category={mentionCategory}
             currentChatId={chat?.id}
@@ -4154,6 +4157,7 @@ export function ConversationStream({
               <IconButton
                 variant="plain"
                 className="om-sa-composer-icon-btn"
+                ref={attachmentTriggerRef}
                 data-mention-trigger="plus"
                 data-active={mentionMenuOpen || undefined}
                 aria-label={t('Attach workspace resources')}
@@ -4163,7 +4167,7 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
-                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : 'plus');
+                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : designIntegratedComposer ? 'design-attachments' : 'plus');
                     setMentionQuery('');
                     setMentionCategory('all');
                     setMentionMenuOpen(true);
@@ -4211,12 +4215,12 @@ export function ConversationStream({
                 />
               )}
 
-              {!integratedComposer && agentModelPicker}
+              {!compactAgentPicker && agentModelPicker}
               {designFooterControls}
             </div>
 
-            <div className="om-sa-composer-send">
-              {integratedComposer && agentModelPicker}
+            <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
+              {compactAgentPicker && agentModelPicker}
               <Popover
                 open={approvalMenuOpen}
                 onOpenChange={setApprovalMenuOpen}
@@ -4334,7 +4338,7 @@ export function ConversationStream({
                 )}
               </PromptStarterCard>
             ))}
-            {motionIntegratedComposer && randomInspiration}
+            {integratedComposer && randomInspiration}
           </div>
         )}
       </div>, composerHost)}

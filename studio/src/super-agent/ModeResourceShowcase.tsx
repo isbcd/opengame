@@ -6,19 +6,14 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
-import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import {
-  designRoutes,
   designScenarios,
   isDesignScenario,
-  type DesignSkillSummary,
-  type DesignTemplateSummary,
 } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
-import type { Modality } from '../../../shared/gateway';
 import type { SuperAgentDesignModuleId, SuperAgentModeId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -143,6 +138,8 @@ import {
 } from './ModeComposerControls';
 import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
 import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
+import { designSkillToAttachment, loadPublicDesignTemplates } from './composerCatalog';
+import { PAGE_BATCH_SIZE, useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
 
@@ -618,8 +615,6 @@ export function findSuperAgentMode(id: string | null): SuperAgentModeSpec | null
   return id ? SUPER_AGENT_MODES.find(item => item.id === id) ?? null : null;
 }
 
-const PAGE_BATCH_SIZE = 24;
-
 type CuratedShowcaseCard = {
   id: string;
   title: string;
@@ -988,177 +983,6 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
 
 type GameSort = 'relevance' | 'plays' | 'newest';
 
-type ResourceListState =
-  | { status: 'loading' | 'error' }
-  | { status: 'ready'; items: SuperAgentResourceAttachment[]; total: number; nextOffset: number | null; pageError?: boolean };
-
-const loadingResources: ResourceListState = { status: 'loading' };
-
-function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
-  return {
-    id: tpl.id,
-    kind: 'design-template',
-    title: tpl.title,
-    subtitle: `${tpl.scenario} · ${tpl.category}`,
-    scenario: tpl.scenario,
-    previewUrl: tpl.previewUrl,
-    tags: tpl.tags,
-  };
-}
-
-function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceAttachment {
-  return {
-    id: skill.id,
-    kind: 'design-skill',
-    title: skill.title,
-    subtitle: skill.description,
-    previewUrl: designRoutes.catalogSkillCover(skill.id),
-    scenario: skill.scenario ?? undefined,
-    tags: skill.category ? [skill.category] : undefined,
-  };
-}
-
-function brandCatalogEntryToAttachment(entry: BrandCatalog['entries'][number]): SuperAgentResourceAttachment {
-  return {
-    id: `catalog:${entry.id}`,
-    kind: 'brand-kit',
-    title: entry.name,
-    subtitle: `${entry.category} · Official Brand Kit`,
-    previewUrl: brandCatalogFile(entry.id, 'style-cover.svg'),
-    swatches: entry.sample?.colors?.slice(0, 5) ?? entry.colors?.slice(0, 5),
-    tags: entry.tags,
-  };
-}
-
-async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
-  const out: SuperAgentResourceAttachment[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 10; page += 1) {
-    const res = await designClient.listTemplates({ limit: 200, cursor });
-    out.push(...res.items.map(designTemplateToAttachment));
-    if (!res.nextCursor) break;
-    cursor = res.nextCursor;
-  }
-  return out;
-}
-
-async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
-  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
-  if (!res.ok) return [];
-  const data = (await res.json()) as Partial<BrandCatalog> | null;
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
-  return entries.map(brandCatalogEntryToAttachment);
-}
-
-function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, modality?: Modality, query = '') {
-  const key = JSON.stringify([kind, modality, query]);
-  const cloudGuest = useIsKnownCloudGuest();
-  // The shell keeps this workspace mounted, so a guest that signs in (or a user who signs out
-  // in place) only re-reads these private lists when the account epoch or workspace owner changes.
-  const accountEpoch = useCloudAccountEpoch();
-  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
-  const initial: { key: string; state: ResourceListState; offset: number; attempt: number } = {
-    key, state: loadingResources, offset: 0, attempt: 0,
-  };
-  const [request, setRequest] = useState(initial);
-  const { state, offset, attempt } = request.key === key ? request : initial;
-  if (request.key !== key) setRequest(initial);
-  const loadingMore = state.status === 'ready' && offset > 0 && state.nextOffset === offset && !state.pageError;
-
-  useEffect(() => {
-    if (!enabled) return;
-    // A confirmed guest owns no private workspace assets or personal brand kits: return empty assets
-    // without touching `/resources`, and load only the public official Brand Kit catalog when needed.
-    if (cloudGuest) {
-      if (kind !== 'brand-kit') {
-        setRequest(previous => previous.key !== key ? previous : {
-          ...previous,
-          offset: 0,
-          state: { status: 'ready', items: [], total: 0, nextOffset: null },
-        });
-        return;
-      }
-      setRequest(previous => previous.key !== key ? previous : {
-        ...previous,
-        offset: 0,
-        state: loadingResources,
-      });
-      const controller = new AbortController();
-      void loadPublicBrandKits(controller.signal)
-        .then(items => {
-          if (controller.signal.aborted) return;
-          setRequest(previous => previous.key !== key ? previous : {
-            ...previous,
-            offset: 0,
-            state: { status: 'ready', items, total: items.length, nextOffset: null },
-          });
-        })
-        .catch(() => {
-          if (controller.signal.aborted) return;
-          setRequest(previous => previous.key !== key ? previous : {
-            ...previous,
-            offset: 0,
-            state: { status: 'ready', items: [], total: 0, nextOffset: null },
-          });
-        });
-      return () => controller.abort();
-    }
-    const controller = new AbortController();
-    const load = () => {
-      void fetchWorkspaceResources({
-        kind, modality, query, offset, limit: kind === 'asset' ? PAGE_BATCH_SIZE : 1000, signal: controller.signal,
-      }).then(({ items, assetPage }) => {
-        if (!Array.isArray(items) || (kind === 'asset' && !assetPage)) throw new Error('Invalid workspace resource list');
-        if (controller.signal.aborted) return;
-        setRequest(previous => {
-          if (previous.key !== key) return previous;
-          const prior = offset && previous.state.status === 'ready' ? previous.state.items : [];
-          const merged = offset ? [...new Map([...prior, ...items].map(item => [item.id, item])).values()] : items;
-          return { ...previous, state: {
-            status: 'ready',
-            items: merged,
-            total: assetPage?.total ?? items.length,
-            nextOffset: assetPage?.nextOffset ?? null,
-          } };
-        });
-      }).catch((error: unknown) => {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setRequest(previous => previous.key !== key ? previous : {
-          ...previous,
-          state: offset && previous.state.status === 'ready'
-            ? { ...previous.state, pageError: true }
-            : { status: 'error' },
-        });
-      });
-    };
-    const timer = query && offset === 0 ? setTimeout(load, 160) : undefined;
-    if (timer === undefined) load();
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch, cacheOwner]);
-
-  const loadMore = useCallback(() => {
-    if (state.status !== 'ready' || state.nextOffset === null || loadingMore) return;
-    const nextOffset = state.nextOffset;
-    if (state.pageError) {
-      setRequest(previous => ({ ...previous, state: { ...state, pageError: false }, attempt: previous.attempt + 1 }));
-      return;
-    }
-    setRequest(previous => ({ ...previous, offset: nextOffset }));
-  }, [loadingMore, state]);
-
-  return {
-    state,
-    loadingMore,
-    loadMore,
-    retry: () => {
-      setRequest(previous => ({ ...previous, state: loadingResources, offset: 0, attempt: previous.attempt + 1 }));
-    },
-  };
-}
-
 function filterByShowcaseQuery(items: SuperAgentResourceAttachment[], query: string) {
   if (!query) return items;
   return items.filter(item =>
@@ -1447,7 +1271,6 @@ export function ModeResourceShowcase({
   onOpenMotionEditor,
   motionEditorDisabled = false,
   onStartMotionScenario,
-  onClose,
 }: {
   active?: boolean;
   browseGameTemplates?: boolean;
@@ -1477,7 +1300,6 @@ export function ModeResourceShowcase({
   onOpenMotionEditor?: () => void;
   motionEditorDisabled?: boolean;
   onStartMotionScenario?: () => void;
-  onClose: () => void;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -1782,12 +1604,12 @@ export function ModeResourceShowcase({
     }
   }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
-  const brandKitList = useShowcaseResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
+  const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
   const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
     ? designQuery.trim().toLocaleLowerCase()
     : '';
   const assetModality = mode.id === 'audio' ? 'audio' : isPureVideoView ? 'video' : 'image';
-  const assetList = useShowcaseResourceList('asset', active && filters.some(filter => filter.id === 'asset'), assetModality, resourceQuery);
+  const assetList = useWorkspaceResourceList('asset', active && filters.some(filter => filter.id === 'asset'), assetModality, resourceQuery);
   const brandKits = useMemo(() => brandKitList.state.status === 'ready'
     ? filterByShowcaseQuery(brandKitList.state.items, resourceQuery)
     : null, [brandKitList.state, resourceQuery]);
@@ -2582,18 +2404,6 @@ export function ModeResourceShowcase({
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && (
-          <div className="absolute inset-e-0 top-0">
-            <IconButton
-              type="button"
-              variant="ghost"
-              aria-label={t('Back to home')}
-              title={t('Back to home')}
-              onClick={onClose}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
-          </div>
-        )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>
             {onChangeModeOptions && (
@@ -2939,22 +2749,23 @@ export function ModeResourceShowcase({
                   />
                 )}
               </span>
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-showcase-more"
-                onClick={() => onOpenAllResources(
-                  activeFilter === 'brand-kit' ? 'brand-kit'
-                    : activeFilter === 'asset' ? 'asset'
-                    : activeFilter === 'skills' || activeFilter === 'design-skill' ? 'skills'
-                    : activeFilter === 'my-designs' ? 'projects'
-                    : modeOptions?.designFormat === 'image' ? 'asset'
-                    : mode.pickerCategory,
-                )}
-              >
-                <span>{t('View all')}</span>
-                <RemixIcon name="arrow-right-up-line" size={13} />
-              </Button>
+              {mode.id !== 'design' && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-showcase-more"
+                  onClick={() => onOpenAllResources(
+                    activeFilter === 'brand-kit' ? 'brand-kit'
+                      : activeFilter === 'asset' ? 'asset'
+                      : activeFilter === 'skills' || activeFilter === 'design-skill' ? 'skills'
+                      : activeFilter === 'my-designs' ? 'projects'
+                      : mode.pickerCategory,
+                  )}
+                >
+                  <span>{t('View all')}</span>
+                  <RemixIcon name="arrow-right-up-line" size={13} />
+                </Button>
+              )}
             </div>
           ) : showGameCards ? (
             <div className="om-sa-game-bar-controls">
@@ -3015,7 +2826,7 @@ export function ModeResourceShowcase({
                 </div>
               )}
             </div>
-          ) : (
+          ) : !isImageMode && (
             <Button
               variant="plain"
               type="button"

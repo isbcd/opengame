@@ -10,8 +10,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
-import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { designRoutes } from '../../../shared/design-project';
 import {
   formatAttachmentBytes,
@@ -25,21 +23,21 @@ import { designClient } from '../design/designClient';
 import { ensureLocaleLoaded, translate, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { listAssetsCached } from '../motion/assetClient';
-import { readCachedCoveredTemplates } from '../motion/useCoveredTemplates';
+import { assetAttachments, designTemplateToAttachment, loadCloudMotionTemplatesForMention, motionTemplateToAttachment } from './composerCatalog';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import {
-  ResourceThumbImage,
+  ResourceThumbnail,
   resourceDisplaySubtitle,
   resourceDisplayTitle,
-  resourceIcon,
-  resourceImagePreviewUrl,
   resourceKey,
   resourceKindLabel,
   type ResourceCategoryTab,
 } from './ResourcePickerDialog';
 import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superAgentClient';
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
+import type { ComposerSubmenuKind } from './useComposerResources';
+import { ComposerSubmenu } from './ComposerSubmenu';
 
 export type MentionMenuCategory =
   | 'all'
@@ -76,7 +74,7 @@ export function mapResourceTabToMentionCategory(tab: ResourceCategoryTab): Menti
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
 type AttachmentView = 'attachments' | 'workspace';
-export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | AttachmentView;
+export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | 'design-attachments' | AttachmentView;
 
 export type ComposerMentionMenuHandle = {
   move: (delta: -1 | 1) => void;
@@ -85,11 +83,17 @@ export type ComposerMentionMenuHandle = {
 
 type MenuActionEntry = {
   entryType: 'action';
-  id: 'upload-files' | 'upload-folder' | 'browse-workspace';
+  id: 'upload-files' | 'upload-folder' | 'browse-workspace' | ComposerSubmenuKind;
   label: string;
   subtitle?: string;
   icon: string;
 };
+
+function submenuFor(entry?: MenuEntry): ComposerSubmenuKind | null {
+  if (entry?.entryType !== 'action') return null;
+  const { id } = entry;
+  return id === 'upload-files' || id === 'upload-folder' || id === 'browse-workspace' ? null : id;
+}
 
 type MenuCommandEntry = {
   entryType: 'command';
@@ -239,17 +243,6 @@ function interleaveByKind(items: SuperAgentResourceAttachment[]): SuperAgentReso
   return out;
 }
 
-async function loadCloudMotionTemplatesForMention(locale: string, searchQuery: string): Promise<GalleryTemplate[]> {
-  if (!searchQuery) {
-    const cached = readCachedCoveredTemplates(locale);
-    if (cached?.items?.length) return cached.items;
-  }
-  const query = new URLSearchParams({ category: 'all', covered: 'true', limit: '60', offset: '0', locale });
-  if (searchQuery) query.set('query', searchQuery);
-  const page = await motionApi<TemplatePage>(`/template-catalog?${query}`);
-  return Array.isArray(page?.items) ? page.items : [];
-}
-
 async function enrichCloudMentionCatalog(
   base: SuperAgentResourceCatalog | null,
   options: { category: MentionMenuCategory; query: string; locale: string },
@@ -317,46 +310,15 @@ async function enrichCloudMentionCatalog(
   }
 
   if (assetsRes.status === 'fulfilled' && assetsRes.value?.assets) {
-    for (const asset of assetsRes.value.assets) {
-      if (!asset.currentVersionId) continue;
-      const current = assetVersion(asset);
-      pushUnique({
-        id: asset.id,
-        kind: 'asset',
-        title: asset.name,
-        subtitle: current?.model || current?.source || asset.modality,
-        modality: asset.modality,
-        versionId: asset.currentVersionId,
-        previewUrl: assetMediaUrl(asset.id, asset.currentVersionId),
-      });
-    }
+    assetAttachments(assetsRes.value.assets).forEach(pushUnique);
   }
 
   if (motionTemplatesRes.status === 'fulfilled' && motionTemplatesRes.value) {
-    for (const tpl of motionTemplatesRes.value) {
-      pushUnique({
-        id: tpl.id,
-        kind: 'motion-template',
-        title: tpl.title,
-        subtitle: tpl.subtitle || tpl.collection,
-        previewUrl: tpl.posterUrl,
-        tags: tpl.tags,
-      });
-    }
+    motionTemplatesRes.value.map(motionTemplateToAttachment).forEach(pushUnique);
   }
 
   if (designTemplatesRes.status === 'fulfilled' && designTemplatesRes.value?.items) {
-    for (const tpl of designTemplatesRes.value.items) {
-      pushUnique({
-        id: tpl.id,
-        kind: 'design-template',
-        title: tpl.title,
-        subtitle: `${tpl.scenario} · ${tpl.category}`,
-        scenario: tpl.scenario,
-        previewUrl: tpl.previewUrl,
-        tags: tpl.tags,
-      });
-    }
+    designTemplatesRes.value.items.map(designTemplateToAttachment).forEach(pushUnique);
   }
 
   const baseCounts = base?.counts ?? {
@@ -436,7 +398,9 @@ export const ComposerMentionMenu = forwardRef<
   ref,
 ) {
   const { t, locale } = useI18n();
-  const isAttachmentMenu = source === 'attachments';
+  const isDesignMenu = source === 'design-attachments';
+  const isAttachmentMenu = source === 'attachments' || isDesignMenu;
+  const [submenu, setSubmenu] = useState<ComposerSubmenuKind | null>(null);
   const showsSearch = source === 'plus' || source === 'workspace';
   const browsesResources = open && !isAttachmentMenu && source !== 'slash';
   const rootRef = useRef<HTMLDivElement>(null);
@@ -569,6 +533,17 @@ export const ComposerMentionMenu = forwardRef<
 
   const sections = useMemo<MenuSection[]>(() => {
     if (!open) return [];
+    if (isDesignMenu) {
+      const entries: MenuActionEntry[] = [
+        { entryType: 'action', id: 'upload-files', label: t('Local upload'), icon: 'file-add-line' },
+        { entryType: 'action', id: 'asset', label: t('From asset library'), icon: 'image-line' },
+        { entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' },
+        { entryType: 'action', id: 'projects', label: t('Reference other projects'), icon: 'folder-line' },
+        { entryType: 'action', id: 'skills', label: t('Skills & Workflows'), icon: 'sparkling-line' },
+        { entryType: 'action', id: 'templates', label: t('Templates'), icon: 'layout-grid-line' },
+      ];
+      return [{ id: 'design-attachments', title: '', topScore: -1, entries }];
+    }
     if (isAttachmentMenu) {
       return [{
         id: 'add',
@@ -800,7 +775,7 @@ export const ComposerMentionMenu = forwardRef<
     }
 
     return built;
-  }, [open, source, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
+  }, [open, source, isDesignMenu, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
 
   const flatEntries = useMemo(
     () => sections.flatMap(sec => sec.entries),
@@ -809,6 +784,7 @@ export const ComposerMentionMenu = forwardRef<
 
   useEffect(() => {
     setActiveIndex(0);
+    setSubmenu(null);
   }, [open, source, query, category]);
 
   useEffect(() => {
@@ -860,7 +836,8 @@ export const ComposerMentionMenu = forwardRef<
       if (entry.entryType === 'action') {
         if (entry.id === 'upload-files') onUploadFiles();
         else if (entry.id === 'upload-folder') onUploadFolder();
-        else onAttachmentViewChange?.('workspace');
+        else if (entry.id === 'browse-workspace') onAttachmentViewChange?.('workspace');
+        else setSubmenu(entry.id);
         return true;
       }
       if (entry.entryType === 'command') {
@@ -901,10 +878,16 @@ export const ComposerMentionMenu = forwardRef<
   const handlePopupKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (isDesignMenu && event.key === 'ArrowRight') {
+        event.preventDefault();
+        setSubmenu(submenuFor(flatEntries[activeIndex]));
+        return;
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onClose(true);
+        if (submenu) setSubmenu(null);
+        else onClose(true);
         return;
       }
       if (event.key === 'ArrowDown') {
@@ -932,7 +915,7 @@ export const ComposerMentionMenu = forwardRef<
         confirmActive();
       }
     },
-    [flatEntries.length, confirmActive, isAttachmentMenu, source, onClose],
+    [flatEntries, activeIndex, confirmActive, isAttachmentMenu, isDesignMenu, source, onClose, submenu],
   );
 
   let runningFlatIndex = -1;
@@ -971,8 +954,11 @@ export const ComposerMentionMenu = forwardRef<
         <BasePopover.Positioner
           anchor={anchorRef}
           positionMethod="fixed"
-          side="top"
+          side={isDesignMenu ? 'bottom' : 'top'}
           align="start"
+          alignOffset={isDesignMenu
+            ? ({ anchor }) => window.matchMedia('(max-width: 30rem)').matches ? -anchor.width : 0
+            : undefined}
           sideOffset={8}
           collisionPadding={12}
           collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
@@ -1059,7 +1045,8 @@ export const ComposerMentionMenu = forwardRef<
                       const isActive = flatIdx === activeIndex;
 
                       if (entry.entryType === 'action') {
-                        return (
+                        const kind = submenuFor(entry);
+                        const row = (
                           <Button
                             key={entry.id}
                             id={`om-sa-mention-opt-${flatIdx}`}
@@ -1080,20 +1067,34 @@ export const ComposerMentionMenu = forwardRef<
                               lastPointerRef.current = { x: event.clientX, y: event.clientY };
                               if (activeIndex !== flatIdx) setActiveIndex(flatIdx);
                             }}
-                            onClick={() => triggerEntry(entry)}
+                            onClick={kind ? undefined : () => triggerEntry(entry)}
                           >
                             <span className="om-sa-mention-row-thumb" data-kind="action" aria-hidden="true">
-                              <RemixIcon name={entry.icon} size={14} />
+                              <RemixIcon name={entry.icon} size={isDesignMenu ? 16 : 14} />
                             </span>
                             <span className="om-sa-mention-row-main">
                               <strong>{entry.label}</strong>
                               {entry.subtitle && <small>{entry.subtitle}</small>}
                             </span>
                             <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                              {entry.id === 'browse-workspace' && <RemixIcon name="arrow-right-s-line" size={16} />}
+                              {(entry.id === 'browse-workspace' || kind) && <RemixIcon name="arrow-right-s-line" size={16} />}
                               {!isAttachmentMenu && isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                             </span>
                           </Button>
+                        );
+                        if (!kind) return row;
+                        return (
+                          <ComposerSubmenu
+                            key={kind}
+                            kind={kind}
+                            label={entry.label}
+                            trigger={row}
+                            open={submenu === kind}
+                            onOpenChange={next => setSubmenu(current => next ? kind : current === kind ? null : current)}
+                            parentList={listRef}
+                            selectedKeys={selectedKeys}
+                            onSelect={onSelectItem}
+                          />
                         );
                       }
 
@@ -1134,16 +1135,6 @@ export const ComposerMentionMenu = forwardRef<
 
                       const { item } = entry;
                       const isPicked = selectedKeys.has(resourceKey(item));
-                      const thumbUrl = resourceImagePreviewUrl(item);
-                      const fallbackThumb = item.swatches?.length ? (
-                        <span className="om-sa-resource-swatches">
-                          {item.swatches.slice(0, 4).map((swatch, idx) => (
-                            <span key={idx} style={{ background: swatch }} />
-                          ))}
-                        </span>
-                      ) : (
-                        <RemixIcon name={resourceIcon(item)} size={14} />
-                      );
                       const sub =
                         item.kind === 'file' || item.kind === 'folder'
                           ? [
@@ -1179,7 +1170,7 @@ export const ComposerMentionMenu = forwardRef<
                           onClick={() => triggerEntry(entry)}
                         >
                           <span className="om-sa-mention-row-thumb" data-kind={item.kind} aria-hidden="true">
-                            <ResourceThumbImage src={thumbUrl} fallback={fallbackThumb} />
+                            <ResourceThumbnail item={item} iconSize={14} />
                           </span>
                           <span className="om-sa-mention-row-main">
                             <strong>{resourceDisplayTitle(item, t)}</strong>
