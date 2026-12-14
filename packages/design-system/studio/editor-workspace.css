@@ -172,12 +172,13 @@
 :root[data-motion-ui] .motion-timeline-gutter-fill { background: var(--timeline-gutter-bg); border-right: 1px solid var(--timeline-gutter-border); }
 :root[data-motion-ui] .motion-timeline-ruler-corner { border-right: 1px solid var(--timeline-gutter-border); display: flex; align-items: center; padding-inline: var(--motion-space-12); }
 :root[data-motion-ui] [data-timeline-row] [role="rowheader"] { border-right: 1px solid var(--timeline-gutter-border); }
-/* Keep timestamps secondary to the playhead, even when a row is selected. */
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-studio-timeline] {
-  --timeline-tick-text: var(--motion-neutral-n7);
+/* Fixed ruler labels recede below the live timecode and playhead. */
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-timeline-ruler] {
+  --timeline-tick-text: color-mix(in srgb, var(--motion-neutral-n8) 70%, var(--motion-neutral-n7));
+  font-weight: var(--motion-weight-regular);
 }
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-studio-timeline] :is(.motion-timeline-timecode, [data-timeline-ruler-label]) {
-  color: var(--timeline-tick-text);
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) .motion-timeline-timecode {
+  color: var(--motion-neutral-n7);
   font-weight: var(--motion-weight-regular);
 }
 .motion-timeline-timecode { font-family: var(--motion-font-mono); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: var(--motion-text); }
