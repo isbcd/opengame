@@ -1,3 +1,5 @@
+import tailwindcss from "@tailwindcss/vite";
+import { gameLocalePlugin } from "./src/locales/plugin.ts";
 import { productCss } from "./build/product-css.ts";
 import { gameDefines } from "./build/workspace-inputs.ts";
 import { readFileSync } from "node:fs";
@@ -49,6 +51,7 @@ export default defineConfig({
   define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
   resolve: gameResolve,
   plugins: [
+    tailwindcss(), gameLocalePlugin(),
     resolveHost(), gamePackageGraph(), gameCssImports(),
     {
       name: "game:artwork-notices",

@@ -13,7 +13,7 @@ export function gameAccount(): GameAccount {
 export function currentReturnToPath() {
   const { route, basePath } = getGameHost();
   const { pathname, search, hash } = route.current();
-  if (pathname !== basePath && !pathname.startsWith(basePath + '/')) return basePath;
+  if (basePath !== '/' && pathname !== basePath && !pathname.startsWith(basePath + '/')) return basePath;
   return pathname + search + hash;
 }
 

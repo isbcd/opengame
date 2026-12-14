@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
+import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
-import { createGameRoute, gamePage, updateGamePage } from "./routes.ts";
+import { createGameRoute, gamePage, knownPage, updateGamePage } from "./routes.ts";
 
 function mounted(t, basePath = "/studios/game") {
   const window = new Window({ url: "https://shell.example" + basePath + "?source=feed#stage" });
@@ -183,4 +184,60 @@ test("handoff subscription can retry and listeners added during dispatch wait fo
   assert.equal(later.mock.callCount(), 0);
   queueSuperAgentHandoff({ prompt: "second" });
   assert.equal(later.mock.callCount(), 1);
+});
+
+test("child routes resolve only explicit Game objects and reject unmatched segments", () => {
+  const url = new URL("https://shell.example/custom/game?game=wrong&templatePublicationId=locked&chat=other");
+  for (const path of ["/editor/owned", "/play/owned/"]) {
+    assert.ok(knownPage(path));
+    const page = gamePage(url, path);
+    assert.equal(page.chatId, null);
+    assert.equal(page.requestedGameId, "owned");
+    assert.equal(page.requestedGamePublicationId, "locked");
+  }
+  assert.equal(gamePage(url, "/explore").browseGameTemplates, true);
+  for (const path of ["/editor", "/editor/..", "/Editor/a", "/play/a%2Fb", "/shorts", "/arcade/level", "/application"]) {
+    assert.equal(knownPage(path), false, path);
+  }
+});
+
+test("closing a child route cannot reactivate a shadowed chat or directory view", () => {
+  const url = new URL("https://shell.example/custom/game/play/owned?chat=other&view=news&game=old&id=stale&templatePublicationId=locked&via=share#stage");
+  assert.equal(updateGamePage(url, { game: null }, "/play/owned"), "/?via=share#stage");
+  assert.equal(updateGamePage(url, { game: "next" }, "/play/owned"), "/?via=share&game=next#stage");
+  assert.equal(updateGamePage(url, { chat: "new" }, "/play/owned"), "/?via=share&chat=new#stage");
+  assert.equal(updateGamePage(url, { game: null }), "/?chat=other&view=news&via=share#stage");
+});
+
+test("a root basename keeps the leading slash for home, child links and sign-in returns", async t => {
+  const { route, navigate, document } = mounted(t, "/");
+  await route.go("/");
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/", undefined]);
+  replaceGameUrl("/play/demo?source=card#stage");
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/play/demo?source=card#stage", { replace: true }]);
+  await openWorkspaceLink(resolveWorkspaceLink("/editor/a", route.current().href));
+  assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/editor/a", undefined]);
+  document.defaultView.history.replaceState(null, "", "/play/demo?game=a#return");
+  assert.equal(currentReturnToPath(), "/play/demo?game=a#return");
+});
+
+test("Game object routes decode a single valid segment exactly once", () => {
+  const url = new URL("https://shell.example/custom/game?game=wrong&templatePublicationId=locked");
+  for (const [path, id] of [
+    ["/play/%E6%B8%B8%E6%88%8F", "游戏"],
+    ["/editor/a%20b", "a b"],
+    ["/editor/cafe%CC%81/", "cafe\u0301"],
+  ]) {
+    assert.equal(knownPage(path), true, path);
+    assert.equal(gamePage(url, path).requestedGameId, id);
+    assert.equal(gamePage(url, path).requestedGamePublicationId, "locked");
+  }
+  for (const segment of [
+    "a%2Fb", "a%5Cb", "a/b", ".", "%2e%2e", "image.png", "a%2Ejs", "a%2520b", "%25E6%25B8%25B8",
+    "a%00b", "a%09b", "a%0Ab", "a%7Fb", "%20a", "a%20", "%20", "%", "%E6%B8", "%FF",
+  ]) {
+    const path = "/play/" + segment;
+    assert.equal(knownPage(path), false, path);
+    assert.equal(gamePage(url, path).requestedGameId, null, path);
+  }
 });

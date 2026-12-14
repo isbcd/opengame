@@ -151,7 +151,13 @@ test("ordered writes report quota failures and ignore late reads after edits and
   storage.write("local", audio, "memory");
   await assert.rejects(storage.flush(), e => e.errors[0].cause === "QUOTA_EXCEEDED");
   assert.equal(storage.read("local", audio), "memory");
-  await storage.flush();
+  assert.equal(storage.hasChanges(), true);
+  await assert.rejects(storage.flush(), /writes failed/);
+  await assert.rejects(storage.flush({ retryFailed: true }), /writes failed/);
+  f.sdk.storage.set = original;
+  await storage.flush({ retryFailed: true });
+  assert.equal(f.data.get("local:feed.audio.v1"), "memory");
+  assert.equal(storage.hasChanges(), false);
   f.data.set("local:feed.audio.v1", "external");
   f.events.dispatchEvent(new Event("focus"));
   await setImmediate();
@@ -303,4 +309,31 @@ test("unmount and remount invalidate retained previews even when another listene
   unsubscribe();
   clean();
   second.close();
+});
+
+test("retrying failed storage writes never overwrites a newer edit or follows a different owner", async t => {
+  const f = fixture(t);
+  const { storage } = await f.mount();
+  const original = f.sdk.storage.set;
+  const states = [];
+  const off = storage.subscribeChanges(() => states.push(storage.hasChanges()));
+  f.sdk.storage.set = async () => hostErr("QUOTA_EXCEEDED", "full");
+  storage.write("local", audio, "failed");
+  await assert.rejects(storage.flush(), /writes failed/);
+  assert.equal(states.at(-1), true);
+  f.sdk.storage.set = original;
+  storage.write("local", audio, "replacement");
+  await storage.flush({ retryFailed: true });
+  assert.equal(f.data.get("local:feed.audio.v1"), "replacement");
+  assert.equal(states.at(-1), false);
+
+  f.sdk.storage.set = async () => hostErr("QUOTA_EXCEEDED", "full");
+  storage.write("local", audio, "other account");
+  await assert.rejects(storage.flush(), /writes failed/);
+  f.switchTo(null);
+  f.sdk.storage.set = original;
+  await storage.flush({ retryFailed: true });
+  assert.equal(f.data.get("local:feed.audio.v1"), "replacement");
+  assert.equal(storage.hasChanges(), false);
+  off();
 });

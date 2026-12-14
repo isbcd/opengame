@@ -18,6 +18,9 @@ export function captureStorageScope() {
   const current = () => isCurrentGameHost(host) && epoch === storage.generation();
   return {
     current,
+    remixChanged(snapshot: () => boolean) {
+      if (current()) storage.remixChanged(snapshot);
+    },
     async commit(write: () => boolean) {
       if (!current() || !write()) return false;
       try {

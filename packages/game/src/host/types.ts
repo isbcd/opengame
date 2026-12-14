@@ -34,7 +34,10 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
     write(area: Area, key: string, value: string | null): void;
     subscribe(area: Area, listener: (change: Change) => void): Off;
     /** Reject if any pending write failed. */
-    flush(): Promise<void>;
+    flush(options?: { retryFailed: true }): Promise<void>;
+    generation(): number;
+    hasChanges(): boolean;
+    subscribeChanges(listener: () => void): Off;
   };
   tracking: Pick<Tracker<E>, "track" | "send" | "flush">;
   api: {

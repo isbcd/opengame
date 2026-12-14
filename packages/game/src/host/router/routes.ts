@@ -1,11 +1,27 @@
 import { isInAppPath } from "@opendesignai/contracts";
 import type { GameHost } from "../types.ts";
 
-export function gamePage(url: Pick<URL, "searchParams">) {
+function objectId(path: string): string | null {
+  const segment = /^\/(?:editor|play)\/([^/]+)\/?$/.exec(path)?.[1];
+  if (!segment) return null;
+  try {
+    const id = decodeURIComponent(segment);
+    return id.trim() === id && /^[\p{L}\p{M}\p{N}_~ -]+$/u.test(id) ? id : null;
+  } catch {
+    // fail-open: Malformed bookmark segments lead to the missing page.
+    return null;
+  }
+}
+
+export function knownPage(path: string) {
+  return path === "/" || /^\/explore\/?$/.test(path) || objectId(path) !== null;
+}
+
+export function gamePage(url: Pick<URL, "searchParams">, path = "/") {
   const query = url.searchParams;
-  const chatId = query.get("chat") || null;
-  const requestedGameId = query.get("game") || query.get("id") || null;
-  const view = requestedGameId || chatId ? null : query.get("view");
+  const chatId = path === "/" ? query.get("chat") || null : null;
+  const requestedGameId = path === "/" ? query.get("game") || query.get("id") || null : objectId(path);
+  const view = path.startsWith("/explore") ? "templates" : requestedGameId || chatId ? null : query.get("view");
   return {
     chatId,
     requestedGameId,
@@ -18,13 +34,14 @@ export function gamePage(url: Pick<URL, "searchParams">) {
   };
 }
 
-export function updateGamePage(url: URL, patch: { chat?: string | null; game?: string | null }): string {
+export function updateGamePage(url: URL, patch: { chat?: string | null; game?: string | null }, path = "/"): string {
   const query = new URLSearchParams(url.search);
-  const currentGame = gamePage(url).requestedGameId;
+  const currentGame = gamePage(url, path).requestedGameId;
   if (patch.chat || ("game" in patch && patch.game !== currentGame) || ("chat" in patch && !patch.game)) {
     query.delete("templatePublicationId");
   }
-  if ("chat" in patch) {
+  // Child routes ignore root-only selectors. Do not revive them on return.
+  if (path !== "/" || "chat" in patch) {
     query.delete("chat");
     query.delete("game");
     query.delete("id");
@@ -49,6 +66,12 @@ export async function navigateShell(host: Pick<GameHost, "chrome" | "signal">, t
   if (!result.ok) throw new Error("Shell navigation unavailable");
 }
 
+export function relativeGamePath(path: string, basePath: string) {
+  if (basePath === "/") return path;
+  if (path === basePath) return "/";
+  return path.startsWith(basePath + "/") ? path.slice(basePath.length) : null;
+}
+
 // Validate the decoded segments but navigate with the original query and fragment.
 export function gameRoutePath(relative: string, basePath: string): string | null {
   if (!isInAppPath(relative)) return null;
@@ -65,7 +88,7 @@ export function gameRoutePath(relative: string, basePath: string): string | null
     if (Array.from(part).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return null;
   }
   const path = decoded.join("/");
-  return path === basePath || path.startsWith(basePath + "/") ? null : path;
+  return basePath !== "/" && relativeGamePath(path, basePath) !== null ? null : path;
 }
 
 type RouteOptions = Pick<GameHost, "root" | "basePath" | "chrome" | "signal"> & {
