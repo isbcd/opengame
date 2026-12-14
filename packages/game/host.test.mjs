@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -186,4 +186,37 @@ test("the upload message helper is the only allowed Studio i18n leaf", async (t)
     writeFileSync(entry, 'export const load = () => import("' + join(i18n, file) + '");');
     await assert.rejects(build(options), /Legacy Studio, editor, auth, or campaign input/);
   }
+});
+
+test("the development shell rejects CSS imports that bypass module loading", async (t) => {
+  const root = realpathSync(fixture(t));
+  writeFileSync(join(root, "open-design.json"), readFileSync("open-design.json"));
+  mkdirSync(join(root, "studio/src/legacy-shell"), { recursive: true });
+  writeFileSync(join(root, "studio/src/legacy-shell/old.css"), ".legacy { display: block; }");
+  writeFileSync(join(root, "safe.css"), ".game { display: flex; }");
+  writeFileSync(join(root, "probe.css"), '@import "./studio/src/legacy-shell/old.css";');
+  const server = await createServer({
+    root,
+    configFile: resolve("vite.dev.config.ts"),
+    server: { middlewareMode: true, watch: null, hmr: false, fs: { allow: [root] } },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: "silent",
+  });
+  t.after(() => server.close());
+  assert.match((await server.transformRequest("/safe.css")).code, /display: flex/);
+  await assert.rejects(server.transformRequest("/probe.css"), /Legacy Studio, editor, auth, or campaign input.*old\.css/s);
+});
+
+test("the year-end event builder gets the campaign identifier without loading the original module", async (t) => {
+  const server = await createServer({
+    configFile: resolve("vite.dev.config.ts"),
+    server: { middlewareMode: true, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: "silent",
+  });
+  t.after(() => server.close());
+  const result = await server.environments.client.pluginContainer.resolveId(
+    "./campaignAttribution", resolve("../../studio/src/motion/yearEndTracking.ts"),
+  );
+  assert.equal(result.id, resolve("src/host/billing/campaignAttribution.ts"));
 });

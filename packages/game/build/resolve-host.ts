@@ -2,7 +2,6 @@ import { globSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { normalizePath, type Plugin } from "vite";
-import { isLegacyInput } from "./legacy-inputs.ts";
 
 const game = resolve(import.meta.dirname, "..");
 const repo = resolve(game, "../..");
@@ -70,12 +69,6 @@ export async function resolveHost(directory = host): Promise<Plugin> {
       if (!mapping) return resolved;
       if (file !== normalizePath(resolved.id)) this.error("Unexpected query on Game host dependency: " + source);
       return mapping.to;
-    },
-    load(id) {
-      // Dev does not run the artifact graph plugin.
-      if (this.environment.mode === "dev" && isLegacyInput(normalizePath(id.split("?")[0]))) {
-        this.error("Legacy Studio, editor, auth, or campaign input: " + id);
-      }
     },
     moduleParsed(module) {
       for (const entry of mappings.values()) {

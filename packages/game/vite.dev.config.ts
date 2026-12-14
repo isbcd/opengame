@@ -1,6 +1,7 @@
 import { odDevShell } from "@opendesignai/dev-runtime/vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
+import { gamePackageGraph } from "./build/package-graph.ts";
 import { gameResolve, resolveHost } from "./build/resolve-host.ts";
 import { defineConfig } from "vite";
 
@@ -10,10 +11,11 @@ export default defineConfig({
   root: import.meta.dirname,
   publicDir: false,
   resolve: gameResolve,
-  worker: { plugins: () => [resolveHost()] },
+  worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   optimizeDeps: { entries: [entry] },
   plugins: [
     resolveHost(),
+    gamePackageGraph(),
     react(),
     odDevShell({
       manifestPath: "open-design.json",
