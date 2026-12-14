@@ -1,6 +1,8 @@
 {
   "zh-CN": {
     "Open Motion Editor": "打开 Motion 编辑器",
+    "Edit sample": "编辑示例动效",
+    "Continue editing “{title}”": "继续编辑《{title}》",
     "Open in Motion Editor": "在 Motion 编辑器里打开",
     "Start with an editable motion template or open your timeline.": "从可编辑的动效模板开始，或打开时间线继续创作。",
     "Editable templates": "可编辑模板",
@@ -509,6 +511,8 @@
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
+    "Edit sample": "サンプルを編集",
+    "Continue editing “{title}”": "「{title}」の編集を続ける",
     "Open in Motion Editor": "Motion エディターで開く",
     "Start with an editable motion template or open your timeline.": "編集可能なモーションテンプレートから始めるか、タイムラインを開きましょう。",
     "Editable templates": "編集可能なテンプレート",
@@ -1017,6 +1021,8 @@
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
+    "Edit sample": "샘플 편집",
+    "Continue editing “{title}”": "‘{title}’ 계속 편집하기",
     "Open in Motion Editor": "Motion 편집기에서 열기",
     "Start with an editable motion template or open your timeline.": "편집 가능한 모션 템플릿으로 시작하거나 타임라인을 여세요.",
     "Editable templates": "편집 가능한 템플릿",
@@ -1525,6 +1531,8 @@
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
+    "Edit sample": "Beispiel bearbeiten",
+    "Continue editing “{title}”": "„{title}“ weiterbearbeiten",
     "Open in Motion Editor": "Im Motion-Editor öffnen",
     "Start with an editable motion template or open your timeline.": "Starte mit einer editierbaren Motion-Vorlage oder öffne deine Zeitleiste.",
     "Editable templates": "Editierbare Vorlagen",
@@ -2033,6 +2041,8 @@
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
+    "Edit sample": "Modifier l’exemple",
+    "Continue editing “{title}”": "Continuer à modifier « {title} »",
     "Open in Motion Editor": "Ouvrir dans l’éditeur Motion",
     "Start with an editable motion template or open your timeline.": "Partez d’un modèle d’animation modifiable ou ouvrez votre timeline.",
     "Editable templates": "Modèles modifiables",
@@ -2541,6 +2551,8 @@
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
+    "Edit sample": "Редактировать пример",
+    "Continue editing “{title}”": "Продолжить редактирование «{title}»",
     "Open in Motion Editor": "Открыть в редакторе Motion",
     "Start with an editable motion template or open your timeline.": "Начните с редактируемого шаблона анимации или откройте монтажную шкалу.",
     "Editable templates": "Редактируемые шаблоны",
@@ -3049,6 +3061,8 @@
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
+    "Edit sample": "Editar ejemplo",
+    "Continue editing “{title}”": "Seguir editando «{title}»",
     "Open in Motion Editor": "Abrir en el editor de Motion",
     "Start with an editable motion template or open your timeline.": "Empieza con una plantilla de animación editable o abre tu línea de tiempo.",
     "Editable templates": "Plantillas editables",
@@ -3557,6 +3571,8 @@
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
+    "Edit sample": "Editar exemplo",
+    "Continue editing “{title}”": "Continuar editando “{title}”",
     "Open in Motion Editor": "Abrir no editor do Motion",
     "Start with an editable motion template or open your timeline.": "Comece com um modelo de animação editável ou abra sua linha do tempo.",
     "Editable templates": "Modelos editáveis",
@@ -4065,6 +4081,8 @@
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
+    "Edit sample": "Modifica esempio",
+    "Continue editing “{title}”": "Continua a modificare “{title}”",
     "Open in Motion Editor": "Apri nell’editor di Motion",
     "Start with an editable motion template or open your timeline.": "Inizia da un modello di animazione modificabile o apri la timeline.",
     "Editable templates": "Modelli modificabili",
@@ -4573,6 +4591,8 @@
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
+    "Edit sample": "Örneği düzenle",
+    "Continue editing “{title}”": "“{title}” projesini düzenlemeye devam et",
     "Open in Motion Editor": "Motion düzenleyicisinde aç",
     "Start with an editable motion template or open your timeline.": "Düzenlenebilir bir hareketli grafik şablonuyla başlayın veya zaman çizelgenizi açın.",
     "Editable templates": "Düzenlenebilir şablonlar",

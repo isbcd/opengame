@@ -563,7 +563,6 @@ export function ConversationStream({
   onOpenInMotionStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onOpenInAssets,
   onOpenInBrandKit,
   onOpenAgentSettings,
@@ -698,9 +697,8 @@ export function ConversationStream({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -1338,6 +1336,7 @@ export function ConversationStream({
       requestAnimationFrame(focusModeComposer);
       return;
     }
+    if (starter.motionOptions) updateModeOptions(starter.motionOptions);
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
@@ -3423,7 +3422,6 @@ export function ConversationStream({
               onOpenGameStudio={onOpenGameStudio}
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
-              onStartMotionScenario={onStartMotionScenario}
               onClose={exitActiveMode}
             />
           ) : (
@@ -4124,7 +4122,7 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
-                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : 'plus');
+                    setMentionMenuSource(motionIntegratedComposer ? 'motion-attachments' : isGameStudioRoute ? 'attachments' : 'plus');
                     setMentionQuery('');
                     setMentionCategory('all');
                     setMentionMenuOpen(true);
@@ -4146,7 +4144,8 @@ export function ConversationStream({
                 </Button>
               )}
 
-              {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
+              {active && activeMode && !isGameStudioRoute && !gameConversation
+                && activeMode.id !== 'game' && activeMode.id !== 'design' && activeMode.id !== 'motion' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
                   <Select
                     appearance="boxed"

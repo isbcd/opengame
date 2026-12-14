@@ -1162,14 +1162,14 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   // Dedicated studios (Design / Game) hide the redundant cross-studio mode switcher pill.
   expect(container.querySelector('[role="combobox"][aria-label="创作模式"]')).toBeNull();
 
-  // Lightweight Agent modes retain the creation mode switcher (excluding top-bar studios) and preserve drafts.
+  // Lightweight Agent modes retain the creation mode switcher and preserve drafts.
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
         <SuperAgentWorkspace
           active
           chatId={null}
-          requestedMode="motion"
+          requestedMode="research"
           onChangeRequestedMode={onChangeRequestedMode}
           onChatIdChange={vi.fn()}
           onOpenDesignProject={vi.fn()}
@@ -1184,13 +1184,13 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   });
   await flush();
   const modeSelect = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="创作模式"]')!;
-  expect(modeSelect.textContent).toBe('动态视频');
+  expect(modeSelect.textContent).toBe('深度研究');
   await act(async () => modeSelect.click());
   const modes = [...document.querySelectorAll<HTMLElement>('.om-sa-creation-mode-menu [role="option"]')];
   expect(modes.map(option => option.textContent)).toEqual([
     '深度研究', '数据可视化', '编程任务', '动态视频', '音频与音效', '电影镜头',
   ]);
-  expect(modes.find(option => option.textContent === '动态视频')?.getAttribute('aria-selected')).toBe('true');
+  expect(modes.find(option => option.textContent === '深度研究')?.getAttribute('aria-selected')).toBe('true');
   const audio = modes.find(option => option.textContent === '音频与音效')!;
   await act(async () => audio.click());
   expect(onChangeRequestedMode).toHaveBeenCalledWith('audio');
@@ -1231,6 +1231,66 @@ it('replaces only the previous Motion template prompt below the user draft witho
     expect(container.querySelector('.om-sa-attachment-chip')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-card[aria-pressed]')).toBeNull();
   }
+});
+
+it('limits Motion attachments to uploads, workspace assets and projects, and brand kits', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === `${SUPER_AGENT_API}/resources`) {
+      const kind = url.searchParams.get('kind');
+      const items = kind === 'motion-project'
+        ? [{ id: 'film', kind: 'motion-project', title: 'Product teaser' }]
+        : sampleResources.items.filter(item => item.kind === kind);
+      return Response.json({ ...sampleResources, items });
+    }
+    return originalFetch(input, init);
+  };
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace active chatId={null} requestedMode="motion" onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const plus = container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!;
+  const rows = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mention-row')];
+  const labels = () => rows().map(row => row.querySelector('strong')?.textContent);
+  const hover = async (row: HTMLButtonElement) => {
+    await act(async () => {
+      row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+      row.dispatchEvent(new MouseEvent('mouseenter'));
+      row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+  };
+  await act(async () => plus.click());
+  const actions = ['Upload files…', 'Attach folder…', 'Select from workspace', 'Brand Kits'];
+  expect(labels()).toEqual(actions);
+  expect(document.querySelector('.om-sa-mention-search')).toBeNull();
+  for (const [index, selector] of ['input[type="file"]:not([webkitdirectory])', 'input[webkitdirectory]'].entries()) {
+    const picker = container.querySelector<HTMLInputElement>(`.om-sa-composer ${selector}`)!;
+    const openPicker = vi.spyOn(picker, 'click').mockImplementation(() => {});
+    await act(async () => rows()[index].click());
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(rows()).toHaveLength(0);
+    await act(async () => plus.click());
+  }
+  await hover(rows()[2]);
+  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Hero Backdrop', 'Product teaser']));
+  await act(async () => rows()[3].click());
+  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
+  const search = document.querySelector<HTMLInputElement>('.om-sa-mention-menu[data-flyout] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Ver');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(rows()[3].getAttribute('aria-selected')).toBe('true');
+  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
+  await act(async () => rows()[4].click());
+  expect(getComposerEditor().querySelector('.om-sa-inline-mention')?.textContent).toContain('Vercel');
 });
 
 it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video models and supports editable templates', async requestedMode => {
@@ -1288,7 +1348,7 @@ it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video mo
     expect(parameters()).toContain('30fps');
     await act(async () => engineTrigger().click());
     await flush();
-    const aiVideoPill = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')].find(
+    const aiVideoPill = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')].find(
       b => b.textContent?.includes('AI Video'),
     )!;
     expect(aiVideoPill).toBeTruthy();
@@ -1312,7 +1372,11 @@ it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video mo
   expect(label()).toBe('Alternate Video');
   expect(bar.textContent).toContain('5s');
 
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Attach workspace resources"]')!.click());
+  if (requestedMode === 'motion') {
+    await typeInComposer(getComposerEditor(), 'Use @');
+  } else {
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Attach workspace resources"]')!.click());
+  }
   await vi.waitFor(async () => {
     await flush();
     expect([...document.querySelectorAll('.om-sa-mention-row')].some(r => r.textContent?.includes('Editable timeline'))).toBe(true);
@@ -1359,6 +1423,8 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   }, { timeout: 5000 });
 
   const viewer = document.querySelector('.om-sa-viewer')!;
+  const workspace = container.querySelector('.om-super-agent')!;
+  expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
   const iframe = viewer.querySelector('iframe');
   expect(iframe?.getAttribute('src')).toContain('/motion-api/design/raw/dproj-1/index.html');
 
@@ -1378,6 +1444,30 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   await act(async () => imgTab.click());
   await flush();
   expect(viewer.querySelector('.om-sa-image-checkerboard img')?.getAttribute('src')).toContain('/motion-api/assets/asset-img-1');
+  expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
+
+  // Reopening on the image starts a balanced split, even with a design tab available.
+  await act(async () => viewerToggle.click());
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+  await act(async () => viewerToggle.click());
+  await flush();
+  expect(workspace.hasAttribute('data-stage-viewer')).toBe(false);
+  const designTab = [...container.querySelectorAll<HTMLElement>('.om-sa-viewer [role="tab"]')]
+    .find(tab => tab.textContent?.includes('Neon Arcade'))!;
+  await act(async () => designTab.click());
+  await flush();
+  expect(workspace.hasAttribute('data-stage-viewer')).toBe(false);
+
+  const separator = container.querySelector<HTMLElement>('.om-sa-resizer')!;
+  await act(async () => {
+    separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  });
+  const pane = container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
+  const resizedWidth = pane.style.width;
+  expect(resizedWidth).toMatch(/px$/);
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-tab-btn')!.click());
+  expect(workspace.hasAttribute('data-stage-viewer')).toBe(false);
+  expect(pane.style.width).toBe(resizedWidth);
 
   // Approve pending action
   const approveBtn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Approve') as HTMLButtonElement;
@@ -2317,6 +2407,7 @@ it('enters pure Coding mode from Explore more and renders sidebar/header intent 
     'Document',
     'Generate image',
     'Build a website',
+    'Cinema Video',
     'Create audio',
     'Coding',
   ]);
@@ -8502,11 +8593,11 @@ it('drives AI Video SSOT engine switch, choice constraints, advanced parameters,
   expect(topBar.textContent).toContain('AI Video');
   expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
 
-  // Switch Engine -> Motion graphics and back -> AI Video
+  // Switch the generation method to Motion graphics and back to AI Video.
   const engineTrigger = [...topBar.querySelectorAll('button')].find(b => b.textContent?.includes('AI Video')) as HTMLButtonElement;
   await act(async () => engineTrigger.click());
   await flush();
-  const motionChoice = [...document.querySelectorAll('.om-sa-popover-pill')].find(b => b.textContent?.includes('Motion graphics')) as HTMLButtonElement;
+  const motionChoice = [...document.querySelectorAll('[aria-label="Generation method"] button')].find(b => b.textContent?.includes('Motion graphics')) as HTMLButtonElement;
   await act(async () => motionChoice.click());
   await flushMore();
   expect(topBar.textContent).toContain('Motion graphics');
@@ -8515,7 +8606,7 @@ it('drives AI Video SSOT engine switch, choice constraints, advanced parameters,
   const motionEngineTrigger = [...topBar.querySelectorAll('button')].find(b => b.textContent?.includes('Motion graphics')) as HTMLButtonElement;
   await act(async () => motionEngineTrigger.click());
   await flush();
-  const aiVideoChoice = [...document.querySelectorAll('.om-sa-popover-pill')].find(b => b.textContent?.includes('AI Video')) as HTMLButtonElement;
+  const aiVideoChoice = [...document.querySelectorAll('[aria-label="Generation method"] button')].find(b => b.textContent?.includes('AI Video')) as HTMLButtonElement;
   await act(async () => aiVideoChoice.click());
   await flushMore();
 
@@ -10151,6 +10242,17 @@ it('keeps Motion graphics inside video creation and separates its templates from
   await act(async () => moreBtn.click());
   await flush();
 
+  // The separate Cinema Video route retains its breadcrumb.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  const cinemaStarter = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-more-item')]
+    .find(option => option.textContent?.trim() === 'Cinema Video')!;
+  await act(async () => cinemaStarter.click());
+  await flushMore();
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('media');
+  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-mode-breadcrumb button')!.click());
+  await flushMore();
+
   // Motion graphics remains available through the engine picker in video mode.
   expect(container.querySelector('.om-sa-starter-grid')?.textContent).not.toContain('Motion graphics');
   await act(async () => ([...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
@@ -10159,13 +10261,19 @@ it('keeps Motion graphics inside video creation and separates its templates from
   await act(async () => ([...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-bar button')]
     .find(el => el.textContent?.includes('AI Video'))!).click());
   await flush();
-  await act(async () => ([...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')]
-    .find(el => el.textContent?.includes('Motion graphics'))!).click());
+  const methodChoices = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')];
+  expect(methodChoices).toHaveLength(2);
+  expect(methodChoices[0].textContent).toContain('Generate a video clip from your prompt.');
+  expect(methodChoices[0].getAttribute('aria-pressed')).toBe('true');
+  const motionChoice = methodChoices.find(el => el.textContent?.includes('Motion graphics'))!;
+  expect(motionChoice.textContent).toContain('Create an editable animation. Adjust text and timing later.');
+  await act(async () => motionChoice.click());
   await flushMore();
 
   expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('Motion graphics');
+  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
   expect(container.textContent).toContain('Direct an editable Motion film');
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Motion Video');
+  expect(container.querySelector('.om-sa-mode-breadcrumb')).toBeNull();
   const motionTabsText = container.querySelector('.om-sa-showcase-tabs')?.textContent ?? '';
   expect(motionTabsText).toContain('TOP 100 brands');
   expect(motionTabsText).not.toContain('AI Video & Seedance');
@@ -10177,7 +10285,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   ) as HTMLButtonElement;
   await act(async () => engineTrigger.click());
   await flush();
-  const aiVideoChoice = [...document.querySelectorAll('.om-sa-popover-pill')].find(
+  const aiVideoChoice = [...document.querySelectorAll('[aria-label="Generation method"] button')].find(
     b => b.textContent?.includes('AI Video'),
   ) as HTMLButtonElement;
   expect(aiVideoChoice).toBeTruthy();
@@ -10193,21 +10301,8 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(videoTabsText).not.toContain('TOP 100 brands');
   expect(videoTabsText).not.toContain('Motion graphics');
 
-  // 4) The breadcrumb follows the active engine; clearing the active mode still returns home
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
-  const clearModeBtn = container.querySelector('button[aria-label="Clear mode"]') as HTMLButtonElement;
-  await act(async () => clearModeBtn.click());
-  await flush();
-  const videoStarter = [...container.querySelectorAll('.om-sa-starter-card')].find(
-    el => el.textContent?.includes('Make a video'),
-  ) as HTMLButtonElement;
-  expect(videoStarter).toBeTruthy();
-  await act(async () => videoStarter.click());
-  await flushMore();
-
-  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
-  expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All video');
-  expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).not.toContain('TOP 100 brands');
+  expect(container.querySelector('.om-sa-mode-breadcrumb')).toBeNull();
+  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
 
   const assetTab = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')].find(
     tab => tab.textContent?.startsWith('Workspace Assets'),

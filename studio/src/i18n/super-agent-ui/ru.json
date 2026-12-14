@@ -1439,5 +1439,10 @@
   "This message is too long for the cloud Agent. Shorten it and try again.": "Сообщение слишком длинное для облачного агента. Сократите его и повторите попытку.",
   "The cloud Agent could not accept this message. Try again.": "Облачный агент не смог принять это сообщение. Повторите попытку.",
   "The cloud Agent is not configured.": "Облачный агент не настроен.",
-  "Remove an attachment to make room for the template.": "Удалите одно вложение, чтобы добавить шаблон."
+  "Remove an attachment to make room for the template.": "Удалите одно вложение, чтобы добавить шаблон.",
+  "Generation method": "Способ создания",
+  "Generate a video clip from your prompt.": "Создайте видеоролик по своему описанию.",
+  "Create an editable animation. Adjust text and timing later.": "Создайте редактируемую анимацию. Текст и тайминг можно изменить позже.",
+  "Search assets and projects…": "Поиск материалов и проектов…",
+  "Search brand kits…": "Поиск бренд-китов…"
 }
