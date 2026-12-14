@@ -73,6 +73,7 @@ import { agentGuide, containerIntegration, integrationConfig, integrationHost, t
 import { validateInstruction } from './shared/conversation.ts';
 import { creationMode, creationModes, artifactViewers, availableSession, type CreativeSession, type CreationMode } from './shared/session.ts';
 import { gatewayFor } from './gateway/service.ts';
+import { forwardUserFeedback } from './gateway/user-feedback.ts';
 import { providerDirectory, setDefaultModel, syncProvider } from './gateway/settings.ts';
 import { isMediaProvider, registeredProvider } from './shared/provider-registry.ts';
 import { closeLocalAgentsFor, localAgentsFor } from './gateway/local-agents.ts';
@@ -763,6 +764,20 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (req.headers.origin !== undefined && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
+    }
+    if (originalUrl.pathname === '/motion-api/user-feedback' && req.method === 'POST') {
+      const account = gatewayFor(store, context.tracking).account;
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const result = await forwardUserFeedback(await input(req, 32 * 1024), {
+        accountId: () => account.feedbackAccountId(),
+        verify: req.headers['x-feedback-verify'] === '1',
+        trackingDirectory: req.headers.dnt !== '1' && req.headers['sec-gpc'] !== '1' && context.tracking?.enabled()
+          ? (store.workspaceStore ?? store).directory : undefined,
+        version: VERSION,
+        signal: controller.signal,
+      });
+      return json(res, result.status, result.body);
     }
     if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
       const stars = await readGithubStars();

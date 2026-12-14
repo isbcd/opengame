@@ -33,6 +33,7 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
+import { FeedbackPopover } from './FeedbackPopover';
 import {
   mediaLabels,
   sceneDestination,
@@ -1693,6 +1694,7 @@ export function AppSidebar({
           />
         </div>
         <div className="om-app-sidebar-links">
+          <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
           <CommunityLink />
           <GitHubLink />
         </div>
@@ -1836,6 +1838,7 @@ export function AppCollapsedTopBar({
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
             {sidebarCollapsed && (
               <div className="om-app-header-links">
+                <FeedbackPopover />
                 <CommunityLink />
                 <PricingEntry trackingPage={trackingPage} layout="header" />
                 <GitHubLink />

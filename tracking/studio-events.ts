@@ -60,6 +60,7 @@ export const studioUsageEvents = {
   studio_keyframe_lane_expand: studio({ expanded: 'boolean' }, ['expanded']),
   studio_segment_ease_edit: studio({ action: ['open', 'commit'], ease: 'code' }, ['action']),
   studio_block_param_commit: studio({ tone: ['saved', 'error', 'confirm'] }, ['tone']),
+  studio_user_feedback: studio({ action: ['open', 'success', 'error'], trigger: ['pill', 'icon'] }, ['action', 'trigger']),
   studio_feedback_shown: studio({ reason: ['render_complete', 'render_failed', 'crash'], source: ['studio'], render_id: 'uuid' }, ['reason']),
   studio_feedback_dismissed: studio({ reason: ['render_complete', 'render_failed', 'crash'], via: ['close', 'escape', 'timeout'], had_rating: 'boolean', source: ['studio'], render_id: 'uuid' }, ['reason', 'via']),
   studio_feedback_interview_click: studio({ reason: ['render_complete', 'render_failed', 'crash'], source: ['studio'], render_id: 'uuid' }, ['reason']),

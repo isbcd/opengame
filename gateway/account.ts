@@ -152,7 +152,7 @@ export function systemBrowserCommand(url: string, platform: string) {
   if (platform === 'win32') return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] };
   return { command: 'xdg-open', args: [url] };
 }
-async function openSystemBrowser(url: string) {
+export async function openSystemBrowser(url: string) {
   const { command, args } = systemBrowserCommand(url, process.platform);
   await execute(command, args, { timeout: 10_000, windowsHide: true });
 }
@@ -1747,6 +1747,16 @@ export class OpenDesignAccount {
     const hasSession = signedInProfile(profile) && Boolean(identity);
     const rejected = hasSession && this.rejectedKeyId === profile!.controlKeyId;
     return { identity, signedIn: !this.connecting && !this.signingOut && hasSession && !rejected };
+  }
+  /** Compare with Cloud /auth/me without disclosing any connector credentials to Cloud. */
+  async feedbackAccountId(): Promise<string | null> {
+    const profile = await this.profile();
+    if (this.connecting || this.signingOut || profile?.pendingLogin) throw new Error('Account transition in progress');
+    if (!profile?.controlKey && !profile?.runtimeKey && !profile?.user?.id) return null;
+    if (!signedInProfile(profile) || !profile?.user?.id || this.rejectedKeyId === profile.controlKeyId || !await this.identity()) {
+      throw new Error('Account needs verification');
+    }
+    return profile.user.id;
   }
   private async approvedPublishProfile(expectedIdentity: string): Promise<Profile> {
     const before = await this.readLocalSessionState();
