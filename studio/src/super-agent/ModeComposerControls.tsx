@@ -3747,9 +3747,6 @@ export function ModeComposerTopBar({
           }
         >
           <div className="om-sa-mode-menu">
-            <div className="om-sa-mode-menu-head">
-              <span className="om-sa-popover-label">{t('Generation method')}</span>
-            </div>
             <div className="om-sa-game-choice-list">
               {([
                 { id: 'video' as const, label: t('AI Video'), description: t('Generate a video clip from your prompt.'), icon: 'clapperboard-line' },
@@ -3763,7 +3760,6 @@ export function ModeComposerTopBar({
                     type="button"
                     className="om-sa-game-choice-row"
                     aria-pressed={selected}
-                    data-active={selected || undefined}
                     onClick={() => {
                       onChange(modeId === 'motion'
                         ? { motionEngine: choice.id === 'video' ? 'video-model' : 'motion' }
@@ -3771,14 +3767,12 @@ export function ModeComposerTopBar({
                       setOpenMenu(null);
                     }}
                   >
-                    <span className="om-sa-game-choice-visual" aria-hidden="true">
-                      <RemixIcon name={choice.icon} size={15} />
-                    </span>
+                    <RemixIcon name={choice.icon} size={13} className="shrink-0" />
                     <span className="om-sa-game-choice-copy">
                       <span className="om-sa-game-choice-title"><strong>{choice.label}</strong></span>
                       <span>{choice.description}</span>
                     </span>
-                    <span className="om-sa-game-choice-check" aria-hidden="true">
+                    <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
                       {selected && <RemixIcon name="check-line" size={15} />}
                     </span>
                   </Button>
