@@ -14310,6 +14310,10 @@
   padding: var(--motion-space-6);
 }
 
+.om-sa-mention-menu[data-source='attachments'] .om-sa-mention-row-thumb[data-kind='action'] {
+  background: transparent;
+}
+
 .om-sa-mention-menu[data-source='attachments'] .om-sa-mention-row-main strong {
   max-width: 100%;
 }
