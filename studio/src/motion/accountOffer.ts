@@ -1,3 +1,4 @@
+import { appendBillingStudioPath } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
@@ -62,6 +63,7 @@ export function buildSubscriptionUrl(
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    appendBillingStudioPath(handoff.searchParams);
     if (options.targetPath) {
       handoff.searchParams.set('targetPath', options.targetPath);
     }
@@ -160,6 +162,7 @@ export function buildCloudSubscriptionUrl(
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    appendBillingStudioPath(handoff.searchParams);
     handoff.searchParams.set('targetPath', '/dashboard');
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {

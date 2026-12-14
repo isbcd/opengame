@@ -61,6 +61,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     storageOrigin = 'http://127.0.0.1:' + storage.address().port;
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en-US', serviceWorkers: 'block' });
     const apiRequests = [];
+    let returning = false;
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -80,12 +81,14 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       if (pathname === assetRedirectPath) return route.continue();
       if ((pathname.startsWith('/cloud-api/') || pathname.startsWith('/motion-api/'))
         && (request.resourceType() === 'fetch' || request.resourceType() === 'xhr')) {
-        apiRequests.push({ pathname, headers: await request.allHeaders() });
+        apiRequests.push({ pathname, method: request.method(), refresh: url.searchParams.get('refresh'), headers: await request.allHeaders() });
       }
       const json = data => route.fulfill({ json: data });
       if (pathname === '/auth/upgrade-handoff') return route.fulfill({ body: 'Mock subscription handoff' });
       if (pathname === '/auth/session') return json({ authenticated: true });
-      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free' } });
+      if (pathname.endsWith('/models/jobs')) return json({ jobs: [{ state: 'failed' }] });
+      const refreshed = returning && url.searchParams.get('refresh') === 'true';
+      if (pathname.endsWith('/account/summary')) return json({ authenticated: true, authMode: 'oidc', user: { id: 'test-user', appUserId: 'usr_test' }, activeWorkspace: { id: 'test-workspace' }, billing: refreshed ? { plan: 'plus', balanceUsd: '23.50' } : { plan: 'free' } });
       if (pathname.includes('/template-catalog')) return json({ items: [], total: 0, next: null, catalogVersion: 'test' });
       if (pathname.endsWith('/agent-runtimes')) return json({ deploymentMode: 'cloud', defaultRuntimeId: PILOT_RUNTIME_ID, localDirectAvailable: false, runtimes: [] });
       if (pathname.endsWith('/projects')) return json({ projects: [], sessions: [] });
@@ -119,6 +122,8 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     const popup = await popupPromise;
     await popup.waitForURL(origin + '/auth/upgrade-handoff?**');
     assertAttribution(popup.url(), origin);
+    assert.equal(new URL(popup.url()).searchParams.get('studioReturnPage'), '/settings/subscription');
+    assert.equal(new URL(popup.url()).searchParams.has('billingReturnTo'), false);
     await popup.close();
 
     // Both real startup requests and API calls following a reload use the same context.
@@ -138,6 +143,29 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       assert.equal(request.method, 'GET');
       assert.equal(request.headers['x-tracking-context'], undefined);
     }
+
+    // A return is a fresh document. Even a fabricated payment result cannot
+    // trigger generation or override the server-reported plan and balance.
+    await page.evaluate(() => sessionStorage.setItem('openmotion.auth.pending-draft.v1', JSON.stringify({
+      action: 'start_session', idempotencyKey: 'pending', instruction: 'Keep this draft',
+      autoResume: true, returnTo: '/settings/subscription', savedAt: Date.now(),
+    })));
+    returning = true;
+    const start = apiRequests.length;
+    const jobs = page.waitForResponse(response => response.url().endsWith('/models/jobs') && response.ok());
+    await page.goto(origin + '/settings/subscription?billingReturn=1&payment=cancelled');
+    await jobs;
+    const metrics = page.locator('.om-account-metrics');
+    await metrics.getByText('$23.50', { exact: true }).waitFor({ timeout: 10000 });
+    assert.match(await metrics.innerText(), /plus/i);
+    assert.equal(new URL(page.url()).searchParams.has('billingReturn'), false);
+    const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('openmotion.auth.pending-draft.v1')));
+    assert.equal(draft.instruction, 'Keep this draft');
+    assert.ok(!draft.autoResume);
+    const reads = apiRequests.slice(start);
+    assert.ok(reads.some(row => row.pathname.endsWith('/account/summary') && row.refresh === 'true'));
+    assert.ok(reads.some(row => row.pathname.endsWith('/models/jobs')));
+    assert.ok(!reads.some(row => row.method !== 'GET' && /jobs|generate|sessions|subscription|checkout/.test(row.pathname)));
   } finally {
     await browser.close();
     product.closeAllConnections(); storage.closeAllConnections();

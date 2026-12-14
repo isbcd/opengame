@@ -73,7 +73,9 @@ import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { getSuperAgentMotionEmbedConfig } from './superAgentMotionBridge';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
-import { peekCachedGateway } from './gatewayClient';
+import { isBillingReturn } from './billingReturn';
+import { invalidateAssetListCache } from './assetCache';
+import { gatewayRequest, peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
 import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -489,6 +491,18 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
+  useEffect(() => {
+    if (!cloudWeb || !isBillingReturn) return;
+    // The refreshed summary includes both the current subscription and balance.
+    void refreshHostedAccount(true, true);
+    const controller = new AbortController();
+    void gatewayRequest<{ jobs: { state: string }[] }>('models/jobs', 'GET', undefined, {
+      suppressAuthRecovery: true, signal: controller.signal,
+    }).then(({ jobs }) => {
+      if (!controller.signal.aborted && jobs.some(job => job.state === 'completed')) invalidateAssetListCache();
+    }).catch(() => { /* Task views can still retry their normal history reads. */ });
+    return () => controller.abort();
+  }, [cloudWeb, refreshHostedAccount]);
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
   useEffect(() => {
     if (!guestMode || typeof window === 'undefined') return;

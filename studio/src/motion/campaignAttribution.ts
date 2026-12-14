@@ -1,3 +1,5 @@
+import { appendBillingStudioPath } from './billingReturn';
+import { getHostedSubscriptionAccount } from './accountOffer';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
@@ -334,11 +336,16 @@ export function campaignPricingHref(
   if (!useUpgradeHandoff) return direct;
   const parsedDirect = new URL(direct);
   const params = new URLSearchParams();
+  appendBillingStudioPath(params);
   params.set('targetPath', (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing');
   if (signedInBinding?.requireAuth) {
     params.set('requireAuth', '1');
     if (signedInBinding.expectedAppUserId) {
       params.set('expectedAppUserId', signedInBinding.expectedAppUserId);
+      const account = getHostedSubscriptionAccount();
+      if (account?.appUserId === signedInBinding.expectedAppUserId && account.activeWorkspace?.externalWorkspaceId) {
+        params.set('expectedExternalWorkspaceId', account.activeWorkspace.externalWorkspaceId);
+      }
     }
   }
   for (const [key, value] of parsedDirect.searchParams.entries()) {

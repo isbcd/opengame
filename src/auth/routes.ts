@@ -17,6 +17,7 @@ import {
   sanitizeAuthPopupAttemptId,
   type AuthPopupStatus,
 } from '../../shared/auth-popup.ts';
+import { billingReturnTo } from './billing-return.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
@@ -289,6 +290,7 @@ function extractUpgradeAttributionParams(reqUrl: string): URLSearchParams {
 function resolveSafeUpgradeTargetPath(
   rawTargetPath: string | undefined,
   attributionParams: URLSearchParams,
+  billingReturn = false,
 ): string {
   let pathname = '/dashboard';
   const merged = new URLSearchParams();
@@ -306,7 +308,7 @@ function resolveSafeUpgradeTargetPath(
       const allowed = UPGRADE_ALLOWED_TARGET_PREFIXES.some(
         (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
       );
-      if (allowed) {
+      if (allowed || (billingReturn && (parsed.pathname === '/subscription' || parsed.pathname === '/wallet'))) {
         pathname = parsed.pathname;
         for (const [key, value] of parsed.searchParams.entries()) {
           if (
@@ -1965,7 +1967,10 @@ function renderAuthPopupCallbackResponse(options: {
 
       const prefersHtml = prefersHtmlResponse(c.req.header('accept'));
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
-      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams);
+      const returnTo = deps.config.APP_PRODUCT === 'opengame'
+        ? billingReturnTo(deps.config.APP_PUBLIC_ORIGIN, c.req.query('studioReturnPage'))
+        : undefined;
+      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams, Boolean(returnTo));
       const parsedReqUrl = new URL(c.req.url);
       const expectedAppUserIdParam = c.req.query('expectedAppUserId')?.trim() || null;
       const expectedSessionParam = c.req.query('expectedSession')?.trim() || null;
@@ -1975,7 +1980,9 @@ function renderAuthPopupCallbackResponse(options: {
         Boolean(expectedAppUserIdParam) ||
         Boolean(expectedSessionParam) ||
         Boolean(expectedWorkspaceParam);
-      const consoleTarget = !isPublicPricingTargetPath(targetPath);
+      // Guests still go to public Pricing below. A signed-in Studio upgrade
+      // must land on a console route bound to the verified workspace.
+      const consoleTarget = Boolean(returnTo) || !isPublicPricingTargetPath(targetPath);
       let externalWorkspaceId: string | null = null;
 
       const cookies = parseCookies(c.req.header('cookie'));
@@ -2257,6 +2264,10 @@ function renderAuthPopupCallbackResponse(options: {
       // Only the verified session may supply that ID; client query parameters
       // are an expectation for detecting a changed workspace, never authority.
       const ticketTarget = new URL(targetPath, 'https://example.invalid');
+      if (returnTo && !['/dashboard', '/subscription', '/wallet'].includes(ticketTarget.pathname)) {
+        ticketTarget.pathname = '/dashboard';
+        ticketTarget.searchParams.set('billing', 'plan');
+      }
       if (consoleTarget && externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
@@ -2266,6 +2277,7 @@ function renderAuthPopupCallbackResponse(options: {
           appUserId,
           sessionProof,
           targetPath: ticketTarget.pathname + ticketTarget.search,
+          ...(returnTo ? { billingReturnTo: returnTo } : {}),
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);
@@ -2283,6 +2295,17 @@ function renderAuthPopupCallbackResponse(options: {
           }
           if (error.code === 'ACCOUNT_BANNED' || error.code === 'ACCOUNT_FROZEN') {
             return forbiddenResponse('Your OpenDesign account is no longer active, so billing cannot be opened.');
+          }
+          if (returnTo && (error.status === 400 || error.status === 403)) {
+            const message = error.status === 403
+              ? 'Billing access was denied for this workspace. Check your workspace membership before opening billing again.'
+              : 'The billing service rejected the workspace or return address. Contact support to check the billing configuration.';
+            return prefersHtml
+              ? htmlNoticeResponse(error.status, renderUpgradeHandoffNoticeHtml({
+                title: 'Billing unavailable', heading: 'Unable to open billing', message,
+                primaryHref: '/settings/subscription', primaryLabel: 'Back to Studio',
+              }))
+              : c.json({ code: 'BILLING_HANDOFF_REJECTED', error: message }, error.status);
           }
         }
         // Transient failures (network, timeouts, 5xx, unknown errors) keep the session-bound retry page and

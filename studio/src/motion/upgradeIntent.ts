@@ -1,3 +1,4 @@
+import { isBillingReturn } from './billingReturn';
 import { planMediaEntitlement } from '../../../shared/account-plan';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
@@ -127,7 +128,7 @@ async function readCloudUpgradePlan(): Promise<UpgradePlanRead> {
  * opened. Concurrent callers (the header and the sidebar both announce a sign-in) share one attempt.
  */
 export function resumeUpgradeIntent(): Promise<boolean> {
-  if (!read()) return Promise.resolve(false);
+  if (isBillingReturn || !read()) return Promise.resolve(false);
   // A sign-in announced while an attempt is still reading the account gets one more attempt afterwards.
   if (resuming) { retryAfter = true; return resuming; }
   resuming = (async () => {

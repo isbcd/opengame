@@ -1,3 +1,4 @@
+import { prepareBillingReturn } from './motion/billingReturn';
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -147,6 +148,7 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 function mountStudio() {
+  prepareBillingReturn();
   preloadInitialRouteForLocation(location.pathname, location.search, location.hash);
   createRoot(document.getElementById("root")!, createReactRootErrorHandlers()).render(
     <StrictMode>
