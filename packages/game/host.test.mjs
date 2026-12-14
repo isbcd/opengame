@@ -140,7 +140,7 @@ test("unmapped Studio host dependencies fail closed for static and lazy imports"
   const dir = fixture(t);
   const entry = join(dir, "probe.ts");
   const targets = [
-    "index.ts", "i18n/I18n.tsx", "i18n/messages.ts", "i18n/manifest.ts", "i18n/localePreference.ts",
+    "index.ts", "i18n/I18n.tsx", "i18n/systemMessages.ts", "i18n/messages.ts", "i18n/manifest.ts", "i18n/localePreference.ts",
     "components/EditorShell.tsx", "components/webPublishClient.ts",
     ...["cloudRuntime", "platformHost", "legacyDesktopHost", "localConnectBridge",
       "workspaceLink", "workspaceHistory", "studioApiFetch", "studioUiPreferences"].map((name) => "utils/" + name + ".ts"),
@@ -153,5 +153,18 @@ test("unmapped Studio host dependencies fail closed for static and lazy imports"
     await assert.rejects(build({
       logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false },
     }), /Legacy Studio, editor, auth, or campaign input/);
+  }
+});
+
+test("the upload message helper is the only allowed Studio i18n leaf", async (t) => {
+  const entry = join(fixture(t), "entry.ts");
+  const options = { logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } };
+  const i18n = resolve("../../studio/src/i18n");
+  writeFileSync(entry, 'export * from "' + join(i18n, "assetUploadMessages.ts") + '";');
+  const [result] = await build(options);
+  assert.ok(result.output[0].modules[join(i18n, "assetUploadMessages.ts")]);
+  for (const file of ["systemMessages.ts", "messages.ts", "manifest.ts"]) {
+    writeFileSync(entry, 'export const load = () => import("' + join(i18n, file) + '");');
+    await assert.rejects(build(options), /Legacy Studio, editor, auth, or campaign input/);
   }
 });

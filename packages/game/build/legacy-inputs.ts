@@ -13,6 +13,8 @@ const sharedLeaves = new Set([
   "requestTimeout", "assetUploadError", "balanceFormat", "pageTracking", "exploreTracking", "yearEndTracking", "yearEndFlagships", "useTemplateImpressions",
 ].map((name) => normalizePath(resolve(import.meta.dirname, "../../../studio/src/motion", name + ".ts"))));
 
+sharedLeaves.add(normalizePath(resolve(import.meta.dirname, "../../../studio/src/i18n/assetUploadMessages.ts")));
+
 export function isLegacyInput(file: string) {
   return (
     (legacyStudio.test(file) && !sharedLeaves.has(file)) ||
