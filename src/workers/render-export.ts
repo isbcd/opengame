@@ -287,6 +287,107 @@ async function checkBinaryExecutable(binaryPath: string | undefined): Promise<bo
  * Periodically publish `RenderWorkerHealth` to Redis (`om:workers:render:health`)
  * so Studio's `GET /api/environment/ffmpeg` accurately reflects live render worker capacity.
  */
+/**
+ * Maps a failed export to the v2 `export_finished` failure dimensions.
+ *
+ * Every non-zero hyperframes exit is stored as the generic `EXPORT_RENDER_FAILED` code, so the
+ * code alone cannot tell a broken worker from a composition the renderer deliberately refused.
+ * When the code is generic, the render error message (the hyperframes stderr tail) decides the
+ * category: refused unsafe access is `policy`, a composition or media the renderer cannot use is
+ * `product`, and only crashes, encoder failures and unknown causes stay `infra`.
+ */
+export function classifyExportFailure(
+  rawStage?: string,
+  rawCode?: string,
+  rawMessage?: string,
+): {
+  failureStage: V2ExportFailureStage;
+  failureCode: V2ExportFailureCode;
+  failureCategory: V2FailureCategory;
+} {
+  const stage = (rawStage ?? '').toLowerCase();
+  const code = (rawCode ?? '').toUpperCase();
+  const mappedStage: V2ExportFailureStage =
+    stage === 'uploading' || stage === 'upload'
+      ? 'upload'
+      : stage === 'package'
+        ? 'package'
+        : stage === 'hydrating' || stage === 'enqueue' || stage === 'validation'
+          ? 'validation'
+          : 'render';
+
+  if (code.includes('TIMEOUT')) {
+    return { failureStage: mappedStage, failureCode: 'timeout', failureCategory: 'infra' };
+  }
+  if (code.includes('BALANCE') || code.includes('CREDIT')) {
+    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (code.includes('ENTITLEMENT')) {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (code.includes('UPLOAD')) {
+    return { failureStage: 'upload', failureCode: 'upload_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('FFMPEG')) {
+    return { failureStage: 'render', failureCode: 'ffmpeg_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('BROWSER') || code.includes('CRASH')) {
+    return { failureStage: 'render', failureCode: 'browser_crashed', failureCategory: 'infra' };
+  }
+  if (code.includes('MISSING') || code.includes('HYDRAT')) {
+    return { failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product' };
+  }
+  if (code.includes('INVALID') || code.includes('VERIF')) {
+    return { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product' };
+  }
+  if (mappedStage === 'render' && rawMessage) {
+    const fromMessage = classifyRenderErrorMessage(rawMessage);
+    if (fromMessage) return { failureStage: 'render', ...fromMessage };
+  }
+  return {
+    failureStage: mappedStage,
+    failureCode: mappedStage === 'upload' ? 'upload_failed' : 'render_failed',
+    failureCategory: 'infra',
+  };
+}
+
+// Renderer guards that refused unsafe access: rejected media sources, protocol allowlists,
+// denied reads of host system paths, and cloud metadata / link-local addresses. A denied write
+// inside the worker's own temp directory is not matched here and stays an infrastructure fault.
+const RENDER_POLICY_BLOCK_REGEX =
+  /source_rejected|download_not_allowed|not on whitelist|EACCES[^\n]*'\/(?:etc|proc|sys|root|home|var|usr|dev)\/|169[.-]254[.-]\d{1,3}[.-]\d{1,3}/i;
+// Media the renderer could not read or decode.
+const RENDER_MEDIA_REGEX =
+  /VIDEO_SOURCE_UNRENDERABLE|audio_processing_failed|ffprobe exit with code|Invalid data found when processing input/i;
+// Composition content the renderer refused to capture.
+const RENDER_COMPOSITION_REGEX =
+  /correctness warning|sub_timeline_script_failure|cannot be rendered|__timelines is empty|Execution context was destroyed|\bEISDIR\b/i;
+// Browser processes that died underneath the capture.
+const RENDER_BROWSER_CRASH_REGEX =
+  /Target closed|Browser (?:has )?(?:closed|disconnected)|crashed|SIGKILL|SIGSEGV|out of memory/i;
+const RENDER_FFMPEG_REGEX = /\[FFmpeg\]|ffmpeg exited/i;
+
+function classifyRenderErrorMessage(
+  message: string,
+): { failureCode: V2ExportFailureCode; failureCategory: V2FailureCategory } | null {
+  if (RENDER_POLICY_BLOCK_REGEX.test(message)) {
+    return { failureCode: 'invalid_project', failureCategory: 'policy' };
+  }
+  if (RENDER_MEDIA_REGEX.test(message)) {
+    return { failureCode: 'missing_assets', failureCategory: 'product' };
+  }
+  if (RENDER_COMPOSITION_REGEX.test(message)) {
+    return { failureCode: 'invalid_project', failureCategory: 'product' };
+  }
+  if (RENDER_BROWSER_CRASH_REGEX.test(message)) {
+    return { failureCode: 'browser_crashed', failureCategory: 'infra' };
+  }
+  if (RENDER_FFMPEG_REGEX.test(message)) {
+    return { failureCode: 'ffmpeg_failed', failureCategory: 'infra' };
+  }
+  return null;
+}
+
 export function startRenderHealthHeartbeat(options: {
   eventBus: Pick<RedisEventBus, 'publishRenderWorkerHealth'>;
   logger: Logger;
@@ -1072,56 +1173,6 @@ export async function processExportRenderJob(
     deps.workUsableMilestones ??
     new WorkUsableMilestoneService(typeof deps.db?.transaction === 'function' ? deps.db : null);
 
-  const classifyExportFailure = (
-    rawStage?: string,
-    rawCode?: string,
-  ): {
-    failureStage: V2ExportFailureStage;
-    failureCode: V2ExportFailureCode;
-    failureCategory: V2FailureCategory;
-  } => {
-    const stage = (rawStage ?? '').toLowerCase();
-    const code = (rawCode ?? '').toUpperCase();
-    const mappedStage: V2ExportFailureStage =
-      stage === 'uploading' || stage === 'upload'
-        ? 'upload'
-        : stage === 'package'
-          ? 'package'
-          : stage === 'hydrating' || stage === 'enqueue' || stage === 'validation'
-            ? 'validation'
-            : 'render';
-
-    if (code.includes('TIMEOUT')) {
-      return { failureStage: mappedStage, failureCode: 'timeout', failureCategory: 'infra' };
-    }
-    if (code.includes('BALANCE') || code.includes('CREDIT')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('ENTITLEMENT')) {
-      return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (code.includes('UPLOAD')) {
-      return { failureStage: 'upload', failureCode: 'upload_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('FFMPEG')) {
-      return { failureStage: 'render', failureCode: 'ffmpeg_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('BROWSER') || code.includes('CRASH')) {
-      return { failureStage: 'render', failureCode: 'browser_crashed', failureCategory: 'infra' };
-    }
-    if (code.includes('MISSING') || code.includes('HYDRAT')) {
-      return { failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product' };
-    }
-    if (code.includes('INVALID') || code.includes('VERIF')) {
-      return { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product' };
-    }
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upload' ? 'upload_failed' : 'render_failed',
-      failureCategory: 'infra',
-    };
-  };
-
   const emitExportTerminalTelemetry = async (params: {
     jobState: 'completed' | 'failed' | 'cancelled';
     terminalAt: Date;
@@ -1129,6 +1180,7 @@ export async function processExportRenderJob(
     technicalCheck: 'passed' | 'failed' | 'unknown';
     failureStage?: string;
     errorCode?: string;
+    errorMessage?: string;
   }): Promise<void> => {
     if (telemetryEmitted || !deps.cloudTracking?.isEnabled()) return;
     telemetryEmitted = true;
@@ -1190,7 +1242,7 @@ export async function processExportRenderJob(
           : 'failure';
     const failInfo =
       outcome === 'failure'
-        ? classifyExportFailure(params.failureStage, params.errorCode)
+        ? classifyExportFailure(params.failureStage, params.errorCode, params.errorMessage)
         : undefined;
 
     const actor = {
@@ -1764,6 +1816,7 @@ export async function processExportRenderJob(
           technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
           failureStage,
           errorCode: failureCode,
+          errorMessage,
         });
       }
     }
