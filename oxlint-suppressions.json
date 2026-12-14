@@ -8524,9 +8524,6 @@
     "no-unused-vars": {
       "count": 3
     },
-    "od/no-product-token": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
       "count": 7
     },
