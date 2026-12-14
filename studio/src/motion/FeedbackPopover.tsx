@@ -25,7 +25,9 @@ export function FeedbackPopover({
   const { locale } = useI18n();
   const copy = getFeedbackCopy(locale);
   const pending = useRef<FeedbackSubmissionPayload | null>(null);
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const [verify, setVerify] = useState(false);
+  useEffect(() => () => inFlight.current?.abort(), []);
 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'form' | 'submitted'>('form');
@@ -56,6 +58,8 @@ export function FeedbackPopover({
   };
 
   const closeDialog = () => {
+    inFlight.current?.abort();
+    setVerify(false);
     setOpen(false);
     if (view === 'submitted') {
       resetForm();
@@ -77,7 +81,8 @@ export function FeedbackPopover({
 
   const submit = async () => {
     if (!canSubmit || inFlight.current) return;
-    inFlight.current = true;
+    const controller = new AbortController();
+    inFlight.current = controller;
     setSubmitting(true);
     setError(null);
     try {
@@ -95,14 +100,22 @@ export function FeedbackPopover({
         payload = { ...draft, requestId: crypto.randomUUID(), context: createFeedbackContext(locale) };
         pending.current = payload;
       }
-      await submitFeedback(payload);
+      const result = await submitFeedback(payload, verify, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result === 'verify') {
+        setVerify(true);
+        return;
+      }
+      setVerify(false);
       reportFeedback('success', triggerVariant);
       setView('submitted');
     } catch {
+      if (controller.signal.aborted) return;
+      setVerify(false);
       setError(copy.errorFallback);
       reportFeedback('error', triggerVariant);
     } finally {
-      inFlight.current = false;
+      inFlight.current = null;
       setSubmitting(false);
     }
   };
@@ -229,6 +242,7 @@ export function FeedbackPopover({
                     />
                   </div>
 
+                  {verify && <p className={styles.optional} role="status">{copy.verifyAccount}</p>}
                   {error && (
                     <p className={styles.error} role="alert">
                       {error}
@@ -247,7 +261,7 @@ export function FeedbackPopover({
                     className={styles.primaryBtn}
                     disabled={!canSubmit}
                   >
-                    {submitting ? copy.submittingLabel : copy.submitLabel}
+                    {submitting ? copy.submittingLabel : verify ? copy.verifyLabel : copy.submitLabel}
                   </Button>
                 </div>
               </>

@@ -50,19 +50,21 @@ export function reportFeedback(action: 'open' | 'success' | 'error', trigger: 'p
   }
 }
 
-export async function submitFeedback(payload: FeedbackSubmissionPayload) {
+export async function submitFeedback(payload: FeedbackSubmissionPayload, verify: boolean, signal: AbortSignal) {
   const response = await fetch('/motion-api/user-feedback', {
     method: 'POST',
     credentials: 'same-origin',
     referrerPolicy: 'origin',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(verify ? { 'X-Feedback-Verify': '1' } : {}) },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(verify ? 140_000 : 18_000)]),
   });
+  if (response.status === 428 || (verify && response.status === 401)) return 'verify';
   if (!response.ok) throw new Error('Feedback submission failed');
   const receipt = await response.json();
   if (typeof receipt?.feedbackId !== 'string' || !receipt.feedbackId.trim()) {
     throw new Error('Missing feedback receipt');
   }
+  return 'submitted';
 }

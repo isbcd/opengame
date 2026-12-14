@@ -209,6 +209,34 @@ describe('FeedbackPopover modal', () => {
     expect(document.querySelector('textarea')?.value).toBe('draft');
   });
 
+  it('requests explicit browser verification, cancels on close and preserves the same draft', async () => {
+    const submit = mockSubmit().mockResolvedValueOnce(Response.json({ code: 'VERIFY_CLOUD_ACCOUNT' }, { status: 428 }))
+      .mockImplementationOnce((_, init) => new Promise((_, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
+      }));
+    mount(<FeedbackPopover />, 'en');
+    const open = () => act(() => document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click());
+    open();
+    const field = document.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'signed-in draft');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => { send.click(); });
+    expect(send.textContent).toContain('Verify and send');
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('browser');
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(new Headers(submit.mock.calls[0][1]?.headers).has('X-Feedback-Verify')).toBe(false);
+    await act(async () => { send.click(); });
+    expect(new Headers(submit.mock.calls[1][1]?.headers).get('X-Feedback-Verify')).toBe('1');
+    expect(submit.mock.calls[1][1]?.body).toBe(submit.mock.calls[0][1]?.body);
+    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click(); });
+    expect(submit.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    open();
+    expect(document.querySelector('textarea')!.value).toBe('signed-in draft');
+  });
+
   it('provides localized copy and compact pill labels for all 11 supported locales', () => {
     for (const { locale } of languages) {
       const copy = FEEDBACK_COPY_BY_LOCALE[locale];
