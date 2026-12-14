@@ -126,6 +126,12 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   const review = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
   assert.match(skillPackage.instructions!.content, /Prototypes only.*viewport, section or edit does not reset the cap/);
   assert.match(review, /at most three JPEGs.*across all viewports combined/);
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
+  assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
+  assert.match(review, /independent flows in short stages.*timeout.*record each result/i);
+  assert.match(review, /retry only the incomplete stage/i);
+  assert.match(review, /check the current state.*preconditions.*visible and enabled/i);
+  assert.match(review, /confirm the expected visible result before continuing/i);
   assert.match(review, /Recheck changed areas, adjacent layout and affected interactions/);
   assert.match(review, /Keep a lightweight global check on the final revision/);
   assert.match(review, /If a test fails to run, diagnose the test before changing the page/);
