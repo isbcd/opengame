@@ -101,12 +101,11 @@ it('uses the bound handoff for hosted model-catalog upgrades and preserves local
   }
 });
 
-
 it('carries the active Game Studio page with the selected workspace for the QA handoff', () => {
   const previous = window.location.pathname + window.location.search;
   try {
     window.history.replaceState({}, '', '/studios/game?game=qa-project');
-    const url = new URL(buildCloudSubscriptionUrl({ hookId: 'subscription', entryId: crypto.randomUUID() }, {
+    const url = new URL(buildCloudSubscriptionUrl({ hookId: 'header_pricing', entryId: crypto.randomUUID() }, {
       state: 'signed-in', authMode: 'oidc', appUserId: 'usr_1', activeWorkspace: { externalWorkspaceId: 'ws_selected' },
     }, { requireAuth: true }));
     expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
