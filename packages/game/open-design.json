@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/@opendesignai/contracts@0.1.0-alpha.1/schema/product-manifest.v1.json",
+  "$schema": "https://unpkg.com/@opendesignai/contracts@0.1.0-alpha.2/schema/product-manifest.v1.json",
   "specVersion": "1",
   "name": "game",
   "title": "OpenGame",

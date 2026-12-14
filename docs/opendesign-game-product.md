@@ -1,6 +1,6 @@
 # OpenGame in the OpenDesign shell
 
-The package name `@opendesignai/game` follows the host's product package convention. The manifest's short name `game` gives the product ownership of `/game/*`. The package uses its own npm lockfile for the OpenDesign dev runtime and Vite 8, so the standalone Studio build can continue using Vite 6. [Manifest](../packages/game/open-design.json) · [Package](../packages/game/package.json)
+The package name `@opendesignai/game` follows the host's product package convention. The manifest uses the short name `game`. Route ownership is pending a separate proposal. The package uses its own npm lockfile for the OpenDesign dev runtime and Vite 8, so the standalone Studio build can continue using Vite 6. [Manifest](../packages/game/open-design.json) · [Package](../packages/game/package.json)
 
 | File | Responsibility |
 | --- | --- |
@@ -20,7 +20,7 @@ npm ci --prefix packages/game
 npm run dev:game:ui
 ~~~
 
-Open http://127.0.0.1:5173/game. The OpenDesign shell, Game source, and HMR all use port 5173. Use `npm run dev:game:ui -- --port 5191` to select a different port. The UI-only server needs no backend or container. Its shell provides a degraded session capability, which can display **Session unavailable**.
+For local development, open http://127.0.0.1:5173/game. The OpenDesign shell, Game source, and HMR all use port 5173. Use `npm run dev:game:ui -- --port 5191` to select a different port. The UI-only server needs no backend or container. Its shell provides a degraded session capability, which can display **Session unavailable**.
 
 Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with the package's locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
 
@@ -31,7 +31,7 @@ Build the package with `npm run build:game`. It produces `packages/game/dist/App
 3. **Migrate browser storage.** Replace direct browser storage access with `storage@1` and apply the mappings below. Keep `swrCache` in memory. Keep IndexedDB, service workers, BroadcastChannel, and direct cookie access outside the product. [Storage mappings](#browser-storage-migration) · [Artifact check](../packages/game/check-dist.mjs)
 4. **Connect analytics.** Bind `createTracker` from `@opendesignai/shell-sdk/react` to the mount context and send events through `tracking@1`. Preserve `studio_id: "game"` and the `game_*` area values. Coordinate `product_surface` with Motion and the shell before adding it to Game's event schema. Declare `od.tracking.product` as `opengame` and let the shell supply the product identity. Verify that the shell validates and delivers events by product before enabling production tracking. [Tracking events](../tracking/events.ts) · [Manifest](../packages/game/open-design.json)
 5. **Isolate styles and portals.** Scope styles to `[data-od-product="game"]`, use the shell's `--od-*` tokens and theme, and mount portals inside the product root. Keep global preflight out of the build. Use `game-*` keyframes and `--game-*` custom property registrations with `inherits: false`. Verify that entry and lazy chunks import their stylesheets, that the `globals.styles` check passes, and that switching products in either theme preserves shell styles. [Artifact check](../packages/game/check-dist.mjs) · [Package tests](../packages/game/package.test.mjs)
-6. **Hand off routes and composition.** Add child routes under the `ctx.basePath` basename. Register the Game ESM mount and service in the OpenDesign product registry for build-time composition. Use the platform's `/studios/game` redirect to `/game` and coordinate `/?page=game` and any shipped `/motion/studios/game` links with Motion at cutover. Verify direct loads, refresh, back navigation, and product switching in the combined shell. For a future runtime composition, add a Module Federation remote exposing `./App` and verify the remote's CSS and shared React, React DOM, React Router, and SDK peers in the host. [Mount entry](../packages/game/src/App.tsx) · [Build configuration](../packages/game/vite.config.ts)
+6. **Hand off routes and composition.** Add child routes under the `ctx.basePath` basename. Register the Game ESM mount and service in the OpenDesign product registry for build-time composition. Route ownership and redirect targets are pending a separate proposal. Confirm the handling of existing Game links with Motion and the platform before cutover. Verify direct loads, refresh, back navigation, and product switching in the combined shell. For a future runtime composition, add a Module Federation remote exposing `./App` and verify the remote's CSS and shared React, React DOM, React Router, and SDK peers in the host. [Mount entry](../packages/game/src/App.tsx) · [Build configuration](../packages/game/vite.config.ts)
 
 ### Browser storage migration
 
