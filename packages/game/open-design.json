@@ -100,12 +100,12 @@
         },
         {
           "legacy": "og.remix-flow.copies.v2",
-          "key": "remix.copies.v2",
+          "key": "remix.copy.v2",
           "area": "local"
         },
         {
           "legacy": "og.remix-flow.copies.v2:*",
-          "key": "remix.copies.v2:*",
+          "key": "remix.copy.v2:*",
           "area": "local"
         },
         {

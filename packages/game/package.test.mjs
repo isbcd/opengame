@@ -197,6 +197,36 @@ test("mount hydrates a declared legacy preference and leaves the rollback key in
   }
 });
 
+test("remix copies migrate both the exact key and scoped keys without losing rollback data", async (t) => {
+  const window = browser(t);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const { legacyKeys, schemaVersion } = manifest.od.storage;
+  const host = createFakeHost({
+    product: manifest.name, legacyKeys, storageSchemaVersion: schemaVersion,
+    state: { account: { state: "signed-out" } },
+  });
+  const local = host.state.storage.local;
+  const legacy = "og.remix-flow.copies.v2";
+  const target = "remix.copy.v2";
+  const guest = ":cloud:guest";
+  local.set(legacy, "previous local copy");
+  local.set(legacy + guest, "previous guest copy");
+  const context = host.context();
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, context); });
+  try {
+    assert.equal(local.get(storageKey(manifest.name, target + guest, schemaVersion)), "previous guest copy");
+    const read = await context.bridge.invoke("storage@1", "get", { area: "local", key: target });
+    assert.equal(read.data.value, "previous local copy");
+    assert.equal(local.get(storageKey(manifest.name, target, schemaVersion)), "previous local copy");
+    assert.equal(local.get(legacy), "previous local copy");
+    assert.equal(local.get(legacy + guest), "previous guest copy");
+  } finally {
+    await act(async () => handle.unmount());
+  }
+});
+
 test("leave confirmation follows the workspace save exactly once", async (t) => {
   const window = browser(t);
   const element = window.document.body.appendChild(window.document.createElement("div"));

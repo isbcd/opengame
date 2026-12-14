@@ -82,8 +82,8 @@ The manifest declares storage schema version 1. The shell writes Game keys under
 | `openmotion.game.community.openTarget` | `community.open-target` | `session` |
 | `og.remix-flow.session.v3` | `remix.session.v3` | `session` |
 | `og.remix-flow.session.v3:*` | `remix.session.v3:*` | `session` |
-| `og.remix-flow.copies.v2` | `remix.copies.v2` | `local` |
-| `og.remix-flow.copies.v2:*` | `remix.copies.v2:*` | `local` |
+| `og.remix-flow.copies.v2` | `remix.copy.v2` | `local` |
+| `og.remix-flow.copies.v2:*` | `remix.copy.v2:*` | `local` |
 | `og.remix-flow.ai-themes.v1` | `remix.ai-themes.v1` | `local` |
 | `og.remix-flow.ai-themes.v1:*` | `remix.ai-themes.v1:*` | `local` |
 | `og.remix-flow.strip.v1` | `remix.strip.v1` | `local` |
