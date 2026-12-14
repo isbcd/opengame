@@ -29,9 +29,7 @@ export function clearWorkspace() {
   clearSuperAgentCache();
 }
 export async function flushWorkspace(host: BoundGameHost) {
-  const current = host.route.current();
-  const game = gamePage(current, current.pathname.slice(host.basePath.length) || "/").requestedGameId;
-  if (game) await flushPendingRemixSaves(game);
+  await flushPendingRemixSaves({ workspace: true });
   await host.storage.flush();
   await host.tracking.flush();
 }

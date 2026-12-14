@@ -39,8 +39,8 @@ function temporaryDirectory(t) {
   return directory;
 }
 
-function browser(t, path = productBasePath(manifest.name)) {
-  const window = new Window({ url: release.origin + path });
+function browser(t, path = productBasePath(manifest.name), origin = release.origin) {
+  const window = new Window({ url: origin + path });
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const keys = ["MutationObserver", "ResizeObserver", "IntersectionObserver", "HTMLElement", "HTMLInputElement",
     "Element", "Node", "location", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "matchMedia"];
@@ -243,6 +243,73 @@ test("leave confirmation follows the workspace save exactly once", async (t) => 
   }
   assert.equal(host.state.leaveGuards?.size, 0);
   assert.equal(host.activeSubscriptions(), 0);
+});
+
+test("leaving a chat waits for every remix save and blocks until a failed save is retried", async (t) => {
+  // Resolve the host peers before Vite selects the production build mode.
+  await import(entry);
+  // Expose the same lazy queue to this test without adding a public product export.
+  const dir = mkdtempSync(join(import.meta.dirname, ".game-leave-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const probe = join(dir, "probe.mjs");
+  const outDir = join(dir, "dist");
+  writeFileSync(probe, `
+    export { mount } from "../src/App.tsx";
+    export const edits = () => import("./edits.mjs");
+  `);
+  writeFileSync(join(dir, "edits.mjs"), `
+    export { gameApi } from "../../../studio/src/motion/game/gameCatalogRuntime.ts";
+    export { persistGameCopy } from "../../../studio/src/motion/game/remixSaveQueue.ts";
+  `);
+  await buildFixture(probe, { outDir, write: true });
+  const root = pathToFileURL(realpathSync(outDir) + "/");
+  const fixture = await serveRelease(root);
+  t.after(() => fixture.close());
+  const window = browser(t, productBasePath(manifest.name) + "?chat=conversation", fixture.origin);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const account = { state: "signed-in", user: { id: "owner" } };
+  const host = createFakeHost({ product: manifest.name, state: { account } });
+  const { mount, edits } = await import(new URL("App.js", root).href);
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.equal(host.state.leaveGuards.size, 1);
+    const { gameApi, persistGameCopy } = await edits();
+    t.mock.method(gameApi, "saveRemixState", (id) => (id === "a" ? first : second).promise);
+    const save = id => persistGameCopy({ id }, { skinId: "blue" });
+    const a = save("a");
+    const b = save("b");
+    const confirms = () => host.calls.filter(call => call.method === "confirmLeave").length;
+    await act(async () => {
+      const leaving = requestFakeLeave(host, "navigate", 2000);
+      first.resolve({ id: "a" });
+      await a;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(confirms(), 0);
+      second.resolve({ id: "b" });
+      await b;
+      assert.equal(await leaving, true);
+    });
+    assert.equal(confirms(), 1);
+    gameApi.saveRemixState.mock.mockImplementationOnce(async () => { throw new Error("Save rejected"); });
+    await assert.rejects(save("a"), /Save rejected/);
+    await act(async () => { assert.equal(await requestFakeLeave(host, "navigate", 100), false); });
+    assert.equal(confirms(), 1);
+    assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not save/);
+    await act(async () => host.emit("session@1", "accountChanged", { state: "signed-in", user: { id: "other" } }));
+    await act(async () => { assert.equal(await requestFakeLeave(host), true); });
+    assert.equal(confirms(), 2);
+    await act(async () => host.emit("session@1", "accountChanged", account));
+    await save("a");
+    await act(async () => { assert.equal(await requestFakeLeave(host), true); });
+    assert.equal(confirms(), 3);
+  } finally {
+    first.resolve({ id: "a" });
+    second.resolve({ id: "b" });
+    await act(async () => handle.unmount());
+  }
 });
 
 test("failed storage writes keep the workspace mounted without confirming leave", async (t) => {

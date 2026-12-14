@@ -131,7 +131,32 @@ export function reconcileRemixReopen(game: GameCard, openedAfter: number): 'adop
 }
 export const hasUnsavedRemixChanges = (id: string) => Boolean(queueFor(id)?.running || queueFor(id)?.failed);
 
-export async function flushPendingRemixSaves(id: string): Promise<GameCard | undefined> {
+/** A chat can edit several copies without putting any of their IDs in the URL. */
+async function flushWorkspaceRemixSaves(): Promise<void> {
+  const lifetime = captureStorageScope();
+  const scope = remixScope();
+  for (;;) {
+    if (lifetime?.current() === false || scope !== remixScope()) throw new Error('The active game workspace changed.');
+    const pending: Promise<GameCard>[] = [];
+    let failure: Error | undefined;
+    for (const [key, queue] of queues) {
+      if (JSON.parse(key)[0] !== scope) continue;
+      if (queue.running) pending.push(queue.running);
+      else failure ??= queue.failed?.error;
+    }
+    if (!pending.length) {
+      if (failure) throw failure;
+      return;
+    }
+    // A failed copy must not abort its siblings. Recheck for retries and new queues.
+    await Promise.allSettled(pending);
+  }
+}
+
+export function flushPendingRemixSaves(options: { workspace: true }): Promise<void>;
+export function flushPendingRemixSaves(id: string): Promise<GameCard | undefined>;
+export async function flushPendingRemixSaves(id: string | { workspace: true }): Promise<GameCard | void> {
+  if (typeof id !== 'string') return flushWorkspaceRemixSaves();
   const scope = captureStorageScope();
   const key = queueKey(id);
   const queue = queues.get(key);
