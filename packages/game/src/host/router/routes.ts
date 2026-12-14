@@ -1,16 +1,26 @@
 import { isInAppPath } from "@opendesignai/contracts";
 import type { GameHost } from "../types.ts";
 
-const objectRoute = /^\/(?:editor|play)\/([\w~-]+)\/?$/;
+function objectId(path: string): string | null {
+  const segment = /^\/(?:editor|play)\/([^/]+)\/?$/.exec(path)?.[1];
+  if (!segment) return null;
+  try {
+    const id = decodeURIComponent(segment);
+    return id.trim() === id && /^[\p{L}\p{M}\p{N}_~ -]+$/u.test(id) ? id : null;
+  } catch {
+    // fail-open: Malformed bookmark segments lead to the missing page.
+    return null;
+  }
+}
 
 export function knownPage(path: string) {
-  return path === "/" || /^\/explore\/?$/.test(path) || objectRoute.test(path);
+  return path === "/" || /^\/explore\/?$/.test(path) || objectId(path) !== null;
 }
 
 export function gamePage(url: Pick<URL, "searchParams">, path = "/") {
   const query = url.searchParams;
   const chatId = path === "/" ? query.get("chat") || null : null;
-  const requestedGameId = path === "/" ? query.get("game") || query.get("id") || null : objectRoute.exec(path)?.[1] ?? null;
+  const requestedGameId = path === "/" ? query.get("game") || query.get("id") || null : objectId(path);
   const view = path.startsWith("/explore") ? "templates" : requestedGameId || chatId ? null : query.get("view");
   return {
     chatId,

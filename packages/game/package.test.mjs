@@ -480,7 +480,7 @@ for (const basePath of [productBasePath(manifest.name), "/custom/game", "/"]) {
   });
 }
 
-for (const path of ["explore", "editor/trial", "play/trial"]) {
+for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%88%8F", "editor/a%20b"]) {
   test(`the mounted ${path} route keeps the shell basename and the original publication`, async (t) => {
     const basePath = "/custom/game";
     const query = "?templatePublicationId=release&via=share#stage";
@@ -500,7 +500,7 @@ for (const path of ["explore", "editor/trial", "play/trial"]) {
       } else {
         assert.ok(cards.length);
         for (const url of cards) {
-          assert.equal(url.pathname, productApiPrefix(manifest.name) + "/games/trial/card");
+          assert.equal(url.pathname, productApiPrefix(manifest.name) + "/games/" + path.split("/")[1] + "/card");
           assert.equal(url.searchParams.get("templatePublicationId"), "release");
           assert.equal(url.searchParams.get("details"), "play");
         }
