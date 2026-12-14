@@ -1,18 +1,16 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useGameHost } from "../context";
-import { useToast } from "../../../../../studio/src/hooks/useToast";
-import { StudioToastViewport } from "../../../../../studio/src/components/StudioToastViewport";
+import { StudioToast } from "../../../../../studio/src/components/StudioToast";
 
 export function AgentLaunchDialog({ onClose }: { onClose: () => void }) {
-  const { chrome, signal, i18n } = useGameHost();
+  const { chrome, signal, i18n, portalRoot } = useGameHost();
   const { t } = i18n.useI18n();
-  const toast = useToast();
+  const [failed, setFailed] = useState(false);
   const request = useRef<Promise<boolean> | null>(null);
   const finish = useEffectEvent((opened: boolean) => {
     if (opened) onClose();
-    else toast.showToast(t("Could not load settings"), "error", "feedback", {
-      key: "game-settings", label: t("Close"), onClick: onClose,
-    });
+    else setFailed(true);
   });
   useEffect(() => {
     let live = true;
@@ -23,5 +21,13 @@ export function AgentLaunchDialog({ onClose }: { onClose: () => void }) {
     void request.current.then(settle, () => settle(false));
     return () => { live = false; };
   }, [chrome, signal]);
-  return <StudioToastViewport toasts={toast.toasts} dismissToast={onClose} />;
+  if (!failed) return null;
+  // Both controls close the owner immediately. A queued exit would outlive it.
+  const stack = portalRoot.querySelector("[data-game-toasts]");
+  if (!stack) throw new Error("Missing Game toast stack");
+  return createPortal(
+    <StudioToast message="Could not load settings" tone="error" presentation="feedback"
+      onDismiss={onClose} action={{ key: "game-settings", label: t("Close"), onClick: onClose }} />,
+    stack,
+  );
 }

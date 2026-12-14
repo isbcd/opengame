@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
 import { bindGameHost } from "../binding.ts";
-import { getStudioSaveStatusCode } from "./diagnostics.ts";
+import { diagnosticsActive, getStudioSaveStatusCode, recordBrowserDiagnostic } from "./diagnostics.ts";
 import { designClient } from "./design.ts";
 import { canvasPresets } from "./ratios.ts";
 import { canvasPresets as source } from "../../../../../shared/composition-canvas.ts";
+import { formatMotionSelectionLabel, formatTimeShort, hasRichMotionSelection } from "./selection.ts";
 import { externalPage, isolatedPreviewOrigin } from "./preview.ts";
 
 test("the schema keeps the same ratios without loading composition code in Game", () => {
@@ -41,4 +42,31 @@ test("only an isolated configured origin can authorize a preview", (t) => {
   assert.equal(isolatedPreviewOrigin(), "https://preview.example");
   assert.equal(externalPage("https://www.example/page"), "https://www.example/page");
   assert.equal(externalPage("data:text/html,test"), undefined);
+});
+
+test("detached documents have no preview origin and a released mount cannot authorize one", (t) => {
+  const signal = new AbortController();
+  const ownerDocument = { location: null, querySelector: () => ({ content: "https://preview.example/" }) };
+  t.after(bindGameHost({ root: { ownerDocument }, signal: signal.signal }));
+  assert.equal(isolatedPreviewOrigin(), undefined);
+  signal.abort();
+  assert.throws(() => isolatedPreviewOrigin(), /not mounted/);
+});
+
+test("selection summaries keep labels and valid times without an editor runtime", () => {
+  assert.equal(formatTimeShort(Number.NaN), "0.0s");
+  assert.equal(hasRichMotionSelection(null), false);
+  assert.equal(formatMotionSelectionLabel(null), "Attach selection");
+  const selection = { timelineClips: [{ label: "Intro" }], groupSelections: [], currentTime: 1.2 };
+  assert.equal(hasRichMotionSelection(selection), true);
+  assert.equal(formatMotionSelectionLabel(selection), "Intro · 1.2s");
+});
+
+test("diagnostics stay off and fallback warnings never include message content", (t) => {
+  assert.equal(diagnosticsActive(), false);
+  const warn = t.mock.method(console, "warn", () => {});
+  recordBrowserDiagnostic("unknown", "private text");
+  assert.equal(warn.mock.callCount(), 0);
+  recordBrowserDiagnostic("toast_fallback", "private text");
+  assert.deepEqual(warn.mock.calls[0].arguments, ["Game displayed a fallback error message."]);
 });

@@ -3,6 +3,7 @@ import { getGameHost } from "../binding.ts";
 
 export function isolatedPreviewOrigin(): string | undefined {
   const doc = getGameHost().root.ownerDocument;
+  if (!doc.location) return undefined;
   const value = doc.querySelector<HTMLMetaElement>(`meta[name="${previewConfig.isolatedOriginMeta}"]`)?.content;
   if (!value || !URL.canParse(value)) return undefined;
   const url = new URL(value);

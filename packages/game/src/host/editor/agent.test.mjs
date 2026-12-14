@@ -1,3 +1,4 @@
+import { createHook } from "node:async_hooks";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { build } from "vite";
+import { gameResolve } from "../../../build/resolve-host.ts";
 
 async function loadDialog(t) {
   const dir = mkdtempSync(join(import.meta.dirname, "agent-test-"));
@@ -14,13 +16,13 @@ async function loadDialog(t) {
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, 'export { AgentLaunchDialog } from "../agent"; export { GameHostProvider } from "../../context";');
   const views = {
-    "./StudioToastLayer": "export function StudioToastLayer({ children }) { return children; }",
-    "./StudioToast": 'import { createElement } from "react"; export function StudioToast({ onDismiss }) { return createElement("button", { onClick: onDismiss }, "Dismiss notification"); }',
-    "../components/ui/toastErrorMessage": 'export const toastErrorMessage = String, TOAST_FALLBACK_MESSAGE = "Unknown";',
-    "../motion/diagnostics": "export function recordBrowserDiagnostic() {}",
+    "../i18n/I18n": "export const useI18n = () => ({ t: text => 'translated ' + text });",
+    "../i18n/systemMessages": "export const systemMessage = (message, t) => t(message);",
+    "./ui/toastErrorMessage": "export const toastErrorMessage = String;",
+    "../icons/RemixIcons": "export function RemixIcon() { return null; }",
   };
   await build({
-    configFile: false,
+    configFile: false, resolve: gameResolve,
     logLevel: "silent",
     plugins: [{
       name: "test:settings-views", enforce: "pre",
@@ -30,7 +32,7 @@ async function loadDialog(t) {
     build: {
       outDir: join(dir, "dist"),
       lib: { entry, formats: ["es"], fileName: "entry" },
-      rolldownOptions: { external: ["react", "react/jsx-runtime"] },
+      rolldownOptions: { external: ["react", "react/jsx-runtime", "react-dom"] },
     },
   });
   return import(pathToFileURL(join(dir, "dist/entry.js")).href);
@@ -38,6 +40,49 @@ async function loadDialog(t) {
 
 test("dismissing failed settings releases the same agent for another launch", async (t) => {
   const { GameHostProvider, AgentLaunchDialog } = await loadDialog(t);
+  const { root, window } = renderer(t);
+  const openSettings = t.mock.fn(async () => ({ ok: false }));
+  const portalRoot = window.document.body.appendChild(window.document.createElement("section"));
+  const stack = portalRoot.appendChild(window.document.createElement("div"));
+  stack.dataset.gameToasts = "";
+  const host = { portalRoot, signal: new AbortController().signal, chrome: { openSettings }, i18n: { useI18n: () => ({ t: text => "translated " + text }) } };
+  const close = t.mock.fn(() => root.render(null));
+  const launch = () => root.render(createElement(GameHostProvider, { value: host },
+    createElement(AgentLaunchDialog, { onClose: close })));
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await act(async () => launch());
+    assert.equal(openSettings.mock.callCount(), attempt);
+    assert.ok(stack.querySelector('[role="alert"]'));
+    assert.match(stack.textContent, /^translated Could not load settings/);
+    const dismiss = attempt === 1
+      ? stack.querySelector('[aria-label="translated Dismiss notification"]')
+      : stack.querySelector("button:not([aria-label])");
+    assert.ok(dismiss);
+    const exits = [];
+    const hook = createHook({
+      init(id, type, _trigger, resource) {
+        if (type === "Timeout" && resource._idleTimeout === 160) exits.push(id);
+      },
+    });
+    hook.enable();
+    try { await act(async () => dismiss.click()); } finally { hook.disable(); }
+    assert.deepEqual(exits, []);
+    assert.equal(close.mock.callCount(), attempt);
+    assert.equal(window.document.querySelector("button"), null);
+    openSettings.mock.mockImplementation(async () => { throw new Error("Unavailable"); });
+  }
+  openSettings.mock.mockImplementation(async () => ({ ok: true }));
+  await act(async () => launch());
+  assert.equal(close.mock.callCount(), 3);
+  const deferred = Promise.withResolvers();
+  openSettings.mock.mockImplementation(() => deferred.promise);
+  await act(async () => launch());
+  await act(async () => root.render(null));
+  await act(async () => deferred.resolve({ ok: true }));
+  assert.equal(close.mock.callCount(), 3);
+});
+
+function renderer(t) {
   const window = new Window();
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(window.document.body.appendChild(window.document.createElement("div")));
@@ -48,19 +93,52 @@ test("dismissing failed settings releases the same agent for another launch", as
     delete globalThis.document;
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
-  const openSettings = t.mock.fn(async () => ({ ok: false }));
-  const host = { signal: new AbortController().signal, chrome: { openSettings }, i18n: { useI18n: () => ({ t: String }) } };
-  const close = t.mock.fn(() => root.render(null));
-  const launch = () => root.render(createElement(GameHostProvider, { value: host },
-    createElement(AgentLaunchDialog, { onClose: close })));
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    await act(async () => launch());
-    assert.equal(openSettings.mock.callCount(), attempt);
-    const dismiss = window.document.querySelector("button");
-    assert.ok(dismiss);
-    await act(async () => dismiss.click());
-    assert.equal(close.mock.callCount(), attempt);
-    assert.equal(window.document.querySelector("button"), null);
-    openSettings.mock.mockImplementation(async () => { throw new Error("Unavailable"); });
-  }
+  return { root, window };
+}
+
+test("lazy editor imports use the mounted views and ignore late shell failures", async (t) => {
+  const dir = mkdtempSync(join(import.meta.dirname, "views-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = join(dir, "entry.ts");
+  writeFileSync(entry, [
+    'export { GameHostProvider } from "../../context";',
+    'export const code = () => import("../../../../../../studio/src/design/CodeViewer");',
+    'export const design = () => import("../../../../../../studio/src/design/DesignProjectEditor");',
+    'export const web = () => import("../../../../../../studio/src/motion/WebBrowser");',
+  ].join("\n"));
+  const [result] = await build({
+    logLevel: "silent",
+    build: { outDir: join(dir, "dist"), lib: { entry, formats: ["es"] } },
+  });
+  const chunks = result.output.filter(item => item.type === "chunk");
+  const inputs = chunks.flatMap(item => Object.keys(item.modules));
+  assert.ok(chunks.some(item => item.isDynamicEntry));
+  assert.ok(inputs.some(name => name.endsWith("/editor/views.tsx")));
+  assert.ok(!inputs.some(name => /\/studio\/src\/(?:design|player)\/|\/packages\/edit-core\//.test(name)));
+  const { GameHostProvider, code, design, web } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
+  const { CodeViewer } = await code();
+  const { DesignProjectEditor } = await design();
+  const { WebBrowser } = await web();
+  const { root, window } = renderer(t);
+  const { document } = window;
+  const controller = new AbortController();
+  const openProject = t.mock.fn(async () => { throw new Error("unavailable"); });
+  const host = { signal: controller.signal, route: { openProject }, i18n: { useI18n: () => ({ t: String }) } };
+  const show = (view, props) => act(async () => root.render(createElement(GameHostProvider, { value: host }, createElement(view, props))));
+  await show(CodeViewer, { content: "<strong>code</strong>" });
+  assert.equal(document.querySelector("code").textContent, "<strong>code</strong>");
+  await show(WebBrowser, { url: "javascript:void(0)" });
+  assert.equal(document.querySelector("a"), null);
+  await show(WebBrowser, { url: "https://example.org/page" });
+  assert.equal(document.querySelector("a").rel, "noopener noreferrer");
+  const onNotify = t.mock.fn();
+  await show(DesignProjectEditor, { projectId: "p", onNotify });
+  await act(async () => document.querySelector("button").click());
+  assert.deepEqual(openProject.mock.calls[0].arguments, ["design", "p"]);
+  assert.equal(onNotify.mock.callCount(), 1);
+  await act(async () => {
+    document.querySelector("button").click();
+    controller.abort();
+  });
+  assert.equal(onNotify.mock.callCount(), 1);
 });
