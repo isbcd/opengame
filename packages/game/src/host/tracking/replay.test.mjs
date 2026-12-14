@@ -6,13 +6,14 @@ import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { hostOk, validateManifest } from "@opendesignai/contracts";
 import { build } from "vite";
+import { deterministicV2EventId } from "../../../../../tracking/v2/contract.ts";
 import manifest from "../../../open-design.json" with { type: "json" };
 import { bindGameHost } from "../binding.ts";
 import { createGameTracking, gameTrackingConfig } from "./index.ts";
 import { send } from "./reporting.ts";
 import * as v2 from "./trackingV2.ts";
 
-function mount(t, protocol, api = { bindGameHost, createGameTracking }) {
+function mount(t, protocol, api = { bindGameHost, createGameTracking }, readAttribution) {
   const controller = new AbortController();
   const { signal } = controller;
   const calls = [];
@@ -23,14 +24,14 @@ function mount(t, protocol, api = { bindGameHost, createGameTracking }) {
       return hostOk(method === "track" ? { accepted: this.accepted } : null);
     },
   };
-  const tracking = api.createGameTracking({ bridge }, signal, protocol);
+  const tracking = api.createGameTracking({ bridge }, signal, protocol, readAttribution);
   const account = { owner: () => "player" };
   const basePath = "/fixture/game";
   const route = { current: () => new URL("https://example.test" + basePath + "?od_ref_share=link-1") };
   api.bindGameHost({ signal, tracking, account, route, basePath });
   const close = () => controller.abort();
   t.after(close);
-  return { bridge, calls, close, tracking, account };
+  return { bridge, calls, close, tracking, account, route };
 }
 
 test("publish and game clicks use a single protocol through the mounted graph", async t => {
@@ -111,10 +112,54 @@ test("validate the Game product and legacy allowlist without accepting arbitrary
   assert.equal(v2.trackV2ElementClicked({ page: "studio", area: "game_gallery", element: "play" }), "disabled");
 });
 
+test("share attribution requires current consent and falls back from query to last and first touch", t => {
+  const attribution = { enabled: true, lastTouch: { ref_share_id: "last" }, firstTouch: { ref_share_id: "first" } };
+  const { route, close } = mount(t, "v2", undefined, () => attribution);
+  assert.deepEqual(v2.readV2ShareReferral(), { refShareId: "link-1" });
+  attribution.enabled = false;
+  assert.deepEqual(v2.readV2ShareReferral(), {});
+  attribution.enabled = true;
+  route.current = () => new URL("https://example.test/fixture/game");
+  assert.deepEqual(v2.readV2ShareReferral(), { refShareId: "last" });
+  attribution.lastTouch.ref_share_id = "https://example.test";
+  assert.deepEqual(v2.readV2ShareReferral(), { refShareId: "first" });
+  close();
+  assert.deepEqual(v2.readV2ShareReferral(), {});
+  const legacy = mount(t, "legacy", undefined, () => attribution);
+  assert.deepEqual(v2.readV2ShareReferral(), {});
+  legacy.close();
+  mount(t, "v2", undefined, () => { throw new Error("unavailable"); });
+  assert.deepEqual(v2.readV2ShareReferral(), {});
+});
+
+test("a failed bridge cannot interrupt legacy reporting or leak an unhandled rejection", async t => {
+  const { bridge } = mount(t, "legacy");
+  for (const invoke of [
+    () => { throw new Error("offline"); },
+    () => Promise.reject(new Error("busy")),
+    () => Promise.resolve(hostOk(null)),
+  ]) {
+    bridge.invoke = invoke;
+    assert.doesNotThrow(() => send("ui_click", { page_name: "creative_studio", area: "game_market", element: "play" }));
+    await setImmediate();
+  }
+});
+
+test("settled search and load events retain the Studio event ID across mounts", t => {
+  for (let i = 0; i < 2; i++) {
+    const { calls, close } = mount(t, "v2");
+    v2.trackV2SearchFinished({ search_id: "search1", search_scope: "template", query_text: "test", duration_ms: 1, result_count: 0 });
+    v2.trackV2WorkLoadFinished({ load_id: "load1", work_id: "w1", load_scene: "gallery", outcome: "success", duration_ms: 1, is_owner_view: false });
+    assert.equal(calls[0].properties.event_id, deterministicV2EventId("search_finished", "search1"));
+    assert.equal(calls[1].properties.event_id, deterministicV2EventId("work_load_finished", "load1"));
+    close();
+  }
+});
+
 test("deduplicate by visit and account, discard unsafe fields and release impressions on opt-out", async t => {
   const { bridge, calls, tracking, account } = mount(t, "v2");
   const view = { page: "studio", area: "game_remix", element: "remix_panel", work_id: "https://example.test", title: "private" };
-  assert.deepEqual(v2.readV2ShareReferral(), { refShareId: "link-1" });
+  assert.deepEqual(v2.readV2ShareReferral(), {});
   assert.equal(v2.getV2ActivePageContext().studio, "game");
   assert.equal(v2.trackV2ElementViewed(view), "queued");
   assert.equal(v2.trackV2ElementViewed(view), "duplicate");

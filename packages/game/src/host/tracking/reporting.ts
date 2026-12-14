@@ -31,5 +31,9 @@ export function send(event: Event, properties: Record<string, unknown>) {
   if ("studio_id" in spec) fields.studio_id = "game";
   if ("signed_in" in spec) fields.signed_in ??= Boolean(active.owner);
   if (typeof fields.search_keyword === "string") fields.search_keyword = searchKeyword(fields.search_keyword);
-  if (validProperties(studioEvents, event, fields)) active.tracking.send(event, fields);
+  if (!validProperties(studioEvents, event, fields)) return;
+  // Use the SDK's async method so even a malformed bridge receipt stays off the product path.
+  void active.tracking.track(event, fields).catch(() => {
+    // fail-open: Reporting is best effort.
+  });
 }

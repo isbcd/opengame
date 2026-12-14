@@ -13,9 +13,12 @@ export const gameEvents = {
 } as const;
 
 type Protocol = keyof typeof gameEvents;
+type Touch = { ref_share_id?: string };
+type ReadAttribution = () => { enabled: boolean; firstTouch?: Touch; lastTouch?: Touch };
 export type GameEvents = Record<typeof gameEvents[Protocol][number], Record<string, string | number | boolean>>;
 type State = {
   tracking: Tracker<GameEvents>;
+  readAttribution?: ReadAttribution;
   protocol: Protocol;
   seen: Set<string>;
   owner: string | null;
@@ -23,11 +26,13 @@ type State = {
 };
 const connections = new WeakMap<Pick<GameHost["tracking"], "flush">, State>();
 
-export function createGameTracking(ctx: Pick<MountContext, "bridge">, signal: AbortSignal, protocol: Protocol = "v2") {
+export function createGameTracking(
+  ctx: Pick<MountContext, "bridge">, signal: AbortSignal, protocol: Protocol = "v2", readAttribution?: ReadAttribution,
+) {
   signal.throwIfAborted();
   const tracker = createTracker<GameEvents>();
   const disconnect = tracker.connect(ctx);
-  connections.set(tracker, { tracking: tracker, protocol, seen: new Set(), owner: null, lastActive: Date.now() });
+  connections.set(tracker, { tracking: tracker, protocol, readAttribution, seen: new Set(), owner: null, lastActive: Date.now() });
   signal.addEventListener("abort", () => {
     connections.delete(tracker);
     disconnect();

@@ -1,5 +1,5 @@
 import {
-  V2_EVENT_SPECS, generateRandomUuid, sanitizeSearchQuery, sanitizeSnakeEnum, sanitizeV2EntityId,
+  V2_EVENT_SPECS, deterministicV2EventId, generateRandomUuid, sanitizeSearchQuery, sanitizeSnakeEnum, sanitizeV2EntityId,
   type V2ElementClickedProps, type V2ElementViewedProps, type V2FieldSpec,
   type V2SearchFinishedProps, type V2WorkLoadFinishedProps,
 } from "../../../../../tracking/v2/contract.ts";
@@ -24,10 +24,22 @@ export function getV2ActivePageContext() {
   return { ...game, page: "studio", scene: view === "news" ? "community" : view === "templates" ? "templates" : "game" } as const;
 }
 
-export function readV2ShareReferral() {
-  if (!isTrackingV2Protocol()) return {};
-  const refShareId = sanitizeV2EntityId(getGameHost().route.current().searchParams.get("od_ref_share"));
-  return refShareId ? { refShareId } : {};
+export function readV2ShareReferral(): { refShareId?: string } {
+  const active = activeTracking();
+  if (active?.protocol !== "v2") return {};
+  try {
+    // Business requests bypass tracking@1. Require current permission even for URL referrals.
+    const attribution = active.readAttribution?.();
+    if (attribution?.enabled !== true) return {};
+    const query = getGameHost().route.current().searchParams.get("od_ref_share");
+    for (const candidate of [query, attribution.lastTouch?.ref_share_id, attribution.firstTouch?.ref_share_id]) {
+      const refShareId = sanitizeV2EntityId(candidate);
+      if (refShareId) return { refShareId };
+    }
+  } catch {
+    // fail-open: Unavailable attribution must not block creating or remixing a game.
+  }
+  return {};
 }
 
 function cleanField(rule: V2FieldSpec, value: unknown) {
@@ -63,16 +75,25 @@ function record(event: Event, props: object, context?: Context) {
     fields.trace_id = sanitizeV2EntityId(context?.traceId) ?? fields.load_id;
   }
 
-  const key = event === "element_viewed" ? JSON.stringify([
+  let key: string | undefined;
+  if (event === "search_finished" || event === "work_load_finished") {
+    const id = event === "search_finished" ? fields.search_id : fields.load_id;
+    if (typeof id !== "string") return "invalid";
+    key = deterministicV2EventId(event, id);
+    fields.event_id = key;
+  }
+  if (event === "element_viewed") key = JSON.stringify([
     event, fields.page, fields.scene, fields.area, fields.element, fields.hook_id,
     fields.work_id, fields.template_id, fields.share_id, sanitizeSnakeEnum(context?.viewKey?.replaceAll(":", "_")),
-  ]) : event === "element_clicked" ? null : event + ":" + (fields.load_id ?? fields.search_id);
+  ]);
   // Reserve synchronously, then release on opt-out or failed admission. Clicks can repeat.
   const { seen, tracking } = active;
   if (key && seen.has(key)) return "duplicate";
   if (key) seen.add(key);
   void tracking.track(event, fields).then(receipt => {
     if (key && receipt !== "queued" && receipt !== "duplicate") seen.delete(key);
+  }, () => {
+    if (key) seen.delete(key);
   });
   return "queued";
 }
