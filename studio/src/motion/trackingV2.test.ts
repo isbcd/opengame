@@ -1884,12 +1884,13 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     expect(bannerViews[0]!.properties).toMatchObject({ page: 'studio', scene: 'game' });
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
-    await act(async () => {
-      await navigateWorkspaceHistory('/explore/community');
-    });
+    const nextEffect = observedInEffect.length;
+    await act(() => navigateWorkspaceHistory('/explore/community'));
+    // The router can finish before React commits the transition. Check the first new effect.
+    await vi.waitFor(() => expect(observedInEffect.length).toBeGreaterThan(nextEffect));
     await flushTrackingV2();
 
-    expect(observedInEffect[observedInEffect.length - 1]).toEqual({
+    expect(observedInEffect[nextEffect]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',
       activePage: 'explore',
