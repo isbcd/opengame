@@ -119,7 +119,7 @@ test("a preview releases the generated video URL on unmount", async (t) => {
   assert.equal(resolveObjectURL(href), undefined);
 });
 
-test("Toast feedback requires a stack under the supplied portal root", async (t) => {
+test("the first Toast creates a single stack in its own portal root and later notices reuse it", async (t) => {
   const dir = mkdtempSync(join(import.meta.dirname, "feedback-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = join(dir, "entry.ts");
@@ -137,14 +137,24 @@ test("Toast feedback requires a stack under the supplied portal root", async (t)
   const portalRoot = container.parentNode.appendChild(document.createElement("div"));
   const host = { portalRoot, signal: new AbortController().signal };
   const toast = h(GameHostProvider, { value: host }, h(StudioToastLayer, null, "Notice"));
-  assert.throws(() => renderToString(toast), /Missing Game toast stack/);
-  const stack = portalRoot.appendChild(document.createElement("div"));
-  stack.dataset.gameToasts = "";
+  const unrelated = container.parentNode.appendChild(document.createElement("div"));
+  unrelated.dataset.gameToasts = "";
+  assert.equal(portalRoot.childElementCount, 0);
   await render(toast);
+  const stack = portalRoot.querySelector("[data-game-toasts]");
+  assert.equal(stack?.className, "hf-toast-viewport");
   assert.equal(stack.textContent, "Notice");
+  await render(null);
+  await render(toast);
+  assert.equal(portalRoot.querySelectorAll("[data-game-toasts]").length, 1);
+  assert.equal(portalRoot.firstElementChild, stack);
+  assert.equal(stack.textContent, "Notice");
+  assert.equal(unrelated.textContent, "");
   assert.equal(container.textContent, "");
   await render(null);
   assert.equal(stack.textContent, "");
+  portalRoot.remove();
+  assert.equal(stack.isConnected, false);
 });
 
 for (const factory of [lazyWithChunkReload, preloadableLazyWithChunkReload]) {
