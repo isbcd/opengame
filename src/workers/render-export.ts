@@ -412,6 +412,10 @@ const VIDEO_SOURCE_SUMMARY_REGEX = /^Video extraction failed for \d+ source\(s\)
 const FILE_ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EISDIR', 'ENOTDIR']);
 const COPY_FILE_ERROR_REGEX = /^([A-Z]+): [^,']*, copyfile '([^']*)' -> '([^']*)'$/;
 const COMPOSITION_UNRENDERABLE_REGEX = /^\d+ composition files? referenced by data-composition-src cannot be rendered:/;
+// ffprobe rejecting a media file the composition referenced. hyperframes redacts the source path
+// out of this line, and the whole line must be one of these ffmpeg messages.
+const FFPROBE_FAILURE_REGEX =
+  /^\[FFmpeg\] ffprobe exit with code \d+: (?:\[[^\]]*\]:? )?(?:(moov atom not found|Invalid data found when processing input)|(Permission denied)|(Protocol '[a-z0-9_]+' not on whitelist '[a-z0-9_,]+'!))$/;
 // SGR color codes hyperframes wraps around the error box text.
 const ANSI_SGR_REGEX = /\x1b\[[\d;]*m/g;
 const RENDER_ROOT_MARKER = '/om-render-';
@@ -470,8 +474,16 @@ function classifyRenderFailure(
       ? { failureCode: 'invalid_project', failureCategory: 'policy' }
       : { failureCode: 'invalid_project', failureCategory: 'product' };
   }
-  if ((code === undefined || code === 'RENDER_FAILED') && COMPOSITION_UNRENDERABLE_REGEX.test(errorLine)) {
-    return { failureCode: 'invalid_project', failureCategory: 'product' };
+  if (code === undefined || code === 'RENDER_FAILED') {
+    if (COMPOSITION_UNRENDERABLE_REGEX.test(errorLine)) {
+      return { failureCode: 'invalid_project', failureCategory: 'product' };
+    }
+    const probe = FFPROBE_FAILURE_REGEX.exec(errorLine);
+    // A file ffprobe cannot demux is almost always corrupt or mislabeled author media (rarely a
+    // container our ffmpeg build lacks); a denied read or a protocol outside ffmpeg's whitelist is a
+    // file or URL the sandbox refused to open.
+    if (probe?.[1]) return { failureCode: 'missing_assets', failureCategory: 'product' };
+    if (probe?.[2] || probe?.[3]) return { failureCode: 'invalid_project', failureCategory: 'policy' };
   }
   return null;
 }

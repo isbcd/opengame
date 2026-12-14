@@ -30,6 +30,7 @@ const classifyRender = (fatal: string, diag?: RenderFailureDiagnostic) =>
 const INFRA_RENDER = { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra' } as const;
 const PRODUCT_PROJECT = { failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'product' } as const;
 const PRODUCT_MEDIA = { failureStage: 'render', failureCode: 'missing_assets', failureCategory: 'product' } as const;
+const POLICY_PROJECT = { failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'policy' } as const;
 
 describe('parseRenderDiagnostic', () => {
   it('reads the last machine-readable failure line from stdout', () => {
@@ -172,6 +173,29 @@ describe('classifyExportFailure', () => {
       ),
       INFRA_RENDER,
     );
+  });
+
+  it('classifies media ffprobe refused from its redacted error line', () => {
+    const probe = (line: string) => `[FFmpeg] ffprobe exit with code 1: ${line}\n   [input]: Invalid data found when processing input\n    [src=[path]]`;
+    assert.deepEqual(
+      classifyRender(probe('[mov,mp4,m4a,3gp,3g2,mj2 @ 0x9f5028000] moov atom not found'), diagnostic('RENDER_FAILED')),
+      PRODUCT_MEDIA,
+    );
+    assert.deepEqual(classifyRender(probe('[input]: Invalid data found when processing input')), PRODUCT_MEDIA);
+    assert.deepEqual(classifyRender(probe('[input]: Permission denied'), diagnostic('RENDER_FAILED')), POLICY_PROJECT);
+    assert.deepEqual(
+      classifyRender(probe("[hls @ 0x1] Protocol 'https' not on whitelist 'file,crypto,data'!"), diagnostic('RENDER_FAILED')),
+      POLICY_PROJECT,
+    );
+    // Other ffprobe failures, extra text on the line, or a specific diagnostic code stay infrastructure.
+    assert.deepEqual(classifyRender(probe('[input]: Connection timed out'), diagnostic('RENDER_FAILED')), INFRA_RENDER);
+    assert.deepEqual(classifyRender(probe('[input]: Permission denied (moov atom not found)')), INFRA_RENDER);
+    assert.deepEqual(classifyRender(probe('[input]: Permission denied'), diagnostic('CAPTURE_TRANSIENT_BROWSER')), INFRA_RENDER);
+    // A path ffmpeg printed itself is redacted to a placeholder, which still matches.
+    assert.deepEqual(classifyRender(probe('[path]: Invalid data found when processing input')), PRODUCT_MEDIA);
+    // With empty ffprobe stderr the redacted source follows on the same line, so a crafted path cannot match.
+    assert.deepEqual(classifyRender('[FFmpeg] ffprobe exit with code 1:  [src=x]: Permission denied'), INFRA_RENDER);
+    assert.deepEqual(classifyRender('[FFmpeg] ffprobe timeout with code null: [input]: Permission denied'), INFRA_RENDER);
   });
 
   it('ignores a forged copy error or composition error after the error line', () => {
