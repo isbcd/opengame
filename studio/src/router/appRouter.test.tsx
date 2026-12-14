@@ -59,6 +59,7 @@ describe('createAppRouter semantic route handles', () => {
     ['/audio', 'studio', false, true],
     ['/audio/sfx', 'studio', false, true],
     ['/studios/game', 'game', false, true],
+    ['/studios/game/text-to-video', 'studio', false, true],
     ['/game/app', 'game', false, true],
     ['/studios/game/app/explore', 'explore', true, true],
     ['/studios/game/explore', 'explore', true, true],
@@ -591,6 +592,8 @@ describe('LegacyQueryRedirect', () => {
       '/studios/3d?skill=three-js&community=3d-motion',
     );
     expect(resolveLegacyQueryRedirect('/', '?page=3d&scene=text-to-video')).toBe('/studios/3d/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=text-to-video')).toBe('/studios/game/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=image-to-video')).toBe('/studios/game/image-to-video');
     expect(resolveLegacyQueryRedirect('/', '?page=game&game=done')).toBe('/studios/game?game=done');
     expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 

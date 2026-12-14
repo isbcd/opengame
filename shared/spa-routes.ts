@@ -100,6 +100,7 @@ function gameBookmark(pathname: string): { path: string; slug?: string } | null 
 export function gameBookmarkRedirect(pathname: string, search: string, hash = ''): string | null {
   const query = new URLSearchParams(search);
   const root = pathname === '/' && query.get('page') === 'game';
+  if (root && findTechniqueStudio('game')?.scenes.some(id => id === query.get('scene'))) return null;
   const bookmark = root ? { path: gameHome, slug: undefined } : gameBookmark(pathname);
   if (!bookmark) return null;
   const home = bookmark.path === gameHome;
@@ -109,6 +110,7 @@ export function gameBookmarkRedirect(pathname: string, search: string, hash = ''
   const fields = search.replace(/^\?/, '').split('&').filter(field => {
     if (!field) return false;
     const key = new URLSearchParams(field).keys().next().value;
+    if (key === 'project' && bookmark.path.startsWith('/editor/')) return false;
     return key !== 'page' && (!home || (key !== 'id' && key !== 'game'));
   });
   if (home && game) fields.push(new URLSearchParams({ game }).toString());

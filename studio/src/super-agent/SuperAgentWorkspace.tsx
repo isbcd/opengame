@@ -681,7 +681,7 @@ export function SuperAgentWorkspace({
   onRequestedGameIdChangeRef.current = onRequestedGameIdChange;
   const syncsRequestedGameUrlRef = useRef(Boolean(isGameStudioRoute || requestedGameId));
   syncsRequestedGameUrlRef.current = Boolean(isGameStudioRoute || requestedGameId);
-  const handledRequestedGameRef = useRef<string | null>(null);
+  const handledRequestedGameRef = useRef<{ id: string; pin?: string } | null>(null);
   const cloud = useCloudDisklessMode();
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloudGuest = useIsKnownCloudGuest();
@@ -2822,7 +2822,7 @@ export function SuperAgentWorkspace({
     data: LeaderboardOrigin['data'];
   } | null>(null);
 
-  const handlePlayGame = useCallback(async (game: GameCard, options?: { skipFeedSync?: boolean; leaderboardOrigin?: LeaderboardOrigin }) => {
+  const handlePlayGame = useCallback(async (game: GameCard, options?: { skipFeedSync?: boolean; leaderboardOrigin?: LeaderboardOrigin; requestedPin?: string }) => {
     void ArtifactBrowserPane.preload().catch(() => {});
     prefetchPublicTrialFrame(game);
     playedGamesRef.current.set(game.id, game);
@@ -2889,7 +2889,7 @@ export function SuperAgentWorkspace({
     setActiveTabId(fullArtifact.id);
     setViewerOpen(true);
     if (!liveActiveChat && syncsRequestedGameUrlRef.current) {
-      handledRequestedGameRef.current = game.id;
+      handledRequestedGameRef.current = { id: game.id, pin: options?.requestedPin };
       onRequestedGameIdChangeRef.current?.(game.id);
     }
     if (narrow) setViewerExpanded(true);
@@ -2977,7 +2977,7 @@ export function SuperAgentWorkspace({
     setActiveTabId(fullArtifact.id);
     setViewerOpen(true);
     if (!activeChat && syncsRequestedGameUrlRef.current) {
-      handledRequestedGameRef.current = game.id;
+      handledRequestedGameRef.current = { id: game.id };
       onRequestedGameIdChangeRef.current?.(game.id);
     }
     if (narrow) setViewerExpanded(true);
@@ -3522,8 +3522,14 @@ export function SuperAgentWorkspace({
     }
   }, [chatId, homeVisit]);
 
-  const playRequestedGame = useRef(handlePlayGame);
-  playRequestedGame.current = handlePlayGame;
+  const playRequestedGame = useEffectEvent((game: GameCard | undefined, id: string, pin?: string) => {
+    handledRequestedGameRef.current = { id, pin };
+    if (!game || (pin && (game.id !== id || game.templatePublicationId !== pin))) {
+      showToast(t('Could not load games'), 'error', 'feedback');
+      return;
+    }
+    void handlePlayGame(game, { requestedPin: pin });
+  });
   useEffect(() => {
     if (!active || !requestedGameId) {
       if (!requestedGameId) {
@@ -3533,17 +3539,11 @@ export function SuperAgentWorkspace({
       return;
     }
     const pin = requestedGamePublicationId;
-    if (handledRequestedGameRef.current === requestedGameId
-      && (!pin || playedGamesRef.current.get(requestedGameId)?.templatePublicationId === pin)) return;
+    const handled = handledRequestedGameRef.current;
+    if (handled?.id === requestedGameId && handled.pin === pin) return;
     let cancelled = false;
     const open = (game: GameCard | undefined) => {
-      if (cancelled) return;
-      if (!game || (pin && (game.id !== requestedGameId || game.templatePublicationId !== pin))) {
-        showToast(t('Could not load games'), 'error', 'feedback');
-        return;
-      }
-      handledRequestedGameRef.current = requestedGameId;
-      void playRequestedGame.current(game);
+      if (!cancelled) playRequestedGame(game, requestedGameId, pin);
     };
     const local = !pin && (getExternalPlayableGameById(requestedGameId) ?? communityGames.find(item => item.id === requestedGameId));
     if (local) open(local);
@@ -3557,7 +3557,7 @@ export function SuperAgentWorkspace({
       );
     }
     return () => { cancelled = true; };
-  }, [active, requestedGameId, requestedGamePublicationId, showToast, t]);
+  }, [active, requestedGameId, requestedGamePublicationId]);
 
   const closeViewer = useCallback(() => {
     pendingViewerRestore.current = null;

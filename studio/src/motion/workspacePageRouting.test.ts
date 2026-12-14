@@ -448,6 +448,8 @@ it('round-trips ?game=<id> on /studios/game and clears it when navigating away',
 it('resolves Game aliases on cold loads and preserves the exact trial selection through refresh', () => {
   const pin = '0bd9f6cf-b697-4abc-b984-cc38cccbaf25';
   const search = '?mobile=1&lang=de&src=a%20b&src=c&templatePublicationId=' + pin;
+  expect(readWorkspacePage('', '', '/studios/game/shorts').notFound).toBe(true);
+  expect(readWorkspacePage('', '', '/studios/game/text-to-video').studio?.scene.id).toBe('text-to-video');
   for (const prefix of ['/game', '/studios/game']) {
     const url = prefix + '/play/lantern';
     const initial = readWorkspacePage(search, '#preview', url);
