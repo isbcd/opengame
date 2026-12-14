@@ -72,6 +72,10 @@ export type VisualizationType = 'dashboard' | 'chart' | 'infographic' | 'diagram
 export type VisualizationEngine = 'html-svg' | 'd3' | 'webgl';
 export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'bento';
 
+const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
+
+export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration'>>;
+
 export type ModeComposerOptions = {
   /** GUI choices confirmed by the user, including choices equal to their defaults. */
   explicitOptionKeys?: string[];
@@ -129,7 +133,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: '5s' | '10s' | '15s' | '20s' | '30s';
+  motionDuration: typeof MOTION_DURATIONS[number];
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -1759,11 +1763,11 @@ export function ModeComposerTopBar({
       labels: Record<Value, string>,
       selected: Value,
       select: (value: Value) => void,
-      layout?: string,
+      groupClassName?: string,
     ) => (
       <div className="om-sa-mode-field">
         <span className="om-sa-popover-label">{label}</span>
-        <div className={layout ? `om-sa-popover-pills ${layout}` : 'om-sa-popover-pills'} role="group" aria-label={label}>
+        <div className={groupClassName ? `om-sa-popover-pills ${groupClassName}` : 'om-sa-popover-pills'} role="group" aria-label={label}>
           {(Object.keys(labels) as Value[]).map(value => (
             <Button
               key={value}
@@ -3052,7 +3056,7 @@ export function ModeComposerTopBar({
           side="top"
           align="start"
           initialFocus={false}
-          aria-label={t('Engine')}
+          aria-label={t('Generation method')}
           className="om-sa-mode-popover"
           trigger={
             <Button
@@ -3072,13 +3076,10 @@ export function ModeComposerTopBar({
           }
         >
           <div className="om-sa-mode-menu">
-            <div className="om-sa-mode-menu-head">
-              <span className="om-sa-popover-label">{t('Engine')}</span>
-            </div>
-            <div className="om-sa-popover-pills">
+            <div className="om-sa-game-choice-list">
               {([
-                { id: 'video' as const, label: 'AI Video', icon: 'clapperboard-line' },
-                { id: 'motion' as const, label: 'Motion graphics', icon: 'movie-line' },
+                { id: 'video' as const, label: t('AI Video'), description: t('Generate a video clip from your prompt.'), icon: 'clapperboard-line' },
+                { id: 'motion' as const, label: t('Motion graphics'), description: t('Create an editable animation. Adjust text and timing later.'), icon: 'movie-line' },
               ]).map(choice => {
                 const selected = choice.id === 'video' ? isVideoModel : !isVideoModel;
                 return (
@@ -3086,9 +3087,8 @@ export function ModeComposerTopBar({
                     key={choice.id}
                     variant="plain"
                     type="button"
-                    className="om-sa-popover-pill"
+                    className="om-sa-game-choice-row"
                     aria-pressed={selected}
-                    data-active={selected || undefined}
                     onClick={() => {
                       onChange(modeId === 'motion'
                         ? { motionEngine: choice.id === 'video' ? 'video-model' : 'motion' }
@@ -3096,8 +3096,14 @@ export function ModeComposerTopBar({
                       setOpenMenu(null);
                     }}
                   >
-                    <RemixIcon name={choice.icon} size={13} />
-                    <span>{t(choice.label)}</span>
+                    <RemixIcon name={choice.icon} size={13} className="shrink-0" />
+                    <span className="om-sa-game-choice-copy">
+                      <span className="om-sa-game-choice-title"><strong>{choice.label}</strong></span>
+                      <span>{choice.description}</span>
+                    </span>
+                    <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
+                      {selected && <RemixIcon name="check-line" size={15} />}
+                    </span>
                   </Button>
                 );
               })}
@@ -3870,7 +3876,7 @@ export function ModeComposerControls({
           <div className="om-sa-mode-field">
             <span className="om-sa-popover-label">{t('Duration')}</span>
             <div className="om-sa-popover-pills">
-              {(['5s', '10s', '15s', '20s', '30s'] as const).map(dur => (
+              {MOTION_DURATIONS.map(dur => (
                 <Button
                   key={dur}
                   variant="plain"

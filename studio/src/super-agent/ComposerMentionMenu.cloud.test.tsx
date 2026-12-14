@@ -336,7 +336,7 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     vi.stubGlobal('fetch', createCloudFetchStub(requestedUrls, { games: manyGames }));
 
     const selectedItems: SuperAgentResourceAttachment[] = [];
-    const renderMenu = (props: { source: 'plus' | 'at'; query: string }) => act(async () => {
+    const renderMenu = (props: { source: 'plus' | 'at' | 'motion-workspace'; query: string }) => act(async () => {
       root!.render(
         <I18nProvider initialLocale="en">
           <ComposerMentionMenu
@@ -367,6 +367,14 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     expect(browseText).toContain('晨光');
     expect(browseText).toContain('Arcade Game 1');
     expect(browseText).not.toContain('Trashed Cut');
+
+    await renderMenu({ source: 'motion-workspace', query: '' });
+    await flush(8);
+    const motionText = document.body.textContent ?? '';
+    expect(motionText).toContain('Hero Sprite Sheet');
+    expect(motionText).toContain('晨光');
+    expect(motionText).not.toContain('Arcade Game 1');
+    expect(motionText).not.toContain('Launch Microsite');
 
     // Searching by Chinese title via @ mention finds the Motion project without an open editor tab.
     vi.useFakeTimers();

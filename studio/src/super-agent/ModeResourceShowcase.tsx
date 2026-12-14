@@ -22,6 +22,7 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
@@ -1270,7 +1271,6 @@ export function ModeResourceShowcase({
   onOpenGameStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
 }: {
   active?: boolean;
   browseGameTemplates?: boolean;
@@ -1297,9 +1297,8 @@ export function ModeResourceShowcase({
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -2556,43 +2555,13 @@ export function ModeResourceShowcase({
             selectedSceneId={activeMotionSceneId}
             onSelectScene={scene => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { referenceImage: null });
+              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
             }}
           />
         )}
         {composer}
-        {mode.id === 'motion' && (onOpenMotionEditor || onStartMotionScenario) && (
-          <div className="om-sa-motion-landing-actions">
-            {onOpenMotionEditor && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-motion-landing-link"
-                disabled={motionEditorDisabled}
-                onClick={() => {
-                  reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
-                  onOpenMotionEditor();
-                }}
-              >
-                <span>{t('Open Motion Editor')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
-              </Button>
-            )}
-            {onStartMotionScenario && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-motion-landing-link"
-                onClick={() => {
-                  reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: 'workflows' });
-                  onStartMotionScenario();
-                }}
-              >
-                <span>{t('Start workflow')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
-              </Button>
-            )}
-          </div>
+        {mode.id === 'motion' && onOpenMotionEditor && (
+          <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
         )}
         {mode.id === 'design' && (
           <div className="om-sa-prompt-starters" data-composer-source role="group" aria-label={t('Quick start prompts')}>

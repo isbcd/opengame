@@ -102,7 +102,7 @@ export type RouteViewportProps = {
   openModelHub: (id: string) => void;
   openScenarioHub: (fromPage?: boolean) => void;
   openScenario: (scenario: ScenarioId, runId?: string, fromPage?: boolean, entry?: WorkspacePage['scenarioEntry']) => void;
-  openMotionEditor: (selection: 'first' | 'last') => Promise<void>;
+  openMotionEditor: (targetId?: string) => Promise<void>;
   openMotionProject: (id: string) => Promise<boolean>;
   returnToExplore: () => void;
   returnToSuperAgent: () => void;
@@ -254,7 +254,7 @@ export function RouteViewport({
             initialTemplateCollection={page.templateCollection}
             onModel={openModelFromPage}
             onModelHub={openModelHub}
-            onOpenMotionEditor={() => void openMotionEditor('last')}
+            onOpenMotionEditor={() => void openMotionEditor()}
             motionEditorDisabled={motionEditorDisabled}
             onOpenBlackFriday={trigger => {
               openLibrary(trigger);
@@ -417,11 +417,10 @@ export function RouteViewport({
           <RouteSurface>
             <LazyMotionStudioPage
               active={!connectionsOpen}
-              onOpenEditor={() => void openMotionEditor('first')}
+              onOpenEditor={openMotionEditor}
               editorDisabled={motionEditorDisabled}
               onOpenSkill={openSkill}
               onBackToExplore={fromExplore ? returnToExplore : undefined}
-              onStartScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
               onOpenAgent={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', templates: false })}
             />
           </RouteSurface>
@@ -652,9 +651,8 @@ export function RouteViewport({
             }
             onOpenDesignProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
             onOpenMotionProject={id => { void openMotionProject(id); }}
-            onOpenMotionEditor={() => void openMotionEditor('first')}
+            onOpenMotionEditor={openMotionEditor}
             motionEditorDisabled={motionEditorDisabled}
-            onStartMotionScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
             externalGameRemixSeed={externalGameRemixSeed}
             externalSelectionSeed={externalSelectionSeed}
             onOpenAsset={(assetId, assetVersion) => navigatePage(
