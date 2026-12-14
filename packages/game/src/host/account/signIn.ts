@@ -3,6 +3,9 @@ import type { AccountSummary } from '../../../../../shared/provider-directory.ts
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import type { GameHost } from '../types.ts';
 
+// Match the Studio handoff deadline and leave the gateway its full 15-minute authorization window.
+const LOGIN_TIMEOUT = 16 * 60_000;
+
 type Attempt = {
   started: boolean;
   confirmation?: SessionAccount;
@@ -95,8 +98,11 @@ export function createSignIn(
         await callbacks.confirm(pending.confirmation);
       } else {
         timer = setTimeout(() => {
-          void cancel().catch(() => console.warn('Could not clear timed-out Game sign-in intent'));
-        }, 5 * 60_000);
+          // Only stop waiting locally. Expiry belongs to the gateway, and the shell owns the saved intent.
+          if (attempt !== pending) return;
+          takeAttempt();
+          callbacks.changed();
+        }, LOGIN_TIMEOUT);
       }
       // Only accountChanged or a fresh account read confirms completion. A synchronous event
       // may have already resumed the publish effect before this request settled.

@@ -139,6 +139,7 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
 
 test('Windows uses the public connector for both main branches, pilot and every fork', async () => {
   const workflow = await readFile(new URL('connector-windows.yml', ciPath), 'utf8');
+  assert.doesNotMatch(workflow, /^\s*environment\s*:|\bsecrets\b/im);
   const sameRepo = 'github.event.pull_request.head.repo.full_name == github.repository';
   const fork = 'github.event.pull_request.head.repo.full_name != github.repository';
   const bases = ['main', 'cloud/main', 'pilot/mfe'];
@@ -181,6 +182,14 @@ test('CI computes scope once without credentials and gates each full job before 
   const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
+  const registryGuard = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
+  const installEnv = checks.split('        env: &ci-install-env\n')[1].split('        run: &ci-install |')[0];
+  assert(installEnv.includes(`          OPENGAME_NPM_REGISTRY: \${{ ${registryGuard} && vars.OPENGAME_NPM_REGISTRY || '' }}\n`));
+  const cloudPush = "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')";
+  const cloudPR = "github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')";
+  for (const job of ['cloud', 'cloud-unit']) {
+    assert(jobBody(ci, job).includes(`\n    if: (needs.policy.outputs.full == 'true') && ((${cloudPush}) || (${cloudPR}))\n`), job);
+  }
   for (const job of ['cloud', 'cloud-unit', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);

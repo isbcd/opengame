@@ -28,6 +28,45 @@ test('gateway reads, sign-in, cancellation and auth failure stay inside the shel
   await assert.rejects(accountGatewayRequest('settings/account/logout', 'POST'), /Unsupported/);
 });
 
+test('mounted sign-in can complete during the full device authorization window', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { state, account } = await mount(t);
+  const success = t.mock.fn();
+  const cancel = t.mock.fn();
+  await account.login({ hookId: 'studio_generate', onAuthSuccess: success, onAuthCancel: cancel });
+  t.mock.timers.tick(15 * 60_000);
+  assert.equal(account.read().state, 'authorizing');
+  state.change(signedIn());
+  await settle();
+  t.mock.timers.tick(60_000);
+  assert.equal(account.read().state, 'signed-in');
+  assert.equal(success.mock.callCount(), 1);
+  assert.equal(cancel.mock.callCount(), 0);
+});
+
+test('the 16-minute deadline releases the local attempt without cancelling the shell handoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { state, account } = await mount(t);
+  const cancel = t.mock.fn();
+  const success = t.mock.fn();
+  const intent = { action: 'game_favorite', idempotencyKey: 'game:1', returnTo: currentReturnToPath() };
+  await account.login({ hookId: 'header_signin', intent, onAuthCancel: cancel, onAuthSuccess: success });
+  t.mock.timers.tick(16 * 60_000 - 1);
+  assert.equal(account.read().state, 'authorizing');
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(account.read().state, 'signed-out');
+  assert.equal(account.read().signInEntryId, undefined);
+  assert.equal(cancel.mock.callCount(), 0);
+  assert.equal(state.intent, intent);
+  await account.login({ hookId: 'header_signin', onAuthCancel: cancel });
+  await account.cancel();
+  assert.equal(cancel.mock.callCount(), 1);
+  state.change(signedIn());
+  await settle();
+  assert.equal(success.mock.callCount(), 0);
+});
+
 test('failed or declined login cancels the draft, and unavailable sessions never grant access', async t => {
   const { host, state, account } = await mount(t);
   const seen = [];
