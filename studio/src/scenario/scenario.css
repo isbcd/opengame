@@ -604,7 +604,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
   box-shadow: var(--motion-shadow-lg);
@@ -1915,7 +1915,7 @@
   max-height: min(72vh, 560px);
   overflow-y: auto;
   padding: var(--motion-space-12);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
 }
 
 .om-scenario-history-popover {
@@ -2546,7 +2546,7 @@
 
 .om-scenario-export-popover {
   width: 268px;
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
 }
 
@@ -2687,7 +2687,7 @@
 
 .om-scenario-step-popover {
   width: 260px;
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
 }
 
@@ -3056,7 +3056,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-14);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -3078,7 +3078,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -4746,7 +4746,7 @@
   transform: translate(-50%, -50%);
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -10992,7 +10992,7 @@ div.om-studio-output:hover {
   gap: 26px;
   padding: 22px 24px;
   border-radius: 20px;
-  background: var(--motion-raised, var(--motion-bg));
+  background: var(--motion-floating-surface);
   color: var(--motion-text);
   border: 1px solid var(--om-fr-whisper);
   box-shadow: 0 32px 80px color-mix(in srgb, var(--motion-scrim-solid) 56%, transparent);
@@ -17586,7 +17586,7 @@ div.om-studio-output:hover {
   flex-direction: column;
   border-radius: 16px;
   overflow: hidden;
-  background: var(--motion-raised, var(--motion-bg));
+  background: var(--motion-floating-surface);
   border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
   box-shadow: 0 28px 80px color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent);
 }

@@ -450,7 +450,10 @@ describe("Timeline row virtualization", { timeout: 30_000 }, () => {
 });
 
 describe("MVP centered track geometry", () => {
-  it.each(["0", "1"])("centers tracks, retains intrinsic sizing and aligns drops with virtualization=%s", async flag => {
+  it.each([
+    { flag: "0", autoFitRows: undefined }, { flag: "1", autoFitRows: undefined },
+    { flag: "0", autoFitRows: 2 }, { flag: "1", autoFitRows: 2 },
+  ])("centers tracks and aligns drops with virtualization=$flag and autoFitRows=$autoFitRows", async ({ flag, autoFitRows }) => {
     vi.stubEnv("VITE_STUDIO_TIMELINE_ROW_VIRTUALIZATION_ENABLED", flag);
     vi.resetModules();
     const [{ Timeline }, { usePlayerStore }, { StudioHostContext }, { dragTimelineFixtureAsset }] = await Promise.all([
@@ -461,7 +464,7 @@ describe("MVP centered track geometry", () => {
     const onAssetDrop = vi.fn();
     const onContentHeightChange = vi.fn();
     const { host, root } = await mountTimeline(<StudioHostContext.Provider value={{ mvpEditor: true }}>
-      <Timeline onAssetDrop={onAssetDrop} onContentHeightChange={onContentHeightChange} />
+      <Timeline autoFitRows={autoFitRows} onAssetDrop={onAssetDrop} onContentHeightChange={onContentHeightChange} />
     </StudioHostContext.Provider>);
     try {
       const viewport = host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!;
@@ -474,7 +477,7 @@ describe("MVP centered track geometry", () => {
         const pad = Math.max(8, Math.min(spare / 2, spare - 48));
         const lane = host.querySelector<HTMLElement>('[data-testid="timeline-ghost-lane"]')!;
         expect(parseFloat(lane.style.top)).toBe(24 + pad + tracksHeight + 3);
-        expect(onContentHeightChange.mock.calls.at(-1)?.[0]).toBe(24 + 8 + tracksHeight + 48);
+        expect(onContentHeightChange.mock.calls.at(-1)?.[0]).toBe(24 + 8 + (autoFitRows ? 48 + 48 : tracksHeight + 48));
         for (const [track, rowHeight] of rowHeights.entries()) {
           const rowTop = 24 + pad + track * 48;
           act(() => usePlayerStore.getState().setSelectedElementId(`clip-${track}`));

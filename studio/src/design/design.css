@@ -498,7 +498,7 @@
 
 /* --- Popovers, Cards, Inputs --- */
 .om-design-popover {
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   color: var(--motion-text);
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-lg);
@@ -1080,7 +1080,7 @@
   max-height: min(88dvh, calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px));
   overflow-y: auto;
   border-radius: var(--motion-radius-xl);
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   border: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
   padding: var(--motion-space-20);

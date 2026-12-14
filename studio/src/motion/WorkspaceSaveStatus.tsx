@@ -19,7 +19,7 @@ export function WorkspaceSaveStatus() {
   const detail = failed ? t('Changes could not be saved. Resolve the error before continuing.')
     : disconnected ? t('Reconnecting…') : t('Changes save automatically. Pending edits are checked every 15 seconds.');
   return <Tooltip label={`${label}. ${detail}`} side="bottom">
-    <span className="motion-autosave-status" role="status" aria-label={label} aria-live="polite" aria-atomic="true" data-state={failed || disconnected ? 'error' : saving ? 'saving' : 'saved'}>
+    <span className="motion-autosave-status" role="status" aria-label={label} aria-live="polite" aria-atomic="true" data-state={failed || disconnected ? 'error' : saving ? 'saving' : saveState ? 'busy' : 'saved'}>
       <RemixIcon name={failed || disconnected ? 'error-warning-line' : saving ? 'loader-4-line' : 'checkbox-circle-line'} size={14} />
       <span>{label}</span>
     </span>

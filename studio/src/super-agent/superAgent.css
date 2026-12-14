@@ -135,7 +135,7 @@
   flex-direction: column;
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
   overflow: hidden;
   padding: 0;
@@ -2203,7 +2203,7 @@
   padding: var(--motion-space-8);
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -2492,7 +2492,7 @@
   padding: 0;
   border-radius: var(--motion-radius-lg);
   border: 1px solid color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   box-shadow: var(--motion-shadow-lg);
   overflow: hidden;
 }
@@ -2502,7 +2502,7 @@
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-settings-popover,
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-more-popover,
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-mode-popover {
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -2513,7 +2513,7 @@
   display: flex;
   flex-direction: column;
   width: min(348px, calc(100vw - 24px));
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
 }
 
 .om-sa-model-menu[data-has-thinking] {
@@ -3346,7 +3346,7 @@
   padding: 0;
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -4881,7 +4881,7 @@
   padding: var(--motion-space-6);
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -4890,7 +4890,7 @@
   padding: var(--motion-space-6);
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -5117,7 +5117,7 @@
 .om-sa-game-audio-popover {
   padding: var(--motion-space-6) var(--motion-space-10);
   border-radius: var(--motion-radius-full);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -5254,7 +5254,7 @@
   flex-direction: column;
   padding: var(--motion-space-8);
   border-radius: var(--motion-radius-xl);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -6103,7 +6103,7 @@
   padding: var(--motion-space-20);
   border-radius: var(--motion-radius-lg);
   border: 1px solid var(--motion-border);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -6125,7 +6125,7 @@
   padding: 0;
   border-radius: var(--motion-radius-lg);
   border: 1px solid color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
   overflow: hidden;
 }
@@ -7742,7 +7742,7 @@
   padding: 0;
   border-radius: var(--motion-radius-lg);
   border: 1px solid color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -11032,7 +11032,7 @@
   flex-direction: column;
   border-radius: var(--motion-radius-xl);
   border: 0;
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
   overflow: hidden;
 }
@@ -14452,7 +14452,7 @@
   container-name: sa-mention-menu;
   border-radius: var(--motion-radius-xl);
   border: 1px solid color-mix(in srgb, var(--motion-border) 82%, transparent);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   color: var(--motion-text);
   box-shadow: var(--motion-shadow-lg);
   outline: none;
@@ -15246,7 +15246,7 @@
   padding: var(--motion-space-20);
   border: 0;
   border-radius: var(--motion-radius-xl);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   color: var(--motion-text);
   box-shadow: var(--motion-shadow-lg);
   display: flex;

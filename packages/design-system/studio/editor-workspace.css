@@ -49,10 +49,12 @@
 [data-motion-studio] [data-fullscreen-playback-surface]:focus-visible { outline: 1px solid var(--motion-border); outline-offset: -1px; }
 @media (prefers-reduced-motion: reduce) { [data-motion-studio] .motion-preview-player:fullscreen [data-preview-transport] { transition: none; } }
 [data-motion-studio] .motion-autosave-status { color: var(--motion-muted); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; }
+[data-motion-studio] .motion-autosave-status[data-state="saved"] { color: light-dark(var(--motion-muted), var(--motion-neutral-n7)); }
 [data-motion-studio] .motion-autosave-status[data-state="error"] { color: var(--motion-danger); }
 /* Dual-tone review ink remains legible over authored artwork in either theme. */
-[data-motion-studio] .motion-review-composer { max-height: inherit; overflow-y: auto; background: var(--motion-bg); color: var(--motion-text); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); box-shadow: var(--motion-shadow-lg); }
-[data-motion-studio] .motion-review-hint { background: var(--motion-bg); color: var(--motion-muted); box-shadow: var(--motion-shadow-sm); }
+[data-motion-studio] .motion-review-composer { max-height: inherit; overflow-y: auto; background: light-dark(var(--motion-bg), var(--motion-floating-surface)); color: var(--motion-text); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); box-shadow: var(--motion-shadow-lg); }
+:root[data-motion-ui][data-theme="paper"] .motion-review-hint { background: var(--motion-bg); }
+[data-motion-studio] .motion-review-hint { background: var(--motion-floating-surface); color: var(--motion-muted); box-shadow: var(--motion-shadow-sm); }
 [data-motion-studio] .motion-review-pin { fill: var(--motion-selected); stroke: var(--motion-panel); stroke-width: 2px; }
 [data-motion-studio] .motion-review-label-input { background: var(--motion-bg); border-radius: var(--motion-radius-md); }
 [data-motion-studio] .om-review-annotation-ink { stroke: var(--motion-selected); }
@@ -79,7 +81,7 @@
 :root[data-motion-ui] .dv-shell .dv-render-overlay { border-radius: 0; overflow: hidden; }
 :root[data-motion-ui] .hf-dock .dv-tabs-and-actions-container { border-bottom: 1px solid var(--motion-border-subtle); }
 :root[data-motion-ui] .motion-timeline-toolbar { border-bottom: 0; }
-.motion-preview-viewport { margin-inline: var(--motion-space-12); }
+.motion-preview-viewport { margin-inline: var(--motion-space-12); overflow: clip; }
 :root[data-motion-ui] .hf-dock .dv-tabs-and-actions-container:has([data-preview-heading]) {
   padding-inline-end: var(--motion-space-12);
   border-bottom-color: transparent;
@@ -170,6 +172,14 @@
 :root[data-motion-ui] .motion-timeline-gutter-fill { background: var(--timeline-gutter-bg); border-right: 1px solid var(--timeline-gutter-border); }
 :root[data-motion-ui] .motion-timeline-ruler-corner { border-right: 1px solid var(--timeline-gutter-border); display: flex; align-items: center; padding-inline: var(--motion-space-12); }
 :root[data-motion-ui] [data-timeline-row] [role="rowheader"] { border-right: 1px solid var(--timeline-gutter-border); }
+/* Keep timestamps secondary to the playhead, even when a row is selected. */
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-studio-timeline] {
+  --timeline-tick-text: var(--motion-neutral-n7);
+}
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-studio-timeline] :is(.motion-timeline-timecode, [data-timeline-ruler-label]) {
+  color: var(--timeline-tick-text);
+  font-weight: var(--motion-weight-regular);
+}
 .motion-timeline-timecode { font-family: var(--motion-font-mono); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: var(--motion-text); }
 :root[data-motion-ui] [data-timeline-row] > [role="row"] > [role="gridcell"] {
   background-image: linear-gradient(to right, var(--timeline-grid-line) 1px, transparent 1px);

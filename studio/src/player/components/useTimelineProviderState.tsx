@@ -79,6 +79,7 @@ export function useTimelineProviderState({
   showAudioEffects = true,
   showKeyframes = true,
   trackPadding,
+  autoFitRows,
   sessionEpoch: sessionEpochProp,
   previewIframeRef,
   onZIndexReorder,
@@ -186,6 +187,7 @@ export function useTimelineProviderState({
     selectedElementIds,
     trackPadding,
     viewport.clientHeight,
+    autoFitRows,
   );
   const timelineElementsRef = useRef(timelineElements);
   timelineElementsRef.current = timelineElements; // oxlint-disable-line react/refs -- event handlers read the latest elements

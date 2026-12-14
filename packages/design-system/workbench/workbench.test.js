@@ -36,6 +36,14 @@ test('dark Studio shares neutral hover and selection colors across the shell and
   assert.notEqual(dark.hover, dark['chrome-active']);
 });
 
+test('dark Studio floating surfaces use the More menu fill and keep hover distinct', async () => {
+  const adapter = await readFile(new URL('../studio/adapter.css', import.meta.url), 'utf8');
+  const { dark } = original.themes;
+  assert.equal(dark['editor-menu-bg'], 'var(--motion-dark-card-bg)');
+  assert.notEqual(original.shared['dark-card-bg'], dark.hover);
+  assert.match(adapter, /--motion-floating-surface:\s*var\(--motion-editor-menu-bg\);/);
+});
+
 test('shared values update both generated contracts while preserving source metadata and themes', async t => {
   const directory = await fixture(t), source = new DesignSource(directory);
   const before = await source.snapshot();

@@ -1523,7 +1523,7 @@
   display: grid;
   gap: var(--motion-space-6);
   padding: var(--motion-space-8);
-  background: var(--ea-surface, var(--motion-panel));
+  background: light-dark(var(--ea-surface, var(--motion-panel)), var(--motion-floating-surface));
   border: 1px solid var(--ea-border-strong, var(--motion-border));
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -3990,7 +3990,7 @@ video.om-step-output-art {
   display: grid;
   gap: var(--motion-space-12);
   padding: var(--motion-space-12);
-  background: var(--ea-surface, var(--motion-panel));
+  background: light-dark(var(--ea-surface, var(--motion-panel)), var(--motion-floating-surface));
   border: 1px solid var(--ea-border-strong, var(--motion-border));
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);

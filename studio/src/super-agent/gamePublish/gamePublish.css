@@ -603,7 +603,7 @@
   gap: var(--motion-space-8);
   padding: var(--motion-space-16);
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
