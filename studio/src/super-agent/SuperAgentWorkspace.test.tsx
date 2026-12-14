@@ -1267,23 +1267,29 @@ it('limits Motion attachments to uploads, workspace assets and projects, and bra
     });
   };
   await act(async () => plus.click());
-  const actions = ['Upload assets', 'Select from workspace', 'Brand Kits'];
+  const actions = ['Upload files…', 'Attach folder…', 'Select from workspace', 'Brand Kits'];
   expect(labels()).toEqual(actions);
   expect(document.querySelector('.om-sa-mention-search')).toBeNull();
-  await hover(rows()[0]);
-  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Upload files…', 'Attach folder…']));
-  await hover(rows()[1]);
+  for (const [index, selector] of ['input[type="file"]:not([webkitdirectory])', 'input[webkitdirectory]'].entries()) {
+    const picker = container.querySelector<HTMLInputElement>(`.om-sa-composer ${selector}`)!;
+    const openPicker = vi.spyOn(picker, 'click').mockImplementation(() => {});
+    await act(async () => rows()[index].click());
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(rows()).toHaveLength(0);
+    await act(async () => plus.click());
+  }
+  await hover(rows()[2]);
   await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Hero Backdrop', 'Product teaser']));
-  await act(async () => rows()[2].click());
+  await act(async () => rows()[3].click());
   await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
   const search = document.querySelector<HTMLInputElement>('.om-sa-mention-menu[data-flyout] input')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Ver');
     search.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(rows()[2].getAttribute('aria-selected')).toBe('true');
+  expect(rows()[3].getAttribute('aria-selected')).toBe('true');
   await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
-  await act(async () => rows()[3].click());
+  await act(async () => rows()[4].click());
   expect(getComposerEditor().querySelector('.om-sa-inline-mention')?.textContent).toContain('Vercel');
 });
 

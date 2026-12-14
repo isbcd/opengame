@@ -75,7 +75,7 @@ export function mapResourceTabToMentionCategory(tab: ResourceCategoryTab): Menti
 
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
-type AttachmentView = 'attachments' | 'workspace' | 'motion-attachments' | 'uploads' | 'motion-workspace' | 'brand-kits';
+type AttachmentView = 'attachments' | 'workspace' | 'motion-attachments' | 'motion-workspace' | 'brand-kits';
 export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | AttachmentView;
 
 export type ComposerMentionMenuHandle = {
@@ -481,7 +481,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const [child, setChild] = useState<Flyout | null>(null);
   const optionId = useId();
   const { t, locale } = useI18n();
-  const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments' || source === 'uploads';
+  const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments';
   // Searching the flyout must not reset the highlighted parent action.
   const query = isAttachmentMenu ? '' : searchQuery;
   const isMotionSearch = source === 'motion-workspace' || source === 'brand-kits';
@@ -627,18 +627,18 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const sections = useMemo<MenuSection[]>(() => {
     if (!open) return [];
     if (isAttachmentMenu) {
-      const entries: MenuActionEntry[] = source === 'motion-attachments'
-        ? [
-            { entryType: 'action', id: 'uploads', label: t('Upload assets'), icon: 'upload-2-line' },
-            { entryType: 'action', id: 'motion-workspace', label: t('Select from workspace'), icon: 'folder-line' },
-            { entryType: 'action', id: 'brand-kits', label: t('Brand Kits'), icon: 'palette-line' },
-          ]
-        : [
-            { entryType: 'action', id: 'upload-files', label: t('Upload files…'), icon: 'upload-2-line' },
-            { entryType: 'action', id: 'upload-folder', label: t('Attach folder…'), icon: 'folder-add-line' },
-          ];
-      if (source === 'attachments') {
-        entries.push({ entryType: 'action', id: 'workspace', label: t('Select from workspace'), icon: 'folder-line' });
+      const entries: MenuActionEntry[] = [
+        { entryType: 'action', id: 'upload-files', label: t('Upload files…'), icon: 'upload-2-line' },
+        { entryType: 'action', id: 'upload-folder', label: t('Attach folder…'), icon: 'folder-add-line' },
+        {
+          entryType: 'action',
+          id: source === 'motion-attachments' ? 'motion-workspace' : 'workspace',
+          label: t('Select from workspace'),
+          icon: 'folder-line',
+        },
+      ];
+      if (source === 'motion-attachments') {
+        entries.push({ entryType: 'action', id: 'brand-kits', label: t('Brand Kits'), icon: 'palette-line' });
       }
       return [{ id: 'add', title: '', topScore: -1, entries }];
     }
@@ -1046,7 +1046,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
             data-source={isAttachmentMenu ? 'attachments' : source}
             onKeyDown={handlePopupKeyDown}
           >
-            {(showsSearch || (!flyout && source === 'uploads')) && (
+            {showsSearch && (
               <div className="om-sa-mention-menu-head">
                 {!flyout && source !== 'plus' && (
                   <IconButton
@@ -1057,28 +1057,26 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                     icon={<RemixIcon name="arrow-left-line" size={15} />}
                   />
                 )}
-                {source === 'uploads' ? <span className="flex-1 text-xs">{t('Upload assets')}</span> : (
-                  <div className="om-sa-mention-search">
-                    <RemixIcon name="search-line" size={14} />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={query}
-                      placeholder={searchPlaceholder}
-                      aria-label={t('Search context to mention')}
-                      onChange={event => onQueryChange(event.target.value)}
+                <div className="om-sa-mention-search">
+                  <RemixIcon name="search-line" size={14} />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={query}
+                    placeholder={searchPlaceholder}
+                    aria-label={t('Search context to mention')}
+                    onChange={event => onQueryChange(event.target.value)}
+                  />
+                  {query && (
+                    <IconButton
+                      variant="plain"
+                      className="om-sa-mention-search-clear"
+                      aria-label={t('Clear search')}
+                      onClick={() => onQueryChange('')}
+                      icon={<RemixIcon name="close-line" size={13} />}
                     />
-                    {query && (
-                      <IconButton
-                        variant="plain"
-                        className="om-sa-mention-search-clear"
-                        aria-label={t('Clear search')}
-                        onClick={() => onQueryChange('')}
-                        icon={<RemixIcon name="close-line" size={13} />}
-                      />
-                    )}
-                  </div>
-                )}
+                  )}
+                </div>
                 <IconButton
                   variant="plain"
                   className="om-sa-mention-menu-close"
