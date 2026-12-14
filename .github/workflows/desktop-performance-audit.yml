@@ -1,6 +1,9 @@
 name: Desktop Performance Audit (Async)
 
 # Non-blocking async Lighthouse regression check. Never runs on pull_request so PR CI stays fast.
+# Note: GitHub evaluates `schedule` triggers only on the repository's default branch. Until `cloud/main`
+# becomes the default branch (or this workflow is synced to `main`), trigger it manually via
+# `workflow_dispatch` on `cloud/main` (e.g. `gh workflow run desktop-performance-audit.yml --ref cloud/main`).
 on:
   schedule:
     # Daily at 02:30 UTC (10:30 Asia/Shanghai)
@@ -37,6 +40,7 @@ concurrency:
 jobs:
   desktop-lighthouse:
     name: Desktop Lighthouse (3-round median)
+    if: github.repository == 'nexu-io/opengame'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

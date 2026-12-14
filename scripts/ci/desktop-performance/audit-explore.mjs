@@ -16,6 +16,7 @@ import {
   DESKTOP_THROTTLING_PROFILE,
   evaluateDesktopPerformance,
   formatMarkdownSummary,
+  selectAuditPages,
 } from './evaluate.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -68,9 +69,13 @@ async function run() {
   const args = parseArgs(process.argv.slice(2));
   const config = JSON.parse(readFileSync(args.config, 'utf8'));
   const rounds = Number.isFinite(args.rounds) && args.rounds > 0 ? args.rounds : (config.rounds ?? 3);
-  const pages = args.only?.length
-    ? config.pages.filter(page => args.only.includes(page.path))
-    : config.pages;
+  let pages;
+  try {
+    pages = selectAuditPages(config.pages, args.only);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(2);
+  }
 
   let lighthouseModule;
   let chromeLauncherModule;

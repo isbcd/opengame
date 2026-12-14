@@ -24,6 +24,31 @@ export function roundMetric(value, decimals = 0) {
 }
 
 /**
+ * Select pages to audit from `pages.json`, rejecting unknown `--only` filters or empty targets
+ * so a typo can never produce a green audit with zero routes checked.
+ */
+export function selectAuditPages(configPages, onlyPaths) {
+  if (!Array.isArray(configPages) || configPages.length === 0) {
+    throw new Error('No routes configured in pages.json.');
+  }
+  if (!onlyPaths || onlyPaths.length === 0) {
+    return configPages;
+  }
+  const knownPaths = new Set(configPages.map(page => page.path));
+  const unknown = onlyPaths.filter(route => !knownPaths.has(route));
+  if (unknown.length > 0) {
+    throw new Error(
+      `Unknown --only route(s): ${unknown.join(', ')}. Configured routes: ${[...knownPaths].join(', ')}`,
+    );
+  }
+  const selected = configPages.filter(page => onlyPaths.includes(page.path));
+  if (selected.length === 0) {
+    throw new Error('No routes matched --only filter.');
+  }
+  return selected;
+}
+
+/**
  * Evaluate multi-round Desktop Lighthouse samples against page budgets.
  *
  * @param {{
@@ -95,7 +120,7 @@ export function evaluateDesktopPerformance(input) {
   }
 
   return {
-    passed: regressions.length === 0 && missing.length === 0,
+    passed: pageResults.length > 0 && regressions.length === 0 && missing.length === 0,
     expectedRounds,
     defaultMinScore,
     pages: pageResults,

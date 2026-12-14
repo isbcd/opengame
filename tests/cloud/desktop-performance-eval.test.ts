@@ -8,6 +8,7 @@ import {
   evaluateDesktopPerformance,
   formatMarkdownSummary,
   median,
+  selectAuditPages,
 } from '../../scripts/ci/desktop-performance/evaluate.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -100,6 +101,19 @@ test('desktop performance evaluator enforces configured LCP, TBT, and CLS budget
   assert.equal(report.passed, false);
   assert.deepEqual(report.regressions.map(p => p.path), ['/explore']);
   assert.match(report.pages[0]!.reasons.join('; '), /median LCP 6000ms > 2500ms/);
+});
+
+test('selectAuditPages rejects unknown --only filters and evaluateDesktopPerformance never passes on zero routes', () => {
+  const configured = [
+    { path: '/explore', enforced: true, minScore: 90 },
+    { path: '/studios/game', enforced: false, minScore: 85 },
+  ];
+  assert.deepEqual(selectAuditPages(configured, ['/explore']).map(p => p.path), ['/explore']);
+  assert.throws(() => selectAuditPages(configured, ['/exploree']), /Unknown --only route\(s\): \/exploree/);
+  assert.throws(() => selectAuditPages([], undefined), /No routes configured/);
+
+  const emptyReport = evaluateDesktopPerformance({ pages: [], samplesByPath: {} });
+  assert.equal(emptyReport.passed, false);
 });
 
 test('pages.json defines /explore as enforced with a 3-round median budget', () => {
