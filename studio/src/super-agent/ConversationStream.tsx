@@ -158,6 +158,7 @@ import {
   type ModeComposerOptions,
 } from './ModeComposerControls';
 import { CreationHome } from './CreationHome';
+import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
   'game-project',
@@ -232,13 +233,6 @@ type HomeStarter = {
   modeId: 'game' | 'motion' | 'design';
   options: ModeComposerOptions;
   attachment?: SuperAgentResourceAttachment;
-};
-
-type ReplacedDraft = ComposerSnapshot & {
-  starterId: string | null;
-  hiddenInstructions?: string;
-  contextTags?: SuperAgentContextTag[];
-  quickStart: string | null;
 };
 
 function gameStarterOptions(card: StudioPromptStarter) {
@@ -708,10 +702,9 @@ export function ConversationStream({
   const modeOptionsRef = useRef<ModeComposerOptions>(modeOptions);
   modeOptionsRef.current = modeOptions;
   const layoutBeforeMoneyModeRef = useRef<ModeComposerOptions['gameOrientation']>(null);
-  // A studio switch keeps the draft. Only an explicit Remix may replace another studio's example.
-  const exampleDraftRef = useRef<{ text: string; source: 'game' | 'suggestion' } | null>(null);
+  // A studio switch keeps the draft and the provenance of the last inserted prompt.
+  const exampleDraftRef = useRef<ComposerExample | null>(null);
   const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
-  const [replacedDraft, setReplacedDraft] = useState<ReplacedDraft | null>(null);
   const [templateRevision, setTemplateRevision] = useState(0);
   const [remixBorderGlow, setRemixBorderGlow] = useState(false);
   const ignoreRemixFocusUntilRef = useRef(0);
@@ -794,7 +787,6 @@ export function ConversationStream({
     seededThisCommitRef.current = true;
     exampleDraftRef.current = null;
     setSelectedStarterId(null);
-    setReplacedDraft(null);
     setText(draftSeed.text);
     quickStartPromptRef.current = draftSeed.text.trim() || null;
     setSegments([]);
@@ -856,15 +848,39 @@ export function ConversationStream({
     setText(next);
     composerRef.current?.setPlainText(next);
   }, []);
-  const setGameExampleDraft = useCallback((next: string, replaceSuggestion = false) => {
+  const setGameExampleDraft = useCallback((next: string) => {
     const draft = composerRef.current?.getSnapshot();
     const current = draft?.text ?? text;
     const example = exampleDraftRef.current;
     if (draft?.mentions.length || current === next) return;
-    const canReplace = example?.text === current && (replaceSuggestion || example.source === 'game');
-    if (current.trim() && !canReplace) return;
+    if (current.trim() && !(example?.source === 'game' && current === example.text)) return;
     fillExampleDraft(next, 'game');
   }, [fillExampleDraft, text]);
+
+  const applyDraftExample = useCallback((next: string, action: 'append' | 'remove' | 'remix' = 'append') => {
+    const editor = composerRef.current;
+    if (!editor) return '';
+    const draft = editor.getSnapshot();
+    const manual = manualDraft(draft, exampleDraftRef.current);
+    if (action === 'remove' && manual === draft) return draft.text;
+    if (!manual.text.trim() && !manual.mentions.length) {
+      fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
+      return next;
+    }
+    // A normal game remix keeps the user's draft as-is. Home and studio examples add a line.
+    const append = action === 'append';
+    if (!append && manual === draft) return draft.text;
+    const addedBreak = !manual.text.endsWith('\n');
+    const suffix = append ? (addedBreak ? '\n' : '') + next : '';
+    const combined = manual.text + suffix;
+    exampleDraftRef.current = append ? { source: 'appended', text: next, addedBreak } : null;
+    setText(combined);
+    editor.setStructuredContent(combined, [
+      ...manual.segments,
+      ...(suffix ? [{ type: 'text' as const, text: suffix }] : []),
+    ], manual.mentions);
+    return combined;
+  }, [fillExampleDraft]);
 
   const clearExampleContext = useCallback(() => {
     quickStartPromptRef.current = null;
@@ -884,21 +900,13 @@ export function ConversationStream({
     }
   }, [onAttachmentsChange]);
 
-  const clearUntouchedExample = useCallback(() => {
-    const draft = composerRef.current?.getSnapshot();
-    if (draft && !draft.mentions.length && draft.text === exampleDraftRef.current?.text) {
-      fillExampleDraft('');
-    }
-  }, [fillExampleDraft]);
-
   const prepareGameRemix = useCallback((game: GameCard) => {
     // A draft handed off with the template may not have reached the editor snapshot yet.
     if (!seededThisCommitRef.current) clearExampleContext();
     if (seededThisCommitRef.current && draftSeed?.text.trim()) return;
-    setGameExampleDraft(getGameRemixPrompt(game), true);
+    applyDraftExample(getGameRemixPrompt(game), 'remix');
     setSelectedStarterId(null);
-    setReplacedDraft(null);
-  }, [clearExampleContext, draftSeed, getGameRemixPrompt, setGameExampleDraft]);
+  }, [applyDraftExample, clearExampleContext, draftSeed, getGameRemixPrompt]);
 
   useEffect(() => {
     if (folderInputRef.current) {
@@ -995,7 +1003,6 @@ export function ConversationStream({
   useEffect(() => {
     setStarterPlaceholderIndex(-1);
     setSelectedStarterId(null);
-    setReplacedDraft(null);
     lastRandomPromptRef.current = null;
   }, [starterStudio, chat?.id, homeVisit]);
   useEffect(() => {
@@ -1017,51 +1024,26 @@ export function ConversationStream({
     }, 7000);
     return () => window.clearInterval(timer);
   }, [active, showPromptStarters, randomInspirations.length]);
+  const preserveStudioDraft = activeMode?.id === 'motion' || activeMode?.id === 'design';
   const cancelHomeStarter = useCallback(() => {
     setSelectedStarterId(null);
-    clearUntouchedExample();
+    applyDraftExample('', 'remove');
     focusEditor();
-  }, [clearUntouchedExample, focusEditor]);
+  }, [applyDraftExample, focusEditor]);
 
-  const replaceHomeDraft = useCallback((next: string, starterId: string | null) => {
-    const draft = composerRef.current?.getSnapshot();
-    if (draft && (draft.mentions.length || (draft.text.trim() && draft.text !== exampleDraftRef.current?.text))) {
-      setReplacedDraft({
-        ...draft,
-        starterId: selectedStarterId,
-        hiddenInstructions: pendingHiddenInstructionsRef.current,
-        contextTags: pendingContextTagsRef.current,
-        quickStart: quickStartPromptRef.current,
-      });
-    }
-    // Keep explicitly mentioned files in the tray when their inline text is replaced.
-    prevInlineKeysRef.current = new Set();
+  const applyHomeExample = useCallback((next: string, starterId: string | null) => {
     clearExampleContext();
     setSelectedStarterId(starterId);
-    fillExampleDraft(next);
+    applyDraftExample(next);
     focusEditor();
-  }, [clearExampleContext, fillExampleDraft, focusEditor, selectedStarterId]);
-
-  const undoHomeReplacement = () => {
-    if (!replacedDraft || sending || scaffoldingGame || submittingRef.current) return;
-    const { text, segments, starterId, hiddenInstructions, contextTags, quickStart } = replacedDraft;
-    setReplacedDraft(null);
-    setSelectedStarterId(starterId);
-    exampleDraftRef.current = null;
-    pendingHiddenInstructionsRef.current = hiddenInstructions;
-    pendingContextTagsRef.current = contextTags;
-    quickStartPromptRef.current = quickStart;
-    setText(text);
-    composerRef.current?.setStructuredContent(text, segments, attachmentsRef.current);
-    focusEditor();
-  };
+  }, [applyDraftExample, clearExampleContext, focusEditor]);
 
   const applyStarterPrompt = useCallback((starter: StudioPromptStarter) => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     setStarterHandDismissed(true);
     if (isHomeComposer) {
       if (selectedStarterId === starter.id) cancelHomeStarter();
-      else replaceHomeDraft(starter.prompt, starter.id);
+      else applyHomeExample(starter.prompt, starter.id);
       return;
     }
     setSelectedStarterId(starter.id);
@@ -1073,9 +1055,10 @@ export function ConversationStream({
       requestAnimationFrame(focusModeComposer);
       return;
     }
-    fillExampleDraft(starter.prompt);
+    if (preserveStudioDraft) applyDraftExample(starter.prompt);
+    else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
-  }, [cancelHomeStarter, fillExampleDraft, focusModeComposer, isHomeComposer, replaceHomeDraft,
+  }, [applyDraftExample, applyHomeExample, cancelHomeStarter, fillExampleDraft, focusModeComposer, isHomeComposer, preserveStudioDraft,
     sending, scaffoldingGame, selectedStarterId, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
@@ -1084,13 +1067,14 @@ export function ConversationStream({
     setStarterHandDismissed(true);
     lastRandomPromptRef.current = picked;
     if (isHomeComposer) {
-      replaceHomeDraft(picked, null);
+      applyHomeExample(picked, null);
       return;
     }
     setSelectedStarterId(null);
-    fillExampleDraft(picked);
+    if (preserveStudioDraft) applyDraftExample(picked);
+    else fillExampleDraft(picked);
     composerRef.current?.focus();
-  }, [fillExampleDraft, isHomeComposer, randomInspirations, replaceHomeDraft, text, sending, scaffoldingGame]);
+  }, [applyDraftExample, applyHomeExample, fillExampleDraft, isHomeComposer, preserveStudioDraft, randomInspirations, text, sending, scaffoldingGame]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1291,9 +1275,8 @@ export function ConversationStream({
 
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
-      if (snap.text !== exampleDraftRef.current?.text || snap.mentions.length > 0) {
+      if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
         exampleDraftRef.current = null;
-        if (snap.text || snap.mentions.length) setReplacedDraft(null);
       }
       if (quickStartPromptRef.current && snap.text.trim() !== quickStartPromptRef.current) {
         quickStartPromptRef.current = null;
@@ -1578,7 +1561,6 @@ export function ConversationStream({
     composerRef.current?.clear();
     setMentionMenuOpen(false);
     setSelectedStarterId(null);
-    setReplacedDraft(null);
     autoSampleKeyRef.current = null;
     pendingHiddenInstructionsRef.current = undefined;
     pendingContextTagsRef.current = undefined;
@@ -1603,7 +1585,6 @@ export function ConversationStream({
     modeId: SuperAgentCreationModeId | null;
     gameTemplate: ModeComposerOptions['gameTemplate'];
     starterId: string | null;
-    replacedDraft: ReplacedDraft | null;
     example: typeof exampleDraftRef.current;
     editingQueuedId?: string | null;
   }) => {
@@ -1615,7 +1596,6 @@ export function ConversationStream({
       setEditingQueuedId(snapshot.editingQueuedId);
     }
     setSelectedStarterId(snapshot.starterId);
-    setReplacedDraft(snapshot.replacedDraft);
     exampleDraftRef.current = snapshot.example;
     setText(snapshot.text);
     setSegments(snapshot.segments);
@@ -1664,7 +1644,6 @@ export function ConversationStream({
         modeId: activeModeId,
         gameTemplate: modeOptionsRef.current.gameTemplate,
         starterId: selectedStarterId,
-        replacedDraft,
         example: exampleDraftRef.current,
       };
       // Keep the preset separate from user attachments until Send, including across failed sends.
@@ -2656,7 +2635,7 @@ export function ConversationStream({
               browseGameTemplates={browseGameTemplates}
               mode={activeMode}
               attachments={attachments}
-              composerText={text}
+              composerText={exampleDraftRef.current?.source === 'appended' ? exampleDraftRef.current.text : text}
               modeOptions={modeOptions}
               playingGameId={playingGameId}
               onChangeModeOptions={changeLandingOptions}
@@ -2680,8 +2659,12 @@ export function ConversationStream({
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
-                quickStartPromptRef.current = prompt.trim() || null;
-                fillExampleDraft(prompt);
+                if (preserveStudioDraft) {
+                  quickStartPromptRef.current = applyDraftExample(prompt).trim() || null;
+                } else {
+                  quickStartPromptRef.current = prompt.trim() || null;
+                  fillExampleDraft(prompt);
+                }
                 focusModeComposer();
                 applyPickedPromptMeta(meta);
                 if (meta?.autoSend && !busy) {
@@ -3010,15 +2993,7 @@ export function ConversationStream({
           onPointerEnter={remixBorderGlow ? dismissRemixGlow : undefined}
           onMouseEnter={remixBorderGlow ? dismissRemixGlow : undefined}
           onPointerDownCapture={remixBorderGlow ? dismissRemixGlow : undefined}
-          onKeyDownCapture={event => {
-            if (remixBorderGlow) dismissRemixGlow();
-            if (isHomeComposer && replacedDraft && (event.metaKey || event.ctrlKey)
-              && !event.shiftKey && event.key.toLowerCase() === 'z') {
-              event.preventDefault();
-              event.stopPropagation();
-              undoHomeReplacement();
-            }
-          }}
+          onKeyDownCapture={remixBorderGlow ? dismissRemixGlow : undefined}
           onFocusCapture={remixBorderGlow ? handleComposerFocusCapture : undefined}
         >
           {(!hasModeLanding || activeMode?.id === 'coding') && templateRevision > 0 && (
@@ -3392,18 +3367,6 @@ export function ConversationStream({
                 icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={18} />}
               />
 
-              {isHomeComposer && replacedDraft && (
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-sa-inspire-btn"
-                  disabled={sending || scaffoldingGame}
-                  onClick={undoHomeReplacement}
-                >
-                  <RemixIcon name="arrow-go-back-line" size={14} />
-                  <span>{t('Undo')}</span>
-                </Button>
-              )}
               {!chat && promptStarters.length > 0 && (
                 <Button
                   type="button"
@@ -3611,7 +3574,7 @@ export function ConversationStream({
                 className="om-sa-prompt-starter-card"
                 title={starter.hint}
                 aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
-                data-active={selectedStarterId === starter.id && (isHomeComposer || text.trim() === starter.prompt.trim()) ? 'true' : undefined}
+                data-active={selectedStarterId === starter.id && (isHomeComposer || exampleDraftRef.current?.text === starter.prompt) ? 'true' : undefined}
                 onClick={() => applyStarterPrompt(starter)}
               >
                 <img

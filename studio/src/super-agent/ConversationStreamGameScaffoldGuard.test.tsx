@@ -161,27 +161,28 @@ async function pickHomeCard(label: string) {
   expect(container!.querySelector('.om-sa-composer-top-bar, .om-sa-active-mode-pill')).toBeNull();
 }
 
-it('switches and cancels examples at home and restores a replaced draft without losing files', async () => {
+it('keeps manual text above one replaceable home example and retains files on cancellation', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
   const { sends } = renderHome('Keep my original draft.');
   await flush();
   const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const lines = () => [...editor.querySelectorAll('p')].map(p => p.textContent);
   const tray = () => container!.querySelector('.om-sa-composer-chips')?.textContent;
   const selected = () => container!.querySelector('.om-sa-prompt-starter-card[aria-pressed="true"]')?.textContent;
   await pickHomeCard('Apex Drift 3D');
-  expect(editor.textContent).toContain('3D drift racer');
+  expect(lines()).toEqual(['Keep my original draft.', expect.stringContaining('3D drift racer')]);
   expect(document.activeElement === editor || editor.contains(document.activeElement)).toBe(true);
   expect(selected()).toContain('Apex Drift 3D');
   await pickHomeCard('Launch film');
   expect(tray()).toContain('Launch film');
   expect(tray()).not.toContain('Remix');
-  expect(editor.textContent).toContain('product launch motion template');
+  expect(lines()).toEqual(['Keep my original draft.', expect.stringContaining('product launch motion template')]);
   await pickHomeCard('Brand site');
   expect(tray()).not.toContain('Launch film');
   expect(tray()).toContain('Brand site');
-  expect(editor.textContent).toContain('SaaS landing');
-  const undo = [...container!.querySelectorAll('button')].find(item => item.textContent === 'Undo')!;
-  await act(async () => { undo.click(); });
+  expect(lines()).toEqual(['Keep my original draft.', expect.stringContaining('SaaS landing')]);
+  expect([...container!.querySelectorAll('button')].some(item => item.textContent === 'Undo')).toBe(false);
+  await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click(); });
   await flush();
   expect(editor.textContent).toBe('Keep my original draft.');
   expect(selected()).toBeUndefined();
@@ -189,7 +190,7 @@ it('switches and cancels examples at home and restores a replaced draft without 
   await pickHomeCard('Archero Legend');
   expect(editor.textContent).toContain('roguelike shooter');
   await pickHomeCard('Archero Legend');
-  expect(editor.textContent).toBe('');
+  expect(editor.textContent).toBe('Keep my original draft.');
   expect(tray()).toBe('logo.png');
   expect(selected()).toBeUndefined();
   expect(sends).toHaveLength(0);
@@ -202,6 +203,7 @@ it('switches and cancels examples at home and restores a replaced draft without 
   expect(selected()).toBeUndefined();
   expect(tray()).toBe('logo.png');
   await clickSend();
+  expect(sends[0].text).toMatch(/^Keep my original draft\.\n\S/);
   expect(sends[0].meta?.mode).toBeUndefined();
   expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
 });
@@ -597,7 +599,9 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
     expect(motionReady.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project', projectId: 'mproj-tpl-1' });
 
     // The home composer should reuse the same template paths only after Send.
-    const motionHome = renderHome();
+    const motionHome = renderHome('Use my logo.\nKeep it blue.\n');
+    await flush();
+    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Keep it blue.');
     await pickHomeCard('Apex Drift 3D');
     await pickHomeCard('Launch film');
     expect(motionCreates).toHaveLength(1);
@@ -605,16 +609,20 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
     await clickSend();
     expect(motionCreates).toHaveLength(2);
     expect(motionCreates[1].templateId).toBe('motion-e6ac921a-f56f-4170-a2be-938cec5d028b');
+    expect(motionHome.sends[0].text).toMatch(/^Use my logo\.\nKeep it blue\.\nCustomize this product launch/);
     expect(motionHome.sends[0].meta?.mode).toBe('motion');
     expect(motionHome.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project' });
 
-    const designHome = renderHome();
+    const designHome = renderHome('Preserve the original layout.');
+    await flush();
+    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe('Preserve the original layout.');
     await pickHomeCard('Launch film');
     await pickHomeCard('Brand site');
     expect(createDesignSpy).toHaveBeenCalledTimes(1);
     await clickSend();
     expect(motionCreates).toHaveLength(2);
     expect(createDesignSpy).toHaveBeenLastCalledWith(expect.objectContaining({ scenario: 'prototype', templateId: 'saas-landing' }));
+    expect(designHome.sends[0].text).toMatch(/^Preserve the original layout\.\nCustomize this SaaS/);
     expect(designHome.sends[0].meta?.mode).toBe('design');
     expect(designHome.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'design-project' });
     expect(designHome.sends[0].meta?.overrideAttachments).toEqual([

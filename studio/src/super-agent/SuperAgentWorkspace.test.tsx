@@ -693,7 +693,7 @@ it('renders Super Agent empty home, opens Resource Picker, and applies selected 
 
   expect(document.querySelector('.om-sa-composer .om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
 
-  // A home example moves an explicitly mentioned resource to the tray. Undo restores its inline position.
+  // An inline mention stays in the user's paragraph while examples change below it.
   const pick = async (label: string) => {
     const button = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
       .find(item => item.textContent?.includes(label))!;
@@ -702,26 +702,22 @@ it('renders Super Agent empty home, opens Resource Picker, and applies selected 
   };
   const editor = getComposerEditor();
   await pick('Launch film');
-  expect(container.querySelector('.om-sa-composer-chips')?.textContent).toContain('Neon Arcade');
-  await act(async () => {
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }));
-  });
-  await flush();
+  expect(editor.querySelector('p:first-child .om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+  expect(editor.querySelector('p:last-of-type')?.textContent).toContain('product launch motion template');
+  await pick('Launch film');
   expect(editor.querySelector('.om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
-
+  expect(editor.textContent).not.toContain('product launch motion template');
   await pick('Launch film');
   await typeInComposer(editor, ' Use the gold logo.');
   const edited = editor.textContent;
   expect(edited).toContain('Use the gold logo.');
   await pick('Brand site');
-  const undo = [...container.querySelectorAll('button')].find(item => item.textContent === 'Undo')!;
-  await act(async () => undo.click());
-  await flush();
+  expect(editor.textContent).toContain(edited);
+  expect(editor.querySelector('p:last-of-type')?.textContent).toContain('SaaS landing');
+  await pick('Brand site');
   expect(editor.textContent).toBe(edited);
-  expect(container.querySelector('.om-sa-prompt-starter-card[aria-pressed="true"]')?.textContent).toContain('Launch film');
-  await pick('Launch film');
-  expect(editor.textContent).toBe(edited);
-  expect(container.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
+  expect(container.querySelector('.om-sa-composer-chips')).toBeNull();
+  expect(editor.querySelector('.om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
 });
 
 it('keeps background task status in one slot and shows a dot only for an unread result', async () => {
@@ -983,7 +979,7 @@ it('shows Chinese image controls and keeps the draft when switching creation mod
   expect(composer.textContent).toBe(draft);
 });
 
-it('replaces the draft when using another video template prompt without attaching either template', async () => {
+it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith('/motion-api/template-catalog?')) {
@@ -1006,11 +1002,13 @@ it('replaces the draft when using another video template prompt without attachin
   await flush();
   const draft = getComposerEditor();
   const [first, second] = container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card');
+  await typeInComposer(draft, 'Keep my brand colors.');
   await act(async () => first.click());
+  expect(draft.querySelector('p:first-child')?.textContent).toBe('Keep my brand colors.');
   expect(draft.textContent).toMatch(/Reveal the product\.\s*Use soft light\./);
   for (let click = 0; click < 2; click++) {
     await act(async () => second.click());
-    expect(draft.textContent).toBe('Animate paper cutouts.');
+    expect([...draft.querySelectorAll('p')].map(p => p.textContent)).toEqual(['Keep my brand colors.', 'Animate paper cutouts.']);
     expect(container.querySelector('.om-sa-attachment-chip')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-card[aria-pressed]')).toBeNull();
   }
@@ -6156,6 +6154,17 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(footerControls.textContent).toContain('GPT Image 1.5');
     expect(footerControls.textContent).toContain('Options');
     expect(container.querySelector('.om-sa-mode-ideas[data-design-strip]')?.textContent).toContain('Try:');
+    const draft = getComposerEditor();
+    await typeInComposer(draft, 'Use the existing palette.');
+    const [firstIdea, secondIdea] = container.querySelectorAll<HTMLButtonElement>('.om-sa-design-ideas-row .om-sa-idea-chip');
+    await act(async () => firstIdea.click());
+    const firstPrompt = draft.querySelector('p:last-of-type')?.textContent;
+    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
+    expect(firstPrompt).not.toBe('Use the existing palette.');
+    await act(async () => secondIdea.click());
+    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
+    expect(draft.textContent).not.toContain(firstPrompt);
+
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const imageTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')];
