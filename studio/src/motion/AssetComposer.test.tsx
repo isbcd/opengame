@@ -436,6 +436,8 @@ it('disables video generation when the provider needs setup and keeps the provid
 
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit.textContent).toBe('Generate video');
+  expect(submit.classList.contains('hf-od-primary')).toBe(true);
+  expect(submit.classList.contains('om-emerald-cta')).toBe(false);
   expect(submit.disabled).toBe(true);
   expect(submit.querySelector('[data-remix-icon="sparkling-fill"]')).not.toBeNull();
   await act(async () => submit.click());

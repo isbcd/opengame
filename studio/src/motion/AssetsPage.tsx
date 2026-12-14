@@ -234,6 +234,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const isImageDockStudio = Boolean(studio && studio.destination.studio.id === 'design' && studio.destination.scene.modality === 'image');
   const isVideoStudio = Boolean(studio && studio.destination.studio.id === 'cinema' && studio.destination.scene.modality === 'video');
   const videoPanels = Boolean(studio?.setSceneTabsHost && creating && !selected && !narrowWorkspace);
+  const panelViewTabs = videoPanels || (isImageDockStudio && !narrowWorkspace);
   const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || draft.guideExample);
   const pageRef = useRef<HTMLDivElement>(null);
   const videoPickerAnchor = useRef<HTMLSpanElement>(null);
@@ -689,13 +690,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions, browser.query, browser.source]);
-  // A filtered or stale result cannot establish that the image history is empty.
-  const showGenerationsTab = !isImageDockStudio || placeholderJobs.length > 0 || (browser.data?.total ?? 0) > 0
-    || Boolean(browser.query) || browser.stale || browser.error;
-  const emptyImageHistory = !showGenerationsTab && browser.data?.total === 0;
-  const defaultGuide = !studioTab && !isImageDockStudio
-    && (studio?.destination.landing || (!isVideoStudio && Boolean(draft.guideExample)) || browser.data?.total === 0);
-  const guide = !communityView && hasGuide && (studioTab === 'guide' || emptyImageHistory || Boolean(defaultGuide));
+  // Only a confirmed empty image history should default to the guide. An explicit tab selection wins.
+  const defaultGuide = isImageDockStudio
+    ? browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error
+    : studio?.destination.landing || (!isVideoStudio && Boolean(draft.guideExample)) || browser.data?.total === 0;
+  const guide = hasGuide && (studioTab ? studioTab === 'guide' : Boolean(defaultGuide));
   const activePlaceholderCount = useMemo(
     () => placeholderJobs.filter(job => job.state === 'queued' || job.state === 'running').length,
     [placeholderJobs],
@@ -1035,7 +1034,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const studioGuide = studio && <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
     modelName={(isImageDockStudio || !guide) && studioModels?.selected ? imageModelLabel(studioModels.selected) : undefined} />;
-  const studioEmpty = layout === 'canvas' || isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
+  const studioEmpty = layout === 'canvas' && !isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
   const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
   const selectedJobInGallery = !selected && showGalleryPlaceholders
@@ -1305,15 +1304,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       const studioHeadingTabs = studio && (hasGuide || hasCommunity) ? (
         <div className="om-choice-tabs" role="group" aria-label={t('Guide & assets')}>
           {hasGuide && <Button variant="plain" className="om-nav-item" aria-pressed={guide} onClick={() => selectStudioTab('guide')}>{t('How it works')}</Button>}
-          {showGenerationsTab && <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <span className="om-badge om-tab-count" role="status">{activePlaceholderCount}</span>}</Button>}
+          <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <span className="om-badge om-tab-count" role="status">{activePlaceholderCount}</span>}</Button>
           {hasCommunity && <Button variant="plain" className="om-nav-item" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;
-      const inlineImageHeading = isImageDockStudio && !guide && !communityView && studioHeadingTabs
-        ? <div className="om-assets-heading om-image-inline-heading">{studioHeadingTabs}</div>
-        : undefined;
       return <>
-      {studio ? !inlineImageHeading && <header className={videoPanels ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip label={t('Trash')}><IconButton variant="ghost" aria-label={t('Trash')} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => setKind('trash')} /></Tooltip>}{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
+      {studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip label={t('Trash')}><IconButton variant="ghost" aria-label={t('Trash')} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => setKind('trash')} /></Tooltip>}{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <Suspense fallback={<div className="om-studio-community-loading"><Skeleton className="om-featured-template-skeleton" /></div>}>
@@ -1346,7 +1342,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           emptyContent={studioEmpty}
           blankCanvas={blankCanvas}
           alwaysShowHeader={isImageDockStudio}
-          headerSlot={inlineImageHeading}
           onOpenDetail={(asset, id) => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset, id); }}
           onReusePrompt={reusePrompt}
           onUseReference={studio.destination.scene.modality === 'image' ? attachReference : undefined}

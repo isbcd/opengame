@@ -1059,9 +1059,20 @@ it.each([true, false])('opens the default image tab based on existing records (h
     catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
   await act(async () => root.render(<AssetsPage active studio={studio} />));
   await flush();
-  expect(button(hasRecords ? 'Generations' : 'How it works').getAttribute('aria-pressed')).toBe('true');
-  expect(Boolean(button('Generations'))).toBe(hasRecords);
+  expect(button('How it works').getAttribute('aria-pressed')).toBe(String(!hasRecords));
+  expect(button('Generations').getAttribute('aria-pressed')).toBe(String(hasRecords));
   expect(Boolean(container.querySelector('.om-canvas-deck'))).toBe(!hasRecords);
+  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-choice-tabs');
+  expect(tabs?.contains(button('Generations'))).toBe(true);
+  if (hasRecords) await click('How it works');
+  await click('Generations');
+  expect(tabs?.contains(button('Generations'))).toBe(true);
+  expect(button('Generations').getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('.om-canvas-deck')).toBeNull();
+  if (!hasRecords) expect(container.querySelector('.om-asset-results')?.textContent).toContain('No assets yet');
+  await click('How it works');
+  expect(tabs?.contains(button('How it works'))).toBe(true);
+  expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
 });
 
 it.each([
@@ -1159,7 +1170,7 @@ it('switches to Asset library on generate and shows blurred placeholder tiles at
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
   expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
   expect(button('How it works').getAttribute('aria-pressed')).toBe('true');
-  expect(button('Generations')).toBeUndefined();
+  expect(button('Generations').getAttribute('aria-pressed')).toBe('false');
   const makeJob = (id: string, prompt: string, createdAt: number, hasRef = false): import('../../../shared/gateway').GenerationJob => ({
     id, requestId: `req-${id}`, modality: 'image', prompt, state: 'running',
     model: { id: 'gpt-image-2', label: 'GPT Image 2', provider: 'opendesign' },
@@ -2329,8 +2340,9 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   // Generations keeps the current Image Studio gallery header after leaving Community.
   await act(async () => headingTabs[1].click());
   await flush();
-  const generationsHeading = container.querySelector('.om-image-inline-heading');
+  const generationsHeading = container.querySelector('.om-assets-main > header.om-assets-heading');
   expect(generationsHeading).not.toBeNull();
+  expect(button('Generations').getAttribute('aria-pressed')).toBe('true');
   expect([...generationsHeading!.querySelectorAll<HTMLButtonElement>('.om-choice-tabs button')].map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
 
   // Video studio with Happywan hub keeps composer model stable when browsing model tabs, and switches on remix.
