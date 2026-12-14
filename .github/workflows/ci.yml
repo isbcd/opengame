@@ -289,14 +289,20 @@ jobs:
     if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: *ci-environment
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
+      - *warp-tarballs
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Install locked dependencies
+        shell: bash
+        env: *ci-install-env
+        run: *ci-install
       - name: Install locked Game dependencies and verify the package
         run: |
           npm ci --prefix packages/game

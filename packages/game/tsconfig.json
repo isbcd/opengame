@@ -1,18 +1,16 @@
 {
+  "extends": "../../studio/tsconfig.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
     "resolveJsonModule": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true,
-    "verbatimModuleSyntax": true,
-    "declaration": true,
-    "emitDeclarationOnly": true,
-    "rootDir": "./src",
-    "outDir": "./dist"
+    "paths": {
+      "react": ["../../node_modules/@types/react/index.d.ts"],
+      "react/*": ["../../node_modules/@types/react/*"],
+      "react-dom": ["../../node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["../../node_modules/@types/react-dom/*"],
+      "open-design-ui/*": ["../open-design-ui/*"],
+      "@openmotion/observability": ["../observability/index.ts"],
+      "@openmotion/observability/*": ["../observability/*.ts"]
+    }
   },
-  "include": ["src"]
+  "include": ["src", "build", "fixtures", "vite*.ts", "../../studio/src/**/*.d.ts"]
 }

@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { build, createServer } from "vite";
+import { readHostMappings, resolveHost } from "./build/resolve-host.ts";
+import { bindGameHost, getGameHost, isCurrentGameHost } from "./src/host/binding.ts";
+import { getGameRoot } from "./src/host/chrome/boundary.ts";
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "game-host-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("a binding belongs to one live mount and cannot release its successor", () => {
+  const first = new AbortController();
+  const a = { root: {}, signal: first.signal };
+  const b = { root: {}, signal: new AbortController().signal };
+  assert.throws(getGameHost, /not mounted/);
+  const off = bindGameHost(a);
+  assert.equal(getGameRoot(), a.root);
+  assert.throws(() => bindGameHost(b), /already mounted/);
+  assert.equal(getGameHost(), a);
+  first.abort();
+  assert.throws(() => bindGameHost(a), { name: "AbortError" });
+  const release = bindGameHost(b);
+  off();
+  assert.equal(isCurrentGameHost(a), false);
+  assert.equal(isCurrentGameHost(b), true);
+  assert.equal(getGameRoot(), b.root);
+  release();
+  release();
+  assert.throws(getGameHost, /not mounted/);
+});
+
+test("public declarations only refer to host contracts", () => {
+  const source = readFileSync("dist/App.d.ts", "utf8");
+  assert.doesNotMatch(source, /studio|host\/|from ["']\./i);
+  assert.match(source, /from "@opendesignai\/contracts"/);
+});
+
+const original = "studio/src/gameHostBoundary/chrome.ts";
+const adapter = resolve("src/host/chrome/boundary.ts");
+
+test("the dev shell resolves the lazy workspace and only redirects the mounted boundary", async (t) => {
+  const server = await createServer({
+    configFile: resolve("vite.dev.config.ts"),
+    server: { middlewareMode: true, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: "silent",
+  });
+  t.after(() => server.close());
+  const container = server.environments.client.pluginContainer;
+  const importer = resolve("fixtures/workspace.ts");
+  const result = await container.resolveId("../../../studio/src/gameHostBoundary/chrome", importer);
+  assert.equal(result.id, adapter);
+  const workspace = await container.resolveId("../../../studio/src/super-agent/SuperAgentWorkspace", importer);
+  assert.equal(workspace.id, resolve("../../studio/src/super-agent/SuperAgentWorkspace.tsx"));
+  const transformed = await server.transformRequest("/fixtures/workspace.ts");
+  assert.match(transformed.code, /SuperAgentWorkspace\.tsx/);
+});
+
+test("standalone, static and lazy imports resolve to the right files", async (t) => {
+  const dir = fixture(t);
+  const entry = join(dir, "entry.ts");
+  const absolute = resolve("../..", original);
+  writeFileSync(entry, 'export { getGameRoot } from "' + absolute + '";');
+  const options = { logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } };
+  const [standalone] = await build({ ...options, configFile: false });
+  assert.ok(standalone.output[0].modules[absolute]);
+  for (const source of [
+    'export { getGameRoot } from "' + absolute + '";',
+    'export const load = () => import("' + absolute.slice(0, -3) + '");',
+  ]) {
+    writeFileSync(entry, source);
+    const [result] = await build(options);
+    const modules = result.output.flatMap((chunk) => Object.keys(chunk.modules ?? {}));
+    assert.ok(modules.includes(adapter));
+    assert.ok(!modules.includes(absolute));
+  }
+  writeFileSync(entry, 'export const load = () => import("' + resolve("../../studio/src/motion/MotionApp.tsx") + '");');
+  await assert.rejects(build(options), /Legacy Studio/);
+});
+
+test("mapping fragments reject duplicates, out-of-scope files and missing runtime exports", async (t) => {
+  const dir = fixture(t);
+  function fragment(name, from = original) {
+    const folder = join(dir, name);
+    mkdirSync(folder);
+    writeFileSync(join(folder, "adapter.ts"), "export const other = 1;");
+    const mapping = { from, to: "./adapter.ts", exports: ["getGameRoot"] };
+    writeFileSync(join(folder, "mappings.ts"), "export default " + JSON.stringify([mapping]));
+  }
+  fragment("chrome");
+  const plugin = await resolveHost(dir);
+  await assert.rejects(build({
+    configFile: false, plugins: [plugin], logLevel: "silent",
+    build: { lib: { entry: join(dir, "chrome/adapter.ts"), formats: ["es"] }, write: false },
+  }), /must export getGameRoot/);
+  fragment("another");
+  await assert.rejects(readHostMappings(dir), /Duplicate Game host mapping/);
+  rmSync(join(dir, "another"), { recursive: true });
+  fragment("other", "packages/game/src/host/types.ts");
+  await assert.rejects(readHostMappings(dir), /Not a Studio dependency/);
+});
