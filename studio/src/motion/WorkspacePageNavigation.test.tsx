@@ -656,6 +656,35 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(location.hash).toContain('t=12');
 });
 
+it('applies Motion scene and starter settings to the composer alongside their prompts', async () => {
+  await mount();
+  await click('Motion Studio');
+  const composerText = () => container.querySelector('[contenteditable="true"]')?.textContent;
+  const summary = () => container.querySelector('.om-sa-mode-param-label')?.textContent;
+
+  expect(summary()).toBe('16:9 · 15s · 30fps');
+  await click('Vertical short');
+  expect(composerText()).toContain('9:16 vertical short');
+  expect(summary()).toBe('9:16 · 15s · 30fps');
+
+  await click('Launch film');
+  await click('3D intro');
+  expect(summary()).toBe('9:16 · 8s · 30fps');
+  await click('9:16 · 8s · 30fps');
+  await click('16:9');
+  await click('16:9 · 8s · 30fps');
+
+  await click('Social promo');
+  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+  expect(summary()).toBe('9:16 · 12s · 30fps');
+  await click('9:16 · 12s · 30fps');
+  expect(button('9:16').getAttribute('aria-pressed')).toBe('true');
+  expect(button('12s').getAttribute('aria-pressed')).toBe('true');
+  await click('20s');
+  expect(summary()).toBe('9:16 · 20s · 30fps');
+  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+});
+
 it('tracks active and expanded state on the sidebar All projects action while the dialog is open', async () => {
   await mount();
   const allProjects = button('All projects');

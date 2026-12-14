@@ -73,6 +73,10 @@ export type VisualizationType = 'dashboard' | 'chart' | 'infographic' | 'diagram
 export type VisualizationEngine = 'html-svg' | 'd3' | 'webgl';
 export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'bento';
 
+const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
+
+export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration'>>;
+
 export type ModeComposerOptions = {
   /** GUI choices confirmed by the user, including choices equal to their defaults. */
   explicitOptionKeys?: string[];
@@ -131,7 +135,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: '5s' | '10s' | '15s' | '20s' | '30s';
+  motionDuration: typeof MOTION_DURATIONS[number];
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -4541,7 +4545,7 @@ export function ModeComposerControls({
           <div className="om-sa-mode-field">
             <span className="om-sa-popover-label">{t('Duration')}</span>
             <div className="om-sa-popover-pills">
-              {(['5s', '10s', '15s', '20s', '30s'] as const).map(dur => (
+              {MOTION_DURATIONS.map(dur => (
                 <Button
                   key={dur}
                   variant="plain"

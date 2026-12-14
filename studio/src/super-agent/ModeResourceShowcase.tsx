@@ -2729,7 +2729,7 @@ export function ModeResourceShowcase({
             selectedSceneId={activeMotionSceneId}
             onSelectScene={scene => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { referenceImage: null });
+              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
             }}
           />
         )}

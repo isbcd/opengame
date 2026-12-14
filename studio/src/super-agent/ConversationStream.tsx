@@ -1338,6 +1338,7 @@ export function ConversationStream({
       requestAnimationFrame(focusModeComposer);
       return;
     }
+    if (starter.motionOptions) updateModeOptions(starter.motionOptions);
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
