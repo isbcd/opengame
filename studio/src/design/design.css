@@ -117,7 +117,7 @@
 .om-design-sidebar {
   display: flex;
   flex-direction: column;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   border-right: 1px solid var(--motion-border-subtle);
   min-height: 0;
   flex-shrink: 0;
@@ -453,7 +453,7 @@
   align-items: center;
   gap: var(--motion-space-8);
   padding: var(--motion-space-8) var(--motion-space-14);
-  background: var(--motion-panel);
+  background: var(--design-shell);
   border-top: 1px solid var(--motion-border-subtle);
   overflow-x: auto;
 }
@@ -489,7 +489,7 @@
 
 .om-design-notes-bar {
   padding: var(--motion-space-10) var(--motion-space-16);
-  background: var(--motion-panel);
+  background: var(--design-card);
   border-top: 1px solid var(--motion-border-subtle);
   font-size: var(--motion-text-sm);
   line-height: var(--motion-leading-body);
@@ -651,7 +651,7 @@
   width: 100%;
   max-width: 820px;
   border-radius: var(--motion-radius-xl);
-  background: var(--motion-panel);
+  background: var(--design-card);
   border: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-md);
   overflow: hidden;
@@ -760,7 +760,7 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-panel);
+  background: var(--design-card);
   border: 1px solid var(--motion-border-subtle);
   overflow: hidden;
   contain: layout paint style;
@@ -869,7 +869,7 @@
   padding: var(--motion-space-14) !important;
   border-radius: var(--motion-radius-lg) !important;
   border: 1px solid var(--motion-border-subtle) !important;
-  background: var(--motion-panel) !important;
+  background: var(--design-card) !important;
   justify-content: flex-start !important;
   align-items: flex-start !important;
   text-align: left;

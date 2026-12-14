@@ -657,7 +657,7 @@
   padding: var(--motion-space-20);
   border: 1px dashed var(--motion-border-strong);
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-panel);
+  background: var(--design-card);
   color: var(--motion-strong);
   text-align: center;
   cursor: pointer;

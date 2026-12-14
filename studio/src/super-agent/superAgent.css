@@ -31,7 +31,7 @@
   overflow: hidden;
   display: flex;
   border-right: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-sa-sidebar-drawer {
@@ -41,7 +41,7 @@
   bottom: 0;
   width: min(300px, 86vw);
   z-index: 60;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   border-right: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
   display: flex;
@@ -55,7 +55,7 @@
   min-height: 0;
   padding: var(--motion-space-12) 0;
   gap: var(--motion-space-8);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-sa-sidebar-head {
@@ -1994,7 +1994,7 @@
   padding: var(--motion-space-14) var(--motion-space-16) var(--motion-space-10);
   border-radius: var(--motion-radius-xl);
   border: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: var(--design-card);
   box-shadow: var(--motion-shadow-sm);
   transition:
     border-color var(--motion-duration-fast) var(--motion-ease-out),
@@ -6626,7 +6626,7 @@
   overflow: clip;
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
-  background: var(--motion-panel);
+  background: var(--design-card);
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -6677,7 +6677,7 @@
   position: absolute;
   inset: 3px;
   border-radius: calc(var(--motion-radius-step-20) - var(--motion-space-4));
-  background: var(--motion-raised);
+  background: light-dark(var(--motion-raised), var(--design-card));
   opacity: 0;
   pointer-events: none;
 }
@@ -7531,7 +7531,7 @@
   padding: 0 var(--motion-space-12);
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
-  background: var(--motion-panel);
+  background: var(--design-card);
   color: var(--motion-text);
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
@@ -12680,15 +12680,10 @@
   border-radius: 16px;
   padding: 12px 14px 10px;
   gap: 8px;
-  background: var(--motion-panel);
   border: 1px solid color-mix(in srgb, var(--motion-border) 95%, transparent);
   box-shadow:
     0 14px 38px color-mix(in srgb, black 32%, transparent),
     inset 0 1px 0 color-mix(in srgb, white 5%, transparent);
-}
-
-.om-sa-composer[data-motion-integrated]:not([data-approval-pending]) {
-  background: var(--motion-card);
 }
 
 :where([data-motion-studio][data-theme='paper']) .om-sa-composer[data-design-integrated],
@@ -16898,7 +16893,7 @@
   padding: 0 var(--motion-space-10);
   border-radius: var(--motion-radius-pill);
   border: 1px solid var(--motion-border);
-  background: var(--motion-panel);
+  background: var(--design-card);
   color: var(--motion-text);
   font-size: var(--motion-text-xs);
   font-weight: 500;
@@ -16959,7 +16954,7 @@
   padding: 4px 12px 4px 4px;
   border-radius: var(--motion-radius-md);
   border: none;
-  background: var(--motion-panel);
+  background: var(--design-card);
   text-align: start;
   cursor: pointer;
   transition:

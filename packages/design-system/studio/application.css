@@ -1,3 +1,11 @@
+/* Fallbacks for open-design-ui 0.0.2. Unlayered package tokens take precedence on upgrade. */
+@layer base {
+  :where([data-motion-ui]) {
+    --design-shell: var(--motion-shell);
+    --design-card: light-dark(var(--motion-panel), var(--motion-dark-card-bg));
+  }
+}
+
 /* Reusable application navigation and settings primitives. Layout belongs to consumers. */
 [data-motion-studio] .om-select-trigger { min-height: var(--motion-control); height: var(--motion-control); padding: 0 var(--motion-space-10); gap: var(--motion-space-8); border-radius: var(--motion-radius-md); font-size: var(--motion-text-md); font-weight: var(--motion-weight-regular); background: var(--motion-bg); }
 [data-motion-studio] .om-select-popup { max-width: calc(100vw - var(--motion-space-24)); border-color: var(--motion-border-subtle); border-radius: var(--motion-radius-lg); padding: var(--motion-space-4); overflow: hidden; }
@@ -504,6 +512,7 @@
 [data-motion-studio] .om-control-row > .om-icon-button,
 [data-motion-studio] .om-control-row > :where(.contents) > .om-icon-button { width: var(--motion-control); padding: 0; flex: none; justify-content: center; }
 /* Search and discovery controls share the ordinary application control recipes. */
+[data-motion-studio] .om-field:where(.om-search-field, .om-asset-search, .om-sound-search) { background: var(--design-card); }
 [data-motion-studio] .om-search-field > svg { flex: none; width: var(--motion-icon); height: var(--motion-icon); }
 [data-motion-studio] .om-search-field input { flex: 1; padding: 0; border-radius: 0; appearance: none; font: inherit; line-height: var(--motion-leading-body); box-shadow: none; }
 [data-motion-studio] .om-search-field kbd { color: var(--motion-placeholder); flex: none; font-family: inherit; font-size: var(--motion-text-xs); line-height: var(--motion-leading-body); white-space: nowrap; }
@@ -684,7 +693,7 @@
 }
 [data-motion-studio] .om-sound-model-block .om-creation-setup > p { flex: initial; min-width: 0; text-wrap: pretty; }
 [data-motion-studio] .om-sound-model-block .om-creation-setup > :is(.om-button, .om-control-row) { grid-column: 1 / -1; justify-self: start; }
-[data-motion-studio] .om-sound-block { background: var(--motion-panel); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); }
+[data-motion-studio] .om-sound-block { background: var(--design-card); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); }
 [data-motion-studio] .om-sound-prompt-block:focus-within { border-color: var(--motion-focus); }
 [data-motion-studio] .om-sound-field-label { color: var(--motion-strong); font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); }
 [data-motion-studio] .om-sound-textarea { border: 0; outline: none; box-shadow: none; background: transparent; color: var(--motion-strong); font: inherit; font-size: var(--motion-text-md); line-height: var(--motion-leading-body); resize: vertical; }
@@ -748,6 +757,7 @@
   color: var(--motion-muted);
   opacity: 1;
 }
+[data-motion-studio] .om-sound-source-tabs { background: var(--design-card); }
 [data-motion-studio] .om-sound-source-tabs .om-nav-item[aria-pressed="true"] {
   background: var(--motion-raised);
   border: 1px solid var(--motion-border);
@@ -870,7 +880,7 @@
 /* Coming Soon domain capability schematic */
 [data-motion-studio] .om-sound-soon-title { color: var(--motion-strong); font-family: var(--motion-font-display); font-size: var(--motion-text-title); font-weight: var(--motion-weight-semibold); letter-spacing: -.02em; }
 [data-motion-studio] .om-sound-soon-pill { background: var(--motion-panel); border-color: var(--motion-border); color: var(--motion-muted); }
-[data-motion-studio] .om-sound-pipeline { background: var(--motion-panel); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-xl); }
+[data-motion-studio] .om-sound-pipeline { background: var(--design-card); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-xl); }
 [data-motion-studio] .om-sound-pipeline-node { background: var(--motion-bg); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-lg); }
 [data-motion-studio] .om-sound-pipeline-node[data-engine="true"] { border-color: color-mix(in srgb, var(--motion-creative-audio) 40%, var(--motion-border)); }
 [data-motion-studio] .om-sound-pipeline-node strong { color: var(--motion-strong); font-size: var(--motion-text-sm); font-weight: var(--motion-weight-semibold); }

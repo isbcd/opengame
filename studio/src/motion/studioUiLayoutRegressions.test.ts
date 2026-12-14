@@ -11,14 +11,23 @@ describe('Studio UI layout regressions', () => {
     for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
       const selector = 'om-app-sidebar' + suffix;
       const rule = css.match(new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, 'm'));
-      expect(rule?.[1], selector).toContain('background: var(--motion-shell);');
+      expect(rule?.[1], selector).toContain('background: var(--design-shell);');
     }
   });
 
-  it('uses the card surface for the Motion composer outside of pending approvals', () => {
+  it('shares the inline card surface across composers and preserves pending approvals', () => {
     const css = readStudioCss('../super-agent/superAgent.css');
-    const rule = css.match(/^\.om-sa-composer\[data-motion-integrated\]:not\(\[data-approval-pending\]\)\s*\{([^}]*)\}/m);
-    expect(rule?.[1]).toContain('background: var(--motion-card);');
+    expect(css).toMatch(/^\.om-sa-composer\s*\{[^}]*background: var\(--design-card\);/m);
+    expect(css).not.toMatch(/^\.om-sa-composer\[data-(?:design|motion)-integrated\]\s*\{[^}]*background:/m);
+    expect(css).toMatch(/\.om-sa-composer\[data-approval-pending\]:focus-within\s*\{[^}]*background: color-mix\([^;]*--motion-warning-soft/);
+  });
+
+  it('keeps creation panels on the same card surface as their inline prompts', () => {
+    expect(readStudioCss('../../../packages/design-system/studio/application.css'))
+      .toMatch(/\.om-sound-block\s*\{[^}]*background: var\(--design-card\)/);
+    expect(readStudioCss('./assets.css')).toContain('--create-video-card-fill: var(--design-card);');
+    expect(readStudioCss('../design/design.css')).toMatch(/\.om-design-card\s*\{[^}]*background: var\(--design-card\)/);
+    expect(readStudioCss('./sceneDiscovery.css')).toMatch(/\.om-studio-new-project-button\s*\{[^}]*background: var\(--design-card\)/);
   });
 
   it('swaps guest avatar icons for account triggers in every layout (OPEND-6448)', () => {

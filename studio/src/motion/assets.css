@@ -1409,6 +1409,9 @@
   --ea-accent-soft: color-mix(in srgb, var(--motion-creation-home-accent) 14%, var(--ea-surface));
   --ea-accent-border: color-mix(in srgb, var(--motion-creation-home-accent) 46%, var(--ea-border));
 }
+.om-assets-page[data-video-studio="true"]:not([data-create-video-layout]) {
+  --ea-card: light-dark(var(--motion-raised), var(--design-card));
+}
 [data-theme="paper"] .om-assets-page[data-video-studio="true"],
 [data-theme="paper"] .om-assets-page[data-image-dock="true"],
 [data-theme="paper"] .om-vertical-popover,
@@ -1659,7 +1662,7 @@
 }
 
 .om-assets-page[data-create-video-layout] {
-  --create-video-card-fill: var(--motion-panel);
+  --create-video-card-fill: var(--design-card);
 }
 .om-assets-page[data-create-video-layout] :is(.om-creator-pane, .om-assets-main, .om-video-sidebar-composer) {
   background-color: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
