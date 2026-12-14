@@ -15,6 +15,7 @@ import {
 } from '../../shared/tracking-runtime-config.ts';
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -39,6 +40,9 @@ const optionalUrl = z.preprocess((value) => {
   }
   return value;
 }, z.string().url().optional());
+
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -67,6 +71,7 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
@@ -448,6 +453,14 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
   });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */
