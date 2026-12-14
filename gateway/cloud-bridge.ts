@@ -33,6 +33,7 @@ import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts'
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
 import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
+import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
 import type { PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import type {
   CloudTrackingBridgeActor,
@@ -242,10 +243,10 @@ export type CloudBridge = {
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
-  /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+  /** Indexes mounted game assets or a single conversation output in the workspace library. */
   indexGameAssets(
     claims: PilotTurnClaims,
-    call: { gameId: string; paths?: readonly string[]; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
+    call: CloudAssetIndexCall,
   ): Promise<Record<string, unknown>>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and

@@ -1857,6 +1857,49 @@ describe('cloud game tools', () => {
       assert.equal(indexedPayloads[0].revision, rev);
       assert.deepEqual(indexedPayloads[0].files.map(f => f.path), ['assets/hero.png']);
 
+      const { superAgentConversations } = await import('../gateway/super-agent.ts');
+      const chat = await superAgentConversations(store).create({ title: 'Standalone' });
+      const { projectId: storageId } = await shelf.client.createProject({ requestId: 'outputs', title: 'Outputs' });
+      const outputRev = shelf.commit(storageId, { 'assets/hero.png': heroPng });
+      const outputClaims = claims({ chatId: chat.id });
+      const outputCall = {
+        outputPath: 'assets/hero.png',
+        revisions: { byProject: { [storageId]: outputRev, [shelfProjectId]: rev } },
+      };
+      await assert.rejects(tools.indexGameAssets(outputClaims, outputCall), status(403, 'project_not_mounted'));
+      await writeFile(path.join(store.directory, 'super-agent', 'chats', chat.id + '.json'), JSON.stringify({
+        ...chat, remote: { outputsShelfProjectId: storageId, session: {
+          seq: 1, modelProvider: 'test', modelId: 'test', instructionsVersion: 1,
+          mounts: [{ projectId: '_outputs', shelfProjectId: storageId, access: 'rw' }],
+        } },
+      }));
+      for (const gameId of [storageId, game.id]) {
+        await assert.rejects(tools.indexGameAssets(outputClaims, { gameId, revisions: outputCall.revisions, paths: [outputCall.outputPath] }), status(403, 'project_not_mounted'));
+      }
+      await assert.rejects(tools.indexGameAssets(outputClaims, {
+        ...outputCall, revisions: { byProject: { [shelfProjectId]: rev }, single: rev },
+      }), status(400, 'shelf_revision_required'));
+      assert.equal(indexedPayloads.length, 1);
+      const output = await tools.indexGameAssets(outputClaims, outputCall);
+      assert.equal(output.source, 'conversation_outputs');
+      assert.equal(output.projectId, undefined);
+      assert.equal(indexedPayloads[1].source, 'generated');
+      assert.equal(indexedPayloads[1].projectId, storageId);
+      assert.equal(indexedPayloads[1].revision, outputRev);
+      const checkJobId = 'shelfidx__' + 'a'.repeat(64);
+      await tools.indexGameAssets(outputClaims, { ...outputCall, checkJobId });
+      assert.equal(indexedPayloads.at(-1)?.checkJobId, checkJobId);
+
+      // A stale mount must not let a real game ID select another project's Shelf files.
+      const staleChat = 'stale-index-binding';
+      await projects.forOwner(OWNER).add(staleChat, {
+        studio: 'game', projectId: game.id, shelfProjectId: storageId, access: 'rw',
+      });
+      await assert.rejects(tools.indexGameAssets(claims({ chatId: staleChat }), {
+        gameId: game.id, paths: [outputCall.outputPath], revisions: outputCall.revisions,
+      }), status(403, 'project_not_mounted'));
+      assert.equal(indexedPayloads.length, 3);
+
       // Unmounted game and missing asset path fail cleanly
       await assert.rejects(
         tools.getGameVersions(isolatedClaims(), { gameId: 'unmounted-game', revisions: { single: rev } }),

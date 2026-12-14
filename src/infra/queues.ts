@@ -545,6 +545,21 @@ export class QueueService {
     return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
   }
 
+  /** Inspect a retained index job without waiting, clearing it, or exposing worker errors. */
+  async shelfIndexState(jobId: string): Promise<'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined> {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (!job || job.name !== 'shelf_index') return undefined;
+    const state = await job.getState();
+    if (state === 'failed') return 'worker_failed';
+    if (state === 'completed' && job.returnvalue?.status === 'skipped') {
+      const reason = job.returnvalue.reason;
+      if (reason === 'superseded') return 'version_unavailable';
+      if (reason === 'not_media' || reason === 'deleted') return reason;
+    }
+    // Even a completed job is not proof of an active library version.
+    return 'pending';
+  }
+
   /** Removes a finished media-ingest job so the next enqueue with its jobId runs again. */
   async removeFinishedMediaIngestJob(jobId: string): Promise<void> {
     const job = await this.mediaIngest.getJob(jobId);

@@ -99,6 +99,11 @@ export interface McpToolCallMeta {
   readonly clientName?: string;
 }
 
+export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?: string } & (
+  | { gameId: string; paths?: readonly string[]; outputPath?: never }
+  | { outputPath: string; gameId?: never; paths?: never }
+);
+
 export interface McpDomainPorts {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -208,10 +213,10 @@ export interface McpDomainPorts {
         revisions: PilotShelfRevisions;
       },
     ): Promise<Record<string, unknown>>;
-    /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+    /** Indexes mounted game assets or a single conversation output in the workspace library. */
     indexGameAssets?(
       claims: PilotTurnClaims,
-      call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions },
+      call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
   };
 }

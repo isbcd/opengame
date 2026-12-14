@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
+import { buildShelfIndexJobId } from '../../src/infra/queues.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type { JobProgressEvent } from '../../src/contracts/events.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -1419,11 +1420,37 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     await repaired.arrayBuffer();
   });
 
+  it('checks a retained Shelf job without enqueueing or trusting a missing library row', async () => {
+    const { db } = createScriptedDb({});
+    let locks = 0;
+    Object.assign(db, { execute: async () => { locks++; } });
+    const file = { path: 'assets/test.png', etag: 'e1', size: 10 };
+    const checkJobId = buildShelfIndexJobId(WID_A, 'outputs', file.path, file.etag, 'r1');
+    for (const state of [undefined, 'pending', 'deleted', 'not_media', 'worker_failed'] as const) {
+      const service = new AssetLibraryService({
+        db, storage: new MemoryStorage(),
+        queues: {
+          enqueueMediaIngest: async () => assert.fail('receipt checks must not enqueue'),
+          shelfIndexState: async id => { assert.equal(id, checkJobId); return state; },
+        },
+      });
+      const input = {
+        workspaceId: WID_A, projectId: 'outputs', revision: 'r1', source: 'generated' as const, files: [file], checkJobId,
+      };
+      const expected = !state || state === 'pending'
+        ? { path: file.path, status: 'pending', jobId: checkJobId }
+        : { path: file.path, status: 'failed', reason: state };
+      assert.deepEqual(await service.indexShelfFiles(input), { queued: 0, receipts: [expected] });
+      await assert.rejects(service.indexShelfFiles({ ...input, projectId: 'other' }), /does not match/);
+    }
+    assert.equal(locks, 5, 'one locked lookup per valid generated receipt check');
+  });
+
   it('indexes a game file again when it reverts to content indexed earlier', async () => {
     const known = [
       { path: 'assets/hero.png', etag: 'e1', createdAt: new Date('2026-12-01T00:00:00Z') },
       { path: 'assets/hero.png', etag: 'e2', createdAt: new Date('2026-12-02T00:00:00Z') },
-      { path: 'assets/bg.png', etag: 'b1', createdAt: new Date('2026-12-01T00:00:00Z') },
+      { path: 'assets/bg.png', etag: 'b1', assetId: AID_A, versionId: VID_A, createdAt: new Date('2026-12-01T00:00:00Z') },
     ];
     const { db } = createScriptedDb({ selectQueue: [known] });
     const enqueued: Array<{ path: string; etag: string }> = [];
@@ -1435,7 +1462,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       workspaceId: WID_A, projectId: 'game-project', revision: 'r3', source: 'game', game: { id: 'game-1', title: 'Space Run' },
       files: [{ path: 'assets/hero.png', etag: 'e1', size: 10 }, { path: 'assets/bg.png', etag: 'b1', size: 10 }],
     });
-    assert.deepEqual(result, { queued: 1 });
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: 'assets/hero.png', status: 'pending', jobId: buildShelfIndexJobId(WID_A, 'game-project', 'assets/hero.png', 'e1', 'r3') },
+      { path: 'assets/bg.png', status: 'confirmed', assetId: AID_A, versionId: VID_A },
+    ] });
     assert.deepEqual(enqueued.map(({ path, etag }) => ({ path, etag })), [{ path: 'assets/hero.png', etag: 'e1' }]);
   });
 

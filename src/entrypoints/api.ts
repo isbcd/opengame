@@ -704,7 +704,7 @@ interface CloudBridge {
     claims: PilotTurnClaims,
     call: Parameters<NonNullable<PilotGamesPort['applyDesignSystem']>>[1],
   ): Promise<Record<string, unknown>>;
-  /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+  /** Indexes mounted game assets or a single conversation output in the workspace library. */
   indexGameAssets(
     claims: PilotTurnClaims,
     call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
