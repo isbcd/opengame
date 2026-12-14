@@ -109,10 +109,12 @@ test('the packaged prototype entry covers imagery even when no specialist guide 
   for (const file of prototype.files) {
     assert.doesNotMatch(file.content, /Core imagery(?:-by-type)? rule/i, file.path);
   }
-  assert.match(entry, /original artwork[\s\S]*generat[\s\S]*media policy/i);
-  assert.match(entry, /real subjects[\s\S]*authentic/i);
-  assert.match(entry, /SVG[\s\S]*icons/i);
-  assert.match(entry, /code-only/i);
+  const sourcing = entry.split('**Author real interactive craftsmanship')[0]!;
+  assert.match(sourcing, /original artwork[\s\S]*check (?:live|available) image capabilities/i);
+  assert.match(sourcing, /automatic generation[\s\S]*submit/i);
+  assert.match(sourcing, /real subjects[\s\S]*authentic/i);
+  assert.match(sourcing, /SVG[\s\S]*icons/i);
+  assert.match(sourcing, /code-only/i);
 });
 
 test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
