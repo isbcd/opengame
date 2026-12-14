@@ -28,6 +28,26 @@ test('gateway reads, sign-in, cancellation and auth failure stay inside the shel
   await assert.rejects(accountGatewayRequest('settings/account/logout', 'POST'), /Unsupported/);
 });
 
+test('sign-in allows the full device window and expiry does not cancel the shell intent', async t => {
+  const { account, state } = await mount(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const intent = { action: 'game_favorite', idempotencyKey: 'game:expiry', returnTo: currentReturnToPath() };
+  const cancelled = t.mock.fn();
+  const resumed = t.mock.fn();
+  await account.login({ hookId: 'header_signin', intent, onAuthCancel: cancelled, onAuthSuccess: resumed });
+  t.mock.timers.tick(16 * 60_000 - 1);
+  assert.equal(account.read().state, 'authorizing');
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(account.read().state, 'signed-out');
+  assert.equal(cancelled.mock.callCount(), 0);
+  assert.deepEqual(state.intent, intent);
+  await account.login({ hookId: 'header_signin', onAuthSuccess: resumed });
+  state.change(signedIn());
+  await settle();
+  assert.equal(resumed.mock.callCount(), 1);
+});
+
 test('failed or declined login cancels the draft, and unavailable sessions never grant access', async t => {
   const { host, state, account } = await mount(t);
   const seen = [];

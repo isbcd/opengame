@@ -95,8 +95,11 @@ export function createSignIn(
         await callbacks.confirm(pending.confirmation);
       } else {
         timer = setTimeout(() => {
-          void cancel().catch(() => console.warn('Could not clear timed-out Game sign-in intent'));
-        }, 5 * 60_000);
+          // The shell owns authorization expiry. Release only this mount's local wait.
+          if (attempt !== pending) return;
+          takeAttempt();
+          callbacks.changed();
+        }, 16 * 60_000);
       }
       // Only accountChanged or a fresh account read confirms completion. A synchronous event
       // may have already resumed the publish effect before this request settled.

@@ -12,17 +12,17 @@ const COMMUNITY_VISITED_PENDING_KEY = 'openmotion.game.community.visitedPending'
 
 /** Record synchronously that the user opened the Community tab before the lazy feed chunk mounts. */
 export function markCommunityTabVisited(): void {
-  try { globalThis.localStorage?.setItem(COMMUNITY_VISITED_PENDING_KEY, '1'); } catch { /* Private mode: marks do not persist. */ }
+  try { writeStorage('local', COMMUNITY_VISITED_PENDING_KEY, '1'); } catch { /* Private mode: marks do not persist. */ }
 }
 
 /** Clear the synchronous visited hint once the full feed has persisted exact seen item ids. */
 export function clearCommunityTabVisitedHint(): void {
-  try { globalThis.localStorage?.removeItem(COMMUNITY_VISITED_PENDING_KEY); } catch { /* Private mode */ }
+  try { writeStorage('local', COMMUNITY_VISITED_PENDING_KEY, null); } catch { /* Private mode */ }
 }
 
 /** Whether the Community tab was opened while the full feed chunk was still lazy-loading. */
 export function isCommunityTabVisitedHint(): boolean {
-  try { return globalThis.localStorage?.getItem(COMMUNITY_VISITED_PENDING_KEY) === '1'; } catch { return false; }
+  try { return readStorage('local', COMMUNITY_VISITED_PENDING_KEY) === '1'; } catch { return false; }
 }
 
 declare const __GAME_COMMUNITY_ITEM_IDS__: readonly string[] | undefined;
@@ -38,7 +38,7 @@ export function hasUnseenCommunityItemsHint(): boolean {
   const bundledIds = typeof __GAME_COMMUNITY_ITEM_IDS__ !== 'undefined' ? __GAME_COMMUNITY_ITEM_IDS__ : [];
   if (bundledIds.length === 0) return false;
   try {
-    const raw = globalThis.localStorage?.getItem(COMMUNITY_SEEN_KEY);
+    const raw = readStorage('local', COMMUNITY_SEEN_KEY);
     if (!raw) return true;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return true;

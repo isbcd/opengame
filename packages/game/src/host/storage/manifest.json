@@ -5,6 +5,7 @@
     "om.game-feed.audio.v1": "feed.audio.v1",
     "om.game-feed.reactions.v1": "feed.reactions.v1",
     "om.game-feed.reactions.v2:*": "feed.reactions.v2:*",
+    "openmotion.game.community.visitedPending": "community.visited-pending",
     "openmotion.game.community.seenIds": "community.seen-ids",
     "openmotion.game.community.following": "community.following",
     "openmotion.game.community.liked": "community.liked",
