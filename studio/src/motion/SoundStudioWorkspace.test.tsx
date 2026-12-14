@@ -1264,7 +1264,11 @@ describe('SoundStudioWorkspace', () => {
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
       expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
-      expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      if (models.length === 0) {
+        expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      } else {
+        expect(host.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
+      }
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
