@@ -55,6 +55,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   private readonly analytics?: WebFallbackAnalyticsOptions;
   private readonly runtimeOrigin?: string;
   private readonly shellOrigin?: string;
+  private readonly resolveCreatorId?: (authUserId: string) => Promise<string>;
   private readonly assetCache = new Map<string, { data: Buffer; etag: string }>();
   private assetCacheBytes = 0;
   private readonly inFlightAssetReads = new Map<string, Promise<{ data: Buffer; etag: string }>>();
@@ -65,7 +66,9 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     analytics?: WebFallbackAnalyticsOptions;
     runtimeOrigin?: string;
     shellOrigin?: string;
+    resolveCreatorId?: (authUserId: string) => Promise<string>;
   }) {
+    this.resolveCreatorId = options.resolveCreatorId;
     this.files = options.files;
     this.projects = options.projects;
     this.store = options.store;
@@ -85,12 +88,17 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     return record;
   }
 
-  private cloudSettings(game: GameProjectRecord, auth: AuthContext): GamePublication['cloud'] {
+  private async cloudSettings(game: GameProjectRecord, auth: AuthContext): Promise<GamePublication['cloud']> {
     const cloudSaveEnabled = game.cloud?.cloudSave === true;
     const authEnabled = cloudSaveEnabled || game.cloud?.auth === true;
     if (game.playableAd || (!authEnabled && !cloudSaveEnabled)) return null;
-    if (!auth.appUserId) throw new CloudError('FORBIDDEN', 'A linked creator account is required for cloud games.');
-    return { creatorUserId: auth.appUserId, authEnabled, cloudSaveEnabled };
+    // A standard OIDC session can have a verified subject without a local AMR projection.
+    let creatorUserId = auth.appUserId;
+    if (!creatorUserId && auth.authMode === 'oidc' && auth.authMethod === 'session_cookie' && auth.authUserId) {
+      creatorUserId = await this.resolveCreatorId?.(auth.authUserId);
+    }
+    if (!creatorUserId) throw new CloudError('FORBIDDEN', 'A linked creator account is required for cloud games.');
+    return { creatorUserId, authEnabled, cloudSaveEnabled };
   }
 
   async project(auth: AuthContext | null | undefined, id: string, write = false) {
@@ -174,6 +182,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   ) {
     const game = await this.project(auth, id, true);
     const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const cloud = mode === 'publish' || mode === 'new_link' ? await this.cloudSettings(game, auth) : null;
     let updated = false;
     const next = await this.store.mutate(id, async previous => {
       if (previous && (previous.ownerId !== auth.userId || previous.workspaceId !== auth.workspaceId)) throw forbidden();
@@ -187,7 +196,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         const status = mode === 'stop' ? 'stopped' : 'published';
         return previous.status === status ? previous : { ...previous, status, updatedAt: now };
       }
-      const cloud = this.cloudSettings(game, auth);
+      if (previous?.cloud && cloud && previous.cloud.creatorUserId !== cloud.creatorUserId) throw forbidden();
       const pinned = Boolean(options?.pinRevision && expectedRevision);
       const snapshot = await this.freeze(game, pinned ? expectedRevision : undefined);
       if (!pinned && expectedRevision && expectedRevision !== snapshot.revision) {

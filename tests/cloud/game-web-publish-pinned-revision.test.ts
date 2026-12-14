@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
+import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import type { AuthEnv } from '../../src/auth/index.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
@@ -414,6 +415,65 @@ test('OPEND-6667: GameWebPublishService scopes publications by (workspaceId, own
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+test('cloud publication resolves only verified OIDC sessions to active AMR creators and fails closed', async t => {
+  const auth: AuthContext = {
+    userId: randomUUID(), workspaceId: randomUUID(), authUserId: 'oidc-subject', appUserId: null,
+    authMethod: 'session_cookie', authMode: 'oidc', role: 'owner', scopes: ['projects:read', 'projects:write'],
+  };
+  const game: GameProjectRecord = {
+    id: 'creator-game', title: 'Test', status: 'ready', description: '', genre: 'casual',
+    ownerUserId: auth.userId, workspaceId: auth.workspaceId, revision: '19', shelfProjectId: 'shelf',
+    updatedAt: '2026-12-02T00:00:00Z', cover: null, style: null,
+  };
+  let draft = game;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opengame-creator-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = memoryPublicationStore();
+  const options = {
+    files: new GameBundleFiles(dir, mockShelfForRevisions({ '19': { 'index.html': '<html></html>' } }, '19')),
+    store, origin: 'https://games.example.test',
+    projects: { async getProject() { return draft; }, async searchProjects() { return []; } },
+  };
+  let status = 200;
+  let actor = 'verified-creator';
+  const requests: string[] = [];
+  const client = new AmrPilotAuthClient({
+    baseUrl: 'https://amr.example.test', serviceToken: 'test-only',
+    fetch: async (input, init) => {
+      const req = new Request(input, init);
+      assert.equal(req.url, 'https://amr.example.test/api/internal/opengame/resolve-identity');
+      assert.equal(req.headers.get('x-opengame-service-token'), 'test-only');
+      requests.push((await req.json()).authUserId);
+      return Response.json({ actor, workspace: 'amr-workspace', status: 'active' }, { status });
+    },
+  });
+  const service = new GameWebPublishService({
+    ...options, resolveCreatorId: async subject => (await client.resolveIdentity(subject)).actor,
+  });
+  const { publication } = await service.change(auth, game.id, 'publish');
+  draft = { ...game, cloud: { cloudSave: true } };
+  await assert.rejects(new GameWebPublishService(options).change(auth, game.id, 'publish'), { code: 'FORBIDDEN' });
+  for (const patch of [{ authUserId: null }, { authMode: 'dev' }, { authMethod: 'pat' }, { role: 'viewer' }] as const) {
+    await assert.rejects(service.change({ ...auth, ...patch }, game.id, 'publish'), { code: 'FORBIDDEN' });
+  }
+  assert.deepEqual(requests, []);
+  await service.change(auth, game.id, 'publish');
+  assert.deepEqual(requests, ['oidc-subject']);
+  const published = await store.bySlug(publication.slug!);
+  assert.equal(published?.cloud?.creatorUserId, 'verified-creator');
+  assert.equal(published?.ownerId, auth.userId);
+  for (status of [403, 404, 503]) {
+    await assert.rejects(service.change(auth, game.id, 'new_link'), { code: status === 503 ? 'AUTH_UNAVAILABLE' : 'FORBIDDEN' });
+  }
+  status = 200;
+  actor = 'different-creator';
+  await assert.rejects(service.change(auth, game.id, 'publish'), { code: 'FORBIDDEN' });
+  assert.equal(await store.bySlug(publication.slug!), published);
+  status = 403;
+  await service.change(auth, game.id, 'stop');
+  assert.equal(requests.length, 5);
 });
 
 test('cloud opt-in is frozen per publication and the proxy scopes every player operation to that publication', async t => {

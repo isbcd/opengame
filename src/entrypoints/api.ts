@@ -4035,7 +4035,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         environment: (config.GAME_RUNTIME_TRACERT_ENVIRONMENT ?? (config.NODE_ENV === 'production' ? 'prod' : 'test')) as 'prod' | 'test',
       }
     : undefined;
+  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
+    config,
+    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
+  );
   const publication = bundleFiles && shelfGames ? new GameWebPublishService({
+    resolveCreatorId: bridgeAmrPilotAuth
+      ? async authUserId => (await bridgeAmrPilotAuth.resolveIdentity(authUserId)).actor
+      : undefined,
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: deps.gamePublicationStore ?? pgGamePublications(db),
     origin: shareOrigin.origin,
     retire: fleetRetireWorkspace(),
@@ -5848,10 +5855,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //     with one data directory per workspace and user. Without a data disk they return 503.
   // -------------------------------------------------------------------------
 
-  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
-    config,
-    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
-  );
   const publicOriginForBridge = (() => {
     try {
       return new URL(config.APP_PUBLIC_ORIGIN).origin;
