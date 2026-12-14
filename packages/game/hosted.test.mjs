@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkHosted } from "./check-hosted.mjs";
 import { sharedRange } from "./build/hosted.ts";
+import { npmEntry } from "./build/install-hosted.mjs";
 import manifest from "./open-design.json" with { type: "json" };
 
 const dist = join(import.meta.dirname, "dist");
@@ -65,6 +66,8 @@ test("hosted metadata must describe the entire static and lazy graph and its pee
 
 test("unsupported public files cannot be shipped through the gateway", async t => {
   const { dir, write } = fixture(t);
+  write("sound.m4a", "audio");
+  await checkHosted(dir);
   for (const file of ["App.d.ts", "App.js.map", "index.html", "source.mjs.map", "README.md", ".vite/unexpected.js"]) {
     write(file, "invalid");
     await assert.rejects(checkHosted(dir), /hosted (asset|path)/);
@@ -85,16 +88,68 @@ test("hosted chunks and styles cannot reference missing assets, other roots or u
     ['new URL(candidate, import.meta.url);', /Unknown hosted asset/],
     ['new URL(`/image.svg`, import.meta.url);', /Non-relative/],
     ['const src = "/editor-assets/icon.svg";', /Legacy asset/],
+    ['const src = "https://example.test/editor-assets/icon.svg";', /Legacy asset/],
+    ['const src = `${origin}/editor-assets/icon.svg`;', /Legacy asset/],
   ]) {
     write("lazy.js", code);
     await assert.rejects(checkHosted(dir), reason);
   }
-  write("lazy.js", "export {};");
+  write("lazy.js", 'export const reservedRoute = "/editor-assets";');
+  await checkHosted(dir);
   write("App.css", 'a { background: url("/editor-assets/file.png") }');
   await assert.rejects(checkHosted(dir), /Non-relative/);
 });
 
-test("the clean installer calls the npm JavaScript entry directly for both dependency sets", t => {
+test("classic URL scripts cannot import even peers already used by the entry", async t => {
+  const { dir, write } = fixture(t);
+  write("lazy.js", 'export const helper = new URL("./helper.js", import.meta.url);');
+  write("helper.js", "void 0;");
+  await checkHosted(dir);
+  for (const source of [
+    'import "react";', 'import("react");', 'import("./lazy.js");', 'export * from "react";',
+    "export const value = 1;", "export default 1;", "void import.meta.url;",
+  ]) {
+    write("helper.js", source);
+    await assert.rejects(checkHosted(dir), /Module syntax in standalone script/);
+  }
+});
+
+test("only the model renderer's named Lottie loader can use its computed import", async t => {
+  const { dir, write, chunks, metadata } = fixture(t);
+  const file = "modelPreviewRenderer-test.js";
+  chunks["lazy.js"].dynamicImports.push(file);
+  chunks[file] = { file, imports: [], dynamicImports: [] };
+  metadata();
+  const load = 'return import(this.lottieLoaderUrl);';
+  const renderer = `class Renderer { async getLottieLoader() { ${load} } }`;
+  write("lazy.js", `export const load = () => import("./${file}");`);
+  write(file, renderer);
+  await checkHosted(dir);
+  for (const source of [
+    `class Renderer { [getLottieLoader]() { ${load} } }`,
+    `class Renderer { other() { ${load} } }`,
+    "class Renderer { getLottieLoader() { return import(this.other); } }",
+    `class Renderer { getLottieLoader() { import(this.lottieLoaderUrl); ${load} } }`,
+  ]) {
+    write(file, source);
+    await assert.rejects(checkHosted(dir), /Unexpected computed module/);
+  }
+  write(file, renderer);
+  write("lazy.js", renderer);
+  await assert.rejects(checkHosted(dir), /Unexpected computed module/);
+});
+
+test("the installer ignores npm_execpath from other package managers", () => {
+  const fallback = npmEntry();
+  for (const name of ["pnpm.cjs", "pnpm-cli.js", "yarn.js", "yarn.cjs", "npm.cmd"]) {
+    assert.equal(npmEntry(join(tmpdir(), name)), fallback);
+  }
+  assert.equal(npmEntry("npm-cli.js"), fallback);
+  const absolute = join(tmpdir(), "test npm", "npm-cli.js");
+  assert.equal(npmEntry(absolute), absolute);
+});
+
+function installerFixture(t) {
   const root = mkdtempSync(join(tmpdir(), "game install "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const game = join(root, "packages/game");
@@ -105,18 +160,58 @@ test("the clean installer calls the npm JavaScript entry directly for both depen
     copyFileSync(join(import.meta.dirname, "../..", file), join(root, file));
     copyFileSync(join(import.meta.dirname, file), join(game, file));
   }
-  const npm = join(root, "npm cli.mjs");
+  const npm = join(root, "npm-cli.js");
+  const env = { npm_execpath: npm, PATH: "", HOME: root, npm_config_userconfig: join(root, ".npmrc") };
+  writeFileSync(env.npm_config_userconfig, "offline=true\n");
+  const run = () => execFileSync(process.execPath, [installer], { cwd: root, env, stdio: "pipe" });
+  const assertClean = () => {
+    assert.ok(!readdirSync(root).some(file => file.startsWith(".game-install-")));
+    for (const dir of [root, game]) assert.ok(!existsSync(join(dir, "node_modules")));
+  };
+  return { root, game, npm, run, assertClean };
+}
+
+test("the clean installer calls npm directly with empty configuration for both dependency sets", t => {
+  const { root, game, npm, run } = installerFixture(t);
   writeFileSync(npm, `
     import assert from "node:assert/strict";
     import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    import { env } from "node:process";
+    assert.equal(readFileSync(env.npm_config_userconfig, "utf8"), "");
+    assert.equal(readFileSync(env.npm_config_globalconfig, "utf8"), "");
     assert.equal(process.argv[2], "ci");
     assert.ok(process.argv.includes("--ignore-scripts"));
-    assert.ok(!readFileSync("package-lock.json", "utf8").includes("@powerformer-internal/"));
+    for (const file of ["package.json", "package-lock.json"]) {
+      assert.ok(!readFileSync(file, "utf8").includes("@powerformer-internal/"));
+    }
     mkdirSync("node_modules");
     writeFileSync("node_modules/installed", process.execPath);
   `);
-  execFileSync(process.execPath, [installer], { cwd: root, env: { npm_execpath: npm, PATH: "" } });
+  run();
   for (const dir of [root, game]) {
     assert.equal(readFileSync(join(dir, "node_modules/installed"), "utf8"), process.execPath);
   }
+});
+
+test("the installer rejects stale root dependencies before starting npm", t => {
+  const { root, run, assertClean } = installerFixture(t);
+  const file = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.devDependencies["unexpected-dependency"] = "1.0.0";
+  writeFileSync(file, JSON.stringify(manifest));
+  assert.throws(run, /Outdated lockfile/);
+  assertClean();
+});
+
+test("a failed Game install leaves neither dependency directory behind", t => {
+  const { npm, run, assertClean } = installerFixture(t);
+  writeFileSync(npm, `
+    import { mkdirSync, readFileSync } from "node:fs";
+    mkdirSync("node_modules");
+    if (JSON.parse(readFileSync("package.json", "utf8")).name === "@opendesignai/game") {
+      throw new Error("Second install failed");
+    }
+  `);
+  assert.throws(run, /Second install failed/);
+  assertClean();
 });

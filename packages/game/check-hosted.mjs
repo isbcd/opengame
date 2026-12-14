@@ -29,7 +29,8 @@ function publicFiles(directory) {
       }
       assert.ok(item.isFile(), "Unexpected hosted path: " + file);
       if (metadata.includes(file)) continue;
-      const mime = getMimeType(file);
+      // The gateway supplies an explicit type for M4A in asset-headers.ts.
+      const mime = file.endsWith(".m4a") ? "audio/mp4" : getMimeType(file);
       assert.ok(file.length <= 512 && releaseFile.test(file) && !/\.d\.[cm]?ts$/i.test(file) &&
         mime && !/^(?:text\/(?:html|xml)|application\/(?:xhtml|xml))/i.test(mime), "Unsupported hosted asset: " + file);
       files.add(file);
@@ -57,7 +58,7 @@ function checkStyles(files, file, source) {
   }));
 }
 
-function checkModule(files, file, source, shared, scripts) {
+function checkModule(files, file, source, shared, scripts, classic = false) {
   const program = parseAst(source);
   if (file === "App.js") {
     assert.ok(program.body.some(node => node.type === "ExportNamedDeclaration" &&
@@ -80,7 +81,13 @@ function checkModule(files, file, source, shared, scripts) {
   let usedLoader = false;
   while (stack.length) {
     const node = stack.pop();
-    if (node.type === "MethodDefinition" && node.key.name === "getLottieLoader") loaderMethod = node;
+    // Classic URL scripts cannot rely on the entry's import map or module syntax.
+    if (classic && (node.type === "ImportDeclaration" || node.type === "ImportExpression" ||
+        node.type.startsWith("Export") || (node.type === "MetaProperty" && node.meta.name === "import"))) {
+      assert.fail("Module syntax in standalone script: " + file);
+    }
+    if (node.type === "MethodDefinition" && node.kind === "method" && !node.computed &&
+        node.key.type === "Identifier" && node.key.name === "getLottieLoader") loaderMethod = node;
     if (node.type === "ImportExpression") {
       if (node.source.type === "Literal") dependency(node.source.value, dynamicImports);
       else {
@@ -119,7 +126,7 @@ function checkModule(files, file, source, shared, scripts) {
     // An actual asset below that prefix must not be fetched by a hosted build.
     if (node.type === "Literal" || node.type === "TemplateElement") {
       const text = node.type === "Literal" ? node.value : node.value.cooked;
-      if (typeof text === "string") assert.ok(!text.startsWith("/editor-assets/"), "Legacy asset URL in " + file);
+      if (typeof text === "string") assert.ok(!text.includes("/editor-assets/"), "Legacy asset URL in " + file);
     }
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) {
@@ -157,10 +164,7 @@ export async function checkHosted(directory) {
       for (const target of dependencies) visited.add(target);
     }
   }
-  for (const script of scripts) {
-    const graph = checkModule(files, script, read(script), shared, scripts);
-    assert.ok(!graph.imports.size && !graph.dynamicImports.size, "Standalone script imports modules: " + script);
-  }
+  for (const script of scripts) checkModule(files, script, read(script), shared, scripts, true);
   for (const file of files) {
     if (file.endsWith(".js")) assert.ok(visited.has(file) || scripts.has(file), "Unreferenced script: " + file);
   }
