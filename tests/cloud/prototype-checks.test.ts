@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { once } from 'node:events';
 
-const runner = join(import.meta.dirname, '../gateway/cloud/pilot/prototype-checks.mjs');
+const runner = join(import.meta.dirname, '../../gateway/cloud/pilot/prototype-checks.mjs');
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'checks-test-'));
