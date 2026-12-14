@@ -5228,9 +5228,6 @@
     "od/no-swallowed-catch": {
       "count": 1
     },
-    "od/no-window-bus": {
-      "count": 2
-    },
     "react-hooks/exhaustive-deps": {
       "count": 2
     },
@@ -8528,7 +8525,7 @@
       "count": 3
     },
     "od/no-product-token": {
-      "count": 4
+      "count": 2
     },
     "od/no-raw-storage": {
       "count": 8
@@ -10759,12 +10756,6 @@
     "od/no-product-token": {
       "count": 6
     },
-    "od/no-swallowed-catch": {
-      "count": 1
-    },
-    "od/no-window-bus": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }
@@ -11476,11 +11467,6 @@
       "count": 3
     }
   },
-  "studio/src/super-agent/gamePublish/useOpenDesignPublishSignIn.ts": {
-    "od/no-window-bus": {
-      "count": 2
-    }
-  },
   "studio/src/super-agent/gamePublish/wechatClient.test.tsx": {
     "od/no-api-path-literal": {
       "count": 2
@@ -11574,9 +11560,6 @@
     },
     "od/no-swallowed-catch": {
       "count": 5
-    },
-    "od/no-window-bus": {
-      "count": 1
     },
     "react-hooks/exhaustive-deps": {
       "count": 2

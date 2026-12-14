@@ -4,17 +4,13 @@ import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
-import type {
-  WebPublicationRecord,
-  WebPublishMode,
-  WebPublishStatusResponse,
-  WebPublishTargetKind,
-} from '../../../shared/web-publish';
+import type { WebPublicationRecord, WebPublishMode, WebPublishStatusResponse, WebPublishTargetKind } from '../../../shared/web-publish';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
-import { buildLoginUrl, useAccountSummary } from '../motion/AccountSettings';
+import { notifyAccountChanged, startPublishSignIn } from '../gameHostBoundary/account';
+import { useAccountSummary } from '../motion/AccountSettings';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { publishAccountAttribution } from '../motion/pageTracking';
@@ -442,7 +438,7 @@ export function WebPublishPopover({
     prevAccountStateRef.current = nextState;
     if (nextState === 'signed-in' && prevState && prevState !== 'signed-in') {
       notifyProvidersChanged();
-      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyAccountChanged();
       if (deployAfterSignInTargetRef.current === currentTargetKey) {
         deployAfterSignInTargetRef.current = null;
         void runMutation('publish', true);
@@ -474,7 +470,7 @@ export function WebPublishPopover({
         },
         { studio: publishStudio, workType: publishWorkType },
       );
-      window.location.assign(buildLoginUrl(undefined, { hookId: canonicalPublishHookId, entryId: clickedEntryId, studio: publishStudio, workType: publishWorkType }));
+      startPublishSignIn({ hookId: canonicalPublishHookId, entryId: clickedEntryId, studio: publishStudio, workType: publishWorkType });
       return;
     }
     setAuthBusy(true);
@@ -508,7 +504,7 @@ export function WebPublishPopover({
         ...(entryId ? { hook_id: publishHookId, entry_id: entryId } : {}),
       });
       notifyProvidersChanged();
-      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyAccountChanged();
       if (action === 'login' && next.state === 'signed-in' && deployAfterSignInTargetRef.current === targetAtSignIn) {
         deployAfterSignInTargetRef.current = null;
         void runMutation('publish', true);
