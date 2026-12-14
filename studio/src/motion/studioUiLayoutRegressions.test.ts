@@ -6,6 +6,15 @@ const readStudioCss = (relativePath: string) =>
   readFileSync(resolve(import.meta.dirname, relativePath), 'utf8');
 
 describe('Studio UI layout regressions', () => {
+  it('uses the shell surface throughout the pinned sidebar and mobile drawer', () => {
+    const css = readStudioCss('./appSidebar.css');
+    for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
+      const selector = 'om-app-sidebar' + suffix;
+      const rule = css.match(new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, 'm'));
+      expect(rule?.[1], selector).toContain('background: var(--motion-shell);');
+    }
+  });
+
   it('swaps guest avatar icons for account triggers in every layout (OPEND-6448)', () => {
     const css = readStudioCss('./application.css');
     expect(css).toMatch(/^\.om-account-trigger \.om-default-avatar-icon-solid\s*\{\s*display: none;\s*\}/m);

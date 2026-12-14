@@ -30,7 +30,7 @@
   overflow: hidden;
   display: flex;
   border-right: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: var(--motion-shell);
   contain: layout style;
 }
 
@@ -48,7 +48,7 @@
   width: min(296px, 86vw);
   z-index: 70;
   display: flex;
-  background: var(--motion-panel);
+  background: var(--motion-shell);
   border-right: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
 }
@@ -61,7 +61,7 @@
   min-width: 248px;
   min-height: 0;
   height: 100%;
-  background: var(--motion-panel);
+  background: var(--motion-shell);
   color: var(--motion-text);
 }
 
@@ -385,7 +385,7 @@
   display: flex;
   flex-direction: column;
   padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
-  background: var(--motion-panel);
+  background: var(--motion-shell);
 }
 
 .om-app-sidebar-foot {
@@ -399,7 +399,7 @@
   justify-content: space-between;
   gap: var(--motion-space-4);
   padding: 0 var(--motion-space-8);
-  background: var(--motion-panel);
+  background: var(--motion-shell);
 }
 
 .om-app-sidebar-foot-account {
