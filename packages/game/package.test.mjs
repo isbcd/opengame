@@ -160,7 +160,12 @@ test("the artifact scan distinguishes publishing text from executable Web Storag
   writeFileSync(join(directory, "App.js"), peers.map(id => `import "${id}";`).join("\n") + '\nimport("./publish.mjs");');
   const chunk = join(directory, "publish.mjs");
   const text = [
+    '// localStorage and sessionStorage only appear in publishing instructions.',
     'const guide = "Do not use localStorage or sessionStorage.";',
+    'const files = new Map(); files.set("guide.md", "Never rely on localStorage");',
+    'files.set("sdk.js", guide); files.get("id", "Avoid sessionStorage");',
+    'setTimeout(() => {}, 0, "Do not use localStorage");',
+    'const key = /localStorage/; files[key];',
     'const sdk = `window.localStorage.getItem("${key}"); sessionStorage.setItem("old", "1");`;',
     'export { guide, sdk };',
   ].join("\n");
@@ -175,12 +180,50 @@ test("the artifact scan distinguishes publishing text from executable Web Storag
     'const sdkPart = `value: ${localStorage.getItem("key")}`',
     'const task = () => window["session\\u0053torage"]',
     'eval("localStorage.clear()")', 'new Function("return sessionStorage")',
+    '(0, eval)("localStorage.clear()")', '(0, window.eval)("localStorage.clear()")',
+    '(window?.["eval"])("sessionStorage.clear()")',
+    'const code = "localStorage.clear()"; eval(code)',
+    'const code = "localStorage.clear()"; new Function(code)',
+    'const code = "sessionStorage.clear()"; setTimeout(code, 0)',
+    'eval("local" + "Storage.clear()")', 'eval("local\\u0053torage.clear()")',
+    'new Function("return local" + "Storage")', 'eval(getCode())',
+    'setInterval(getCode(), 1000)', 'Function(unknownBody)',
+    'function lookup(k = "localStorage") { return window[k] }',
+    'const a = "localStorage"; const b = a; window[b]',
+    'const [k] = ["sessionStorage"]; window[k]',
+    'const cfg = { k: "localStorage" }; window[cfg.k]',
+    'new Function("v=localStorage", "return v")',
+    'const prefix = "session"; window[prefix + "Storage"]',
+    'Object.hasOwn(window, "localStorage")', 'Reflect.get.call(null, window, "sessionStorage")',
+    '(() => {}).constructor("return localStorage")',
   ]) {
     writeFileSync(chunk, text + "\n" + expression);
     await assert.rejects(checkDist(directory), /raw browser/, expression);
   }
   writeFileSync(chunk, "export const broken =");
-  await assert.rejects(checkDist(directory));
+  await assert.rejects(checkDist(directory), { code: "PARSE_ERROR" });
+  writeFileSync(chunk, text);
+  writeFileSync(join(directory, "preview.html"), "<script>sessionStorage.clear()</script>");
+  await assert.rejects(checkDist(directory), /raw browser/);
+});
+
+test("minified publishing data does not taint unrelated computed property names", async (t) => {
+  const directory = temporaryDirectory(t);
+  const entry = join(temporaryDirectory(t), "catalog.js");
+  writeFileSync(entry, [
+    'export const platform = "SUD OpenPaaS";',
+    'export const guide = "Do not access localStorage or sessionStorage.";',
+    'export function lookup(obj, key) { return obj[key]; }',
+  ].join("\n"));
+  const [result] = await build({
+    configFile: false, logLevel: "silent",
+    build: { lib: { entry, formats: ["es"] }, write: false },
+  });
+  const code = result.output.find(item => item.isEntry).code;
+  assert.match(code, /localStorage/);
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  writeFileSync(join(directory, "App.js"), peers.map(id => `import "${id}";`).join("\n") + "\n" + code);
+  assert.equal(await checkDist(directory), 1);
 });
 
 test("the artifact scan rejects the real Rolldown require shim but accepts publishing instructions", async (t) => {
