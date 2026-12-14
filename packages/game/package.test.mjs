@@ -54,7 +54,7 @@ function buildFixture(probe, options = {}) {
   });
 }
 
-test("the manifest defines /game and maps to a built ESM mount with declarations", async () => {
+test("the manifest maps to a built ESM mount with declarations for the pinned development shell", async () => {
   assert.deepEqual(validateManifest(manifest), []);
   assert.equal(productBasePath(manifest.name), "/game");
   assert.equal(manifest.version, pkg.version);
@@ -109,25 +109,31 @@ test("a failed mount disposes the browser router", async (t) => {
     args[0] === "popstate" && args[1] === registered.arguments[1]), "The router released its popstate listener");
 });
 
-test("an unknown Game route offers a return to the Game home under the basename", async (t) => {
-  const window = browser(t, "/game/unknown/child");
-  const element = window.document.body.appendChild(window.document.createElement("div"));
-  const context = createFakeHost({ product: manifest.name }).context();
-  const { mount } = await import(entry);
+for (const basePath of [productBasePath(manifest.name), "/studios/game"]) {
+  test(`an unknown route returns to Game at ${basePath} and unmounts only once`, async (t) => {
+    const window = browser(t, `${basePath}/unknown/child`);
+    const removed = t.mock.method(window, "removeEventListener");
+    const element = window.document.body.appendChild(window.document.createElement("div"));
+    const context = createFakeHost({ product: manifest.name, basePath }).context();
+    const { mount } = await import(entry);
 
-  let handle;
-  await act(async () => { handle = await mount(element, context); });
-  try {
-    assert.equal(element.querySelector("h1")?.textContent, "Game page not found");
-    const link = element.querySelector('a[href="/game"]');
-    assert.ok(link);
-    await act(async () => link.click());
-    assert.equal(window.location.pathname, "/game");
-    assert.equal(element.querySelector("h1")?.textContent, "OpenGame");
-  } finally {
-    await act(async () => handle.unmount());
-  }
-});
+    let handle;
+    await act(async () => { handle = await mount(element, context); });
+    try {
+      assert.equal(element.querySelector("h1")?.textContent, "Game page not found");
+      const link = element.querySelector(`a[href="${basePath}"]`);
+      assert.ok(link);
+      await act(async () => link.click());
+      assert.equal(window.location.pathname, basePath);
+      assert.equal(element.querySelector("h1")?.textContent, "OpenGame");
+    } finally {
+      await act(async () => handle.unmount());
+      const removals = removed.mock.callCount();
+      await act(async () => handle.unmount());
+      assert.equal(removed.mock.callCount(), removals);
+    }
+  });
+}
 
 test("the artifact scan rejects shared runtimes and browser side effects in lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);

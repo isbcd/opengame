@@ -3,7 +3,7 @@ import { esmExternalRequirePlugin } from "rolldown/plugins";
 import { defineConfig, normalizePath, type Plugin } from "vite";
 import pkg from "./package.json" with { type: "json" };
 
-const peers = Object.keys(pkg.peerDependencies).map((peer) => new RegExp("^" + peer + "(?:/|$)"));
+const peers = Object.keys(pkg.peerDependencies).map((peer) => new RegExp("^" + RegExp.escape(peer) + "(?:/|$)"));
 const isPeer = (id: string) => peers.some((peer) => peer.test(id));
 const legacyStudio = /(?:^|\/)studio\/src\/(?:(?:design|player|render|router|legacy-host|legacy-shell)\/|motion\/(?!game\/)|(?:App|main|playerEntry|startStudio)\.[jt]sx?$)/;
 const legacyShellModule = /(?:^|\/)studio\/src\/.*\/(?:externalConflictStorage|googleOneTap|popupAuth|campaign[^/]*|[^/]*launchModal[^/]*)\.[\w.]+$/i;

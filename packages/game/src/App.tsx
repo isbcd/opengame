@@ -24,7 +24,10 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   );
   let root: ReturnType<typeof createRoot> | undefined;
 
+  let unmounted = false;
   function unmount() {
+    if (unmounted) return;
+    unmounted = true;
     try {
       root?.unmount();
     } finally {
