@@ -364,6 +364,7 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
       return PILOT_MESSAGES.authFailed;
+    case 'insufficient_balance':
     case 'quota_exceeded':
       return PILOT_MESSAGES.quotaExceeded;
     case 'turn_limit':
