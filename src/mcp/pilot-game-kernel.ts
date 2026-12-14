@@ -1,7 +1,9 @@
 import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/design-project.ts';
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
+import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
+  assertProjectWriteMetaFieldScope,
   getKernelTool,
   inferGameTuneSubAction,
   normalizeGameKernelArgs,
@@ -81,7 +83,7 @@ const gameScopedTools = [
   buildScopedKernelTool(
     'opendesign_project_write',
     'Create a game, duplicate a mounted game, or update a game metadata or status.',
-    ['status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'params', 'prompt', 'requestId'],
+    ['status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'runtimeKits', 'params', 'prompt', 'requestId'],
     { action: ['create', 'duplicate', 'update_meta', 'set_status'] },
     { studios: ['game'], projectIdRequired: false },
   ),
@@ -122,7 +124,7 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; fetch a full entry or referencePath with action=get.',
+    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
       kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
@@ -164,7 +166,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html by default), duplicate (requestId, projectId), update_meta (projectId, title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (projectId, status). Design: create (requestId, title, scenario, templateId, designSystemId); edit files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -172,12 +174,15 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'versionId',
       'status',
       'title',
+      'description',
+      'controls',
       'prompt',
       'genre',
       'style',
       'setting',
       'orientation',
       'playableAd',
+      'runtimeKits',
       'projectType',
       'requirements',
       'namingLanguage',
@@ -205,7 +210,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a workspace library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId) without local host paths; action=acquire_catalog imports built-in opengame-kits 3D props (catalogId + params.projectId, optional params.palette) or downloadable CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId); action=acquire_catalog installs game runtime kits (catalogId="game-kit:<id>" + params.projectId), opengame-kits 3D props (catalogId + params.projectId, optional params.palette), design systems (catalogId="design-system:<id>" + params.projectId), or CC0 catalog items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },
@@ -231,10 +236,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_publish',
-    'Publish or check publication status for a mounted game when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes the game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
+    'Publish or check publication status for a mounted game or design when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes a game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
     ['params'],
     { target: ['local_market', 'cloud_web'], action: ['publish', 'status', 'deploy_status'] },
-    { studios: ['game'], projectIdRequired: true },
+    { studios: ['game', 'design'], projectIdRequired: true },
   ),
   buildScopedKernelTool(
     'opendesign_present',
@@ -299,7 +304,16 @@ export type PilotGameCreation = {
   action: 'create' | 'duplicate';
   requestId: string;
   sourceGameId?: string;
-  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string; playableAd?: boolean };
+  fields?: {
+    prompt?: string;
+    title?: string;
+    genre?: string;
+    style?: string;
+    setting?: string;
+    orientation?: string;
+    playableAd?: boolean;
+    runtimeKits?: GameRuntimeKitId[];
+  };
 };
 
 /** The create or duplicate request of a `studio="game"` `opendesign_project_write` call, or undefined for any other call. */
@@ -308,6 +322,7 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
     return undefined;
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  assertProjectWriteMetaFieldScope(input);
   validateInput(gameToolsByName.get(name)!.inputSchema, input);
   const { studio: _studio, projectId, action, requestId, params, status, ...fields } = input;
   if (typeof requestId !== 'string') throw new ToolInputError(`requestId is required to ${action} a game.`, 'requestId', 'missing');
@@ -373,11 +388,17 @@ export function pilotGameOperation(name: string, raw: Args) {
     throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}`, { status: 404, applied: false });
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
+  if (name === 'opendesign_project_write') {
+    assertProjectWriteMetaFieldScope(input);
+  }
   if (name === 'opendesign_verify' && typeof input.verifier === 'string' && Object.hasOwn(retiredVerifiers, input.verifier)) {
     throw new ToolInputError(`verifier="${input.verifier}" is not available in OpenGame cloud. ${retiredVerifiers[input.verifier]}`, 'verifier', 'invalid_enum');
   }
   validateInput(tool.inputSchema, input);
   const { studio, projectId, action, target: _target, verifier, params, ...fields } = input;
+  if (studio !== 'game') {
+    throw new ToolInputError(`${name} with target="${String(_target ?? '')}" is only supported for studio="game".`, 'studio', 'invalid_enum');
+  }
   if (typeof projectId !== 'string') throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
   const gameId = projectId;
   const options = { ...(params as Args), ...fields };

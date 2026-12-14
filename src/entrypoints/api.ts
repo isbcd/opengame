@@ -87,6 +87,7 @@ import {
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
+import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
@@ -104,6 +105,14 @@ import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
 import { cloudPrismGameCacheDir, isGamePublicationId, prismGameCover, setPrismPublicationIndex } from '../../shared/prism-game-templates.ts';
+import {
+  isPrismGameObjectStoreEnabled,
+  resolveCloudPrismCover,
+  setPrismGameObjectStore,
+  setPrismGamePublicationObserver,
+  type PrismGameObjectStore,
+} from '../../shared/prism-game-cloud-store.ts';
+import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import {
@@ -153,6 +162,7 @@ import {
   exportWorksDimension,
   parseDimensionPaginationQuery,
 } from '../services/tracking-dimensions.ts';
+import { pilotDeliveryReport } from '../services/pilot-delivery-report.ts';
 import { reconcileLostCloudTasks, resolveTurnLostTimeoutMs } from '../services/tracking-reconciliation.ts';
 import {
   LocalFsColdArchiveBackend,
@@ -234,6 +244,8 @@ import type {
   GameTemplateCatalogPort,
 } from '../services/game-ports.ts';
 import { GameBundleFiles } from '../services/game-bundle-files.ts';
+import { DesignWebPublishService } from '../services/design-web-publish.ts';
+import { createDesignSourceLoader } from '../services/design-share-source.ts';
 import { MotionWebPublishService } from '../services/motion-web-publish.ts';
 import { MotionShareStorage } from '../services/motion-share-storage.ts';
 import { createMotionSourceLoader } from '../services/motion-share-source.ts';
@@ -280,7 +292,7 @@ import {
 } from '../services/game-search-service.ts';
 import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
-import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
+import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
   cloudRuntimeDirectory,
   getCachedCloudModels,
@@ -379,7 +391,7 @@ import { AssetLibraryService } from '../services/asset-library-service.ts';
 import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
-import { createPlatformModelGateway, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -686,6 +698,11 @@ interface CloudBridge {
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in the turn's conversation. */
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(
+    claims: PilotTurnClaims,
+    call: Parameters<NonNullable<PilotGamesPort['applyDesignSystem']>>[1],
+  ): Promise<Record<string, unknown>>;
   /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
   indexGameAssets(
     claims: PilotTurnClaims,
@@ -1082,6 +1099,7 @@ export interface CreateApiAppDeps {
   readonly fontsDir?: string;
   readonly checkDbHealth?: () => Promise<boolean>;
   readonly checkRedisHealth?: () => Promise<boolean>;
+  readonly prismGameObjectStore?: PrismGameObjectStore;
   readonly checkStorageHealth?: () => Promise<boolean>;
   readonly isShuttingDown?: () => boolean;
   readonly gameInteractionStore?: GameInteractionStore;
@@ -1101,6 +1119,8 @@ export interface CreateApiAppDeps {
   readonly gameSearchTemplateCatalog?: GameTemplateCatalogPort;
   /** Library files in Shelf; defaults to the process Shelf client (OPEND-6234). */
   readonly library?: LibraryFileStore | null;
+  /** Optional Shelf client override for workspace game and Design project files in tests. */
+  readonly shelf?: ShelfClient | null;
   /**
    * Overrides the PostgreSQL active-turn lookup that the Motion write guards depend on, so tests that
    * do not model `agent_turns` / `agent_chats` can still exercise write routes (OPEND-6424).
@@ -1330,6 +1350,7 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
 
 function createCloudMediaJobsPort(deps: {
   db: Database;
+  gateway: PlatformModelGateway;
   queues: Pick<QueueService, 'enqueueMediaGenerate'>;
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
@@ -1544,7 +1565,7 @@ function createCloudMediaJobsPort(deps: {
                 assetId: String(r.assetId ?? ''),
                 versionId: String(r.versionId ?? ''),
                 role:
-                  r.role === 'first_frame' || r.role === 'last_frame' || r.role === 'reference'
+                  modality === 'video' && (r.role === 'first_frame' || r.role === 'last_frame' || r.role === 'reference')
                     ? r.role
                     : undefined,
               })),
@@ -1587,6 +1608,29 @@ function createCloudMediaJobsPort(deps: {
         );
       }
       return { job: serializeJob(existing), replayed: true };
+    }
+
+    if (modality === 'video' && resolvedRefs.some(ref => ref.role)) {
+      const frames = resolvedRefs[0].role === 'first_frame' &&
+        (resolvedRefs.length === 1 || (resolvedRefs.length === 2 && resolvedRefs[1].role === 'last_frame'));
+      if (!frames && !resolvedRefs.every(ref => ref.role === 'reference')) {
+        throw new CloudError('INVALID_ARGUMENT', 'Use a first frame with an optional end frame, or reference images only.', {
+          status: 400, applied: false,
+        });
+      }
+      if (parameters.images !== undefined || resolvedRefs.some(ref => ref.modality !== 'image')) {
+        throw new CloudError('INVALID_ARGUMENT', 'Use pinned images only and omit parameters.images.', {
+          status: 400, applied: false,
+        });
+      }
+      const models = await deps.gateway.listMediaModels(gatewayCallContextFromAuth(auth));
+      const model = models.find(m => m.modality === 'video' && m.modelId === modelId);
+      const video = model && modelCapabilities(model).video;
+      if (!video || resolvedRefs.length > video.maxReferences || (frames && resolvedRefs.length === 2 && !video.lastFrame)) {
+        throw new CloudError('INVALID_ARGUMENT', 'The selected video model does not support these image inputs.', {
+          status: 400, applied: false,
+        });
+      }
     }
 
     const caller: V2Caller =
@@ -3523,6 +3567,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       'opendesign-cold-archive-v2',
   });
 
+  const isExternalPilot = (actor: CloudTrackingBridgeActor, isPilot?: boolean) =>
+    isPilot === true && actor.caller !== 'external_client'
+    && cloudTracking.isExternalProductionAccount(actor.accountId, actor.email);
+
   activeCloudBridgeTrackingHooks = {
     async onWorkCreated(actor, event) {
       await workUsableMilestones
@@ -3635,6 +3683,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             workspaceType: actor.workspaceType,
             traceId: event.traceId,
             isWorkUsableBeforeTurn,
+            pilotExternal: isExternalPilot(actor, event.isPilot),
             attachmentCount: event.attachmentCount,
             attachmentKinds: event.attachmentKinds.length > 0 ? [...event.attachmentKinds] : null,
             status: 'running',
@@ -3651,6 +3700,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const now = event.occurredAt ?? new Date();
       const safeDurationMs = Number.isFinite(event.durationMs) ? Math.max(0, Math.round(event.durationMs)) : 0;
       const startedAtFallback = new Date(now.getTime() - safeDurationMs);
+      // Business facts stay in the ledger. Never forward them to the v2 emitter.
+      const pilotExternal = isExternalPilot(actor, event.isPilot);
+      const saved = pilotExternal ? event.savedDelivery : undefined;
+      const declared = pilotExternal ? [...new Set(event.declaredKinds)].filter(
+        kind => kind === 'image' || kind === 'video' || kind === 'audio' || kind === '3d',
+      ) : [];
+      const confirmed = declared.filter(kind => saved?.kinds.includes(kind) && saved.confirmedKinds?.includes(kind));
+      const delivery = saved ? {
+        deliveryKinds: [...saved.kinds],
+        ...(confirmed.length ? { confirmedKinds: confirmed } : {}),
+        ...(saved.kinds.length ? { deliveredAt: saved.savedAt } : {}),
+      } : {};
       try {
         await db
           .insert(trackingTurnRuns)
@@ -3670,6 +3731,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
             attachmentKinds: event.attachmentKinds.length > 0 ? [...event.attachmentKinds] : null,
             status: 'settled',
             startedAt: startedAtFallback,
+            pilotExternal,
+            ...delivery,
+            ...(declared.length ? { declaredKinds: declared } : {}),
             heartbeatAt: now,
             settledAt: now,
           }))
@@ -3677,6 +3741,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
             target: trackingTurnRuns.turnId,
             set: asUpdate(trackingTurnRuns, {
               status: 'settled',
+              // Freeze all facts on the first real settlement. Watchdog loss is provisional. A replay cannot
+              // move a successful delivery past the 24h boundary or relabel it as a new job.
+              ...(declared.length ? {
+                declaredKinds: sql`CASE WHEN ${trackingTurnRuns.status} <> 'settled' THEN excluded.declared_kinds ELSE ${trackingTurnRuns.declaredKinds} END`,
+              } : {}),
+              ...(saved ? {
+                confirmedKinds: sql`CASE WHEN ${trackingTurnRuns.status} <> 'settled' THEN excluded.confirmed_kinds ELSE ${trackingTurnRuns.confirmedKinds} END`,
+                deliveryKinds: sql`CASE WHEN ${trackingTurnRuns.status} <> 'settled' THEN excluded.delivery_kinds ELSE ${trackingTurnRuns.deliveryKinds} END`,
+                deliveredAt: sql`CASE WHEN ${trackingTurnRuns.status} <> 'settled' THEN excluded.delivered_at ELSE ${trackingTurnRuns.deliveredAt} END`,
+              } : {}),
               heartbeatAt: now,
               settledAt: now,
               ...(event.workId ? { workId: event.workId } : {}),
@@ -3921,7 +3995,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, cloudTracking });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');
@@ -3930,11 +4004,40 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const prismEnvActive = Boolean(
     !prismTemplateDirOverride && runtimeEnv.raw('prismEnv')?.trim(),
   );
+  if (deps.prismGameObjectStore) {
+    setPrismGameObjectStore(deps.prismGameObjectStore);
+  } else if (
+    prismEnvActive &&
+    config.objectStorageConfigured &&
+    typeof storage?.getObjectBuffer === 'function' &&
+    typeof storage?.putObject === 'function' &&
+    typeof storage?.putBlobIfAbsent === 'function' &&
+    typeof storage?.headObject === 'function'
+  ) {
+    setPrismGameObjectStore(createStoragePrismGameObjectStore(storage));
+  }
+  if (
+    prismEnvActive &&
+    isPrismGameObjectStoreEnabled() &&
+    typeof queues?.enqueueMediaIngest === 'function'
+  ) {
+    // Automatically pre-unpack new Prism game publications into S3 CAS via low-priority BullMQ job
+    // deduplicated by publicationId across all API replicas (zero external webhook / manual CLI needed).
+    setPrismGamePublicationObserver(async ({ environment, publicationId, mainUrl }) => {
+      try {
+        await queues.enqueueMediaIngest('sync_prism_game_bundles', { environment, publicationId, mainUrl });
+      } catch (error) {
+        logger.warn('Failed to enqueue Prism game S3 pre-unpack job', { environment, publicationId, error });
+      }
+    });
+  } else {
+    setPrismGamePublicationObserver(undefined);
+  }
   const resolveGameTemplateRoot = createGameTemplateRootResolver({
     fallbackRoot: defaultGameTemplatesRoot,
   });
-  // Cloud workspace games keep their files in Shelf when it is configured (OPEND-6092).
-  const shelfForGames = isCloudBridgeEnabled(config) ? gameShelf() : null;
+  // Cloud workspace games and Design projects keep their files in Shelf when configured (OPEND-6092, OPEND-6489).
+  const shelfForGames = deps.shelf !== undefined ? deps.shelf : (isCloudBridgeEnabled(config) ? gameShelf() : null);
   const appOriginUrl = new URL(config.APP_PUBLIC_ORIGIN);
   // With Shelf, game metadata is in PostgreSQL, where the cloud bridge keeps it (OPEND-6399).
   const cloudGameRecords = isCloudBridgeEnabled(config)
@@ -3971,11 +4074,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
         }
       : {}),
   }) : undefined;
+  const shareSnapshotStorage = new MotionShareStorage(config.APP_DATA_DIR && !config.objectStorageConfigured
+    ? { dataDir: config.APP_DATA_DIR } : { storage });
   const motionPublication = new MotionWebPublishService({
     origin: shareOrigin.origin, store: pgGamePublications(db, 'motion'),
     source: createMotionSourceLoader({ db, files, assets, dataDir: config.APP_DATA_DIR, appOrigin: appOriginUrl.origin }),
-    storage: new MotionShareStorage(config.APP_DATA_DIR && !config.objectStorageConfigured
-      ? { dataDir: config.APP_DATA_DIR } : { storage }),
+    storage: shareSnapshotStorage,
+    cloudTracking,
+  });
+  const designPublication = new DesignWebPublishService({
+    origin: shareOrigin.origin, store: pgGamePublications(db, 'design'),
+    source: createDesignSourceLoader({ db, shelf: shelfForGames, assets, dataDir: config.APP_DATA_DIR, appOrigin: appOriginUrl.origin }),
+    storage: shareSnapshotStorage,
     cloudTracking,
   });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
@@ -4008,7 +4118,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       cloudTracking,
       workUsableMilestones,
       mediaJobs,
-    }), gamePublication: publication, motionPublication, wechatPublish, publishApprovals,
+    }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4039,6 +4149,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
             ) => (await loadCloudBridge(config, authStore)).getGameVersions(claims, call),
             getDesign: async (claims: PilotTurnClaims, projectId: string) =>
               (await loadCloudBridge(config, authStore)).getDesign(claims, projectId),
+            applyDesignSystem: async (
+              claims: PilotTurnClaims,
+              call: Parameters<NonNullable<PilotGamesPort['applyDesignSystem']>>[1],
+            ) => (await loadCloudBridge(config, authStore)).applyDesignSystem(claims, call),
             indexGameAssets: async (
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
@@ -4355,6 +4469,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const shareHost = incoming === shareOrigin.host.toLowerCase();
     if (c.req.path.startsWith('/share/motion/')) {
       if (!shareHost) return c.notFound();
+    } else if (c.req.path.startsWith('/share/design/')) {
+      if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
@@ -4383,6 +4499,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     trustProxyHops: config.TRUST_PROXY_HOPS,
   };
   app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
+  app.route('/share/design', publicPreviewRoutes('design', designPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
   if (publication) {
     app.route(
       '/share/game',
@@ -4489,9 +4606,29 @@ export function createApiApp(deps: CreateApiAppDeps): {
           requestOrigin,
         );
       }
+      const canonicalPublicPublicationMatch =
+        /^\/(?:motion-api|cloud-api|api)\/games\/[^/]+\/play\/\.publication\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:\/|$)/.exec(
+          pathname,
+        );
       const gameToken = extractGamePreviewToken(c.req.raw);
-      const verifiedGameToken = gamePlay.verifyPreviewToken(gameToken, gameId);
-      if (!verifiedGameToken) {
+      if (gameToken) {
+        const verifiedGameToken = gamePlay.verifyPreviewToken(gameToken, gameId);
+        if (!verifiedGameToken) {
+          return applyIsolatedPreviewHeaders(
+            c.json(
+              {
+                code: 'UNAUTHORIZED',
+                error: 'Valid game preview token is required on the isolated preview origin.',
+                applied: false,
+              },
+              401,
+            ),
+            appOriginUrl.origin,
+            corsAllowedOriginSet,
+            requestOrigin,
+          );
+        }
+      } else if (!canonicalPublicPublicationMatch) {
         return applyIsolatedPreviewHeaders(
           c.json(
             {
@@ -5362,6 +5499,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return null;
   };
 
+  // Read-only scope. The reporting job must never need the internal admin token.
+  app.get('/internal/tracking/pilot-delivery', async (c) => {
+    const token = config.APP_TRACKING_PILOT_REPORT_TOKEN;
+    const firstFullDay = config.APP_TRACKING_PILOT_FIRST_FULL_DAY;
+    if (!token || !firstFullDay) return c.json({ code: 'SERVICE_UNAVAILABLE' }, 503);
+    const auth = c.req.header('authorization') ?? '';
+    if (!timingSafeStringEqual(auth, `Bearer ${token}`)) return c.json({ code: 'UNAUTHORIZED' }, 401);
+    c.header('Cache-Control', 'no-store');
+    return c.json(await pilotDeliveryReport(db, firstFullDay));
+  });
+
   app.get('/internal/tracking/dimensions/works', async (c) => {
     const denied = requireInternalTrackingAuth(c);
     if (denied) return denied;
@@ -5690,6 +5838,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const motionShareRouter = webPublicationRoutes(motionPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'motion' });
   app.route('/motion-api/web-publish/motion', motionShareRouter);
   app.route('/cloud-api/web-publish/motion', motionShareRouter);
+  const designShareRouter = webPublicationRoutes(designPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'design' });
+  app.route('/motion-api/web-publish/design', designShareRouter);
+  app.route('/cloud-api/web-publish/design', designShareRouter);
   if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game' }));
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
@@ -5841,10 +5992,44 @@ export function createApiApp(deps: CreateApiAppDeps): {
   gallery.get('/:id/catalog-cover/:pin', async c => {
     if (!prismEnvActive) return c.notFound();
     const pin = c.req.param('pin').replace(/\.(?:webp|png|jpe?g|avif|gif)$/i, '');
+    const cacheControl = 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
+    if (isPrismGameObjectStoreEnabled()) {
+      const resolved = await resolveCloudPrismCover(runtimeEnv.get('prismEnv')!, c.req.param('id'), pin);
+      if (!resolved) return c.notFound();
+      if ('redirectUrl' in resolved) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: resolved.redirectUrl,
+            'Cache-Control': cacheControl,
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      const etag = `"${resolved.digest}"`;
+      if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': cacheControl,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return new Response(new Uint8Array(resolved.data), {
+        headers: {
+          'Content-Type': resolved.mime,
+          ETag: etag,
+          'Cache-Control': cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
     const cover = await prismGameCover(runtimeEnv.get('prismEnv')!, cloudPrismGameCacheDir(), c.req.param('id'), pin);
     if (!cover) return c.notFound();
     const etag = `"${cover.digest}"`;
-    const cacheControl = 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
     if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
       return new Response(null, {
         status: 304,
@@ -6484,6 +6669,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const catalogFilmstripBakeState = new RedisCatalogFilmstripBakeState(redisCmd);
   // Replicas keep separate Prism caches; share how to restore a publication pinned by a peer.
   setPrismPublicationIndex(new RedisPrismPublicationIndex(redisCmd));
+  if (config.objectStorageConfigured) {
+    // Serve Prism game templates directly from S3 CAS + CDN with zero local container disk writes.
+    setPrismGameObjectStore(createStoragePrismGameObjectStore(storage));
+  }
   // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
   set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
   const rateLimiter = new RateLimiter(redisCmd);
