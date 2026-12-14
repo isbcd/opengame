@@ -1437,5 +1437,8 @@
   "Remove an attachment to make room for the template.": "템플릿을 사용하려면 첨부 파일을 하나 삭제하세요.",
   "Generation method": "생성 방식",
   "Generate a video clip from your prompt.": "프롬프트를 바탕으로 동영상 클립을 생성합니다.",
-  "Create an editable animation. Adjust text and timing later.": "편집 가능한 애니메이션을 만듭니다. 텍스트와 타이밍은 나중에 조정할 수 있습니다."
+  "Create an editable animation. Adjust text and timing later.": "편집 가능한 애니메이션을 만듭니다. 텍스트와 타이밍은 나중에 조정할 수 있습니다.",
+  "Upload assets": "소재 업로드",
+  "Search assets and projects…": "소재 및 프로젝트 검색…",
+  "Search brand kits…": "브랜드 키트 검색…"
 }

@@ -1442,5 +1442,8 @@
   "Remove an attachment to make room for the template.": "Удалите одно вложение, чтобы добавить шаблон.",
   "Generation method": "Способ создания",
   "Generate a video clip from your prompt.": "Создайте видеоролик по своему описанию.",
-  "Create an editable animation. Adjust text and timing later.": "Создайте редактируемую анимацию. Текст и тайминг можно изменить позже."
+  "Create an editable animation. Adjust text and timing later.": "Создайте редактируемую анимацию. Текст и тайминг можно изменить позже.",
+  "Upload assets": "Загрузить материалы",
+  "Search assets and projects…": "Поиск материалов и проектов…",
+  "Search brand kits…": "Поиск бренд-китов…"
 }

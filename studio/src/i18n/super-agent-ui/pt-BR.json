@@ -1443,5 +1443,8 @@
   "Remove an attachment to make room for the template.": "Remova um anexo para abrir espaço para o modelo.",
   "Generation method": "Método de criação",
   "Generate a video clip from your prompt.": "Gere um clipe de vídeo a partir da sua descrição.",
-  "Create an editable animation. Adjust text and timing later.": "Crie uma animação editável. Você pode ajustar o texto e o tempo depois."
+  "Create an editable animation. Adjust text and timing later.": "Crie uma animação editável. Você pode ajustar o texto e o tempo depois.",
+  "Upload assets": "Enviar recursos",
+  "Search assets and projects…": "Buscar recursos e projetos…",
+  "Search brand kits…": "Buscar kits de marca…"
 }

@@ -421,7 +421,6 @@ export function RouteViewport({
               editorDisabled={motionEditorDisabled}
               onOpenSkill={openSkill}
               onBackToExplore={fromExplore ? returnToExplore : undefined}
-              onStartScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
               onOpenAgent={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', templates: false })}
             />
           </RouteSurface>
@@ -654,7 +653,6 @@ export function RouteViewport({
             onOpenMotionProject={id => { void openMotionProject(id); }}
             onOpenMotionEditor={() => void openMotionEditor('first')}
             motionEditorDisabled={motionEditorDisabled}
-            onStartMotionScenario={workflowsEnabled ? () => openScenario('motion-full-chain', undefined, true) : undefined}
             externalGameRemixSeed={externalGameRemixSeed}
             externalSelectionSeed={externalSelectionSeed}
             onOpenAsset={(assetId, assetVersion) => navigatePage(

@@ -645,6 +645,7 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(button('Open project list')).toBeUndefined();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Direct an editable Motion film');
   expect(container.querySelectorAll('.om-sa-motion-deck button')).toHaveLength(6);
+  expect(container.querySelector('.om-sa-motion-landing-actions')?.textContent).toBe('Open Motion Editor');
   // Unified top nav stays persistently visible alongside the docked workspace rail in studios.
   expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
   expect(container.querySelector('.om-home-topnav')).not.toBeNull();

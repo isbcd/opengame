@@ -627,7 +627,6 @@ export function SuperAgentWorkspace({
   onOpenMotionProject,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onOpenGameStudio,
   onOpenAsset,
   onOpenBrandKit,
@@ -657,7 +656,6 @@ export function SuperAgentWorkspace({
   onOpenMotionProject: (projectId: string) => void;
   onOpenMotionEditor?: () => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onOpenGameStudio?: (gameId?: string) => void;
   /** Opens a community game on the game templates page (used by "play while you wait"). */
   onOpenAsset: (assetId: string, versionId?: string) => void;
@@ -4284,7 +4282,6 @@ export function SuperAgentWorkspace({
             onOpenInMotionStudio={onOpenMotionProject}
             onOpenMotionEditor={onOpenMotionEditor}
             motionEditorDisabled={motionEditorDisabled}
-            onStartMotionScenario={onStartMotionScenario}
             onOpenInAssets={onOpenAsset}
             onOpenInBrandKit={onOpenBrandKit}
             onOpenAgentSettings={onOpenAgentSettings}

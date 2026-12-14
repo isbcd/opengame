@@ -1437,5 +1437,8 @@
   "Remove an attachment to make room for the template.": "附件已达上限，请移除一个附件后再使用模板。",
   "Generation method": "生成方式",
   "Generate a video clip from your prompt.": "根据描述生成一段视频。",
-  "Create an editable animation. Adjust text and timing later.": "生成可编辑的动画，文字和时间都能再改。"
+  "Create an editable animation. Adjust text and timing later.": "生成可编辑的动画，文字和时间都能再改。",
+  "Upload assets": "上传素材",
+  "Search assets and projects…": "搜索素材和项目…",
+  "Search brand kits…": "搜索品牌套件…"
 }

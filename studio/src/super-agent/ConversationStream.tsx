@@ -563,7 +563,6 @@ export function ConversationStream({
   onOpenInMotionStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onOpenInAssets,
   onOpenInBrandKit,
   onOpenAgentSettings,
@@ -700,7 +699,6 @@ export function ConversationStream({
   onOpenInMotionStudio?: (projectId: string) => void;
   onOpenMotionEditor?: () => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -3424,7 +3422,6 @@ export function ConversationStream({
               onOpenGameStudio={onOpenGameStudio}
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
-              onStartMotionScenario={onStartMotionScenario}
               onClose={exitActiveMode}
             />
           ) : (
@@ -4125,7 +4122,7 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
-                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : 'plus');
+                    setMentionMenuSource(motionIntegratedComposer ? 'motion-attachments' : isGameStudioRoute ? 'attachments' : 'plus');
                     setMentionQuery('');
                     setMentionCategory('all');
                     setMentionMenuOpen(true);

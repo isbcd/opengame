@@ -85,8 +85,8 @@ function MotionHeroVideo({ src, poster, active }: { src: string; poster: string;
   );
 }
 
-export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackToExplore, onStartScenario, onOpenAgent, onOpenSkill }: {
-  active: boolean; editorDisabled: boolean; onOpenEditor: () => void; onBackToExplore?: () => void; onStartScenario?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
+export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackToExplore, onOpenAgent, onOpenSkill }: {
+  active: boolean; editorDisabled: boolean; onOpenEditor: () => void; onBackToExplore?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const root = useRef<HTMLElement>(null);
@@ -137,10 +137,6 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
             reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
             onOpenEditor();
           }}>{t('Open Motion Editor')}<RemixIcon name="arrow-right-line" size={14} /></Button>
-          {onStartScenario && <Button variant="plain" type="button" className="om-home-link" onClick={() => {
-            reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: 'workflows' });
-            onStartScenario();
-          }}>{t('Start workflow')}<RemixIcon name="arrow-right-line" size={14} /></Button>}
         </div>
       </div>
     </header>

@@ -18,7 +18,6 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChatSummary,
   type SuperAgentResourceAttachment,
-  type SuperAgentResourceCatalog,
 } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { designClient } from '../design/designClient';
@@ -75,7 +74,7 @@ export function mapResourceTabToMentionCategory(tab: ResourceCategoryTab): Menti
 
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
-type AttachmentView = 'attachments' | 'workspace';
+type AttachmentView = 'attachments' | 'workspace' | 'motion-attachments' | 'uploads' | 'motion-workspace' | 'brand-kits';
 export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | AttachmentView;
 
 export type ComposerMentionMenuHandle = {
@@ -85,7 +84,7 @@ export type ComposerMentionMenuHandle = {
 
 type MenuActionEntry = {
   entryType: 'action';
-  id: 'upload-files' | 'upload-folder' | 'browse-workspace';
+  id: 'upload-files' | 'upload-folder' | Exclude<AttachmentView, 'attachments' | 'motion-attachments'>;
   label: string;
   subtitle?: string;
   icon: string;
@@ -274,7 +273,7 @@ async function enrichCloudMentionCatalog(
     wantProjects
       ? designClient.listProjects({ trashed: false })
       : Promise.resolve(null),
-    wantProjects
+    wantProjects || (!guest && category === 'assets-projects')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
       : Promise.resolve(null),
   ]);
@@ -419,7 +418,7 @@ export const ComposerMentionMenu = forwardRef<
     source,
     anchorRef,
     query,
-    category = 'all',
+    category: requestedCategory = 'all',
     currentChatId,
     workingDir,
     activeArtifacts = [],
@@ -436,8 +435,13 @@ export const ComposerMentionMenu = forwardRef<
   ref,
 ) {
   const { t, locale } = useI18n();
-  const isAttachmentMenu = source === 'attachments';
-  const showsSearch = source === 'plus' || source === 'workspace';
+  const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments' || source === 'uploads';
+  const isMotionSearch = source === 'motion-workspace' || source === 'brand-kits';
+  const showsSearch = source === 'plus' || source === 'workspace' || isMotionSearch;
+  const category = source === 'motion-workspace' ? 'assets-projects' : source === 'brand-kits' ? 'brand-kit' : requestedCategory;
+  const searchPlaceholder = source === 'motion-workspace'
+    ? t('Search assets and projects…')
+    : source === 'brand-kits' ? t('Search brand kits…') : t('Search files, chats, templates, skills, Brand Kits…');
   const browsesResources = open && !isAttachmentMenu && source !== 'slash';
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -445,7 +449,7 @@ export const ComposerMentionMenu = forwardRef<
   const searchInputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
-  const [catalog, setCatalog] = useState<SuperAgentResourceCatalog | null>(null);
+  const [catalog, setCatalog] = useState<SuperAgentResourceAttachment[]>([]);
   const [workspaceFiles, setWorkspaceFiles] = useState<SuperAgentResourceAttachment[]>([]);
   const [loadingResources, setLoadingResources] = useState(false);
   const [loadingFiles, setLoadingFiles] = useState(false);
@@ -485,7 +489,7 @@ export const ComposerMentionMenu = forwardRef<
       else listRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [open, showsSearch, isAttachmentMenu]);
+  }, [open, showsSearch, isAttachmentMenu, source]);
 
   useEffect(() => {
     if (!browsesResources || (category !== 'all' && category !== 'file')) {
@@ -533,21 +537,24 @@ export const ComposerMentionMenu = forwardRef<
           : 'all';
     const searchQuery = query.trim();
     const run = () => {
+      const kinds = category === 'assets-projects' ? ['asset', 'motion-project'] : [apiKind];
+      const requests = kinds.map(kind => fetchWorkspaceResources({
+        kind,
+        query: searchQuery || undefined,
+        limit: category === 'all' ? 160 : 120,
+      }).catch(() => null).then(base => enrichCloudMentionCatalog(base, {
+        category: category === 'assets-projects' && kind === 'asset' ? 'asset' : category,
+        query: searchQuery,
+        locale,
+      })));
       void Promise.all([
-        fetchWorkspaceResources({
-          kind: apiKind,
-          query: searchQuery || undefined,
-          limit: category === 'all' ? 160 : 120,
-        })
-          .catch(() => null)
-          .then(base => enrichCloudMentionCatalog(base, { category, query: searchQuery, locale })),
+        Promise.allSettled(requests),
         /\p{Script=Han}/u.test(searchQuery) ? ensureLocaleLoaded('zh-CN').catch(() => {}) : undefined,
       ])
-        .then(([next]) => {
-          if (!cancelled) setCatalog(next);
-        })
-        .catch(() => {
-          if (!cancelled) setCatalog(null);
+        .then(([results]) => {
+          if (cancelled) return;
+          const items = results.flatMap(result => result.status === 'fulfilled' ? result.value?.items ?? [] : []);
+          setCatalog(items);
         })
         .finally(() => {
           if (!cancelled) setLoadingResources(false);
@@ -570,16 +577,20 @@ export const ComposerMentionMenu = forwardRef<
   const sections = useMemo<MenuSection[]>(() => {
     if (!open) return [];
     if (isAttachmentMenu) {
-      return [{
-        id: 'add',
-        title: '',
-        topScore: -1,
-        entries: [
-          { entryType: 'action', id: 'upload-files', label: t('Upload files…'), icon: 'upload-2-line' },
-          { entryType: 'action', id: 'upload-folder', label: t('Attach folder…'), icon: 'folder-add-line' },
-          { entryType: 'action', id: 'browse-workspace', label: t('Select from workspace'), icon: 'folder-line' },
-        ],
-      }];
+      const entries: MenuActionEntry[] = source === 'motion-attachments'
+        ? [
+            { entryType: 'action', id: 'uploads', label: t('Upload assets'), icon: 'upload-2-line' },
+            { entryType: 'action', id: 'motion-workspace', label: t('Select from workspace'), icon: 'folder-line' },
+            { entryType: 'action', id: 'brand-kits', label: t('Brand Kits'), icon: 'palette-line' },
+          ]
+        : [
+            { entryType: 'action', id: 'upload-files', label: t('Upload files…'), icon: 'upload-2-line' },
+            { entryType: 'action', id: 'upload-folder', label: t('Attach folder…'), icon: 'folder-add-line' },
+          ];
+      if (source === 'attachments') {
+        entries.push({ entryType: 'action', id: 'workspace', label: t('Select from workspace'), icon: 'folder-line' });
+      }
+      return [{ id: 'add', title: '', topScore: -1, entries }];
     }
     const built: MenuSection[] = [];
     const perSectionCap = category === 'all' ? 6 : 80;
@@ -734,7 +745,7 @@ export const ComposerMentionMenu = forwardRef<
     }
 
     const matchChineseTitles = /\p{Script=Han}/u.test(queryLower);
-    const catalogItems = (catalog?.items ?? []).filter(item =>
+    const catalogItems = catalog.filter(item =>
       !openTabKeys.has(resourceKey(item))
       && matchesSearchTerms(
         item, terms, matchChineseTitles ? resourceDisplayTitle(item, title => translate('zh-CN', title)) : undefined,
@@ -769,7 +780,16 @@ export const ComposerMentionMenu = forwardRef<
       if (sec) built.push(sec);
     }
 
-    if (category === 'all' || category === 'asset' || category === 'projects') {
+    if (category === 'assets-projects') {
+      const assets = toResourceSection(
+        'assets', t('Assets'), 'asset', catalogItems.filter(item => item.kind === 'asset'), perSectionCap,
+      );
+      const projects = toResourceSection(
+        'projects', t('Projects'), 'project', catalogItems.filter(item => item.kind === 'motion-project'), perSectionCap,
+      );
+      if (assets) built.push(assets);
+      if (projects) built.push(projects);
+    } else if (category === 'all' || category === 'asset' || category === 'projects') {
       const wantAssets = category === 'all' || category === 'asset';
       const wantProjects = category === 'all' || category === 'projects';
       const assetsAndProjects = catalogItems.filter(
@@ -788,7 +808,7 @@ export const ComposerMentionMenu = forwardRef<
       if (sec) built.push(sec);
     }
 
-    if (category === 'all' && hasSearch && built.length > 1) {
+    if ((category === 'all' || category === 'assets-projects') && hasSearch && built.length > 1) {
       built.sort((a, b) => b.topScore - a.topScore);
     }
 
@@ -860,7 +880,7 @@ export const ComposerMentionMenu = forwardRef<
       if (entry.entryType === 'action') {
         if (entry.id === 'upload-files') onUploadFiles();
         else if (entry.id === 'upload-folder') onUploadFolder();
-        else onAttachmentViewChange?.('workspace');
+        else onAttachmentViewChange?.(entry.id);
         return true;
       }
       if (entry.entryType === 'command') {
@@ -919,7 +939,7 @@ export const ComposerMentionMenu = forwardRef<
       }
       if (event.key === 'Enter' || event.key === 'Tab') {
         const targetEl = event.target as HTMLElement | null;
-        if (isAttachmentMenu || source === 'workspace') {
+        if (isAttachmentMenu || source === 'workspace' || isMotionSearch) {
           if (event.key === 'Tab' || targetEl?.closest('button')) return;
         }
         if (
@@ -932,7 +952,7 @@ export const ComposerMentionMenu = forwardRef<
         confirmActive();
       }
     },
-    [flatEntries.length, confirmActive, isAttachmentMenu, source, onClose],
+    [flatEntries.length, confirmActive, isAttachmentMenu, isMotionSearch, source, onClose],
   );
 
   let runningFlatIndex = -1;
@@ -984,40 +1004,42 @@ export const ComposerMentionMenu = forwardRef<
             finalFocus={false}
             aria-label={t('Insert context or mention')}
             className="hf-floating-motion om-sa-mention-menu"
-            data-source={source}
+            data-source={isAttachmentMenu ? 'attachments' : source}
             onKeyDown={handlePopupKeyDown}
           >
-            {showsSearch && (
+            {(showsSearch || source === 'uploads') && (
               <div className="om-sa-mention-menu-head">
-                {source === 'workspace' && (
+                {source !== 'plus' && (
                   <IconButton
                     variant="plain"
                     className="om-sa-mention-menu-close"
                     aria-label={t('Back to attachment options')}
-                    onClick={() => onAttachmentViewChange?.('attachments')}
+                    onClick={() => onAttachmentViewChange?.(source === 'workspace' ? 'attachments' : 'motion-attachments')}
                     icon={<RemixIcon name="arrow-left-line" size={15} />}
                   />
                 )}
-                <div className="om-sa-mention-search">
-                  <RemixIcon name="search-line" size={14} />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={query}
-                    placeholder={t('Search files, chats, templates, skills, Brand Kits…')}
-                    aria-label={t('Search context to mention')}
-                    onChange={event => onQueryChange(event.target.value)}
-                  />
-                  {query && (
-                    <IconButton
-                      variant="plain"
-                      className="om-sa-mention-search-clear"
-                      aria-label={t('Clear search')}
-                      onClick={() => onQueryChange('')}
-                      icon={<RemixIcon name="close-line" size={13} />}
+                {source === 'uploads' ? <span className="flex-1 text-xs">{t('Upload assets')}</span> : (
+                  <div className="om-sa-mention-search">
+                    <RemixIcon name="search-line" size={14} />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={query}
+                      placeholder={searchPlaceholder}
+                      aria-label={t('Search context to mention')}
+                      onChange={event => onQueryChange(event.target.value)}
                     />
-                  )}
-                </div>
+                    {query && (
+                      <IconButton
+                        variant="plain"
+                        className="om-sa-mention-search-clear"
+                        aria-label={t('Clear search')}
+                        onClick={() => onQueryChange('')}
+                        icon={<RemixIcon name="close-line" size={13} />}
+                      />
+                    )}
+                  </div>
+                )}
                 <IconButton
                   variant="plain"
                   className="om-sa-mention-menu-close"
@@ -1047,7 +1069,7 @@ export const ComposerMentionMenu = forwardRef<
                 </div>
               ) : sections.length === 0 ? (
                 <div className="om-empty om-sa-mention-empty">
-                  <p className="om-muted">{t('No matching files, conversations, or resources.')}</p>
+                  <p className="om-muted">{isMotionSearch ? t('No matching resources found') : t('No matching files, conversations, or resources.')}</p>
                 </div>
               ) : (
                 sections.map(section => (
@@ -1090,7 +1112,7 @@ export const ComposerMentionMenu = forwardRef<
                               {entry.subtitle && <small>{entry.subtitle}</small>}
                             </span>
                             <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                              {entry.id === 'browse-workspace' && <RemixIcon name="arrow-right-s-line" size={16} />}
+                              {entry.id !== 'upload-files' && entry.id !== 'upload-folder' && <RemixIcon name="arrow-right-s-line" size={16} />}
                               {!isAttachmentMenu && isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                             </span>
                           </Button>

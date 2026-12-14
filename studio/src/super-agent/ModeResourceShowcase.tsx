@@ -1427,7 +1427,6 @@ export function ModeResourceShowcase({
   onOpenGameStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onClose,
 }: {
   active?: boolean;
@@ -1456,7 +1455,6 @@ export function ModeResourceShowcase({
   onOpenGameStudio?: () => void;
   onOpenMotionEditor?: () => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -2734,37 +2732,21 @@ export function ModeResourceShowcase({
           />
         )}
         {composer}
-        {mode.id === 'motion' && (onOpenMotionEditor || onStartMotionScenario) && (
+        {mode.id === 'motion' && onOpenMotionEditor && (
           <div className="om-sa-motion-landing-actions">
-            {onOpenMotionEditor && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-motion-landing-link"
-                disabled={motionEditorDisabled}
-                onClick={() => {
-                  reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
-                  onOpenMotionEditor();
-                }}
-              >
-                <span>{t('Open Motion Editor')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
-              </Button>
-            )}
-            {onStartMotionScenario && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-motion-landing-link"
-                onClick={() => {
-                  reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: 'workflows' });
-                  onStartMotionScenario();
-                }}
-              >
-                <span>{t('Start workflow')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
-              </Button>
-            )}
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-motion-landing-link"
+              disabled={motionEditorDisabled}
+              onClick={() => {
+                reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
+                onOpenMotionEditor();
+              }}
+            >
+              <span>{t('Open Motion Editor')}</span>
+              <RemixIcon name="arrow-right-line" size={14} />
+            </Button>
           </div>
         )}
         {mode.id !== 'game' && !(mode.id === 'motion' && isMotionGraphicsView) && (
