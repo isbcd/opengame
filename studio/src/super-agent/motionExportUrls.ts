@@ -22,7 +22,7 @@ export function resolveMotionExportPlayUrl(
   cloud: boolean,
 ): string | undefined {
   const raw = artifact.url || artifact.downloadUrl;
-  if (!cloud) return raw || undefined;
+  if (!cloud) return raw ? gameResourceUrl(raw) : undefined;
   const encodedJobId = extractExportJobSegment(raw)
     ?? (artifact.jobId?.trim() ? encodeURIComponent(artifact.jobId.trim()) : null);
   if (encodedJobId) {
@@ -43,7 +43,7 @@ export function resolveMotionExportDownloadUrl(
   cloud: boolean,
 ): string | undefined {
   const raw = artifact.downloadUrl || artifact.url;
-  if (!cloud) return raw || undefined;
+  if (!cloud) return raw ? gameResourceUrl(raw) : undefined;
   const encodedJobId = extractExportJobSegment(raw)
     ?? (artifact.jobId?.trim() ? encodeURIComponent(artifact.jobId.trim()) : null);
   if (encodedJobId) {

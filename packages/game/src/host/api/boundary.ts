@@ -1,5 +1,5 @@
 import { getGameHost } from '../binding.ts';
-import { apiRelativePath, serviceFor } from './paths.ts';
+import { apiRelativePath, mappedService, validGatewayPath } from './paths.ts';
 
 export function gameFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return getGameHost().api.request(input, init);
@@ -26,10 +26,21 @@ export function getGameFetch(): typeof fetch {
 }
 
 export function gameResourceUrl(url: string): string {
-  if (!url || !url.startsWith('/')) return url;
-  const relative = apiRelativePath(url);
+  let path = url.trim();
+  if (/^(?:https?:)?\/\//i.test(path)) {
+    const current = getGameHost().route.current();
+    if (!URL.canParse(path, current)) return '';
+    const parsed = new URL(path, current);
+    if (parsed.origin !== current.origin) return url;
+    path = parsed.pathname + parsed.search + parsed.hash;
+  }
+  const relative = apiRelativePath(path);
   if (!relative) return url;
-  const target = getGameHost().api.url(serviceFor(relative), relative);
+  // Mixed conversations can contain covers owned by other editors. Skip those
+  // candidates during rendering while keeping the request boundary strict.
+  const service = mappedService(relative);
+  if (!service || !validGatewayPath(relative)) return '';
+  const target = getGameHost().api.url(service, relative);
   return target.pathname + target.search + target.hash;
 }
 

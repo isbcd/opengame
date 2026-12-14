@@ -43,8 +43,23 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.equal(ui.catalog.isLocaleLoaded('zh-CN'), true);
   assert.equal(ui.catalog.isLocaleLoaded('ja'), false);
   assert.equal(ui.translate('zh-CN', 'Game asset catalog'), '游戏素材库');
+  for (const [key, expected] of [
+    ['Changes pending', '有待发布更新'], ['Up to date', '已是最新'],
+    ['Scan to play on phone', '手机扫码直接玩'],
+    ['Scan with your phone camera to open directly', '打开手机相机扫一扫，立即在手机上试玩'],
+    ['Publish new link', '发布新链接'], ['Live page stopped', '已停止分享在线页面'],
+    ['Drag to orbit. Scroll or pinch to zoom.', '拖动可旋转视角，滚动或双指捏合可缩放。'],
+    ['Playback speed', '播放速度'], ['Animation position', '动画进度'], ['{value}s', '2秒'],
+  ]) {
+    assert.equal(ui.translate('zh-CN', key, { value: 2 }), expected, key);
+  }
   assert.equal(ui.sourceMessage('游戏素材库', 'zh-CN'), 'Game asset catalog');
   assert.equal(ui.systemMessage('Uploaded 2.', (key, vars) => ui.translate('zh-CN', key, vars)), '已上传 2 个。');
+  const toast = message => ui.systemMessage(message, (key, vars) => ui.translate('zh-CN', key, vars));
+  assert.equal(toast('2 files were not uploaded: example.png'), '有 2 个文件没有上传：example.png');
+  assert.equal(toast('4 files were not uploaded: Game asset catalog, and more'), '有 4 个文件没有上传：Game asset catalog 等');
+  assert.equal(toast('A message can carry 30 files; 2 more were not added'), '一条消息最多带 30 个文件，另有 2 个没有添加');
+  assert.equal(toast('2 files were not uploaded:'), '2 files were not uploaded:');
   assert.equal(ui.systemMessage('Game asset catalog', key => ui.translate('zh-CN', key)), '游戏素材库');
   for (const { locale } of ui.languages) {
     if (locale === 'en') continue;

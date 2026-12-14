@@ -23,7 +23,8 @@ function mount(t, fetch, origin = 'https://game.invalid', openStream) {
   const api = createGameApi({ sdk: { fetch }, origin, account, signal, openStream });
   const unmount = () => controller.abort();
   const view = new EventTarget();
-  bindGameHost({ api, signal, account, root: { ownerDocument: { defaultView: view } } });
+  const route = { current: () => new URL('/studios/game', origin) };
+  bindGameHost({ api, signal, account, route, root: { ownerDocument: { defaultView: view } } });
   t.after(unmount);
   return { api, view, listeners, unmount, switchAccount: () => [...listeners].forEach(fn => fn()) };
 }
@@ -74,13 +75,18 @@ test('routes registered groups once and rejects account, project and unregistere
   }
   for (const path of ['settings/account', 'settings/account/login', 'settings/account/cancel',
     'projects', 'project/status', 'design', 'games-other', 'unknown']) {
+    assert.equal(gameResourceUrl('/cloud-api/' + path), '');
     await assert.rejects(gameFetch('/cloud-api/' + path), /mapping/);
   }
   assert.throws(() => api.url('media', '/games/1'), /Wrong Game service/);
   assert.throws(() => apiUrl('games/%2e%2e/agent-runtimes'), /Invalid/);
+  assert.equal(gameResourceUrl(LEGACY_API_PREFIX + '/games/%2e%2e/agent-runtimes'), '');
   assert.throws(() => apiUrl('//example.invalid/games'));
   const asset = assetMediaUrl('asset', 'version');
   assert.equal(gameResourceUrl(asset), base + '/assets/asset/versions/version/file');
+  assert.equal(gameResourceUrl('https://game.invalid' + asset + '?download=1#v'),
+    base + '/assets/asset/versions/version/file?download=1#v');
+  assert.equal(gameResourceUrl('//game.invalid' + LEGACY_API_PREFIX + '/projects/one/cover.png'), '');
   assert.equal(gameResourceUrl(LEGACY_API_PREFIX + '/game/assets/a'), base + '/assets/a');
   assert.equal(gameResourceUrl('https://media.invalid/image.png'), 'https://media.invalid/image.png');
   assert.deepEqual(requests, []);

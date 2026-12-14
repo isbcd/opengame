@@ -52,9 +52,9 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
   const libraryRef = (path ? parseLibraryAssetRef(path, origin) : null)
     ?? (href ? parseLibraryAssetRef(href, origin) : null);
   if (artifact?.assetId && artifact.versionId) {
-    target = { href: gameResourceUrl(assetMediaUrl(artifact.assetId, artifact.versionId)), file: { kind: 'library-asset', assetId: artifact.assetId, versionId: artifact.versionId } };
+    target = { href: assetMediaUrl(artifact.assetId, artifact.versionId), file: { kind: 'library-asset', assetId: artifact.assetId, versionId: artifact.versionId } };
   } else if (libraryRef) {
-    target = { href: gameResourceUrl(assetMediaUrl(libraryRef.assetId, libraryRef.versionId)), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
+    target = { href: assetMediaUrl(libraryRef.assetId, libraryRef.versionId), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
   } else if (isLocalPath && (chatId || rootId)) {
     const params = new URLSearchParams({ path, raw: '1' });
     const key = path.startsWith('/') || windowsDrive ? undefined : artifact?.rootKey || rootKey;
@@ -67,6 +67,10 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
       file: chatId && !useRegisteredRoot ? { kind: 'workspace-file', conversationId: chatId, path, ...(key ? { rootKey: key } : {}) } : undefined };
   } else if (href) {
     target = { href, file: linkedFile(href, chatId) };
+  }
+  if (target) {
+    target.href = gameResourceUrl(target.href);
+    if (!target.href) target = undefined;
   }
   const props = { className, title, 'aria-label': label, 'aria-current': current || undefined };
   const workspaceTarget = target && !target.file && typeof window !== 'undefined'

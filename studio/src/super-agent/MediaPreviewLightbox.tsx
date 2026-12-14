@@ -27,7 +27,7 @@ const LIGHTBOX_ZOOM_STEP = 0.25;
 export function normalizeMediaUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
-  return gameResourceUrl(trimmed.replace(/^\/api\//, '/motion-api/'));
+  return gameResourceUrl(trimmed.replace(/^\/api\//, '/motion-api/')) || null;
 }
 
 export function resolveArtifactMediaUrl(artifact: SuperAgentArtifact): string | null {

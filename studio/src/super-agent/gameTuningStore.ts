@@ -381,7 +381,7 @@ export const gameTuningActions = {
       flashTimers.set(gameId, timer);
 
       if (options?.persistDraft && !current.shelfRevision) {
-        const seq = mutationSeq.get(gameId) ?? 0;
+        const seq = nextSeq(gameId);
         void fetchJson<GameTuningState>(
           `/motion-api/games/${encodeURIComponent(gameId)}/tuning/draft`,
           {

@@ -51,6 +51,9 @@ test('mounted clients route account operations to the host and isolate late tuni
   const subscribers = new Set();
   const change = () => [...subscribers].forEach(fn => fn());
   const pending = [];
+  const draft = Promise.withResolvers();
+  const readingDraft = Promise.withResolvers();
+  const state = { available: true, values: [{ id: 'speed', value: 1 }], liveValues: { speed: 1 }, savedValues: { speed: 1 } };
   const calls = [];
   const base = productApiPrefix('game');
   const release = ui.bindGameHost({
@@ -64,6 +67,10 @@ test('mounted clients route account operations to the host and isolate late tuni
       },
       request(url, init) {
         calls.push({ url, init });
+        if (url.endsWith('/tuning')) return Promise.resolve(Response.json(state));
+        if (url.endsWith('/tuning/draft')) {
+          return Promise.resolve({ ok: true, json() { readingDraft.resolve(); return draft.promise; } });
+        }
         if (url.endsWith('/tuning/commit')) {
           const task = Promise.withResolvers();
           pending.push(task);
@@ -78,6 +85,8 @@ test('mounted clients route account operations to the host and isolate late tuni
   const clip = { kind: 'motion-export', url: LEGACY_API_PREFIX + '/exports/one/file' };
   assert.equal(ui.resolveMotionExportPlayUrl(clip, true), base + '/exports/one/view');
   assert.equal(ui.resolveMotionExportDownloadUrl(clip, true), base + '/exports/one/download');
+  assert.equal(ui.resolveMotionExportPlayUrl(clip, false), base + '/exports/one/file');
+  assert.equal(ui.resolveMotionExportDownloadUrl(clip, false), base + '/exports/one/file');
   for (const path of ['settings/account?refresh=true', 'settings/account/login', 'settings/account/cancel']) {
     assert.deepEqual(await ui.gatewayRequest(path, 'POST', {}), [path, 'POST', {}]);
   }
@@ -106,6 +115,13 @@ test('mounted clients route account operations to the host and isolate late tuni
     assert.equal(JSON.parse(calls.at(-1).init.body).filePath, 'index.html');
   }
   const { gameTuningActions: tuning, gameTuningSession: session } = ui;
+  await tuning.load('draft');
+  tuning.animatePatch('draft', { speed: 2 }, { persistDraft: true });
+  await readingDraft.promise;
+  change();
+  draft.resolve(state);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(session('draft'), null, 'a late draft body cannot recreate the previous account session');
   const old = tuning.commit('same');
   change();
   pending.shift().reject(new Error('old account'));
