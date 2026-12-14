@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 28;
+export const PILOT_INSTRUCTIONS_VERSION = 29;
 
 /** Pilot accepts up to 32768 bytes; stay well below it. */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
@@ -45,6 +45,7 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
   - Submit reusable assets concurrently with \`opendesign_capability_run(requestId=<unique per distinct asset>, capabilityId=..., prompt=..., filename="assets/...", reference_images=["assets/..."])\`. Reuse the exact \`requestId\` only on an identical retry—never resubmit a timed-out or uncertain paid job with a new \`requestId\`.
   - Await submitted jobs in batch with \`opendesign_job_read(action="wait_all", jobIds=[...])\` (or inspect with \`action="status" | "list"\` and recover/cancel via \`opendesign_job_write(action="cancel" | "resume" | "retry_save", jobId=..., requestId=...)\`). Never treat queued or running jobs as completed assets.
 - **Sandbox browser checks**: Serve mounted HTML projects over local HTTP in headless Chromium (\`/usr/bin/chromium\`) to verify layout/overflow, console errors, and inputs (at most 3 diagnostic JPEGs <= 800 px wide per check; never open full-size screenshots or covers in chat; report unrun checks honestly).
+  - **Prototypes only**: One visual check covers the artifact across all viewports, sections and interactions for this user turn. Count both producing and opening diagnostic images. A new command, viewport, section or edit does not reset the cap. Review the images together. Reopen only for a concrete defect, missing evidence or a change that invalidates a result. Identify the affected state and expected outcome, then inspect only the necessary crop. Reuse valid evidence. A failed test script leaves the affected check unverified.
 - **Choice Card (when clarifying & allowed)**: When L1 triggers a 1-turn clarification and \`<clarification>\` is absent, reply with 1 brief intro sentence and ONE fenced \`\`\`opendesign-choice-card JSON block (\`{ id, title, subtitle?, groups: [{ id, label, selectionMode: "single"|"multi", options: [{ id, label, description? }], defaultOptionIds }], defaultActionLabel }\` — 1–3 groups preferring 2, 2–4 concrete options each, 1 recommended default pre-selected, no \`conceptArtOption\`) and end Turn 1 without creating or writing project files. When \`<clarification>no_card</clarification>\` is present, never emit a Choice Card block; when \`<clarification>forbid</clarification>\` is present, build immediately.`;
 
 /** L2 Cloud Pilot sandbox and Kernel v2 environment instructions wrapped in `<host_environment>`. */

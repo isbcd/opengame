@@ -23,10 +23,11 @@ Build responsive, genuinely interactive HTML/CSS/JS prototypes, brand websites, 
    - Design real interactive states (hover, focus, active, selected, empty, loading, error, modal/drawer toggles, tab switches, realistic mock presets/data) rather than static dead mockups.
    - Reject generic template aesthetics: establish deliberate typography scale, clear spacing rhythm, WCAG AA contrast, and intentional visual identity tailored to the domain.
    - For follow-up iterations or attached preview comments, edit the existing project in place—never recreate a duplicate project when iterating.
-3. **Verify across viewports in headless browser before delivery:**
-   - Inspect target viewports (desktop `1280×768` + mobile `390×844`, or portrait `390×844` for mobile-first prototypes).
-   - Exercise real interactive flows (tabs, drawers, form inputs, presets) and confirm zero `consoleErrors`, zero `pageErrors`, zero broken images, and zero horizontal overflow (`overflowX`).
-   - Visually review screenshots before delivering; fix any overlapping controls, clipped text, or lifeless layouts before finishing.
+3. **Verify the deliverable and finish:**
+   - Identify the main journeys, their expected visible results and a distinctive design choice. In headless Chromium use desktop 1280×768 and mobile 390×844, or portrait 390×844 for mobile-first prototypes. Test actual interactions. Confirm zero consoleErrors, pageErrors, broken images and horizontal overflow across the required viewports. Inspect below the fold. Wait for fonts, layout and interaction results to settle. Preserve actual scrolling and animations.
+   - Review the compositions together. For the initial review create and read at most three JPEGs, each ≤800 px wide, across all viewports combined. Use scaled overviews or labeled section sheets and reserve a crop for hard-to-read details. Check hierarchy, legibility, clipping, overlaps, visible states and template-like layouts. Collect issues once. Fix required defects and batch worthwhile refinements. Optional polish alone does not reopen review.
+   - Recheck changed areas, adjacent layout and affected interactions. Broaden checks for shared styles, navigation, global scripts, breakpoints or uncertain impact. Keep a lightweight global check on the final revision. Reuse passing checks only where the content and relevant conditions still match. If the first pass covers the final revision, finish without repeating it.
+   - If a test fails to run, diagnose the test before changing the page. Use actual DOM selectors. Never edit the product solely to satisfy a test assumption. Fix and retry the affected check. Do not repeat an identical failed attempt without a changed condition. If blocked, state the gap. Once required checks have passed, visual review is complete and no material issue remains, present the artifact and finish.
 
 ## 2. Conditional style catalog lookup
 

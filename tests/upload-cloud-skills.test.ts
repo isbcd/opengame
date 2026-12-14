@@ -122,6 +122,14 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
   assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
 
+  const prototype = skillPackage.skills.find(skill => skill.name === 'prototype')!;
+  const review = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*viewport, section or edit does not reset the cap/);
+  assert.match(review, /at most three JPEGs.*across all viewports combined/);
+  assert.match(review, /Recheck changed areas, adjacent layout and affected interactions/);
+  assert.match(review, /Keep a lightweight global check on the final revision/);
+  assert.match(review, /If a test fails to run, diagnose the test before changing the page/);
+
   assert.doesNotMatch(skillPackage.instructions!.content, /runSelfTests|selfTestReport/);
   for (const name of ['game', 'video', 'media', 'poster']) {
     const skill = skillPackage.skills.find(item => item.name === name)!;
