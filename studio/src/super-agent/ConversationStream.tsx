@@ -697,7 +697,7 @@ export function ConversationStream({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;

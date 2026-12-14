@@ -4,6 +4,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { MotionEditorLink } from './MotionEditorLink';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { reportCreativeClick } from './exploreTracking';
 import { BackToExploreButton } from './BackToExploreButton';
@@ -86,7 +87,7 @@ function MotionHeroVideo({ src, poster, active }: { src: string; poster: string;
 }
 
 export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackToExplore, onOpenAgent, onOpenSkill }: {
-  active: boolean; editorDisabled: boolean; onOpenEditor: () => void; onBackToExplore?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
+  active: boolean; editorDisabled: boolean; onOpenEditor: (projectId: string) => void; onBackToExplore?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const root = useRef<HTMLElement>(null);
@@ -132,12 +133,7 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
           </div>
           <StudioPromptBox hints={MOTION_HINTS} mode="motion" onOpenAgent={onOpenAgent} label="Describe the video you want to make" />
         </>}
-        <div className="om-motion-hero-actions">
-          <Button variant="plain" type="button" className="om-home-link" disabled={editorDisabled} onClick={() => {
-            reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
-            onOpenEditor();
-          }}>{t('Open Motion Editor')}<RemixIcon name="arrow-right-line" size={14} /></Button>
-        </div>
+        <MotionEditorLink legacy onOpen={onOpenEditor} disabled={editorDisabled} />
       </div>
     </header>
     <MotionTemplateShelf key={locale} root={root} active={active} onOpenSkill={onOpenSkill} />

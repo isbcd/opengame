@@ -1,6 +1,7 @@
 {
   "zh-CN": {
-    "Open Motion Editor": "打开 Motion 编辑器",
+    "Try the sample animation": "体验示例动画",
+    "Continue editing “{title}”": "继续编辑《{title}》",
     "Open in Motion Editor": "在 Motion 编辑器里打开",
     "Start with an editable motion template or open your timeline.": "从可编辑的动效模板开始，或打开时间线继续创作。",
     "Editable templates": "可编辑模板",
@@ -508,7 +509,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底"
   },
   "ja": {
-    "Open Motion Editor": "Motion エディターを開く",
+    "Try the sample animation": "サンプルアニメーションを試す",
+    "Continue editing “{title}”": "「{title}」の編集を続ける",
     "Open in Motion Editor": "Motion エディターで開く",
     "Start with an editable motion template or open your timeline.": "編集可能なモーションテンプレートから始めるか、タイムラインを開きましょう。",
     "Editable templates": "編集可能なテンプレート",
@@ -1016,7 +1018,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景"
   },
   "ko": {
-    "Open Motion Editor": "Motion 편집기 열기",
+    "Try the sample animation": "샘플 애니메이션 체험하기",
+    "Continue editing “{title}”": "‘{title}’ 계속 편집하기",
     "Open in Motion Editor": "Motion 편집기에서 열기",
     "Start with an editable motion template or open your timeline.": "편집 가능한 모션 템플릿으로 시작하거나 타임라인을 여세요.",
     "Editable templates": "편집 가능한 템플릿",
@@ -1524,7 +1527,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경"
   },
   "de": {
-    "Open Motion Editor": "Motion-Editor öffnen",
+    "Try the sample animation": "Beispielanimation ausprobieren",
+    "Continue editing “{title}”": "„{title}“ weiterbearbeiten",
     "Open in Motion Editor": "Im Motion-Editor öffnen",
     "Start with an editable motion template or open your timeline.": "Starte mit einer editierbaren Motion-Vorlage oder öffne deine Zeitleiste.",
     "Editable templates": "Editierbare Vorlagen",
@@ -2032,7 +2036,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund"
   },
   "fr": {
-    "Open Motion Editor": "Ouvrir l’éditeur Motion",
+    "Try the sample animation": "Essayer l’animation d’exemple",
+    "Continue editing “{title}”": "Continuer à modifier « {title} »",
     "Open in Motion Editor": "Ouvrir dans l’éditeur Motion",
     "Start with an editable motion template or open your timeline.": "Partez d’un modèle d’animation modifiable ou ouvrez votre timeline.",
     "Editable templates": "Modèles modifiables",
@@ -2540,7 +2545,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre"
   },
   "ru": {
-    "Open Motion Editor": "Открыть редактор Motion",
+    "Try the sample animation": "Попробовать пример анимации",
+    "Continue editing “{title}”": "Продолжить редактирование «{title}»",
     "Open in Motion Editor": "Открыть в редакторе Motion",
     "Start with an editable motion template or open your timeline.": "Начните с редактируемого шаблона анимации или откройте монтажную шкалу.",
     "Editable templates": "Редактируемые шаблоны",
@@ -3048,7 +3054,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон"
   },
   "es": {
-    "Open Motion Editor": "Abrir el editor de Motion",
+    "Try the sample animation": "Probar la animación de ejemplo",
+    "Continue editing “{title}”": "Seguir editando «{title}»",
     "Open in Motion Editor": "Abrir en el editor de Motion",
     "Start with an editable motion template or open your timeline.": "Empieza con una plantilla de animación editable o abre tu línea de tiempo.",
     "Editable templates": "Plantillas editables",
@@ -3556,7 +3563,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio"
   },
   "pt-BR": {
-    "Open Motion Editor": "Abrir o editor do Motion",
+    "Try the sample animation": "Experimentar a animação de exemplo",
+    "Continue editing “{title}”": "Continuar editando “{title}”",
     "Open in Motion Editor": "Abrir no editor do Motion",
     "Start with an editable motion template or open your timeline.": "Comece com um modelo de animação editável ou abra sua linha do tempo.",
     "Editable templates": "Modelos editáveis",
@@ -4064,7 +4072,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo"
   },
   "it": {
-    "Open Motion Editor": "Apri l’editor di Motion",
+    "Try the sample animation": "Prova l’animazione di esempio",
+    "Continue editing “{title}”": "Continua a modificare “{title}”",
     "Open in Motion Editor": "Apri nell’editor di Motion",
     "Start with an editable motion template or open your timeline.": "Inizia da un modello di animazione modificabile o apri la timeline.",
     "Editable templates": "Modelli modificabili",
@@ -4572,7 +4581,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito"
   },
   "tr": {
-    "Open Motion Editor": "Motion düzenleyicisini aç",
+    "Try the sample animation": "Örnek animasyonu dene",
+    "Continue editing “{title}”": "“{title}” projesini düzenlemeye devam et",
     "Open in Motion Editor": "Motion düzenleyicisinde aç",
     "Start with an editable motion template or open your timeline.": "Düzenlenebilir bir hareketli grafik şablonuyla başlayın veya zaman çizelgenizi açın.",
     "Editable templates": "Düzenlenebilir şablonlar",

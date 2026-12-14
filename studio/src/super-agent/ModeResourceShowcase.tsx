@@ -27,6 +27,7 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
@@ -1453,7 +1454,7 @@ export function ModeResourceShowcase({
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
   onClose: () => void;
 }) {
@@ -2733,21 +2734,7 @@ export function ModeResourceShowcase({
         )}
         {composer}
         {mode.id === 'motion' && onOpenMotionEditor && (
-          <div className="om-sa-motion-landing-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-motion-landing-link"
-              disabled={motionEditorDisabled}
-              onClick={() => {
-                reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
-                onOpenMotionEditor();
-              }}
-            >
-              <span>{t('Open Motion Editor')}</span>
-              <RemixIcon name="arrow-right-line" size={14} />
-            </Button>
-          </div>
+          <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
         )}
         {mode.id !== 'game' && !(mode.id === 'motion' && isMotionGraphicsView) && (
         <div

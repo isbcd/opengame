@@ -699,7 +699,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const motionEditorDisabled =
     motionEditorBusy
     || (!guestMode && (!workspace.status || (!workspace.catalogLoaded && workspace.projects.length === 0)));
-  const openMotionEditor = async (selection: 'first' | 'last') => {
+  const openMotionEditor = async (targetId?: string) => {
     if (motionEditorDisabled) return;
     if (guestMode) {
       startGuestSignIn({ action: 'open_editor' });
@@ -709,10 +709,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       openEditor();
       return;
     }
-    const current = projectId ?? workspace.activeProjectId;
-    const previous = selection === 'last' ? workspace.projects.find(project => project.id === current) : undefined;
-    const target = previous ?? workspace.projects[0];
+    const current = targetId ?? projectId ?? workspace.activeProjectId;
+    const target = workspace.projects.find(project => project.id === current)
+      ?? (targetId ? undefined : workspace.projects[0]);
     if (!target) {
+      if (targetId) {
+        navigationToast.showToast(t('Could not open project'), 'error', 'feedback');
+        return;
+      }
       if (!await workspace.create() && !motionTemplatesOpen) {
         navigationToast.showToast(t('Could not open project'), 'error', 'feedback');
       }
