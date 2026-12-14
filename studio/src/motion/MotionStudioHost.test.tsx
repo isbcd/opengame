@@ -6,6 +6,7 @@ import { MotionEditorFrame, MotionStudioHost } from './MotionStudioHost';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { translate } from '../i18n/I18n';
+import { observeStudioSavedAt } from '../utils/studioSaveState';
 import englishReadme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import discordLogo from './community-discord.svg';
@@ -151,6 +152,14 @@ it('shows a restore failure once in its own project through the shared toast', (
   expect(state.showToast).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the last save time out of the visible header while announcing it to screen readers', () => {
+  render();
+  const status = container.querySelector('.motion-header-leading [role="status"]')!;
+  act(() => observeStudioSavedAt('demo', new Date(2026, 11, 14, 22, 12, 55).getTime()));
+  expect(status.textContent).toBe('自动保存');
+  expect(status.getAttribute('aria-label')).toContain('22:12:55');
+});
+
 it('keeps project switching, templates, history actions and native export in the MVP', async () => {
   render();
   const header = container.querySelector('.motion-studio-header')!;
@@ -167,7 +176,7 @@ it('keeps project switching, templates, history actions and native export in the
   expect(header.querySelector('[aria-label="模板库"]')).toBeNull();
   expect(container.querySelector('.om-app-rail [aria-label="模板库"]')).toBeNull();
   expect(header.querySelector('.motion-header-project input')).not.toBeNull();
-  expect(header.querySelector('.motion-header-leading [role="status"]')?.textContent).toBe('自动保存已开启');
+  expect(header.querySelector('.motion-header-leading [role="status"]')?.textContent).toBe('自动保存');
   expect(container.querySelector('.motion-workspace-topbar')).toBeNull();
   for (const text of ['预览', '布局', '历史', '连接 Agent', '新建会话', '首页']) expect(button(text)).toBeUndefined();
   expect(container.querySelector('.motion-save-state')).toBeNull();
