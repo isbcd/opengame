@@ -8175,9 +8175,9 @@ export class SuperAgentConversations {
    */
   private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
     const projectId = chatOutputsShelfProject(active.chat);
-    const index = libraryAccessFor(this.store.directory)?.index;
+    const library = libraryAccessFor(this.store.directory);
     const shelf = gameShelf();
-    if (!projectId || !index || !shelf) return;
+    if (!projectId || !library || !shelf) return;
     const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
     if (outcome.state === 'idle' && !committed) return;
     // A turn that did not complete lists the project only when the Agent could write it.
@@ -8185,8 +8185,16 @@ export class SuperAgentConversations {
     if (outcome.state !== 'idle' && !writable) return;
     // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
     // yields "stopped", but has no pending cancel and must not start watching the project.
-    const followCancel = !active.deleted && (outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop));
-    return indexChatOutputs({ shelf, index, chatId: active.chat.id, projectId, committed, followCancel });
+    const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
+    try {
+      if (cancelled) {
+        if (!active.deleted) await library.queueCancelledOutputs(projectId);
+      } else {
+        await indexChatOutputs(shelf, projectId, library.index, committed);
+      }
+    } catch (error) {
+      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
+    }
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */

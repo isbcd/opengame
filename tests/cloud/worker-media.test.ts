@@ -29,6 +29,7 @@ import {
   type PreviewProxyMetadata,
 } from '../../src/db/cas.ts';
 import type { Database } from '../../src/db/client.ts';
+import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { assets, assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
@@ -4222,10 +4223,56 @@ describe('worker-media: Video Sprite Sheets, Silent Waveform, CopyObject Promoti
   });
 });
 
+describe('worker-media: cancelled conversation outputs (OPEND-6857)', () => {
+  it('hands off the project across replicas, waits for the writer and indexes the committed image once', async () => {
+    const storage = new InMemoryStorage();
+    const image = { path: 'assets/drawing.png', size: 94, etag: 'blue' };
+    const payload = { workspaceId: WID_A, projectId: 'outputs' };
+    const queued: Array<{ name: string; data: unknown }> = [];
+    const queues: Pick<QueueService, 'enqueueMediaIngest'> = {
+      enqueueMediaIngest: async (name, data, options) => {
+        if (name === 'index_chat_outputs') {
+          assert.equal(options?.attempts, 7);
+          assert.equal(options?.delay, 500);
+          assert.deepEqual(options?.backoff, { type: 'exponential', delay: 500 });
+        }
+        queued.push({ name, data: JSON.parse(JSON.stringify(data)) });
+        return {} as never;
+      },
+    };
+    const api = new AssetLibraryService({ db: createFakeDb({}), storage, queues });
+    await api.queueCancelledOutputs(WID_A, payload.projectId);
+    assert.deepEqual(queued, [{ name: 'index_chat_outputs', data: payload }]);
+    const job = validateMediaIngestPayload('index_chat_outputs', queued.shift()!.data);
+    let lists = 0;
+    const attempt = (locked: boolean, known: unknown[] = []) => processMediaIngestJob({
+      db: createFakeDb({ selectQueue: [known] }), storage, queues, workerId: randomUUID(),
+      eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER,
+      shelf: {
+        getLockState: async () => ({ locked }),
+        stat: async () => null,
+        list: async () => {
+          lists++;
+          return { revision: locked ? 'old' : 'saved', entries: [
+            { kind: 'file', ...image, etag: locked ? 'red' : image.etag },
+            { kind: 'file', ...image, path: 'assets/.draft/hidden.png' },
+          ] };
+        },
+      },
+    }, 'index_chat_outputs', job);
+    await assert.rejects(attempt(true), /still mounted/);
+    assert.equal(lists, 0, 'do not race an old file job against the new one');
+    assert.deepEqual(queued, []);
+    await attempt(false);
+    await attempt(false, [{ ...image, createdAt: new Date() }]);
+    assert.deepEqual(queued, [{ name: 'shelf_index', data: { ...payload, revision: 'saved', source: 'generated', ...image } }]);
+  });
+});
+
 describe('worker-media: shelf_index (OPEND-6234)', () => {
   const pngProbe = async () => ({ modality: 'image' as const, mimeType: 'image/png', extension: 'png', sizeBytes: 4, width: 8, height: 8 });
 
-  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia']; generated?: boolean } = {}) {
+  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia']; generated?: boolean; headEtag?: string } = {}) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-shelfidx-'));
     const library = new FakeLibraryFileStore();
     const location = library.seed('game-project', 'assets/hero.png', Buffer.from('png!'), 'image/png');
@@ -4242,6 +4289,11 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const result = await handleShelfIndexJob(
         {
           db, storage, library, eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER, workerId: 'shelfidx-1',
+          shelf: {
+            stat: async () => ({ path: location.path, etag: options.headEtag ?? location.etag!, size: location.size }),
+            list: async () => assert.fail('a file job does not list the project'),
+            getLockState: async () => assert.fail('a file job does not check mount locks'),
+          },
           tmpBaseDir: tmpRoot,
           probeMedia: options.probe ?? pngProbe,
           generateThumbnailBuffer: async () => Buffer.from('jpeg'),
@@ -4275,6 +4327,20 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     const { result, inserted } = await run([[{ id: 'v1', assetId: 'a1', shelfEtag: etag }]]);
     assert.deepEqual(result, { status: 'skipped', reason: 'unchanged', assetId: 'a1', versionId: 'v1' });
     assert.equal(inserted.length, 0);
+  });
+
+  it('does not promote an older generated image when the same path changed while the worker was probing it', async () => {
+    for (const latest of [[], [{ id: 'v1', assetId: 'a1', shelfEtag: 'blue' }]]) {
+      const { result, inserted } = await run([latest, [], [], []], { generated: true, headEtag: 'blue' });
+      assert.deepEqual(result, { status: 'skipped', reason: 'superseded' });
+      assert.equal(inserted.length, 0);
+    }
+  });
+
+  it('rechecks generated media on retry if another version won the write lock after the Shelf check', async () => {
+    await assert.rejects(run([
+      [{ id: 'v1', assetId: 'a1', shelfEtag: 'old' }], [], [{ id: 'a1' }], [], [{ id: 'v2', assetId: 'a1' }],
+    ], { generated: true }), /changed while indexing/);
   });
 
   it('keeps a game asset the user deleted out of the library until the game changes the file', async () => {

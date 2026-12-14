@@ -2483,6 +2483,14 @@ export class AssetLibraryService {
     });
   }
 
+  /** Pilot can hold the writable mount for 15 seconds after reporting cancellation (OPEND-6857).
+   * BullMQ retries at 1, 2, 4, 8, 16 and 32 seconds, even if the API process exits. */
+  async queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void> {
+    await this.queues.enqueueMediaIngest('index_chat_outputs', { workspaceId, projectId }, {
+      delay: 500, attempts: 7, backoff: { type: 'exponential', delay: 500 },
+    });
+  }
+
   /**
    * Queues the media files of a Shelf project for the library (OPEND-6234): a game's files after an Agent turn, a
    * conversation upload in the attachments project, or what the Agent made in a conversation's outputs project

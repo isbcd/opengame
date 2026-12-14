@@ -1015,22 +1015,17 @@ test('cloud turn: Stop cancels the input on Pilot and the conversation can send 
   });
 }));
 
-test('cloud turn: Stop indexes the outputs revision saved after cancellation without another message', t => fixture(async store => {
+test('cloud turn: Stop hands the writable outputs project to the queue without indexing an unfinished snapshot', t => fixture(async store => {
   const pilot = new FakePilot();
+  const queued: string[] = [];
   const indexed: LibraryIndexInput[] = [];
-  const listed: (string | undefined)[] = [];
-  const image = { path: 'assets/drawing.png', size: 94, etag: 'red' };
-  let head = 'empty';
   setGameShelfForTesting({
     createProject: async () => ({ projectId: 'outputs' }),
-    getRevision: async () => ({ revision: head }),
-    list: async ({ revision }: { revision?: string }) => {
-      listed.push(revision);
-      return { revision: revision ?? head, entries: (revision ?? head) === 'empty' ? [] : [{ kind: 'file', ...image }] };
-    },
+    list: async () => ({ revision: 'old', entries: [{ kind: 'file', path: 'assets/old.png', size: 94, etag: 'old' }] }),
   } as unknown as ShelfClient);
   setLibraryAccess(store.directory, {
     index: async input => { indexed.push(input); },
+    queueCancelledOutputs: async projectId => { queued.push(projectId); },
     versionFile: async () => null,
   });
   t.after(() => {
@@ -1043,14 +1038,9 @@ test('cloud turn: Stop indexes the outputs revision saved after cancellation wit
     await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'draw')), 'Pilot holds the input');
     const stopped = await service().stop(chat.id);
     assert.equal(stopped.state, 'cancelled');
-    await until(() => listed.length > 0, 'the empty project was listed');
+    await until(() => queued.length > 0, 'the project was handed to the media worker');
+    assert.deepEqual(queued, ['outputs']);
     assert.deepEqual(indexed, []);
-
-    // Pilot only publishes the preserved writes after it reports cancellation.
-    head = 'saved';
-    await until(() => indexed.length > 0, 'the late Shelf commit reached the library');
-    assert.deepEqual(listed, [undefined, 'saved']);
-    assert.deepEqual(indexed, [{ projectId: 'outputs', revision: 'saved', source: 'generated', files: [image] }]);
     assert.equal(pilot.sent.length, 1);
   });
 }));

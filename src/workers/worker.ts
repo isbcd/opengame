@@ -356,6 +356,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               eventBus,
               queues,
               library,
+              ...(name === 'index_chat_outputs' || name === 'shelf_index' ? { shelf: gameShelf() } : {}),
               prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,

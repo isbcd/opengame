@@ -19,6 +19,8 @@ import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
+import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { indexChatOutputs } from '../../gateway/cloud/shelf/outputs.ts';
 import { execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
@@ -84,6 +86,7 @@ import {
   workspaceBlobKey,
 } from '../infra/storage.ts';
 import {
+  AssetLibraryService,
   isHardenedPublicIp,
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
@@ -451,6 +454,7 @@ export interface MediaIngestDeps {
   readonly queues?: Pick<QueueService, 'enqueueMediaIngest'>;
   /** Library files in Shelf (OPEND-6234); required for library uploads, thumbnails of them and `shelf_index`. */
   readonly library?: LibraryFileStore | null;
+  readonly shelf?: Pick<ShelfClient, 'getLockState' | 'list' | 'stat'> | null;
   readonly allowDohFakeIpFallback?: boolean;
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
@@ -3746,9 +3750,20 @@ export async function handleGeneratePreviewProxyJob(
   }
 }
 
+/** The cancelled event precedes the commit. Retry on the shared queue while Shelf still
+ * exposes the previous snapshot behind the writer's lock, without holding a worker slot. */
+async function indexCancelledOutputs(deps: MediaIngestDeps, payload: MediaIngestPayloadMap['index_chat_outputs']) {
+  const { shelf, queues, db, storage } = deps;
+  if (!shelf || !queues) throw new Error('Conversation output indexing requires Shelf and the media queue');
+  const { workspaceId, projectId } = payload;
+  if ((await shelf.getLockState({ projectId })).locked) throw new Error('Conversation outputs are still mounted for writing');
+  const assets = new AssetLibraryService({ db, storage, queues });
+  await indexChatOutputs(shelf, projectId, input => assets.indexShelfFiles({ workspaceId, ...input }));
+}
+
 export type ShelfIndexResult =
   | { status: 'indexed'; assetId: string; versionId: string }
-  | { status: 'skipped'; reason: 'unchanged' | 'deleted' | 'not_media' | 'same_content'; assetId?: string; versionId?: string };
+  | { status: 'skipped'; reason: 'unchanged' | 'deleted' | 'not_media' | 'same_content' | 'superseded'; assetId?: string; versionId?: string };
 
 /**
  * `shelf_index` (OPEND-6234): put a game's media file (or a conversation upload) into the library without copying it.
@@ -3772,12 +3787,16 @@ export async function handleShelfIndexJob(
     eq(assetVersions.shelfProjectId, payload.projectId),
     eq(assetVersions.shelfPath, payload.path),
   );
-  const [latest] = await deps.db
-    .select({ id: assetVersions.id, assetId: assetVersions.assetId, shelfEtag: assetVersions.shelfEtag })
-    .from(assetVersions)
-    .where(atPath)
-    .orderBy(desc(assetVersions.createdAt))
-    .limit(1);
+  const latestAtPath = async (executor: Pick<Database, 'select'>) => {
+    const [row] = await executor
+      .select({ id: assetVersions.id, assetId: assetVersions.assetId, shelfEtag: assetVersions.shelfEtag })
+      .from(assetVersions)
+      .where(atPath)
+      .orderBy(desc(assetVersions.createdAt))
+      .limit(1);
+    return row;
+  };
+  const latest = await latestAtPath(deps.db);
   if (latest?.shelfEtag === payload.etag) {
     return { status: 'skipped', reason: 'unchanged', assetId: latest.assetId, versionId: latest.id };
   }
@@ -3847,6 +3866,13 @@ export async function handleShelfIndexJob(
       }
     }
 
+    // Probing can outlast a later turn's save. A queued older image must not replace the
+    // current file, including when the path has reverted to an already indexed etag.
+    if (payload.source === 'generated') {
+      if (!deps.shelf) throw new Error('Generated output indexing requires Shelf');
+      const current = await deps.shelf.stat({ projectId: payload.projectId, path: payload.path });
+      if (current?.etag !== payload.etag) return { status: 'skipped', reason: 'superseded' };
+    }
     const filename = path.posix.basename(payload.path);
     const name = (filename.replace(/\.[^.]+$/, '') || filename).slice(0, 200);
     const assetId = latest?.assetId ?? deterministicUuid(`shelf-asset:${payload.workspaceId}:${payload.projectId}:${payload.path}`);
@@ -3863,6 +3889,11 @@ export async function handleShelfIndexJob(
       // A delete committed while this job read, probed and thumbnailed the file (it locks the same asset row and
       // records its tombstone in the same transaction), so check again before inserting.
       if (await deletedByUser(tx)) return false;
+      // Keep network reads outside the transaction. If a concurrent writer won the lock after
+      // the Shelf check, retry from a fresh snapshot instead of promoting a stale version.
+      if (payload.source === 'generated' && existingAsset && (await latestAtPath(tx))?.id !== latest?.id) {
+        throw new Error('Conversation output changed while indexing');
+      }
       if (!existingAsset) {
         await tx.insert(assets).values(
           asInsert(assets, {
@@ -4092,6 +4123,8 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleImageThumbnailJob(deps, payload as MediaIngestPayloadMap['image_thumbnail']);
     case 'shelf_index':
       return handleShelfIndexJob(deps, payload as MediaIngestPayloadMap['shelf_index']);
+    case 'index_chat_outputs':
+      return indexCancelledOutputs(deps, payload as MediaIngestPayloadMap['index_chat_outputs']);
     case 'library_move':
       return handleLibraryMoveJob(deps, payload as MediaIngestPayloadMap['library_move']);
     case 'export_archive':
