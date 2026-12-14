@@ -1085,7 +1085,9 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const group = container.querySelector('.om-sa-mode-composer-group')!;
   const slot = group.querySelector<HTMLElement>('.om-sa-dock-slot')!;
   expect(slot.contains(composer)).toBe(true);
-  expect(slot.nextElementSibling?.classList.contains('om-sa-mode-ideas')).toBe(true);
+  const exampleRow = slot.nextElementSibling!;
+  expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
+  expect(exampleRow.lastElementChild?.textContent).toBe('随机灵感');
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
   Object.defineProperty(scroll, 'clientHeight', { value: 600 });
@@ -7585,6 +7587,13 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       b => b.textContent?.includes('Design Studio'),
     ) as HTMLButtonElement;
     expect(designCard).toBeTruthy();
+    const homePicker = container.querySelector<HTMLButtonElement>('.om-sa-composer-tools .om-sa-model-trigger')!;
+    await act(async () => homePicker.click());
+    const model = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row-main')].find(row => row.textContent?.includes('GPT-5'))!;
+    await act(async () => model.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-model-thinking-option')!.click());
+    expect(homePicker.querySelector('.om-sa-model-trigger-sub')?.textContent).toBe('Codex');
+    expect(homePicker.hasAttribute('data-compact')).toBe(false);
     await act(async () => designCard.click());
     await flushMore();
 
@@ -7606,6 +7615,13 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     // Default active module is Image design with integrated in-composer controls
     const activeDeckCard = container.querySelector('.om-sa-design-deck .om-sa-design-module-card[data-active]');
     expect(activeDeckCard?.textContent?.trim()).toBe('Image design');
+    const agentPicker = container.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger')!;
+    expect(agentPicker.title).toBe('Codex · GPT-5');
+    expect(agentPicker.hasAttribute('data-compact')).toBe(true);
+    expect(agentPicker.querySelector('.om-sa-status-dot[data-ready]')).toBeTruthy();
+    expect(agentPicker.getAttribute('aria-label')).toContain('GPT-5');
+    expect(agentPicker.textContent).toBe('GPT-5');
+    expect(container.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
     const innerHead = container.querySelector('.om-sa-composer .om-sa-design-inner-head')!;
     const footerControls = container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
     expect(innerHead).toBeTruthy();
@@ -7614,7 +7630,10 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(footerControls.textContent).toContain('Text to image');
     expect(footerControls.textContent).toContain('GPT Image 1.5');
     expect(footerControls.textContent).toContain('Options');
-    expect(container.querySelector('.om-sa-mode-ideas[data-design-strip]')?.textContent).toContain('Try:');
+    const examples = container.querySelector('.om-sa-prompt-starters')!;
+    expect(examples.querySelectorAll('.om-sa-prompt-starter-thumb')).toHaveLength(3);
+    expect(examples.lastElementChild?.textContent).toBe('Random inspiration');
+    expect(container.querySelector('.om-sa-composer .om-sa-inspire-btn')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const draft = getComposerEditor();
@@ -7671,6 +7690,10 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     await flushMore();
 
     expect(container.querySelector('.om-sa-composer .om-sa-design-inner-head')?.textContent).toContain('Prototype');
+    expect(container.querySelector('.om-sa-composer-send .om-sa-model-trigger')).toBe(agentPicker);
+    expect(container.querySelectorAll('.om-sa-composer .om-sa-model-trigger')).toHaveLength(1);
+    expect(container.querySelector('.om-sa-prompt-starters')?.textContent).toContain('Interactive SaaS dashboard');
+    expect(container.querySelector('.om-sa-prompt-starters')?.textContent).not.toContain('Cinematic product hero');
     const htmlFooter = container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
     expect(htmlFooter.textContent).toContain('Responsive');
     expect(htmlFooter.textContent).toContain('Style & Theme');
@@ -7766,6 +7789,8 @@ it('switches HTML Design modules via floating pill dropdown and updates contextu
   // Slide deck -> swaps Viewport pill for Slides · 8-12 pill
   await pickModule('Mobile App', 'Slide deck');
   expect(innerHead.textContent).toContain('Slide deck');
+  expect(container.querySelector('.om-sa-composer-send .om-sa-model-trigger')).toBeTruthy();
+  expect(container.querySelector('.om-sa-prompt-starters')?.textContent).toContain('Investor pitch deck');
   expect(footerControls().textContent).toContain('Slides');
   expect(footerControls().textContent).not.toContain('Responsive');
 
@@ -8500,7 +8525,6 @@ it('drives AI Video SSOT engine switch, choice constraints, advanced parameters,
 
   const topBar = container.querySelector('.om-sa-composer-top-bar')!;
   expect(topBar.textContent).toContain('AI Video');
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
 
   // Switch Engine -> Motion graphics and back -> AI Video
   const engineTrigger = [...topBar.querySelectorAll('button')].find(b => b.textContent?.includes('AI Video')) as HTMLButtonElement;
@@ -8510,7 +8534,7 @@ it('drives AI Video SSOT engine switch, choice constraints, advanced parameters,
   await act(async () => motionChoice.click());
   await flushMore();
   expect(topBar.textContent).toContain('Motion graphics');
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Motion Video');
+  expect(container.querySelector('.om-sa-mode-hero .om-breadcrumb')).toBeNull();
 
   const motionEngineTrigger = [...topBar.querySelectorAll('button')].find(b => b.textContent?.includes('Motion graphics')) as HTMLButtonElement;
   await act(async () => motionEngineTrigger.click());
@@ -8520,7 +8544,6 @@ it('drives AI Video SSOT engine switch, choice constraints, advanced parameters,
   await flushMore();
 
   expect(topBar.textContent).toContain('Seedance 2.0');
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
   expect(topBar.textContent).toContain('First frame');
 
   // Open Seedance Parameters popover: select 4k resolution (enforces ratio='16:9') + Advanced Bitrate='high'
@@ -10165,7 +10188,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
 
   expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('Motion graphics');
   expect(container.textContent).toContain('Direct an editable Motion film');
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Motion Video');
+  expect(container.querySelector('.om-sa-mode-hero .om-breadcrumb')).toBeNull();
   const motionTabsText = container.querySelector('.om-sa-showcase-tabs')?.textContent ?? '';
   expect(motionTabsText).toContain('TOP 100 brands');
   expect(motionTabsText).not.toContain('AI Video & Seedance');
@@ -10193,8 +10216,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(videoTabsText).not.toContain('TOP 100 brands');
   expect(videoTabsText).not.toContain('Motion graphics');
 
-  // 4) The breadcrumb follows the active engine; clearing the active mode still returns home
-  expect(container.querySelector('.om-sa-mode-breadcrumb [aria-current="page"]')?.textContent).toBe('Cinema Video');
+  // 4) Clearing the active mode still returns home after switching engines.
   const clearModeBtn = container.querySelector('button[aria-label="Clear mode"]') as HTMLButtonElement;
   await act(async () => clearModeBtn.click());
   await flush();

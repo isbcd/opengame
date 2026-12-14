@@ -6532,15 +6532,6 @@
   padding: var(--motion-space-12) var(--motion-space-24) var(--motion-space-4);
 }
 
-.om-sa-mode-breadcrumb {
-  align-self: stretch;
-  text-align: start;
-}
-
-.om-sa-mode-breadcrumb > button {
-  min-height: var(--motion-control-sm);
-}
-
 .om-sa-mode-hero-icon {
   width: 46px;
   height: 46px;
@@ -12587,6 +12578,7 @@
 
 .om-sa-composer[data-design-integrated] .om-sa-composer-bar,
 .om-sa-composer[data-motion-integrated] .om-sa-composer-bar {
+  flex-wrap: wrap;
   padding-top: 2px;
   gap: 8px;
 }
@@ -12684,72 +12676,61 @@
   display: block;
 }
 
-.om-sa-design-agent-compact {
-  display: inline-flex;
-  align-items: center;
+.om-sa-composer:is([data-design-integrated], [data-motion-integrated]) .om-sa-composer-send {
+  /* Keep line breaking independent of the animated model name. */
+  flex: 1 0 228px;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
 }
 
-.om-sa-design-agent-compact .om-sa-model-trigger {
-  height: 30px;
-  padding-inline: 8px;
-  border-radius: 8px;
-  opacity: 0.82;
+.om-sa-model-trigger[data-compact] {
+  gap: 0;
+  padding-inline: var(--motion-space-12);
+  background: var(--motion-bg);
 }
 
-.om-sa-design-agent-compact .om-sa-model-trigger:hover {
+.om-sa-model-trigger[data-compact] .om-sa-status-dot {
+  margin-inline-end: var(--motion-space-8);
+}
+
+.om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
+  max-width: 0;
+  opacity: 0;
+}
+
+.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--motion-hover);
+}
+
+.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) .om-sa-model-trigger-name {
+  margin-inline-start: var(--motion-space-8);
+  max-width: 200px;
   opacity: 1;
+}
+
+.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) .om-sa-status-dot[data-ready] {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--motion-success) 20%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
+    transition: max-width var(--motion-duration-normal) var(--motion-ease-out),
+      margin-inline-start var(--motion-duration-fast) var(--motion-ease-out),
+      opacity var(--motion-duration-fast) var(--motion-ease-out);
+  }
+}
+
+@container sa-stream (max-width: 800px) {
+  .om-sa-design-footer-controls .om-sa-composer-top-pill {
+    padding-inline: var(--motion-space-4);
+    gap: var(--motion-space-4);
+  }
 }
 
 .om-sa-composer[data-design-integrated] .om-sa-send-btn,
 .om-sa-composer[data-motion-integrated] .om-sa-send-btn {
-  border-radius: 999px;
-}
-
-/* "Try:" suggestion pill strip directly beneath the Design Studio composer */
-.om-sa-mode-ideas[data-design-strip] {
-  margin-top: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: nowrap;
-  gap: 10px;
-  padding-inline: 4px;
-}
-
-.om-sa-design-ideas-label {
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
-  color: var(--motion-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.om-sa-design-ideas-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.om-sa-mode-ideas[data-design-strip] .om-sa-idea-chip {
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--motion-border-subtle) 75%, transparent);
-  background: color-mix(in srgb, var(--motion-text) 5%, var(--motion-panel));
-  color: color-mix(in srgb, var(--motion-text) 78%, var(--motion-muted));
-  font-size: var(--motion-text-xs);
-  transition:
-    background var(--motion-duration-fast) var(--motion-ease-out),
-    border-color var(--motion-duration-fast) var(--motion-ease-out),
-    color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-sa-mode-ideas[data-design-strip] .om-sa-idea-chip:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-panel));
-  border-color: var(--motion-border);
-  color: var(--motion-strong);
+  border-radius: var(--motion-radius-full);
 }
 
 /* Motion Studio editor & workflow links directly beneath the integrated composer */
@@ -12812,11 +12793,6 @@
 
   .om-sa-design-module-strip.om-sa-design-deck.om-sa-motion-deck {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .om-sa-mode-ideas[data-design-strip] {
-    flex-wrap: wrap;
-    row-gap: 6px;
   }
 }
 
@@ -16612,6 +16588,28 @@
   justify-content: center;
   gap: var(--motion-space-8);
   margin-top: var(--motion-space-10);
+}
+
+.om-sa-prompt-starters .om-sa-inspire-btn {
+  height: var(--motion-control);
+  border: 0;
+  background: transparent;
+  color: var(--motion-muted);
+}
+
+.om-sa-prompt-starters .om-sa-inspire-btn:hover:not(:disabled) {
+  color: var(--motion-strong);
+  background: var(--motion-hover);
+}
+
+@container sa-stream (max-width: 640px) {
+  .om-sa-stream:is([data-mode='design'], [data-mode='motion']) .om-sa-prompt-starters {
+    gap: var(--motion-space-4);
+  }
+
+  .om-sa-prompt-starters .om-sa-inspire-btn {
+    padding-inline: var(--motion-space-6);
+  }
 }
 
 /* Never show starter chips beneath floating/docked bottom composers */
