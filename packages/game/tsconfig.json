@@ -2,6 +2,7 @@
   "extends": "../../studio/tsconfig.json",
   "compilerOptions": {
     "resolveJsonModule": true,
+    "lib": ["dom", "dom.iterable", "dom.asynciterable", "esnext"],
     "paths": {
       "react": ["../../node_modules/@types/react/index.d.ts"],
       "react/*": ["../../node_modules/@types/react/*"],

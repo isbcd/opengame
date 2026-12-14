@@ -39,7 +39,7 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
+import { GAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
 import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
@@ -1158,7 +1158,7 @@ export function GameFeedStage({
       label: t('Star us on GitHub'),
       badge: githubStarsLabel,
       tone: 'github',
-      href: OPENGAME_GITHUB_REPOSITORY,
+      href: GAME_GITHUB_REPOSITORY,
     });
     if (extraNudges?.length) {
       list.push(...extraNudges);

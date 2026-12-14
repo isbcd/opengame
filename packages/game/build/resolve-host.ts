@@ -6,6 +6,7 @@ import { normalizePath, type Plugin } from "vite";
 const game = resolve(import.meta.dirname, "..");
 const repo = resolve(game, "../..");
 const host = resolve(game, "src/host");
+const artworkIndex = normalizePath(resolve(repo, "packages/design-system/index.js"));
 
 export interface HostMapping {
   /** Exact path from the repository root, including the extension. */
@@ -27,9 +28,9 @@ export const gameResolve = {
   ],
 };
 
-function sourceFile(root: string, file: string) {
+function sourceFile(root: string, file: string, allowData = false) {
   const path = realpathSync(resolve(root, file));
-  if (isAbsolute(file) || !path.startsWith(realpathSync(root) + sep) || !/\.[cm]?[jt]sx?$/.test(path)) {
+  if (isAbsolute(file) || !path.startsWith(realpathSync(root) + sep) || (!/\.[cm]?[jt]sx?$/.test(path) && !(allowData && path.endsWith(".json")))) {
     throw new Error("Invalid Game mapping path: " + file);
   }
   return normalizePath(path);
@@ -41,9 +42,9 @@ export async function readHostMappings(directory = host) {
     const file = resolve(directory, fragment);
     const entries: readonly HostMapping[] = (await import(pathToFileURL(file).href)).default;
     for (const entry of entries) {
-      const from = sourceFile(repo, entry.from);
+      const from = sourceFile(repo, entry.from, true);
       const to = sourceFile(dirname(file), entry.to);
-      if (!["studio/src/", "shared/", "tracking/"].some((prefix) => from.startsWith(normalizePath(repo) + "/" + prefix))) {
+      if (from !== artworkIndex && !["studio/src/", "shared/", "tracking/"].some((prefix) => from.startsWith(normalizePath(repo) + "/" + prefix))) {
         throw new Error("Not a Studio dependency: " + entry.from);
       }
       if (mappings.has(from)) throw new Error("Duplicate Game host mapping: " + entry.from);
@@ -66,7 +67,8 @@ export async function resolveHost(directory = host): Promise<Plugin> {
       if (!resolved || resolved.external) return resolved;
       const file = normalizePath(resolved.id.split("?")[0]);
       const mapping = mappings.get(file);
-      if (!mapping) return resolved;
+      if (!mapping || (file === artworkIndex && importer === mapping.to)) return resolved;
+      if (file.endsWith(".json") && importer === mapping.to && source.endsWith("?url&no-inline")) return resolved;
       if (file !== normalizePath(resolved.id)) this.error("Unexpected query on Game host dependency: " + source);
       return mapping.to;
     },
