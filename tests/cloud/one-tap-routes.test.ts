@@ -697,6 +697,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
       const destination = `${environment.api}/api/auth/one-tap/handoff?ticket=test-ticket`;
       const targets: string[] = [];
+      const returnPages: (string | undefined)[] = [];
       let selectedWorkspace = 'ws_selected';
       let ticketBanned = false;
       const amrIdentity = new AmrIdentityClient({
@@ -720,7 +721,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           }
           if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
             if (ticketBanned) return Response.json({ code: 'ACCOUNT_BANNED', message: 'Account unavailable.' }, { status: 403 });
-            targets.push(JSON.parse(String(init?.body)).targetPath);
+            const body = JSON.parse(String(init?.body));
+            targets.push(body.targetPath);
+            returnPages.push(body.billingReturnTo);
             return Response.json({ ticket: 'test-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
           }
           return new Response(null, { status: 404 });
@@ -743,6 +746,16 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(target.searchParams.get('billing'), 'plan');
       assert.equal(target.searchParams.has('return_to'), false);
       assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
+
+      const qaOrigin = 'https://opengame-pearlfish-qa.powerformer.net';
+      const qaApp = createAuthRoutes({ config: { ...config, APP_PUBLIC_ORIGIN: qaOrigin }, store, cache, amrIdentity });
+      const page = '/studios/game?game=qa-project';
+      const qaResponse = await qaApp.request(request + '&gameReturnPage=' + encodeURIComponent(page), { headers });
+      assert.equal(qaResponse.status, 302);
+      assert.equal(returnPages.at(-1), qaOrigin + page);
+      assert.equal(new URL(targets.at(-1)!, environment.console).searchParams.get('workspaceId'), 'ws_selected');
+      targets.pop();
+      returnPages.pop();
 
       const mismatched = await app.request(request.replace('expectedExternalWorkspaceId=ws_selected', 'expectedExternalWorkspaceId=ws_personal'), { headers });
       assert.equal(mismatched.status, 409);

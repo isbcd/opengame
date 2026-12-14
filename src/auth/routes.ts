@@ -2256,6 +2256,14 @@ function renderAuthPopupCallbackResponse(options: {
       // AMR Dashboard selects workspaces by its own ID, not our local UUID.
       // Only the verified session may supply that ID; client query parameters
       // are an expectation for detecting a changed workspace, never authority.
+      let billingReturnTo: string | undefined;
+      if (consoleTarget && new URL(deps.config.APP_PUBLIC_ORIGIN).hostname === 'opengame-pearlfish-qa.powerformer.net') {
+        const page = c.req.query('gameReturnPage') ?? '';
+        if (!/^\/studios\/game(?:\?game=[A-Za-z0-9_-]{1,128})?$/.test(page) || page.includes('\n')) {
+          return c.json({ code: 'GAME_PAGE_REQUIRED', message: 'Open subscription management from the original Game Studio project.' }, 400);
+        }
+        billingReturnTo = new URL(page, deps.config.APP_PUBLIC_ORIGIN).href;
+      }
       const ticketTarget = new URL(targetPath, 'https://example.invalid');
       if (consoleTarget && externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
@@ -2266,6 +2274,7 @@ function renderAuthPopupCallbackResponse(options: {
           appUserId,
           sessionProof,
           targetPath: ticketTarget.pathname + ticketTarget.search,
+          ...(billingReturnTo ? { billingReturnTo } : {}),
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);

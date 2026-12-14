@@ -30,6 +30,13 @@ export const ACCOUNT_OFFER: AccountOffer | null = {
 
 export const DEFAULT_CONSOLE_URL = 'https://open-design.ai';
 
+// This QA branch exercises the subscription flow from an actual Game Studio page.
+function attachGameReturnPage(handoff: URL): void {
+  if (typeof window !== 'undefined' && window.location.pathname === '/studios/game') {
+    handoff.searchParams.set('gameReturnPage', window.location.pathname + window.location.search + window.location.hash);
+  }
+}
+
 export function buildSubscriptionUrl(
   consoleUrl?: string | null,
   entrySource = 'openmotion_manage_subscription',
@@ -62,6 +69,7 @@ export function buildSubscriptionUrl(
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    attachGameReturnPage(handoff);
     if (options.targetPath) {
       handoff.searchParams.set('targetPath', options.targetPath);
     }
@@ -160,6 +168,7 @@ export function buildCloudSubscriptionUrl(
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
     const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    attachGameReturnPage(handoff);
     handoff.searchParams.set('targetPath', '/dashboard');
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {
