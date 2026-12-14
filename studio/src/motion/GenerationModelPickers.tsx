@@ -256,7 +256,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const unifiedCloudOnly = isUnifiedCloudGateway(providers);
   const footer = onManageProviders && <footer className="om-picker-footer">
     <Button variant="plain" className="om-nav-item" onClick={() => { close(); onManageProviders(); }}>
-      <RemixIcon name="settings-3-line" size={15} /><span>{t(unifiedCloudOnly ? 'Model gateway' : 'Manage providers & API keys')}</span>
+      <RemixIcon name="settings-3-line" size={15} /><span>{t(unifiedCloudOnly ? 'Model settings' : 'Manage providers & API keys')}</span>
     </Button>
   </footer>;
   const trigger = (label: string, content: ReactNode, description?: string, kind: 'model' | 'provider' = 'model') => {
@@ -324,7 +324,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
             {chosen && <RemixIcon name="check-line" size={15} />}
           </Button>
           {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
-            {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model gateway' : 'Setup')}
+            {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}
           </Button>}
         </div>;
       })}
@@ -553,7 +553,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                         {chosen && <RemixIcon name="check-line" size={15} />}
                       </Button>
                       {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
-                        {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model gateway' : 'Setup')}
+                        {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}
                       </Button>}
                     </div>;
                   })}

@@ -828,7 +828,7 @@ export function SoundComposer({
                         className="om-button h-auto"
                         onClick={openModelSettings}
                       >
-                        {t('Model gateway')}
+                        {t('Model settings')}
                       </Button>
                     )}
                   </div>
