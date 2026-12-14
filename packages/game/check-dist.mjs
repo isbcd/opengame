@@ -15,6 +15,7 @@ const requireDiagnostic = "in an environment that doesn't expose the `require` f
 const requiresPeer = /\b(?:__)?require\s*\(\s*["'](?:react(?:-dom|-router)?|@opendesignai\/(?:contracts|shell-sdk))(?=[/"'])/;
 
 const storageName = /^(localStorage|sessionStorage)$/;
+const blockTypes = new Set(["BlockStatement", "ForStatement", "ForInStatement", "ForOfStatement", "CatchClause", "SwitchStatement"]);
 const functionTypes = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
 function unwrap(node) {
@@ -30,36 +31,44 @@ function nameOf(node) {
   return value?.name ?? value?.value;
 }
 
+function declare(scope, name, value) {
+  if (Object.hasOwn(scope, name)) scope[name].push(value);
+  else scope[name] = [value];
+}
+
 // Each minified function can reuse the same identifier for unrelated values.
 // Record declarations before checking reads, including references in closures.
 function usesWebStorage(program, source) {
   const scopes = new WeakMap();
   const calls = [], properties = [], writes = [];
-  const stack = [[program, null, null]];
+  const stack = [[program, null, null, null]];
   while (stack.length) {
-    const [node, outer, parent] = stack.pop();
+    const [node, outer, parent, enclosing] = stack.pop();
     if (node.type === "Identifier" && storageName.test(node.name)) return true;
     const fn = functionTypes.has(node.type);
-    const block = fn || node.type === "Program" || node.type === "BlockStatement";
-    const scope = block ? Object.create(outer) : outer;
+    const boundary = fn || node.type === "Program";
+    const scope = boundary || blockTypes.has(node.type) ? Object.create(outer) : outer;
+    const functionScope = boundary ? scope : enclosing;
+    if (node.type === "CatchClause" && node.param?.type === "Identifier") declare(scope, node.param.name, null);
     if (node.type === "Identifier") scopes.set(node, scope);
-    if (node.type === "FunctionDeclaration" && node.id) outer[node.id.name] = [node];
+    if (node.type === "FunctionDeclaration" && node.id) declare(outer, node.id.name, node);
     if (fn) {
       const executor = parent.type === "NewExpression" && nameOf(parent.callee) === "Promise";
       for (const param of node.params) {
-        if (param.type === "Identifier") scope[param.name] = [executor ? node : null];
+        if (param.type === "Identifier") declare(scope, param.name, executor ? node : null);
       }
     }
-    if (node.type === "ImportSpecifier" && parent.source.value === "react") scope[node.local.name] = [node];
+    if (node.type === "ImportSpecifier" && parent.source.value === "react") declare(scope, node.local.name, node);
     if (node.type === "VariableDeclarator") {
-      if (node.id.type === "Identifier") scope[node.id.name] = [node.init];
+      const target = parent.kind === "var" ? functionScope : scope;
+      if (node.id.type === "Identifier") declare(target, node.id.name, node.init);
       if (node.id.type === "ArrayPattern" && node.init?.type === "ArrayExpression") {
         for (const [index, item] of node.id.elements.entries()) {
-          if (item?.type === "Identifier") scope[item.name] = [node.init.elements[index]];
+          if (item?.type === "Identifier") declare(target, item.name, node.init.elements[index]);
         }
       }
     }
-    if (node.type === "AssignmentPattern" && node.left.type === "Identifier") scope[node.left.name] = [node.right];
+    if (node.type === "AssignmentPattern" && node.left.type === "Identifier") declare(scope, node.left.name, node.right);
     if (node.type === "AssignmentExpression" && node.left.type === "Identifier") writes.push([scope, node]);
     if (node.type === "MemberExpression" && node.computed) properties.push(node.property);
     if (node.type === "Property" && (node.computed || parent.type === "ObjectPattern")) properties.push(node.key);
@@ -67,17 +76,46 @@ function usesWebStorage(program, source) {
     if (node.type === "CallExpression" || node.type === "NewExpression") calls.push(node);
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) {
-        for (const item of child) if (item?.type) stack.push([item, scope, node]);
-      } else if (child?.type) stack.push([child, scope, node]);
+        for (const item of child) if (item?.type) stack.push([item, scope, node, functionScope]);
+      } else if (child?.type) stack.push([child, scope, node, functionScope]);
     }
   }
-  for (const [scope, node] of writes) (scope[node.left.name] ??= []).push(node.right);
+  for (const [scope, node] of writes) {
+    (scope[node.left.name] ??= []).push(node.operator === "=" ? node.right : null);
+  }
 
-  // Trace static names and code separately. Dynamic code must be inspectable,
-  // while ordinary computed keys and function callbacks remain valid.
-  function values(node, depth = 0) {
-    if (!node || depth > 16) return [undefined];
-    const read = expr => values(expr, depth + 1);
+  // Only proven function callbacks and literal code may be executed. An
+  // imported value, member read or compound write cannot establish that.
+  function safeArgument(node, timer, active = new Set()) {
+    if (!node || active.has(node) || active.size >= 16) return false;
+    if (timer && functionTypes.has(node.type)) return true;
+    if (node.type === "Literal") return typeof node.value === "string" && !webStorage.test(node.value);
+    if (node.type === "TemplateLiteral" && !node.expressions.length) return !webStorage.test(node.quasis[0].value.cooked);
+    const next = new Set(active).add(node);
+    if (node.type === "Identifier") {
+      const bindings = scopes.get(node)?.[node.name];
+      return Boolean(bindings?.length) && bindings.every(value => safeArgument(value, timer, next));
+    }
+    if (timer && node.type === "CallExpression" && node.callee.type === "Identifier" &&
+        scopes.get(node.callee)?.[node.callee.name]?.[0]?.imported?.name === "useCallback") {
+      return safeArgument(node.arguments[0], true, next);
+    }
+    return false;
+  }
+
+  // Key expressions can refer back to themselves. Bound both the active
+  // dependency chain and the number of alternatives before concatenation.
+  function values(node, active = new Set()) {
+    if (!node || active.has(node) || active.size >= 16) return [undefined];
+    const next = new Set(active).add(node);
+    const read = expr => values(expr, next);
+    const unique = new Set(resolveValues(node, read));
+    if (!unique.size) return [undefined];
+    if (unique.size > 32) throw new Error("Too many computed key alternatives in Game artifact");
+    return [...unique];
+  }
+
+  function resolveValues(node, read) {
     if (node.type === "Identifier") {
       const bindings = scopes.get(node)?.[node.name];
       return bindings ? bindings.flatMap(read) : [undefined];
@@ -101,16 +139,14 @@ function usesWebStorage(program, source) {
     }
     if (node.type === "MemberExpression" && node.object.type === "Identifier") {
       const key = nameOf(node.property);
-      const bindings = scopes.get(node.object)?.[node.object.name] ?? [];
+      const bindings = scopes.get(node.object)?.[node.object.name];
+      if (!bindings?.length || key === undefined) return [undefined];
       return bindings.flatMap(binding => {
         if (binding?.type !== "ObjectExpression") return [undefined];
         const field = binding.properties.find(entry => nameOf(entry.key) === key);
         return read(field?.value);
       });
     }
-    if (node.type === "CallExpression" && node.callee.type === "Identifier" &&
-        scopes.get(node.callee)?.[node.callee.name]?.[0]?.imported?.name === "useCallback") return read(node.arguments[0]);
-    if (functionTypes.has(node.type)) return [node];
     return unwrap(node) !== node ? read(unwrap(node)) : [undefined];
   }
 
@@ -130,12 +166,8 @@ function usesWebStorage(program, source) {
     const timer = method === "setTimeout" || method === "setInterval";
     const constructor = method === "Function" || (method === "constructor" && functionTypes.has(receiver?.type));
     if (timer || constructor || method === "eval") {
-      for (const code of constructor ? args : args.slice(0, 1)) {
-        for (const value of values(code)) {
-          if (timer && functionTypes.has(value?.type)) continue;
-          if (typeof value !== "string" || webStorage.test(value)) return true;
-        }
-      }
+      const inputs = constructor ? args : args.slice(0, 1);
+      if (inputs.some(code => !safeArgument(code, timer))) return true;
     }
   }
   return properties.some(property => {
