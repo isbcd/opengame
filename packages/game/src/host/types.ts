@@ -46,3 +46,12 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
   signal: AbortSignal;
   dispose(): Promise<void>;
 }
+
+// A mount keeps its concrete tracker and locale catalog. Consumers of the
+// shared binding can only call operations valid for every event and locale.
+export type BoundGameHost = Omit<GameHost, "tracking" | "i18n"> & {
+  tracking: Pick<GameHost["tracking"], "flush">;
+  i18n: {
+    useI18n(): Omit<ReturnType<GameHost["i18n"]["useI18n"]>, "setLocale">;
+  };
+};

@@ -26,16 +26,32 @@ export function storageKeys(area: Area, prefix: string): readonly string[] {
 }
 
 export function subscribeStorage(area: Area, listener: (change: Change) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
   function receive(event: StorageEvent) {
     // Synthetic notifications may have no storageArea.
-    if (!event.storageArea || event.storageArea === browserStorage(area)) listener(event);
+    if (event.storageArea) {
+      try {
+        if (event.storageArea !== browserStorage(area)) return;
+      } catch {
+        // Access to the storage area can be denied after subscription.
+        return;
+      }
+    }
+    listener(event);
   }
   window.addEventListener('storage', receive);
   return () => window.removeEventListener('storage', receive);
 }
 
 export function notifyStorage(area: Area, key: string): void {
-  window.dispatchEvent(new StorageEvent('storage', { key, storageArea: browserStorage(area) }));
+  if (typeof window === 'undefined') return;
+  let storageArea: Storage;
+  try {
+    storageArea = browserStorage(area);
+  } catch {
+    return;
+  }
+  window.dispatchEvent(new StorageEvent('storage', { key, storageArea }));
 }
 
 // Native storage is synchronous and has no pending reads or writes.

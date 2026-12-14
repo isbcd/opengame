@@ -105,3 +105,53 @@ test("mapping fragments reject duplicates, out-of-scope files and missing runtim
   fragment("other", "packages/game/src/host/types.ts");
   await assert.rejects(readHostMappings(dir), /Not a Studio dependency/);
 });
+
+test("an earlier abort listener can bind the next mount synchronously", () => {
+  const first = new AbortController();
+  const next = { signal: new AbortController().signal };
+  let release;
+  first.signal.addEventListener("abort", () => { release = bindGameHost(next); });
+  const off = bindGameHost({ signal: first.signal });
+  first.abort();
+  off();
+  assert.equal(getGameHost(), next);
+  release();
+});
+
+test("every registered adapter declares all mapped runtime exports", async () => {
+  const mappings = await readHostMappings();
+  const adapters = [...new Set(Array.from(mappings.values(), (entry) => entry.to))];
+  assert.ok(adapters.length);
+  // Inspect each adapter itself even before the real entry imports it. Keep
+  // its dependencies external here so parallel adapters can land separately.
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [resolveHost()],
+    build: {
+      write: false,
+      lib: { entry: adapters, formats: ["es"] },
+      rolldownOptions: { external: (_id, importer) => Boolean(importer) },
+    },
+  });
+});
+
+test("unmapped Studio host dependencies fail closed for static and lazy imports", async (t) => {
+  const dir = fixture(t);
+  const entry = join(dir, "probe.ts");
+  const targets = [
+    "index.ts", "i18n/I18n.tsx", "i18n/messages.ts", "i18n/manifest.ts", "i18n/localePreference.ts",
+    "components/EditorShell.tsx", "components/webPublishClient.ts",
+    ...["cloudRuntime", "platformHost", "legacyDesktopHost", "localConnectBridge",
+      "workspaceLink", "workspaceHistory", "studioApiFetch", "studioUiPreferences"].map((name) => "utils/" + name + ".ts"),
+  ];
+  for (const [index, target] of targets.entries()) {
+    const path = "./studio/src/" + target;
+    mkdirSync(resolve(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), "export const leak = 1;");
+    writeFileSync(entry, index % 2 ? 'export * from "' + path + '";' : 'export const load = () => import("' + path + '");');
+    await assert.rejects(build({
+      logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false },
+    }), /Legacy Studio, editor, auth, or campaign input/);
+  }
+});

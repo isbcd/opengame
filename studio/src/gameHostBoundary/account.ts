@@ -1,4 +1,5 @@
 export function subscribeAccountChanged(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
   window.addEventListener('motion:account-changed', listener);
   return () => window.removeEventListener('motion:account-changed', listener);
 }

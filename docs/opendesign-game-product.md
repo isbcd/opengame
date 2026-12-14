@@ -29,9 +29,9 @@ Build the package with `npm run build:game`. It produces `packages/game/dist/App
 
 `npm run test:game` type-checks the [workspace import](../packages/game/fixtures/workspace.ts) against Studio source and generates only the public mount declaration. The shipped entry still renders `GameHome`. To find unresolved dependencies, run `npm run probe:workspace --prefix packages/game`. It builds the real lazy workspace in memory and exits with a failure while forbidden inputs remain. Keep the workspace out of the public entry until this probe and the artifact checks pass.
 
-Register each mounted adapter in its own [mapping fragment](../packages/game/src/host/chrome/mappings.ts). Give the exact repository path, the adapter path relative to the fragment, and the required runtime exports. The [resolver](../packages/game/build/resolve-host.ts) applies to the Game dev server and build, including workers. Standalone Studio retains its [browser defaults](../studio/src/gameHostBoundary/).
+Register each mounted adapter in its own [mapping fragment](../packages/game/src/host/chrome/mappings.ts). Give the exact repository path, the adapter path relative to the fragment, and the required runtime exports. Declare the listed names explicitly, including named re-exports. The contract test checks each adapter independently before assembly and cannot infer names from star exports. The [resolver](../packages/game/build/resolve-host.ts) applies to the Game dev server and build, including workers. Standalone Studio retains its [browser defaults](../studio/src/gameHostBoundary/).
 
-Bind one [GameHost](../packages/game/src/host/types.ts) before loading the workspace. Capture the binding and account scope when starting asynchronous work. On completion, check that both are still current. Release subscriptions and abort the binding on unmount before starting another mount.
+Bind one [GameHost](../packages/game/src/host/types.ts) before loading the workspace. Keep the concrete event schema and language list with their owners. The shared binding exposes only tracker flushing and read-only translation tools. Capture the binding and account scope when starting asynchronous work. On completion, check that both are still current. Release subscriptions and abort the binding on unmount before starting another mount.
 
 ## Move Game Studio into the product
 
