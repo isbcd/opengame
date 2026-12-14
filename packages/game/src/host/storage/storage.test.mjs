@@ -232,6 +232,28 @@ test("an owner change during initialization finishes the new snapshot before imp
   assert.equal(storage.read("local", "opengame.build-wait.v1:b:team"), "second");
 });
 
+test("a new owner hydrates shared keys after a previous owner's pending writes", async t => {
+  const f = fixture(t);
+  const { storage } = await f.mount();
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const set = f.sdk.storage.set;
+  f.sdk.storage.set = async params => {
+    started.resolve();
+    await gate.promise;
+    return set(params);
+  };
+  storage.write("local", audio, "latest");
+  await started.promise;
+  f.switchTo('["b","team"]');
+  const refresh = storage.hydrate("local", [audio]);
+  assert.equal(storage.read("local", audio), null);
+  gate.resolve();
+  await storage.flush();
+  await refresh;
+  assert.equal(storage.read("local", audio), "latest");
+});
+
 test("failed initialization releases account subscriptions", async t => {
   const f = fixture(t);
   f.sdk.storage.get = async () => hostErr("UNSUPPORTED", "no storage");

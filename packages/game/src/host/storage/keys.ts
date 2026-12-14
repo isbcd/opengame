@@ -2,9 +2,13 @@ import { isStorageKey } from "@opendesignai/contracts";
 import type { Area, GameHost } from "../types.ts";
 import manifest from "./manifest.json" with { type: "json" };
 
-export const gameStorageConfig = manifest;
+export const gameStorageConfig = {
+  schemaVersion: manifest.schemaVersion,
+  legacyKeys: (["local", "session"] as const).flatMap(area =>
+    Object.entries(manifest[area]).map(([legacy, key]) => ({ legacy, key, area }))),
+};
 const rules = [
-  ...manifest.legacyKeys,
+  ...gameStorageConfig.legacyKeys,
   // Motion owns these migration claims. Game still needs its own runtime keys.
   { legacy: "om-game-sidebar", key: "sidebar", area: "local" },
   { legacy: "om-game-instructions", key: "instructions", area: "local" },

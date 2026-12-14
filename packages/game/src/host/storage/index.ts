@@ -41,7 +41,7 @@ export async function createGameStorage(
   const listeners = { local: new Set<Listener>(), session: new Set<Listener>() };
   const values = { local: new Map<string, string>(), session: new Map<string, string>() };
   const knownReactions = new Set<string>();
-  const pending = new Map<string, Promise<void>>();
+  const pending = new Map<string, { generation: number; done: Promise<void> }>();
   const failures = new Map<string, Error>();
   const versions = new Map<string, number>();
   let generation = 0;
@@ -60,11 +60,14 @@ export async function createGameStorage(
   async function get(area: Area, target: string, accept: (value: string | null) => void) {
     const id = area + ":" + target;
     const started = generation;
-    if (pending.has(id) || failures.has(id)) return;
+    const write = pending.get(id);
+    if (write?.generation === started || failures.has(id)) return;
     const revision = (versions.get(id) ?? 0) + 1;
     versions.set(id, revision);
+    // The previous owner's optimistic value has already been discarded. Read after its write settles.
+    if (write) await write.done;
     const key = await bridgeKey(target);
-    if (signal.aborted || started !== generation) return;
+    if (signal.aborted || started !== generation || revision !== versions.get(id)) return;
     const result = await storage.get({ area, key });
     if (signal.aborted || generation !== started || revision !== versions.get(id)) return;
     if (!result.ok) throw new Error("Game storage read failed: " + result.error.code);
@@ -104,7 +107,7 @@ export async function createGameStorage(
     const id = area + ":" + target;
     const started = generation;
     versions.set(id, (versions.get(id) ?? 0) + 1);
-    const task = (pending.get(id) ?? Promise.resolve()).then(async () => {
+    const task = (pending.get(id)?.done ?? Promise.resolve()).then(async () => {
       const key = await bridgeKey(target);
       if (signal.aborted || started !== generation) throw new Error("Game storage scope expired");
       const result = value === null ? await storage.remove({ area, key }) : await storage.set({ area, key, value });
@@ -113,9 +116,9 @@ export async function createGameStorage(
     }).catch(error => {
       if (generation === started) failures.set(id, error);
     }).finally(() => {
-      if (pending.get(id) === task) pending.delete(id);
+      if (pending.get(id)?.done === task) pending.delete(id);
     });
-    pending.set(id, task);
+    pending.set(id, { generation: started, done: task });
   }
 
   function write(area: Area, name: string, value: string | null) {
@@ -190,7 +193,7 @@ export async function createGameStorage(
     },
     async flush() {
       const started = generation;
-      while (pending.size) await Promise.all(pending.values());
+      while (pending.size) await Promise.all(Array.from(pending.values(), write => write.done));
       signal.throwIfAborted();
       if (started !== generation) throw new Error("Game storage scope expired");
       if (failures.size) throw new AggregateError([...failures.values()], "Game storage writes failed");
