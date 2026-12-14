@@ -41,7 +41,7 @@ export function normalizeSuperAgentUsage(raw: unknown): SuperAgentUsage | undefi
   const reasoningOutputTokens = count(u.reasoningOutputTokens ?? u.reasoning_output_tokens);
   const thoughtTokens = count(u.thoughtTokens ?? u.thought_tokens ?? reasoningOutputTokens);
   const totalTokens = reportedTotal ?? count(u.used)
-    ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+    ?? (inputTokens !== undefined && outputTokens !== undefined ? count(inputTokens + outputTokens) : undefined);
   if (
     inputTokens === undefined
     && cachedInputTokens === undefined

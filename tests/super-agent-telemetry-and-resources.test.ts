@@ -27,7 +27,26 @@ import type { SuperAgentChat, SuperAgentMessage } from '../shared/super-agent.ts
 import { saveTrackingPreference } from '../shared/tracking.ts';
 import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import { fixture } from './fixtures.ts';
+
+test('turn timing sums generation gaps and excludes overlapping tools and approval waits once', () => {
+  const timing = new TurnTiming();
+  timing.startedAt = 100;
+  assert.equal(timing.modelDurationMs(), undefined);
+  timing.finishedAt = 200;
+  timing.recordWait('tool:second', 130, 160);
+  timing.recordWait('tool:first', 110, 145);
+  timing.recordWait('approval:one', 125, 135);
+  timing.recordWait('approval:two', 170, 180);
+  assert.equal(timing.modelDurationMs(), 40);
+  timing.recordWait('tool:unfinished', 190);
+  assert.equal(timing.modelDurationMs(), undefined);
+  timing.recordWait('tool:unfinished', 190, 210);
+  assert.equal(timing.modelDurationMs(), 30);
+  timing.providerDurationMs = 0;
+  assert.equal(timing.modelDurationMs(), 0);
+});
 
 test('provider cache aliases preserve zero, absence and inclusive input across bridge hops', () => {
   const expected = { inputTokens: 90, cachedInputTokens: 50, cacheWriteInputTokens: 10, outputTokens: 6, totalTokens: 96 };
@@ -89,6 +108,9 @@ test('usage normalization and delta helpers capture cached/reasoning tokens, mul
 
   const capped = normalizeSuperAgentUsage({ inputTokens: MAX_SUPER_AGENT_TOKEN_COUNT + 500 });
   assert.equal(capped?.inputTokens, MAX_SUPER_AGENT_TOKEN_COUNT);
+  assert.equal(normalizeSuperAgentUsage({
+    inputTokens: MAX_SUPER_AGENT_TOKEN_COUNT - 1, outputTokens: 2,
+  })?.totalTokens, MAX_SUPER_AGENT_TOKEN_COUNT);
 
   // Per-turn delta subtraction across turns on the same thread.
   const turn1 = {
@@ -245,6 +267,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
 
     await conversations.start(chat.id, { requestId: 'req-tel-1', text: 'First turn' }, runtime);
     const afterTurn1 = await conversations.waitForChat(chat.id);
+    assert.ok(afterTurn1.modelDurationMs! >= 0);
     assert.deepEqual(afterTurn1.lastTurnUsage, {
       inputTokens: 100_000_000,
       cachedInputTokens: 60_000_000,

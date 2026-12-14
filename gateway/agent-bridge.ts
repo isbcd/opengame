@@ -812,6 +812,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
           },
         };
         await writeFile(mcpConfigPath, JSON.stringify(mcpConfig), { mode: 0o600 });
+        let modelDurationMs: number | undefined;
         const runner = options.claudeRunner ?? bridgeClaudeRunner;
         let streamingMsgId = randomUUID();
         const toolInputs = new Map<string, { name: string; args: Record<string, unknown> }>();
@@ -908,6 +909,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 });
               }
             } else if (event.type === 'result') {
+              modelDurationMs = event.duration_api_ms;
               const usage = normalizeSuperAgentUsage(event.usage);
               if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage });
               if (event.is_error || event.is_api_error_message) {
@@ -917,7 +919,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
           },
         });
         if (!runController.signal.aborted) {
-          await sendRunEvent(dispatch.runId, { type: 'turn.completed' });
+          await sendRunEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         }
         return;
       }

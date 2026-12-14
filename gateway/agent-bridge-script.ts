@@ -1681,6 +1681,7 @@ async function runMain() {
         ];
         const claudeInstructions = dispatch.claudeInstructions || dispatch.instructions || '';
         const { command: claudeCmd, stdinPrompt: claudeStdin } = await claudeCliInvocation(bin, baseCliArgs, claudeInstructions, dispatch.prompt);
+        let modelDurationMs;
         let msgId = randomUUID();
         const toolInputs = new Map();
         await new Promise((resolve, reject) => {
@@ -1730,6 +1731,7 @@ async function runMain() {
                       await sendEvent(dispatch.runId, { type: 'tool.finished', callId: String(block.tool_use_id), tool: rec.name, args: rec.args, ok: !block.is_error, output: parsed });
                     }
                   } else if (ev.type === 'result') {
+                    modelDurationMs = ev.duration_api_ms;
                     const usage = normalizeSuperAgentUsage(ev.usage);
                     if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage });
                     if (ev.is_error) throw new Error(typeof ev.result === 'string' ? ev.result : 'Claude turn failed');
@@ -1745,7 +1747,7 @@ async function runMain() {
           });
           child.stdin.end(claudeStdin);
         });
-        await sendEvent(dispatch.runId, { type: 'turn.completed' });
+        await sendEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         return;
       }
 

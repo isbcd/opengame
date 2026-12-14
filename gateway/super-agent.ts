@@ -1,3 +1,4 @@
+import { TurnTiming } from './super-agent-timing.ts';
 import { hasOriginalRemakeIntent } from '../shared/game-contract.ts';
 import { isGameRuntimeKitCatalogId, resolveAcquireGameKitRequest } from '../shared/game-runtime-kit.ts';
 import { normalizeSuperAgentUsage, sanitizeSuperAgentTokenCount } from './super-agent-usage.ts';
@@ -445,6 +446,7 @@ interface ActiveSuperAgentChat {
   done: Promise<void>;
   finish: () => void;
   turnStartedAt: number;
+  timing: TurnTiming;
   turnIndex: number;
   isResume: boolean;
   resumedFromStale?: boolean;
@@ -5524,6 +5526,10 @@ export class SuperAgentConversations {
 
   private pushMessage(active: ActiveSuperAgentChat, msg: SuperAgentMessage, immediate = false) {
     if (active.stopped || active.deleted) return;
+    if (msg.toolEvent) {
+      const { startedAt, finishedAt } = msg.toolEvent;
+      active.timing.recordWait(msg.id, startedAt, finishedAt);
+    }
     const nextText = (msg.role === 'assistant' && msg.status === 'completed'
       ? this.sanitizeAssistantTextForChat(active.chat, msg.text)
       : msg.text).slice(0, 100_000);
@@ -5585,6 +5591,7 @@ export class SuperAgentConversations {
       done,
       finish,
       turnStartedAt: init.startedAt,
+      timing: new TurnTiming(),
       turnIndex: chat.turnCount ?? 1,
       isResume: Boolean(chat.threadId),
       turnStartThreadUsage: chat.threadId && chat.threadUsage ? { ...chat.threadUsage } : undefined,
@@ -6075,6 +6082,7 @@ export class SuperAgentConversations {
       // A Stop that arrived while waiting above has revoked the turn's grant: the turn must not start with it, and a
       // queued message it would have sent stays queued (OPEND-6671).
       startingPilot?.abort.signal.throwIfAborted();
+      const queuedAt = chat.queuedMessages?.find(item => item.id === internalOptions?.consumeQueuedId)?.createdAt;
       if (internalOptions?.consumeQueuedId) {
         this.queuedPilot.delete(internalOptions.consumeQueuedId);
         const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
@@ -6145,6 +6153,9 @@ export class SuperAgentConversations {
       chat.lastTurnDiagnostics = undefined;
       chat.approvals = [];
       chat.lastTurnDurationMs = undefined;
+      chat.modelDurationMs = undefined;
+      chat.prepareDurationMs = undefined;
+      chat.queueDurationMs = queuedAt !== undefined && startedAt >= queuedAt ? startedAt - queuedAt : undefined;
       chat.lastTurnUsage = undefined;
       chat.turnActivity = {
         phase: 'connecting',
@@ -6628,6 +6639,7 @@ export class SuperAgentConversations {
       resolvePending = decision => {
         if (settled) return;
         settled = true;
+        active.timing.recordWait('approval:' + id, requestedAt, Date.now());
         if (approvalTimer) {
           clearTimeout(approvalTimer);
           approvalTimer = undefined;
@@ -7281,6 +7293,10 @@ export class SuperAgentConversations {
           active.effectiveModel = trimmed;
         }
       },
+      onPromptTiming: (startedAt, finishedAt) => {
+        active.timing.startedAt = startedAt;
+        active.timing.finishedAt = finishedAt;
+      },
       onStage: stage => {
         active.stage = stage;
       },
@@ -7724,6 +7740,9 @@ export class SuperAgentConversations {
     const fullPrompt = blocks.join('\n\n');
     if (active.stopped) return;
 
+    const preparedAt = Date.now();
+    if (preparedAt >= active.turnStartedAt) active.chat.prepareDurationMs = preparedAt - active.turnStartedAt;
+
     if (active.runtimeId && isBridgeRuntimeId(active.runtimeId)) {
       await this.runOverRuntime('local-bridge', active, fullPrompt, runtime, isCoding, isCoding && !hasNonBrowserAttachments);
       return;
@@ -8013,6 +8032,7 @@ export class SuperAgentConversations {
       { type: 'text', text: turnPromptText },
       ...localImagePaths.map(imagePath => ({ type: 'localImage' as const, path: imagePath })),
     ];
+    active.timing.startedAt = Date.now();
     const submitted = rpc.request('turn/start', {
       threadId: result.thread.id,
       ...(turnModel ? { model: turnModel } : {}),
@@ -8791,6 +8811,7 @@ export class SuperAgentConversations {
       });
     } else {
       const serviceCfg = await registry.getServiceConfig(runtimeId);
+      active.timing.startedAt = Date.now();
       await executeRemoteServiceRun(serviceCfg, dispatch, {
         onEvent: handleEvent,
         onToolCall: handleToolCall,
@@ -8827,7 +8848,12 @@ export class SuperAgentConversations {
         }
         active.chat.threadId = nextThreadId;
         void this.persist(active, true);
+      } else if (ev.type === 'turn.completed') {
+        active.timing.finishedAt = Date.now();
+        active.timing.providerDurationMs = ev.modelDurationMs;
       } else if (ev.type === 'status.update') {
+        // Codex turn/started and ACP prompt submission both signal thinking.
+        if (isBridgeRuntimeId(active.runtimeId) && ev.phase === 'thinking') active.timing.startedAt ??= Date.now();
         if (ev.phase === 'thinking' || ev.phase === 'tool' || ev.phase === 'streaming') {
           active.stage = 'turn';
         }
@@ -9931,6 +9957,7 @@ export class SuperAgentConversations {
             }
           } else if (event.type === 'result') {
             finalizeReasoning();
+            active.timing.providerDurationMs = event.duration_api_ms;
             const usage = normalizeSuperAgentUsage(event.usage);
             if (usage) {
               this.recordTurnUsage(active, usage);
@@ -10390,6 +10417,7 @@ export class SuperAgentConversations {
         if (last) this.recordTurnUsage(active, last);
       }
     } else if (method === 'turn/completed') {
+      active.timing.finishedAt = Date.now();
       const usage = normalizeSuperAgentUsage(p.turn?.usage);
       if (usage) {
         this.recordTurnUsage(active, usage);
@@ -12676,6 +12704,7 @@ export class SuperAgentConversations {
       );
     }
     const finishedAt = Date.now();
+    if (!failure && state === 'idle') active.chat.modelDurationMs = active.timing.modelDurationMs();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);
     const resolvedTurnUsage = active.turnUsage ?? active.chat.turnActivity?.usage ?? active.chat.lastTurnUsage;
     if (resolvedTurnUsage) {

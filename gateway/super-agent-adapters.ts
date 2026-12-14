@@ -86,6 +86,7 @@ function acpResponseError(value: { message?: unknown; code?: unknown; data?: unk
 export type ProviderAdapterCallbacks = {
   onThreadId: (threadId: string) => Promise<void> | void;
   onModelResolved?: (modelId: string) => Promise<void> | void;
+  onPromptTiming?: (startedAt: number, finishedAt: number) => void;
   onStage?: (stage: SuperAgentFailedStage) => Promise<void> | void;
   onStaleResume?: () => Promise<void> | void;
   onStatus: (
@@ -951,6 +952,7 @@ async function runSingleAcpAttempt(
         : prompt;
       const promptIdleTimeoutMs = opts.promptIdleTimeoutMs ?? ACP_PROMPT_IDLE_TIMEOUT_MS;
       const promptMaxTimeoutMs = opts.promptMaxTimeoutMs ?? ACP_PROMPT_MAX_TIMEOUT_MS;
+      const promptStartedAt = Date.now();
       const promptResult = await request('session/prompt', {
         sessionId: acpSessionId,
         prompt: [{ type: 'text', text: fullText }],
@@ -959,6 +961,7 @@ async function runSingleAcpAttempt(
         maxTimeoutMs: promptMaxTimeoutMs,
       });
 
+      callbacks.onPromptTiming?.(promptStartedAt, Date.now());
       await queue;
       await flushThought();
       await flushAssistantText();

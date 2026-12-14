@@ -455,6 +455,7 @@ rl.on('line', line => {
     assert.equal(done.threadId, 'acp-sess-1');
     assert.equal(done.turnActivity, undefined);
     assert.ok(typeof done.lastTurnDurationMs === 'number' && done.lastTurnDurationMs >= 0);
+    assert.ok(done.modelDurationMs! >= 0);
     assert.deepEqual(done.lastTurnUsage, { inputTokens: 120, cachedInputTokens: 70, cacheWriteInputTokens: 0, outputTokens: 45, totalTokens: 165 });
     assert.deepEqual(done.turnUsageDeltas?.['1'], done.lastTurnUsage);
 
@@ -750,7 +751,7 @@ test('SuperAgentConversations captures Claude thinking_delta, Bash/Edit classifi
         type: 'assistant',
         message: { content: [{ type: 'text', text: 'Listed workspace files.' }] },
       });
-      await onEvent({ type: 'result', is_error: false, usage: { input_tokens: 40, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 15 } });
+      await onEvent({ type: 'result', is_error: false, duration_api_ms: 23, usage: { input_tokens: 40, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 15 } });
     },
   });
 
@@ -764,6 +765,7 @@ test('SuperAgentConversations captures Claude thinking_delta, Bash/Edit classifi
     const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
 
     assert.equal(done.state, 'idle');
+    assert.equal(done.modelDurationMs, 23);
     assert.deepEqual(done.lastTurnUsage, { inputTokens: 65, cachedInputTokens: 20, cacheWriteInputTokens: 5, outputTokens: 15, totalTokens: 80 });
     const reasoning = done.messages.find(m => m.role === 'reasoning');
     assert.ok(reasoning?.text.includes('Inspecting project structure'));

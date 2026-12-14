@@ -204,7 +204,7 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
       heartbeatMs: 10_000,
       resolveBin: async bin => (['codex', 'claude'].includes(bin) ? `/usr/local/bin/${bin}` : null),
       claudeRunner: async ({ onEvent }) => {
-        await onEvent({ type: 'result', usage: { input_tokens: 4, cache_read_input_tokens: 10, cache_creation_input_tokens: 3, output_tokens: 2 } });
+        await onEvent({ type: 'result', duration_api_ms: 0, usage: { input_tokens: 4, cache_read_input_tokens: 10, cache_creation_input_tokens: 3, output_tokens: 2 } });
       },
       inspectAgent: async id => ({
         id,
@@ -269,6 +269,12 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
+    // No turn/started event or provider measurement in this Codex fixture.
+    const cloud = await fetch(`${origin}/cloud-api/super-agent/chats/${createdChat.id}`);
+    assert.equal(cloud.status, 200);
+    const snapshot = (await cloud.json() as any).conversation;
+    assert.ok(!Object.hasOwn(snapshot, 'modelDurationMs'));
+    assert.deepEqual(snapshot.turnUsageDeltas['1'], finalChat.lastTurnUsage);
     assert.deepEqual(finalChat.threadUsage, finalChat.lastTurnUsage);
     assert.deepEqual(finalChat.lastTurnUsage, { inputTokens: 32, cachedInputTokens: 0, cacheWriteInputTokens: 8 });
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'commentary' && m.text.includes('Opening bridge preview...')));
@@ -291,6 +297,8 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
       chat => chat.state === 'idle' || chat.state === 'failed',
     );
     assert.equal(completed.state, 'idle');
+    const measured = await fetch(`${origin}/cloud-api/super-agent/chats/${conversation.id}`);
+    assert.equal((await measured.json() as any).conversation.modelDurationMs, 0);
     assert.deepEqual(completed.lastTurnUsage, { inputTokens: 17, cachedInputTokens: 10, cacheWriteInputTokens: 3, outputTokens: 2, totalTokens: 19 });
 
     // Revoking token disconnects and rejects subsequent bridge auth
@@ -395,7 +403,7 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
         ]) {
           res.write(`event: usage.update\ndata: ${JSON.stringify({ type: 'usage.update', usage })}\n\n`);
         }
-        res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed' })}\n\n`);
+        res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed', modelDurationMs: 27 })}\n\n`);
         res.end();
       });
       return;
@@ -477,6 +485,14 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     const expected = { inputTokens: 90, cachedInputTokens: 50, cacheWriteInputTokens: 0, outputTokens: 6, totalTokens: 96 };
     assert.deepEqual(finalChat.lastTurnUsage, expected);
     assert.deepEqual(finalChat.turnUsageDeltas['1'], expected);
+    const cloud = await fetch(`${origin}/cloud-api/super-agent/chats/${chat.id}`);
+    assert.equal(cloud.status, 200);
+    const conversation = (await cloud.json() as any).conversation;
+    assert.equal(conversation.modelDurationMs, 27);
+    assert.ok(conversation.prepareDurationMs >= 0);
+    assert.ok(!Object.hasOwn(conversation, 'queueDurationMs'));
+    assert.deepEqual(conversation.lastTurnUsage, expected);
+    assert.deepEqual(conversation.turnUsageDeltas['1'], expected);
     const events = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}/events`);
     const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
     try {
@@ -487,6 +503,7 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
         frame += value;
       }
       const snapshot = JSON.parse(frame.split('\n')[1].slice('data: '.length));
+      assert.equal(snapshot.modelDurationMs, 27);
       assert.deepEqual(snapshot.lastTurnUsage, expected);
       assert.deepEqual(snapshot.turnUsageDeltas['1'], expected);
     } finally {

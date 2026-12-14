@@ -3119,7 +3119,7 @@ test('SuperAgentConversations steers active turns while preserving threadId and 
       }
       if (prompt.startsWith('Steer prompt')) {
         await onEvent({ type: 'assistant', message: { id: 'a-steer', content: [{ type: 'text', text: 'Steered output' }] } });
-        await onEvent({ type: 'result', subtype: 'success', result: 'Steered output' });
+        await onEvent({ type: 'result', subtype: 'success', result: 'Steered output', duration_api_ms: 12 });
         return;
       }
       if (prompt.startsWith('Queued after steer')) {
@@ -3150,6 +3150,8 @@ test('SuperAgentConversations steers active turns while preserving threadId and 
     assert.deepEqual(seenThreads, [undefined, 'claude-thread-steer', 'claude-thread-steer']);
     return chatState;
   }, { timeout: 10_000 });
+  assert.ok(finalChat.queueDurationMs! >= 0);
+  assert.equal(finalChat.modelDurationMs, undefined);
   assert.ok(finalChat.messages.some(m => m.role === 'user' && m.text === 'Steer prompt'));
   assert.ok(finalChat.messages.some(m => m.role === 'user' && m.text === 'Queued after steer'));
 }));
