@@ -88,6 +88,7 @@ import {
 import {
   AssetLibraryService,
   isHardenedPublicIp,
+  lockChatOutputs,
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
 import {
@@ -3866,20 +3867,21 @@ export async function handleShelfIndexJob(
       }
     }
 
-    // Probing can outlast a later turn's save. A queued older image must not replace the
-    // current file, including when the path has reverted to an already indexed etag.
-    if (payload.source === 'generated') {
-      if (!deps.shelf) throw new Error('Generated output indexing requires Shelf');
-      const current = await deps.shelf.stat({ projectId: payload.projectId, path: payload.path });
-      if (current?.etag !== payload.etag) return { status: 'skipped', reason: 'superseded' };
-    }
     const filename = path.posix.basename(payload.path);
     const name = (filename.replace(/\.[^.]+$/, '') || filename).slice(0, 200);
     const assetId = latest?.assetId ?? deterministicUuid(`shelf-asset:${payload.workspaceId}:${payload.projectId}:${payload.path}`);
     // Keyed by the revision too: a file reverted to content indexed earlier becomes a new current version.
     const versionId = deterministicUuid(`shelf-version:${payload.workspaceId}:${payload.projectId}:${payload.path}:${payload.etag}:${payload.revision}`);
     const now = new Date();
-    const inserted = await deps.db.transaction(async (tx) => {
+    const skipped = await deps.db.transaction(async (tx) => {
+      if (payload.source === 'generated') {
+        if (!deps.shelf) throw new Error('Generated output indexing requires Shelf');
+        // The scan and this final metadata check must agree on the order of commits.
+        // Keep downloads, probes and thumbnails outside the lock.
+        await lockChatOutputs(tx, payload.workspaceId, payload.projectId);
+        const current = await deps.shelf.stat({ projectId: payload.projectId, path: payload.path });
+        if (current?.etag !== payload.etag) return 'superseded' as const;
+      }
       const [existingAsset] = await tx
         .select({ id: assets.id })
         .from(assets)
@@ -3888,9 +3890,8 @@ export async function handleShelfIndexJob(
         .limit(1);
       // A delete committed while this job read, probed and thumbnailed the file (it locks the same asset row and
       // records its tombstone in the same transaction), so check again before inserting.
-      if (await deletedByUser(tx)) return false;
-      // Keep network reads outside the transaction. If a concurrent writer won the lock after
-      // the Shelf check, retry from a fresh snapshot instead of promoting a stale version.
+      if (await deletedByUser(tx)) return 'deleted' as const;
+      // A different job may have committed during probing. Retry with its new parent version.
       if (payload.source === 'generated' && existingAsset && (await latestAtPath(tx))?.id !== latest?.id) {
         throw new Error('Conversation output changed while indexing');
       }
@@ -3934,9 +3935,9 @@ export async function handleShelfIndexJob(
         .update(assets)
         .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, payload.workspaceId)));
-      return true;
+      return null;
     });
-    if (!inserted) return { status: 'skipped', reason: 'deleted' };
+    if (skipped) return { status: 'skipped', reason: skipped };
     return { status: 'indexed', assetId, versionId };
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});

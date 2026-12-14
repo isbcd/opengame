@@ -4245,8 +4245,9 @@ describe('worker-media: cancelled conversation outputs (OPEND-6857)', () => {
     assert.deepEqual(queued, [{ name: 'index_chat_outputs', data: payload }]);
     const job = validateMediaIngestPayload('index_chat_outputs', queued.shift()!.data);
     let lists = 0;
+    const trace: string[] = [];
     const attempt = (locked: boolean, known: unknown[] = []) => processMediaIngestJob({
-      db: createFakeDb({ selectQueue: [known] }), storage, queues, workerId: randomUUID(),
+      db: createFakeDb({ selectQueue: [known], trace }), storage, queues, workerId: randomUUID(),
       eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER,
       shelf: {
         getLockState: async () => ({ locked }),
@@ -4265,6 +4266,7 @@ describe('worker-media: cancelled conversation outputs (OPEND-6857)', () => {
     assert.deepEqual(queued, []);
     await attempt(false);
     await attempt(false, [{ ...image, createdAt: new Date() }]);
+    assert.equal(trace.filter(event => event === 'db:execute').length, 2, 'both scans acquire the output project lock before deduplication');
     assert.deepEqual(queued, [{ name: 'shelf_index', data: { ...payload, revision: 'saved', source: 'generated', ...image } }]);
   });
 });
@@ -4337,7 +4339,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     }
   });
 
-  it('rechecks generated media on retry if another version won the write lock after the Shelf check', async () => {
+  it('rechecks generated media on retry if another version won the write lock during probing', async () => {
     await assert.rejects(run([
       [{ id: 'v1', assetId: 'a1', shelfEtag: 'old' }], [], [{ id: 'a1' }], [], [{ id: 'v2', assetId: 'a1' }],
     ], { generated: true }), /changed while indexing/);

@@ -821,11 +821,14 @@ test('pilot turn: a Stop during send acceptance wins over an unreachable follow 
 
 test('pilot turn: after a stop request the turn ends as cancelled on Pilot\'s answer', async () => {
   const { chat, pilot, deps } = turnSetup();
+  let queuedWhileResumable = false;
+  deps.onCancelled = async () => { queuedWhileResumable = chat.remote?.activeInput?.requestId === sendId; };
   const pending = runPilotTurn({ chat }, input, deps);
   await settle();
   chat.remote!.activeInput!.stopRequested = true;
   await pilot.cancel('s-1').execute();
   assert.deepEqual(await pending, { state: 'cancelled' });
+  assert.equal(queuedWhileResumable, true, 'handoff precedes removal of the recoverable input');
   assert.equal(chat.remote?.activeInput, undefined);
 });
 

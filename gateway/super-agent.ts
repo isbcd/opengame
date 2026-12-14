@@ -409,6 +409,8 @@ interface ActiveSuperAgentChat {
   pilotRequestId?: string;
   /** Set once Stop has asked Pilot to cancel the input; keeps what Stop was called with for the turn's end. */
   pilotStop?: { promise: Promise<SuperAgentChat>; error?: string | Error; options?: StopOptions };
+  /** The confirmed cancellation and the local Stop timeout can race to hand off the same project. */
+  cancelledOutputs?: Promise<void>;
   rpc?: AssetAgentRpc;
   abortController?: AbortController;
   chat: SuperAgentChat;
@@ -8122,6 +8124,7 @@ export class SuperAgentConversations {
       signal: active.abortController!.signal,
       onEvent: this.runEventHandler(active, runtime).handle,
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
+      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
@@ -8145,7 +8148,8 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
-    // The library listing of the conversation outputs comes after the turn's end, so a Stop is not held up by it.
+    // Cancellation can already have queued the project before clearing the input. The worker
+    // waits for the save independently of Stop, including when the local deadline wins.
     if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
       if (active.pilotDelivery) active.pilotDelivery.committed = outcome.revisions;
@@ -8181,18 +8185,22 @@ export class SuperAgentConversations {
     const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
     if (outcome.state === 'idle' && !committed) return;
     // A turn that did not complete lists the project only when the Agent could write it.
-    const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
+    const writable = active.chat.remote?.session?.mounts?.some(mount =>
+      mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
     if (outcome.state !== 'idle' && !writable) return;
     // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
     // yields "stopped", but has no pending cancel and must not start watching the project.
     const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
     try {
       if (cancelled) {
-        if (!active.deleted) await library.queueCancelledOutputs(projectId);
+        if (active.deleted) return;
+        active.cancelledOutputs ??= library.queueCancelledOutputs(projectId);
+        await active.cancelledOutputs;
       } else {
         await indexChatOutputs(shelf, projectId, library.index, committed);
       }
     } catch (error) {
+      if (cancelled) active.cancelledOutputs = undefined;
       console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
     }
   }
@@ -8231,6 +8239,11 @@ export class SuperAgentConversations {
       } finally {
         clearTimeout(timer);
         deadline.abort();
+      }
+      // The queue may be reconnecting. Keep the handoff alive without indefinitely
+      // extending Stop, and recheck ownership after the await.
+      if (this.active.get(id) === active && !active.stopped) {
+        await Promise.race([this.indexPilotOutputs(active, { state: 'cancelled' }), delay(1_000, undefined, { ref: false })]);
       }
       if (this.active.get(id) === active && !active.stopped) {
         return this.stop(id, error, 'cancelled', { ...options, pilotAnswered: true });

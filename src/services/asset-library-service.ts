@@ -18,7 +18,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
-import type { Database } from '../db/client.ts';
+import type { Database, DbTransaction } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   assets,
@@ -567,6 +567,13 @@ function toLibraryAssetDto(
   };
 }
 
+
+/** Serialize generated-file commits with the scan that skips already indexed content.
+ * Otherwise a scan can skip a reverted file while an older job is about to replace it. */
+export async function lockChatOutputs(tx: DbTransaction, workspaceId: string, projectId: string): Promise<void> {
+  const key = `chat-outputs:${workspaceId}:${projectId}`;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+}
 
 export class AssetLibraryService {
   private readonly db: Database;
@@ -2508,7 +2515,7 @@ export class AssetLibraryService {
   }): Promise<{ queued: number }> {
     const media = input.files.filter((file) => INDEXABLE_MEDIA.test(file.path) && file.size > 0 && file.size <= MAX_ASSET_BYTES);
     if (media.length === 0) return { queued: 0 };
-    const known = await this.db
+    const readKnown = (executor: Pick<Database, 'select'>) => executor
       .select({ path: assetVersions.shelfPath, etag: assetVersions.shelfEtag, createdAt: assetVersions.createdAt })
       .from(assetVersions)
       .where(
@@ -2518,6 +2525,12 @@ export class AssetLibraryService {
           inArray(assetVersions.shelfPath, media.map((file) => file.path)),
         ),
       );
+    const known = input.source === 'generated'
+      ? await this.db.transaction(async tx => {
+          await lockChatOutputs(tx, input.workspaceId, input.projectId);
+          return readKnown(tx);
+        })
+      : await readKnown(this.db);
     // Compare with each path's latest version only, as the job does: a file reverted to content indexed earlier
     // is a change and becomes the current version again.
     const latest = new Map<string, { etag: string | null; createdAt: Date }>();
