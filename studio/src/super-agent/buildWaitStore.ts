@@ -2,7 +2,7 @@
 // "your game is ready" notice survives route changes, reloads and closed tabs.
 import { useSyncExternalStore } from 'react';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
-import { readStorage, subscribeStorage, writeStorage } from '../gameHostBoundary/storage';
+import { readStorage, storageLifetime, subscribeStorage, writeStorage } from '../gameHostBoundary/storage';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -25,6 +25,18 @@ export interface BuildWaitRecord {
 
 const STORAGE_KEY = 'opengame.build-wait.v1';
 function storageKey(): string | null {
+  let lifetime: AbortSignal | undefined;
+  try { lifetime = storageLifetime(); } catch {
+    // fail-open: Ignore late build notifications after the mount has been released.
+    return null;
+  }
+  if (activeLifetime !== lifetime) {
+    activeLifetime = lifetime;
+    memoryOnly = false;
+    memoryKey = null;
+    cachedRaw = undefined;
+    cachedRecord = null;
+  }
   if (!getCachedCloudDisklessMode()) return STORAGE_KEY;
   const owner = getPrivateSwrIdentity();
   return owner ? `${STORAGE_KEY}:${owner}` : null;
@@ -37,6 +49,7 @@ let cachedRecord: BuildWaitRecord | null = null;
 /** Used instead of localStorage once a write to it failed (private mode, full quota). */
 let memoryOnly = false;
 let memoryKey: string | null = null;
+let activeLifetime: AbortSignal | undefined;
 
 function parse(raw: string | null): BuildWaitRecord | null {
   if (!raw) return null;

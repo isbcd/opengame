@@ -66,7 +66,6 @@ test("publish and game clicks use a single protocol through the mounted graph", 
     assert.equal(calls[0].method, "track");
     assert.equal(calls[0].event, protocol === "legacy" ? "ui_click" : "element_clicked");
     assert.equal(calls[0].properties.area, "game_publish");
-    assert.equal(calls[0].properties.studio_id, "game");
     assert.equal(calls[0].properties[protocol === "legacy" ? "publish_platform" : "option_value"], "itch");
     assert.ok(!("product" in calls[0].properties));
     api.reportGameClick("game_leaderboard", "play_game", {
@@ -74,7 +73,15 @@ test("publish and game clicks use a single protocol through the mounted graph", 
     });
     assert.equal(calls.length, 2);
     assert.equal(calls[1].properties.area, "game_leaderboard");
-    assert.equal(calls[1].properties.studio_id, "game");
+    for (const { properties } of calls) {
+      if (protocol === "legacy") {
+        assert.equal(properties.studio_id, "game");
+      } else {
+        assert.equal(properties.studio, "game");
+        assert.equal(properties.work_type, "game");
+        assert.ok(!("studio_id" in properties));
+      }
+    }
     assert.equal(calls[1].properties.element, "play");
     assert.doesNotMatch(JSON.stringify(calls), /private title|example\.test/);
     api.reportGameCreate("brief", { error: "rejected" }, {});

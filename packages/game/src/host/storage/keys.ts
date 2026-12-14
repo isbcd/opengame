@@ -1,4 +1,5 @@
 import { isStorageKey } from "@opendesignai/contracts";
+import { sha256Bytes } from "../../../../../tracking/v2/sha256.ts";
 import type { Area, GameHost } from "../types.ts";
 import manifest from "./manifest.json" with { type: "json" };
 
@@ -47,10 +48,9 @@ export function targetKey(area: Area, name: string): string {
 }
 
 // Long IDs and the viewer-choice epoch separator cannot be used in storage@1 keys.
-export async function bridgeKey(key: string) {
+export function bridgeKey(key: string) {
   if (isStorageKey(key)) return key;
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  return "encoded." + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "encoded." + Array.from(sha256Bytes(key), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function initialKeys(area: Area, account: GameHost["account"]) {

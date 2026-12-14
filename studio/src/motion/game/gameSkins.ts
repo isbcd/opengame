@@ -385,6 +385,7 @@ export const useRemixState = () => useSyncExternalStore(subscribe, refreshScope,
 export const getRemixState = refreshScope;
 
 export function setSkinSelection(templateId: string, selection: GameSkinSelection) {
+  refreshScope();
   setState({ ...state, selections: { ...state.selections, [templateId]: selection } });
 }
 /** Signals the active `GameRemixHost` to ensure the 1-click reskin panel is open for `gameId`. */
@@ -393,12 +394,14 @@ export function requestRemixPanelOpen(gameId: string, publicationId?: string) {
   emit();
 }
 export function setPendingMakeMine(templateId: string | null, firstPrompt?: string) {
+  refreshScope();
   const pendingFirstPrompt = templateId ? firstPrompt ?? null : null;
   if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt) {
     setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt });
   }
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {
+  refreshScope();
   const existing = state.heroLibrary[templateId] ?? [];
   if (existing.some(item => item.src === src)) return;
   // Newest first, and only a handful: uploads are data URLs kept in browser storage.
@@ -409,6 +412,7 @@ export function addHeroToLibrary(templateId: string, src: string, kind: 'upload'
  * store it: the theme then plays in this visit only, and a copy made with it falls back to the original after a reload.
  */
 export function saveAiTheme(theme: AiTheme): boolean {
+  refreshScope();
   const latest = withStoredThemes();
   const inUse = new Set([...Object.values(state.copies).map(copy => copy.skinId), ...Object.values(state.selections).map(pick => pick.skinId), theme.id]);
   const others = aiThemesFor(theme.templateId, latest).filter(item => item.id !== theme.id);
@@ -421,15 +425,18 @@ export function saveAiTheme(theme: AiTheme): boolean {
 }
 /** Replaces a theme's stand-in thumbnail with a frame the game took while playing it; a frame already taken stays. */
 export function setAiThemeThumb(themeId: string, thumb: string) {
+  refreshScope();
   const theme = state.aiThemes[themeId];
   if (!theme || theme.thumbFrom === 'game') return;
   setState({ ...state, aiThemes: { ...withStoredThemes(), [themeId]: { ...theme, thumb, thumbFrom: 'game' } } });
 }
 /** Remembers which look, numbers and hero a copy was made with, until the service stores them. */
 export function recordGameCopy(copyId: string, record: Omit<GameCopyRecord, 'createdAt'>) {
+  refreshScope();
   setState({ ...state, copies: { ...state.copies, [copyId]: { ...record, createdAt: Date.now() } } });
 }
 export function updateGameCopy(copyId: string, selection: GameSkinSelection) {
+  refreshScope();
   const existing = state.copies[copyId];
   if (!existing) return;
   const agentHero = existing.agentHero && existing.skinId === selection.skinId && !selection.hero;
@@ -439,15 +446,18 @@ export function updateGameCopy(copyId: string, selection: GameSkinSelection) {
   setState({ ...state, aiThemes, copies: { ...state.copies, [copyId]: { templateId: existing.templateId, createdAt: existing.createdAt, ...(existing.images && existing.skinId === selection.skinId ? { images: existing.images } : {}), ...selection, ...(agentHero ? { agentHero } : {}) } } });
 }
 export function startAgentEdit(copyId: string, edit: Pick<GameAgentEdit, 'prompt' | 'kind'>) {
+  refreshScope();
   setState({ ...state, agentEdits: { ...state.agentEdits, [copyId]: { ...edit, startedAt: Date.now() } } });
 }
 /** The conversation that holds this hand-off's request claims it, so another one showing the copy leaves it alone. */
 export function claimAgentEdit(copyId: string, chatId: string) {
+  refreshScope();
   const edit = state.agentEdits[copyId];
   if (!edit || edit.finishedAt || edit.chatId) return;
   setState({ ...state, agentEdits: { ...state.agentEdits, [copyId]: { ...edit, chatId } } });
 }
 export function finishAgentEdit(copyId: string) {
+  refreshScope();
   const edit = state.agentEdits[copyId];
   if (!edit || edit.finishedAt) return;
   // The Agent redrew the hero inside the copy's own files: the picture picked earlier must not cover it.
@@ -459,6 +469,7 @@ export function finishAgentEdit(copyId: string) {
 }
 
 export function clearAgentEdit(copyId: string) {
+  refreshScope();
   if (!state.agentEdits[copyId]) return;
   const { [copyId]: _removed, ...rest } = state.agentEdits;
   setState({ ...state, agentEdits: rest });
@@ -466,6 +477,7 @@ export function clearAgentEdit(copyId: string) {
 
 /** The same selection payload creates a new copy and saves later edits. */
 export function buildRemixCustomization(template: GameSkinTemplate, selection: GameSkinSelection, options?: { copyId?: string; agentHero?: boolean }): GameCustomization {
+  refreshScope();
   const look = lookFor(template, selection.skinId, state.aiThemes, options?.copyId);
   const ai = look.ai;
   const params = changedParams(template, selection);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { hostErr, hostOk, isStorageKey, validateManifest } from "@opendesignai/contracts";
@@ -71,6 +72,7 @@ test("the manifest fragment excludes Motion claims and keeps areas and wildcard 
   const long = targetKey("session", "motion.super-agent.viewer-choice.cloud:a:team|7." + "x".repeat(120));
   assert.ok(isStorageKey(await bridgeKey(long)));
   assert.notEqual(await bridgeKey(long), await bridgeKey(long + "1"));
+  assert.equal(bridgeKey(long), "encoded." + createHash("sha256").update(long).digest("hex"));
 });
 
 test("Super Agent preferences merge only validated Game fields and survive remounts", async t => {
@@ -84,6 +86,7 @@ test("Super Agent preferences merge only validated Game fields and survive remou
   writeStudioUiPreferences({ superAgentAutoMultimodalGeneration: false, dockLayout: {} });
   await first.storage.flush();
   first.close();
+  assert.doesNotThrow(() => writeStudioUiPreferences({ superAgentPermissionMode: "auto" }));
   await f.mount();
   const expected = {
     superAgentFollowUpBehavior: "steer", superAgentPermissionMode: "on-request", superAgentAutoMultimodalGeneration: false,
@@ -148,6 +151,11 @@ test("ordered writes report quota failures and ignore late reads after edits and
   storage.write("local", audio, "memory");
   await assert.rejects(storage.flush(), e => e.errors[0].cause === "QUOTA_EXCEEDED");
   assert.equal(storage.read("local", audio), "memory");
+  await storage.flush();
+  f.data.set("local:feed.audio.v1", "external");
+  f.events.dispatchEvent(new Event("focus"));
+  await setImmediate();
+  assert.equal(storage.read("local", audio), "external");
   f.sdk.storage.set = original;
   storage.write("local", audio, "saved");
   await storage.flush();
@@ -259,4 +267,40 @@ test("failed initialization releases account subscriptions", async t => {
   f.sdk.storage.get = async () => hostErr("UNSUPPORTED", "no storage");
   await assert.rejects(f.mount(), /UNSUPPORTED/);
   assert.equal(f.listeners.size, 0);
+});
+
+test("the three-argument storage factory also works outside a browser", async t => {
+  const f = fixture(t);
+  const controller = new AbortController();
+  const storage = await createGameStorage(f.sdk, {
+    owner: () => '["a","team"]', diskless: () => true, subscribe: () => () => {},
+  }, controller.signal);
+  assert.ok(f.calls.some(([, , key]) => key === "agent.index.v1:a:team"));
+  storage.write("session", seed, "node");
+  await storage.flush();
+  controller.abort();
+});
+
+test("unmount and remount invalidate retained previews even when another listener fails", async t => {
+  const f = fixture(t);
+  const first = await f.mount();
+  const previewUrls = new Map([["demo", "private-preview"]]);
+  const logger = t.mock.method(console, "error", () => {});
+  const unsubscribe = cache.subscribePrivateCacheInvalidation(() => { throw new Error("broken listener"); });
+  const clean = cache.subscribePrivateCacheInvalidation(() => previewUrls.clear());
+  t.after(unsubscribe);
+  t.after(clean);
+  const epoch = cache.getPrivateCacheEpoch();
+  first.close();
+  assert.equal(previewUrls.size, 0);
+  assert.ok(cache.getPrivateCacheEpoch() > epoch);
+  f.switchTo('["b","team"]');
+  previewUrls.set("demo", "late-preview");
+  const second = await f.mount();
+  assert.equal(previewUrls.size, 0);
+  assert.equal(cache.getPrivateSwrIdentity(), "b:team");
+  assert.equal(logger.mock.callCount(), 2);
+  unsubscribe();
+  clean();
+  second.close();
 });

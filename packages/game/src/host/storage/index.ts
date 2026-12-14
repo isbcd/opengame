@@ -1,6 +1,6 @@
 import type { ShellSdk } from "@opendesignai/shell-sdk";
 import type { Area, Change, GameHost } from "../types.ts";
-import { bridgeKey, initialKeys, targetKey } from "./keys.ts";
+import { bridgeKey, initialKeys, storageOwner, targetKey } from "./keys.ts";
 import { installCache } from "./swrCache.ts";
 
 export { gameStorageConfig } from "./keys.ts";
@@ -35,20 +35,20 @@ type Storage = GameHost["storage"] & {
 
 export async function createGameStorage(
   { storage }: Pick<ShellSdk, "storage">, account: GameHost["account"], signal: AbortSignal,
-  focusTarget: EventTarget = window,
+  focusTarget: EventTarget | undefined = typeof window === "undefined" ? undefined : window,
 ): Promise<Storage> {
   signal.throwIfAborted();
   const listeners = { local: new Set<Listener>(), session: new Set<Listener>() };
   const values = { local: new Map<string, string>(), session: new Map<string, string>() };
   const knownReactions = new Set<string>();
   const pending = new Map<string, { generation: number; done: Promise<void> }>();
-  const failures = new Map<string, Error>();
+  let failures = new Map<string, Error>();
   const versions = new Map<string, number>();
   let generation = 0;
   let owner = account.owner();
   let initializing = true;
 
-  const indexKey = () => "agent.index.v1:" + (account.owner() ?? "guest");
+  const indexKey = () => "agent.index.v1:" + (storageOwner(account) ?? "guest");
   const reactionIndex = "feed.reactions.index.v1";
 
   function emit(area: Area, key: string | null) {
@@ -66,7 +66,7 @@ export async function createGameStorage(
     versions.set(id, revision);
     // The previous owner's optimistic value has already been discarded. Read after its write settles.
     if (write) await write.done;
-    const key = await bridgeKey(target);
+    const key = bridgeKey(target);
     if (signal.aborted || started !== generation || revision !== versions.get(id)) return;
     const result = await storage.get({ area, key });
     if (signal.aborted || generation !== started || revision !== versions.get(id)) return;
@@ -108,7 +108,7 @@ export async function createGameStorage(
     const started = generation;
     versions.set(id, (versions.get(id) ?? 0) + 1);
     const task = (pending.get(id)?.done ?? Promise.resolve()).then(async () => {
-      const key = await bridgeKey(target);
+      const key = bridgeKey(target);
       if (signal.aborted || started !== generation) throw new Error("Game storage scope expired");
       const result = value === null ? await storage.remove({ area, key }) : await storage.set({ area, key, value });
       if (!result.ok) throw new Error("Game storage write failed", { cause: result.error.code });
@@ -142,7 +142,7 @@ export async function createGameStorage(
     if (owner === account.owner()) return;
     owner = account.owner();
     generation++;
-    failures.clear();
+    failures = new Map();
     versions.clear();
     for (const area of areas) {
       values[area].clear();
@@ -152,7 +152,7 @@ export async function createGameStorage(
   });
   const dispose = () => {
     off();
-    focusTarget.removeEventListener("focus", reload);
+    focusTarget?.removeEventListener("focus", reload);
     knownReactions.clear();
     for (const area of areas) {
       listeners[area].clear();
@@ -175,7 +175,7 @@ export async function createGameStorage(
     throw error;
   }
   installCache(account, signal);
-  focusTarget.addEventListener("focus", reload);
+  focusTarget?.addEventListener("focus", reload);
   return {
     hydrate, write,
     generation: () => generation,
@@ -193,10 +193,15 @@ export async function createGameStorage(
     },
     async flush() {
       const started = generation;
+      const batch = failures;
       while (pending.size) await Promise.all(Array.from(pending.values(), write => write.done));
       signal.throwIfAborted();
       if (started !== generation) throw new Error("Game storage scope expired");
-      if (failures.size) throw new AggregateError([...failures.values()], "Game storage writes failed");
+      if (batch.size) {
+        // Concurrent flushes share a receipt. A later flush starts a new batch.
+        if (failures === batch) failures = new Map();
+        throw new AggregateError([...batch.values()], "Game storage writes failed");
+      }
     },
   };
 }

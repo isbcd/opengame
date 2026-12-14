@@ -45,7 +45,7 @@ function cleanField(rule: V2FieldSpec, value: unknown) {
 function record(event: Event, props: object, context?: Context) {
   const active = activeTracking();
   if (active?.protocol !== "v2") return "disabled";
-  const fields: Record<string, string | boolean | number> = { studio_id: "game", studio: "game", work_type: "game" };
+  const fields: Record<string, string | boolean | number> = { studio: "game", work_type: "game" };
   for (const [key, rule] of Object.entries(V2_EVENT_SPECS[event].fields)) {
     const value = cleanField(rule, (props as Record<string, unknown>)[key]);
     if (value !== undefined) fields[key] = value;

@@ -26,6 +26,10 @@ export function readStudioUiPreferences(): Preferences {
 }
 
 export function writeStudioUiPreferences(patch: Preferences) {
-  const next = { ...readStudioUiPreferences(), ...preferences(patch) };
-  getGameHost().storage.write("local", key, JSON.stringify(next));
+  try {
+    const next = { ...readStudioUiPreferences(), ...preferences(patch) };
+    getGameHost().storage.write("local", key, JSON.stringify(next));
+  } catch {
+    // fail-open: A preferences request can settle after the workspace closes.
+  }
 }

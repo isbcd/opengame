@@ -9,23 +9,31 @@ const caches = new WeakMap<GameHost["account"], Record<Scope, Cache>>();
 const listeners = new Set<() => void>();
 let epoch = 0;
 
+function notifyInvalidation() {
+  epoch++;
+  const snapshot = Array.from(listeners);
+  for (const listener of snapshot) {
+    try { listener(); }
+    catch (error) { console.error("Game cache invalidation listener failed", error); }
+  }
+}
+
 export function installCache(account: GameHost["account"], signal: AbortSignal) {
   const cache = { public: new Map(), private: new Map() };
   caches.set(account, cache);
-  epoch++;
+  notifyInvalidation();
   let owner = account.owner();
   const invalidate = () => {
     if (owner === account.owner()) return;
     owner = account.owner();
     cache.private.clear();
-    epoch++;
-    for (const notify of listeners) notify();
+    notifyInvalidation();
   };
   const off = account.subscribe(invalidate);
   signal.addEventListener("abort", () => {
     off();
     caches.delete(account);
-    epoch++;
+    notifyInvalidation();
   }, { once: true });
 }
 
