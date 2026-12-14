@@ -28,7 +28,7 @@
 /CLAUDE.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /.agents/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /.codex/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.codex/rules/od-harness.rules @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.codex/rules/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /.claude/settings.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /.agents/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
 /.agents/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao

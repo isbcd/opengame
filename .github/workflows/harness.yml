@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: harness-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   harness-gates:
     runs-on: ubuntu-24.04
@@ -42,7 +46,7 @@ jobs:
           JS
           (cd "$gate_dir" && npm ci --ignore-scripts --no-audit --no-fund)
           mv "$gate_dir/node_modules" node_modules
-      - name: Verify against the pull request base
-        env:
-          HARNESS_BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: npm run verify -- --ci --base "$HARNESS_BASE_REF"
+      - name: Verify against the first parent of the checked-out merge
+        run: |
+          base=$(git rev-parse HEAD^1)
+          npm run verify -- --ci --base "$base"
