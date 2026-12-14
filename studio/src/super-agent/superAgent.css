@@ -14297,8 +14297,13 @@
   transform-origin: bottom center;
 }
 
+.om-sa-mention-menu[data-flyout] {
+  width: min(25rem, var(--available-width));
+  transform-origin: var(--transform-origin);
+}
+
 .om-sa-mention-menu[data-source='attachments'] {
-  width: min(17rem, var(--available-width, calc(100vw - 24px)), calc(100vw - 24px));
+  width: min(14rem, var(--available-width, calc(100vw - 24px)), calc(100vw - 24px));
 }
 
 .om-sa-mention-menu[data-source='attachments'] .om-sa-mention-list {

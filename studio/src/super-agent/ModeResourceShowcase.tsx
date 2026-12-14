@@ -2568,7 +2568,7 @@ export function ModeResourceShowcase({
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && (
+        {mode.id !== 'game' && mode.id !== 'motion' && (
           <nav className="om-workspace-breadcrumb om-breadcrumb om-sa-mode-breadcrumb" aria-label={t('Breadcrumb')}>
             <Button type="button" variant="plain" className="om-text-link" data-quiet onClick={onClose}>{t('New task')}</Button>
             <RemixIcon name="arrow-right-s-line" size={14} aria-hidden="true" />

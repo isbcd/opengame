@@ -180,6 +180,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const superAgentEmbed = getSuperAgentMotionEmbedConfig(routerLocation.search);
   const showProjectNavigation = !hostChrome || Boolean(superAgentEmbed);
   const templatesPage = libraryRequested && !hostChrome;
+  const creationLanding = !templatesPage && !settings && (
+    (page.superAgent && !page.superAgentChat) || (page.specialty?.id === 'game' && !skillsOpen)
+  );
   // Resource pages cover the editor without unmounting it.
   const pageOpen = isWorkspacePageOpen(page, templatesPage);
   const editorRoute = !settings && !pageOpen;
@@ -1482,7 +1485,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         selectAssetRoute={selectAssetRoute}
       />
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
-      {!cloudWeb && !hostChrome && <SourceUpdateNotice anchor={sourceUpdateAnchor} onNotify={appNavProps.onNotify} />}
+      {!cloudWeb && !hostChrome && (
+        <SourceUpdateNotice
+          anchor={sourceUpdateAnchor}
+          hidden={creationLanding}
+          onNotify={appNavProps.onNotify}
+        />
+      )}
               </div>
             </div>
           </div>

@@ -2455,7 +2455,25 @@ it('reopens the desktop sidebar to reach pricing from a collapsed Agent conversa
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
 });
 
-it('opens workspace search separately from Game Studio attachment actions', async () => {
+it('opens Game Studio workspace search beside the attachment actions with the keyboard', async () => {
+  history.replaceState(null, '', '/studios/game');
+  await mount();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.click());
+  const list = document.querySelector<HTMLElement>('.om-sa-mention-list')!;
+  const press = async (target: HTMLElement, key: string) => {
+    await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+  };
+  await press(list, 'ArrowUp');
+  await press(list, 'ArrowRight');
+  expect(list.querySelectorAll('[role="option"]')).toHaveLength(3);
+  const input = document.querySelector<HTMLInputElement>('.om-sa-mention-menu[data-flyout] input')!;
+  expect(input).not.toBeNull();
+  await press(input, 'Escape');
+  expect(document.querySelector('.om-sa-mention-menu[data-flyout]')).toBeNull();
+  expect(document.activeElement).toBe(list);
+});
+
+it('opens workspace search in place when neither side of the Game Studio menu fits', async () => {
   history.replaceState(null, '', '/studios/game');
   await mount();
   const composer = container.querySelector('.om-sa-stream[data-mode="game"] .om-sa-composer')!;
@@ -2466,6 +2484,7 @@ it('opens workspace search separately from Game Studio attachment actions', asyn
   await act(async () => plus.click());
   expect(optionLabels()).toEqual(['Upload files…', 'Attach folder…', 'Select from workspace']);
   expect(menu()!.querySelector('input')).toBeNull();
+  vi.spyOn(menu()!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, window.innerWidth - 20, 120));
   await act(async () => menu()!.querySelectorAll<HTMLButtonElement>('[role="option"]')[2]!.click());
   expect(menu()!.querySelector('input[aria-label="Search context to mention"]')).not.toBeNull();
   expect(menu()!.querySelector('[data-entry-type="command"]')).toBeNull();
@@ -2581,9 +2600,41 @@ it('returns home from a local audio mode without adding a history entry', async 
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
+it('returns from a refreshed Motion landing through the sidebar without a breadcrumb', async () => {
+  history.replaceState(null, '', '/agent?mode=motion');
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  await mount();
+  expect(creationBreadcrumb()).toBeNull();
+  await mount(1);
+  expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
+  await click('Open sidebar');
+  await click('New task');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+});
+
+it('keeps the update check running without showing the notice on creation landings', async () => {
+  const baseFetcher = fetcher.getMockImplementation()!;
+  const statusUrl = '/motion-api/update/status?automatic=1';
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => input === statusUrl
+    ? Response.json({ restartRequired: true, currentCommit: 'abc1234' })
+    : baseFetcher(input, init));
+  history.replaceState(null, '', '/agent?mode=motion');
+  await mount();
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('New task');
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('Game Studio');
+  expect(location.pathname).toBe('/studios/game');
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('Library');
+  expect(container.querySelector('.om-header-update-notice')?.textContent).toContain('Restart to apply');
+  expect(fetcher.mock.calls.filter(([input]) => input === statusUrl)).toHaveLength(1);
+});
+
 it.each([
   ['image', 'Image design'],
-  ['motion', 'Motion Video'],
   ['audio', 'Create audio'],
   ['media', 'Cinema Video'],
   ['deck', 'Slide deck'],
@@ -2624,16 +2675,16 @@ it('returns home from Image design selected inside New task and reflects module 
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
-it('names the video mode selected by the creation home and returns without adding a history entry', async () => {
+it('returns from the local Make a video mode via the sidebar without a breadcrumb', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
-  const index = workspaceHistoryIndex();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Make a video'))!.click());
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Cinema Video');
+  expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
   expect(location.pathname + location.search).toBe('/agent');
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  await click('New task');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
 });
 
 it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
