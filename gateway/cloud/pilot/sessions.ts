@@ -234,7 +234,12 @@ function errorCode(error: unknown): string | undefined {
 // Preserve explicit Pilot rejections on session creation, reuse and attachment mounts.
 // The turn handler already distinguishes them from a transport outage.
 function sessionRequestError(error: unknown): PilotSessionError {
-  switch (errorCode(error)) {
+  const code = errorCode(error);
+  // Only the SDK can tell an all-429 retry sequence from a lost write receipt.
+  // Use its hint for guidance only. Keep the original error and recovery state.
+  const sdk = error as { uncertain?: unknown; rejectionCode?: unknown } | null;
+  const throttled = code === 'result_uncertain' && sdk?.uncertain === true && sdk.rejectionCode === 'rate_limited';
+  switch (throttled ? 'rate_limited' : code) {
     case 'model_not_entitled':
       return new PilotSessionError('model_not_entitled', "The account's plan does not include the selected cloud model.", { cause: error });
     case 'insufficient_balance':
@@ -607,6 +612,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       chat.threadId = undefined;
       chat.remote = { ...chat.remote, session: record };
       await (deps.record ? deps.record(turn) : deps.persist(turn));
+      let receivedSession = false;
       try {
         deadline.throwIfAborted();
         const { sessionId } = await observePilotRequest('create_session', () =>
@@ -614,6 +620,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
             .createSession(sessionConfig(model, instructions, mounts, skills, deps.mcpUrl), requestId)
             .execute(deadline),
         );
+        receivedSession = true;
         await verifyMounts(client, sessionId, mounts, deadline);
         delete record.pendingRequestId;
         chat.threadId = sessionId;
@@ -638,8 +645,11 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           continue;
         }
         log('Pilot session not created', { chatId: chat.id, seq, reason, code: code ?? null });
-        if (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded' || code === 'insufficient_balance'
-          || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
+        // A refusal during verification or replay cannot rule out an earlier successful create.
+        const newRequest = !resend || attempt > 0;
+        const rejectedCreate = newRequest && !receivedSession && (error as { uncertain?: unknown } | null)?.uncertain !== true
+          && (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded' || code === 'insufficient_balance');
+        if (rejectedCreate || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
           // A deduplicated create would return the same unusable result after Pilot is upgraded or the plan changes.
           delete record.pendingRequestId;
           await deps.persist(turn);
