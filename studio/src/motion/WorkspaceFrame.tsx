@@ -1335,7 +1335,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
         {unifiedTopNav && (
-          <Suspense fallback={<div className="om-home-topnav-placeholder" aria-hidden="true" />}>
+          <Suspense fallback={<div className="om-home-topnav-placeholder" style={{ height: 52, minHeight: 52, flex: '0 0 auto' }} aria-hidden="true" />}>
             <LazyHomeTopNav {...appNavProps} />
           </Suspense>
         )}

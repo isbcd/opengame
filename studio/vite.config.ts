@@ -90,6 +90,88 @@ function openmotionPreloadMainPlugin() {
   return {
     name: 'openmotion-preload-main',
     apply: 'build' as const,
+    generateBundle(
+      this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void },
+      _options: unknown,
+      bundle: Record<string, BundleEntry>,
+    ) {
+      const entries = Object.values(bundle);
+      const findChunk = (chunkName: string, suffix: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith(suffix) || entry.name === chunkName),
+        );
+      const findAsset = (prefix: string, ext: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'asset'
+            && entry.fileName.startsWith(`editor-assets/${prefix}-`)
+            && entry.fileName.endsWith(ext),
+        )?.fileName;
+
+      const mainChunk = findChunk('main', '/studio/src/main.tsx');
+      const mainPreloadedJs = new Set<string>([
+        ...(mainChunk ? [mainChunk.fileName, ...(mainChunk.imports ?? [])] : []),
+      ]);
+      const mainPreloadedCss = new Set<string>([
+        ...(mainChunk?.viteMetadata?.importedCss ?? []),
+        ...((mainChunk?.imports ?? []).flatMap(file => [...(bundle[file]?.viteMetadata?.importedCss ?? [])])),
+      ]);
+
+      const buildRouteSpec = (
+        chunkSpecs: Array<[string, string]>,
+        imageAssets: Array<string | undefined>,
+      ) => {
+        const modules = new Set<string>();
+        const styles = new Set<string>();
+        for (const [chunkName, suffix] of chunkSpecs) {
+          const chunk = findChunk(chunkName, suffix);
+          if (!chunk) continue;
+          if (!mainPreloadedJs.has(chunk.fileName)) modules.add(`/${chunk.fileName}`);
+          for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+            if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
+          }
+        }
+        const images = imageAssets.filter((file): file is string => Boolean(file)).map(file => `/${file}`);
+        return {
+          images: [...new Set(images)].sort(),
+          modules: [...modules].sort(),
+          styles: [...styles].sort(),
+        };
+      };
+
+      const manifest = {
+        explore: buildRouteSpec(
+          [
+            ['ExploreStudios', '/studio/src/motion/ExploreStudios.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+            ['HomeLanding', '/studio/src/motion/HomeLanding.tsx'],
+          ],
+          [findAsset('yearend-arcade-pov-violet', '.webp')],
+        ),
+        design: buildRouteSpec(
+          [
+            ['DesignScenePage', '/studio/src/design/scenes/DesignScenePage.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [findAsset('studio-glass-sculpture', '.avif')],
+        ),
+        game: buildRouteSpec(
+          [
+            ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [],
+        ),
+      };
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'route-preloads.json',
+        source: `${JSON.stringify(manifest, null, 2)}\n`,
+      });
+    },
     transformIndexHtml: {
       order: 'post' as const,
       handler(html: string, ctx: { bundle?: Record<string, BundleEntry> }) {

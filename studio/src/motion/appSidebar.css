@@ -13,6 +13,17 @@
   background: var(--motion-bg);
 }
 
+/* Reserve the unified top nav height eagerly before the lazy HomeTopNav chunk and homeLanding.css arrive, preventing a 52px layout shift of .om-app-shell-body. */
+.om-home-topnav-placeholder {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 35;
+  height: 52px;
+  min-height: 52px;
+  background: var(--motion-bg);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
 .om-app-shell-body {
   display: flex;
   flex: 1 1 auto;

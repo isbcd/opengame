@@ -1411,6 +1411,10 @@
   width: min(100%, 248px);
 }
 
+.om-design-template-grid-loading {
+  min-height: 760px;
+}
+
 .om-design-template-placeholder {
   aspect-ratio: 16 / 11;
 }

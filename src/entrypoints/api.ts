@@ -6451,6 +6451,65 @@ export function createApiApp(deps: CreateApiAppDeps): {
     pathname.startsWith('/.well-known/') ||
     pathname === '/__hyperframes_config';
 
+  type RoutePreloadEntry = { images?: string[]; modules?: string[]; styles?: string[] };
+  type RoutePreloadManifest = Partial<Record<'explore' | 'design' | 'game', RoutePreloadEntry>>;
+  let cachedRoutePreloadManifest: RoutePreloadManifest | null = null;
+  let routePreloadManifestLoaded = false;
+
+  async function loadRoutePreloadManifest(studioBuildDir: string): Promise<RoutePreloadManifest | null> {
+    if (routePreloadManifestLoaded) return cachedRoutePreloadManifest;
+    try {
+      const raw = await readFile(path.join(studioBuildDir, 'route-preloads.json'), 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        cachedRoutePreloadManifest = parsed as RoutePreloadManifest;
+      }
+      routePreloadManifestLoaded = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        routePreloadManifestLoaded = true;
+      }
+    }
+    return cachedRoutePreloadManifest;
+  }
+
+  function routePreloadKeyForPath(pathname: string): 'explore' | 'design' | 'game' | null {
+    const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    if (normalized === '/' || normalized === '/explore') return 'explore';
+    if (normalized === '/studios/design' || normalized.startsWith('/studios/design/')) return 'design';
+    if (normalized === '/studios/game' || normalized.startsWith('/studios/game/')) return 'game';
+    return null;
+  }
+
+  function renderRoutePreloadHints(
+    manifest: RoutePreloadManifest | null,
+    routeKey: 'explore' | 'design' | 'game' | null,
+    existingHtml: string,
+  ): string {
+    if (!manifest || !routeKey) return '';
+    const entry = manifest[routeKey];
+    if (!entry) return '';
+    const safeAssetPath = (value: unknown): value is string =>
+      typeof value === 'string' && /^\/editor-assets\/[A-Za-z0-9._-]+$/.test(value);
+    const tags: string[] = [];
+    for (const href of entry.images ?? []) {
+      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
+        tags.push(`<link rel="preload" as="image" href="${href}" fetchpriority="high">`);
+      }
+    }
+    for (const href of entry.modules ?? []) {
+      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`) && !existingHtml.includes(`src="${href}"`)) {
+        tags.push(`<link rel="modulepreload" crossorigin href="${href}">`);
+      }
+    }
+    for (const href of entry.styles ?? []) {
+      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
+        tags.push(`<link rel="preload" as="style" href="${href}">`);
+      }
+    }
+    return tags.join('');
+  }
+
   app.get('*', async (c) => {
     const requestUrl = new URL(c.req.url);
     const pathname = requestUrl.pathname;
@@ -6526,9 +6585,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
         && (!sessionId || isUuid(sessionId)) && requestUrl.searchParams.get('templates') !== '1'
         ? `<link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="/api/projects/${projectId}?view=editor" fetchpriority="high"><link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="${projectSourceReadUrl(projectId, 'index.html')}">`
         : '';
+      const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
+      const routePreloadHints = renderRoutePreloadHints(
+        routePreloadManifest,
+        notFoundRoute ? null : routePreloadKeyForPath(pathname),
+        renderedHtml,
+      );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
       const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled

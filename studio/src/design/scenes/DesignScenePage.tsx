@@ -464,7 +464,7 @@ export function DesignScenePage({
         <main className="om-explore om-design-template-page" aria-labelledby="design-studio-title">
           <div className="om-discovery-page">
             <header className="om-discovery-hero om-studio-landing-hero">
-              <img src={designArtwork} alt="" />
+              <img src={designArtwork} alt="" loading="eager" fetchPriority="high" decoding="async" />
               <div className="om-discovery-hero-copy">
                 <h1 id="design-studio-title">{t('Design Studio')}</h1>
                 <p>{t('Start with a template to create editable web prototypes, presentations, and documents.')}</p>
@@ -507,8 +507,8 @@ export function DesignScenePage({
               </nav>
 
               {templatesLoading ? (
-                <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
-                  {[0, 1, 2, 3].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
+                <div className="om-studio-template-grid om-design-template-grid-loading" role="status" aria-label={t('Loading templates…')}>
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
                 </div>
               ) : deferred ? (
                 <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 24, alignItems: 'center', textAlign: 'center', gap: 8 }}>
