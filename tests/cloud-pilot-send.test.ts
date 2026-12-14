@@ -14,6 +14,7 @@ import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/de
 import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
 import {
   PILOT_MESSAGES,
+  pilotFailureMessage,
   pilotInputRequestId,
   pilotTurnTokenAccess,
   runPilotTurn,
@@ -1269,6 +1270,12 @@ test('pilot turn: without a game, the files go to the conversation\'s attachment
   assert.equal((await runPilotTurn(empty.turn, turnInput, empty.deps)).state, 'idle');
   assert.deepEqual(emptyTargets, [undefined]);
   assert.ok(!empty.calls.some(call => call.startsWith('mount-attachments')));
+});
+
+test('Pilot shows the same quota message for both balance failure codes', () => {
+  for (const code of ['insufficient_balance', 'quota_exceeded']) {
+    assert.equal(pilotFailureMessage(code, false), PILOT_MESSAGES.quotaExceeded);
+  }
 });
 
 test('pilot turn: a failed or cancelled input fails the turn and clears the send record', async () => {

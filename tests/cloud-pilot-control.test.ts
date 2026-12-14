@@ -20,6 +20,7 @@ import {
 import { PILOT_DELIVERY_NOTICES, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { chatOutputsFileUrl } from '../gateway/cloud/shelf/outputs.ts';
 import { gameProjectsFor } from '../game-projects.ts';
 import { designProjectsFor } from '../design-projects.ts';
@@ -822,11 +823,14 @@ test('pilot turn: a Stop during send acceptance wins over an unreachable follow 
 
 test('pilot turn: after a stop request the turn ends as cancelled on Pilot\'s answer', async () => {
   const { chat, pilot, deps } = turnSetup();
+  let queuedWhileResumable = false;
+  deps.onCancelled = async () => { queuedWhileResumable = chat.remote?.activeInput?.requestId === sendId; };
   const pending = runPilotTurn({ chat }, input, deps);
   await settle();
   chat.remote!.activeInput!.stopRequested = true;
   await pilot.cancel('s-1').execute();
   assert.deepEqual(await pending, { state: 'cancelled' });
+  assert.equal(queuedWhileResumable, true, 'handoff precedes removal of the recoverable input');
   assert.equal(chat.remote?.activeInput, undefined);
 });
 
@@ -1174,6 +1178,36 @@ test('cloud turn: Stop cancels the input on Pilot and the conversation can send 
   });
 }));
 
+test('cloud turn: Stop hands the writable outputs project to the queue without indexing an unfinished snapshot', t => fixture(async store => {
+  const pilot = new FakePilot();
+  const queued: string[] = [];
+  const indexed: LibraryIndexInput[] = [];
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: 'outputs' }),
+    list: async () => ({ revision: 'old', entries: [{ kind: 'file', path: 'assets/old.png', size: 94, etag: 'old' }] }),
+  } as unknown as ShelfClient);
+  setLibraryAccess(store.directory, {
+    index: async input => { indexed.push(input); },
+    queueCancelledOutputs: async projectId => { queued.push(projectId); },
+    versionFile: async () => null,
+  });
+  t.after(() => {
+    setGameShelfForTesting(undefined);
+    setLibraryAccess(store.directory, undefined);
+  });
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await service().start(chat.id, { requestId: 'draw', text: 'Draw a red square' }, runtime);
+    await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'draw')), 'Pilot holds the input');
+    const stopped = await service().stop(chat.id);
+    assert.equal(stopped.state, 'cancelled');
+    await until(() => queued.length > 0, 'the project was handed to the media worker');
+    assert.deepEqual(queued, ['outputs']);
+    assert.deepEqual(indexed, []);
+    assert.equal(pilot.sent.length, 1);
+  });
+}));
+
 function trackPilotTurns(t: test.TestContext, directory: string, onGenerationFinished?: CloudTrackingBridgeHooks['onGenerationFinished']) {
   const turns: CloudBridgeTurnFinishedEvent[] = [];
   const starts: Array<boolean | undefined> = [];
@@ -1198,16 +1232,39 @@ function trackPilotTurns(t: test.TestContext, directory: string, onGenerationFin
   return turns;
 }
 
-test('a rejected Pilot input still finishes as Pilot with no delivery', t => fixture(async store => {
+test('rejected Pilot inputs distinguish billing from throttling in tracking and metrics', t => fixture(async store => {
+  resetMetricsForTests();
   const turns = trackPilotTurns(t, store.directory);
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime }) => {
-    const chat = await service().create({ engine: 'codex' });
-    const requestId = pilotInputRequestId(chat.id, 'reject');
-    pilot.finish(requestId, 'failed', 'quota_exceeded');
-    await service().start(chat.id, { requestId: 'reject', text: 'Create a slide deck' }, runtime);
-    assert.equal((await service().waitForChat(chat.id)).state, 'failed');
-    assert.deepEqual(turns.map(turn => [turn.outcome, turn.savedDelivery?.kinds]), [['failure', []]]);
+    for (const reason of ['quota_exceeded', 'insufficient_balance', 'rate_limited']) {
+      const chat = await service().create({ engine: 'codex' });
+      pilot.finish(pilotInputRequestId(chat.id, reason), 'failed', reason);
+      await service().start(chat.id, { requestId: reason, text: 'Create a slide deck' }, runtime);
+      assert.equal((await service().waitForChat(chat.id)).state, 'failed');
+      const turn = turns.at(-1);
+      assert.equal(turn?.outcome, 'failure');
+      assert.deepEqual(turn?.savedDelivery?.kinds, []);
+      assert.equal(turn?.failureCode, reason === 'rate_limited' ? 'rate_limited' : 'insufficient_balance');
+    }
+    assert.equal(turns.length, 3);
+    assert.deepEqual(await turnSamples(), [['failed', 'insufficient_balance', 2], ['failed', 'rate_limited', 1]]);
+  });
+}));
+
+test('saved turns use the same billing and throttle attribution for HTTP failures and display text', t => fixture(async store => {
+  resetMetricsForTests();
+  const turns = trackPilotTurns(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    for (const failure of [Object.assign(new Error('Rate limit'), { status: 402 }), PILOT_MESSAGES.quotaExceeded, 'HTTP 429']) {
+      const chat = await service().create({ engine: 'codex' });
+      await service().start(chat.id, { requestId: 'failure', text: 'Hello' }, runtime);
+      await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'failure')), 'Pilot holds the input');
+      await service().stop(chat.id, failure, 'failed');
+    }
+    assert.deepEqual(turns.map(turn => turn.failureCode), ['insufficient_balance', 'insufficient_balance', 'rate_limited']);
+    assert.deepEqual(await turnSamples(), [['failed', 'insufficient_balance', 2], ['failed', 'rate_limited', 1]]);
   });
 }));
 
@@ -1428,7 +1485,8 @@ test('Pilot distinguishes new games from posters and components in the same writ
     });
     assert.equal(second.artifacts.filter(card => card.kind === 'asset-image').length, 5);
     const old = first.artifacts.find(card => card.id === oldId);
-    assert.ok(old?.url?.includes('/file-content?') && old.url.endsWith('v=req-replace'));
+    // The settled turn advances the card to the outputs revision Pilot committed, so a cached mid-turn read is refetched.
+    assert.ok(old?.url?.includes('/file-content?') && old.url.endsWith('v=rev-o1'));
     assert.equal(old.projectId, undefined);
     assert.ok(first.artifacts.some(card => card.filePath === 'assets/old.png' && card.projectId === game.id && card.id !== oldId));
     assert.ok(first.artifacts.find(card => card.id === `pilot-asset:${game.id}:assets/first.png`)?.url?.startsWith(`/motion-api/games/${game.id}/play/`));

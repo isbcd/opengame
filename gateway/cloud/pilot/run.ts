@@ -156,6 +156,8 @@ export type PilotTurnDeps = {
   onEarlierInputSettled?: (outcome: Exclude<PilotTurnOutcome, { state: 'stopped' }>) => void;
   /** Receives structured live media job creation, progress, and completion updates from Pilot. */
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  /** Hand off preserved writes before the cancelled input stops being recoverable. */
+  onCancelled?: () => Promise<void>;
   /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
   getGameId?: () => string | undefined;
   /** Previews a file the Agent's media tools saved into the conversation's outputs project (OPEND-6755). */
@@ -289,8 +291,11 @@ function failedTurn(error: string, code?: string | null): PilotTurnFailure {
       return { state: 'failed', error, terminalCode: 'INTERRUPTED' };
     case 'network':
       return { state: 'failed', error, terminalCode: 'NETWORK_ERROR' };
+    case 'insufficient_balance':
     case 'quota_exceeded':
-      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'top_up' } };
+      return { state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } };
+    case 'rate_limited':
+      return { state: 'failed', error: PILOT_MESSAGES.rateLimited };
     case 'model_not_entitled':
       return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } };
     default:
@@ -361,6 +366,7 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
       return PILOT_MESSAGES.authFailed;
+    case 'insufficient_balance':
     case 'quota_exceeded':
       return PILOT_MESSAGES.quotaExceeded;
     case 'turn_limit':
@@ -784,6 +790,7 @@ async function followToEnd(input: {
     checkStopped();
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
+      if (record.stopRequested) await deps.onCancelled?.();
       await clearActiveInput(record.requestId);
       return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost, terminalCode: 'TURN_LOST' };
     }
@@ -808,7 +815,9 @@ async function followToEnd(input: {
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
-  await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
+  const cursor = await endCursor(client, chat, record, final.finalCursor, deps.signal);
+  if (final.state === 'cancelled' && record.stopRequested) await deps.onCancelled?.();
+  await clearActiveInput(record.requestId, cursor);
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
