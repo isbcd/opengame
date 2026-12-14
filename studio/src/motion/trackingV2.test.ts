@@ -1885,9 +1885,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
     const beforeNavigation = observedInEffect.length;
-    await act(async () => {
-      await navigateWorkspaceHistory('/explore/community');
-    });
+    await act(() => navigateWorkspaceHistory('/explore/community'));
 
     // The route can suspend while its modules load. Assert the first child effect after navigation.
     await act(() => vi.dynamicImportSettled());

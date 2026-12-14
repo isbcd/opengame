@@ -8,7 +8,6 @@
       "react/*": ["../../node_modules/@types/react/*"],
       "react-dom": ["../../node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": ["../../node_modules/@types/react-dom/*"],
-      "open-design-ui/*": ["../open-design-ui/*"],
       "@openmotion/observability": ["../observability/index.ts"],
       "@openmotion/observability/*": ["../observability/*.ts"]
     }

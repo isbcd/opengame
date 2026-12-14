@@ -32,6 +32,11 @@ function ProjectLink({ kind, projectId, onNotify }: Project & { kind: "motion" |
   );
 }
 
+// The shared showcase only renders this resume link in Motion mode.
+export function MotionEditorLink() {
+  return null;
+}
+
 export function DesignProjectEditor(props: Project) {
   return <ProjectLink {...props} kind="design" />;
 }

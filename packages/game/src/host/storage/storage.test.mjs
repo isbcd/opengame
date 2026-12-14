@@ -61,7 +61,8 @@ test("the manifest fragment excludes Motion claims and keeps areas and wildcard 
   const od = { ...manifest.od, storage: gameStorageConfig, capabilities: [...new Set([...manifest.od.capabilities, "storage@1"])] };
   assert.deepEqual(validateManifest({ ...manifest, od }), []);
   const { legacyKeys } = gameStorageConfig;
-  assert.equal(legacyKeys.length, 32);
+  assert.equal(legacyKeys.length, 33);
+  assert.equal(targetKey("local", "openmotion.game.community.visitedPending"), "community.visited-pending");
   assert.equal(new Set(legacyKeys.map(({ area, key }) => area + key)).size, legacyKeys.length);
   for (const { area, key, legacy } of legacyKeys) {
     assert.ok(!["om-game-sidebar", "om-game-instructions", "hf-studio-ui-preferences"].includes(legacy));

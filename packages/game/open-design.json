@@ -69,6 +69,11 @@
           "area": "local"
         },
         {
+          "legacy": "openmotion.game.community.visitedPending",
+          "key": "community.visited-pending",
+          "area": "local"
+        },
+        {
           "legacy": "openmotion.game.community.seenIds",
           "key": "community.seen-ids",
           "area": "local"

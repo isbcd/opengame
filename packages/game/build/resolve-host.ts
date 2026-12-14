@@ -20,7 +20,6 @@ export interface HostMapping {
 export const gameResolve = {
   dedupe: ["react", "react-dom", "react-router", "@opendesignai/contracts", "@opendesignai/shell-sdk"],
   alias: [
-    { find: "open-design-ui", replacement: resolve(repo, "packages/open-design-ui") },
     { find: /^@openmotion\/observability\/(.+)$/, replacement: resolve(repo, "packages/observability/$1.ts") },
     { find: "@openmotion/observability", replacement: resolve(repo, "packages/observability/index.ts") },
     { find: "canvas", replacement: resolve(repo, "studio/src/shims/canvasBrowserStub.js") },

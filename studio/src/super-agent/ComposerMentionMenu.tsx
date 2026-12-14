@@ -3,9 +3,7 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  forwardRef,
-  useCallback,
-  useEffect,
+  forwardRef, useCallback, useEffect,
   useId,
   useImperativeHandle,
   useMemo,

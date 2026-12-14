@@ -36,7 +36,7 @@ export const workspaceInputs = new Set([
     "komona-sunset", "sofa-relight", "pepper", "super-agent/audio", "super-agent/image", "super-agent/video",
     "babylon-js", "bubble-field", "chalk-blueprint", "color-pop-poster", "footage-to-handpainted", "light-shadow-product",
     "multi-clips-to-reels", "premium-halo", "retro-print-poster", "sale-carousel", "sale-countdown", "splash-float-product",
-    "talking-head-recreation",
+    "talking-head-recreation", "image-curated-fencers", "image-curated-powder", "video-vfx-liquid",
   ].map((name) => "scene-art/" + name + ".webp"),
   ...["reveal-cues", "flight-effects", "sfx-pad", "sfx-chime", "sfx-success", "sfx-click", "sfx-whoosh",
     "sfx-impact", "sfx-riser", "sfx-typing"].flatMap((name) => ["webp", "m4a"].map((ext) => "scene-art/" + name + "." + ext)),
