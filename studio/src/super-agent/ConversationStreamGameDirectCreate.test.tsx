@@ -137,7 +137,7 @@ it('prefills the current composer from hosted News and Free assets, leaving both
   const editor = container!.querySelector<HTMLElement>('.om-sa-composer [contenteditable="true"]')!;
   let create: HTMLButtonElement | undefined;
   await vi.waitFor(() => {
-    create = [...container!.querySelectorAll<HTMLButtonElement>('[data-community-item] button')].find(button => button.textContent?.includes('Make one like this'));
+    create = [...container!.querySelectorAll<HTMLButtonElement>(`[data-community-item="${post.id}"] button`)].find(button => button.textContent?.includes('Make one like this'));
     expect(create).toBeDefined();
   });
   await act(async () => create!.click());
