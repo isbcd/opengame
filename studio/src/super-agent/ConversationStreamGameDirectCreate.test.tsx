@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Leaderboard actions: Remix stages the reference template with an optional editing hint and focuses the
+// Leaderboard actions: Remix stages the reference template with an editable prompt and focuses the
 // composer without auto-sending, while Create-original auto-sends once and clears stale attachments.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -129,7 +129,7 @@ it('uses the composer model picker on the Game Studio landing and keeps a way to
   expect(container!.querySelector('.om-sa-stream-head [aria-label="Open sidebar"]')).toBeTruthy();
 });
 
-it('stages a leaderboard Remix pick as a reference template with an optional editing hint and focuses the composer without auto-sending', async () => {
+it('stages a leaderboard Remix pick as a reference template with an editable prompt and focuses the composer without auto-sending', async () => {
   const harness = renderStream();
   await flush();
   await openLeaderboards();
@@ -146,8 +146,7 @@ it('stages a leaderboard Remix pick as a reference template with an optional edi
   const remixChip = container!.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip');
   expect(remixChip).toBeTruthy();
   const editor = container!.querySelector<HTMLElement>('.om-sa-composer [contenteditable="true"]');
-  expect(editor?.textContent?.trim()).toBe('');
-  expect(editor?.getAttribute('data-placeholder')).toBe('How would you change this game? Try a new theme or difficulty…');
+  expect(editor?.textContent?.trim()).toMatch(/^Make a game based on .+\.$/);
   expect(document.activeElement === editor || Boolean(editor?.contains(document.activeElement))).toBe(true);
 
   const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn');
@@ -185,12 +184,13 @@ it('carries the Motion example across studios until Remix replaces it, then send
   await openLeaderboards();
   await act(async () => { boardAction('market_trends')!.click(); });
   await flush();
-  expect(body()).toBe('');
+  const remixPrompt = body();
+  expect(remixPrompt).toMatch(/^Make a game based on .+\.$/);
   expect(container!.querySelectorAll('.om-sa-game-remix-chip')).toHaveLength(1);
   expect(harness.sends).toHaveLength(0);
   await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click(); });
   await flush();
-  expect(harness.sends[0].text).toMatch(/^Make a game based on .+\.$/);
+  expect(harness.sends[0].text).toBe(remixPrompt);
   expect(harness.sends[0].meta?.hiddenInstructions).not.toContain(example);
   await act(async () => { harness.releaseSend(); });
 });
@@ -213,7 +213,7 @@ it('replaces the starter template on Remix while retaining a manually attached f
   expect(game.attachmentChanges).toEqual([]);
   expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('hero.png');
   expect(container!.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
-  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe('');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toMatch(/^Make a game based on .+\.$/);
 });
 
 it('auto-sends a leaderboard Create-original pick exactly once while clearing prior game attachments and the template', async () => {

@@ -737,9 +737,6 @@ export function getModeComposerPlaceholder(
   t: (text: string) => string,
 ): string {
   if (!mode) return t('Ask Super Agent to build a game, website, video, deck, or asset…');
-  if (mode.id === 'game' && options.gameTemplate) {
-    return t('How would you change this game? Try a new theme or difficulty…');
-  }
   if (mode.id === 'design') {
     if (options.designFormat === 'image') {
       switch (options.imageScene) {

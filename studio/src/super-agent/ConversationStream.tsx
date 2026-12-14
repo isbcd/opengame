@@ -856,12 +856,13 @@ export function ConversationStream({
     setText(next);
     composerRef.current?.setPlainText(next);
   }, []);
-  const setGameExampleDraft = useCallback((next: string) => {
+  const setGameExampleDraft = useCallback((next: string, replaceSuggestion = false) => {
     const draft = composerRef.current?.getSnapshot();
     const current = draft?.text ?? text;
     const example = exampleDraftRef.current;
     if (draft?.mentions.length || current === next) return;
-    if (current.trim() && !(example?.source === 'game' && current === example.text)) return;
+    const canReplace = example?.text === current && (replaceSuggestion || example.source === 'game');
+    if (current.trim() && !canReplace) return;
     fillExampleDraft(next, 'game');
   }, [fillExampleDraft, text]);
 
@@ -890,12 +891,14 @@ export function ConversationStream({
     }
   }, [fillExampleDraft]);
 
-  const prepareGameRemix = useCallback(() => {
-    clearUntouchedExample();
-    clearExampleContext();
+  const prepareGameRemix = useCallback((game: GameCard) => {
+    // A draft handed off with the template may not have reached the editor snapshot yet.
+    if (!seededThisCommitRef.current) clearExampleContext();
+    if (seededThisCommitRef.current && draftSeed?.text.trim()) return;
+    setGameExampleDraft(getGameRemixPrompt(game), true);
     setSelectedStarterId(null);
     setReplacedDraft(null);
-  }, [clearExampleContext, clearUntouchedExample]);
+  }, [clearExampleContext, draftSeed, getGameRemixPrompt, setGameExampleDraft]);
 
   useEffect(() => {
     if (folderInputRef.current) {
@@ -1258,7 +1261,6 @@ export function ConversationStream({
     }
     followRef.current = true;
   }, [chat?.id]);
-  useEffect(() => { seededThisCommitRef.current = false; });
 
   // The remix panel's "make it mine" just made a copy: it replaces a template staged by 做同款, so the next
   // send edits that copy (with its theme and numbers) instead of starting another remix from the template.
@@ -1268,7 +1270,7 @@ export function ConversationStream({
     clearedForCopyRef.current = latestRemixedGame.id;
     if (!modeOptionsRef.current.gameTemplate) return;
     setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
-    // A starter card can also have supplied an editable example.
+    // Clear the template prompt only if the player has left it untouched.
     setGameExampleDraft('');
     dismissRemixGlow();
   }, [dismissRemixGlow, latestRemixedGame, setGameExampleDraft]);
@@ -1281,10 +1283,11 @@ export function ConversationStream({
     if (picked.multiplayer) return;
     setActiveModeId('game');
     updateModeOptions({ gameTemplate: picked });
-    prepareGameRemix();
+    prepareGameRemix(picked);
     triggerRemixAttention();
     requestAnimationFrame(focusModeComposer);
   }, [gameTemplateSeed, focusModeComposer, prepareGameRemix, triggerRemixAttention, updateModeOptions]);
+  useEffect(() => { seededThisCommitRef.current = false; });
 
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
@@ -2303,7 +2306,7 @@ export function ConversationStream({
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
     updateModeOptions(patch);
     if (patch.gameTemplate) {
-      prepareGameRemix();
+      prepareGameRemix(patch.gameTemplate);
     } else if (patch.gameTemplate === null && hasRemix) {
       setGameExampleDraft('');
       dismissRemixGlow();
