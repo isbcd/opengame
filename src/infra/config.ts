@@ -1,3 +1,4 @@
+import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -231,6 +232,7 @@ const rawConfigSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
@@ -314,6 +316,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       normalizedTrackingEnv === 'prod' ||
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
+  const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -450,6 +453,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return Object.freeze({
     ...config,
+    ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
   });

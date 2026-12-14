@@ -1,0 +1,6 @@
+{
+  "product": "opengame",
+  "origin": "https://apps.open-design.powerformer.net",
+  "audience": "opengame:fixed-test:cloud-api",
+  "issuer": "od-platform:fixed-test:game-mount-1214"
+}
