@@ -47,12 +47,21 @@ test('presentation documents and game template content skip product regressions'
 
 test('code, dependency and analysis configuration changes retain maintainability checks', () => {
   for (const file of ['server.ts', 'studio/src/App.tsx', 'scripts/runtime-assets.mjs',
-    'package.json', 'package-lock.json', 'studio/tsconfig.json',
+    'package.json', 'package-lock.json', 'knip.json', 'studio/tsconfig.json',
     '.github/maintainability/jscpd.json', '.github/workflows/ci.yml']) {
     assert.equal(classifyChanges([file]).maintainability, true, file);
   }
   assert.equal(classifyChanges(['skills/openmotion-video/SKILL.md']).maintainability, false);
   assert.equal(classifyChanges(['docs/readme/live-product/manifest.json']).maintainability, false);
+});
+
+test('Harness compares the checked-out merge with its first parent and cancels superseded PR runs', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/harness.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('group: harness-pr-${{ github.event.pull_request.number }}'));
+  assert.ok(workflow.includes('cancel-in-progress: true'));
+  assert.ok(workflow.includes('base=$(git rev-parse HEAD^1)'));
+  assert.ok(workflow.includes('npm run verify -- --ci --base "$base"'));
+  assert.ok(!workflow.includes('github.event.pull_request.base.sha'));
 });
 
 test('documentation checks validate real local references and reject product inputs', async () => {
