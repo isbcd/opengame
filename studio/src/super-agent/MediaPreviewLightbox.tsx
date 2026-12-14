@@ -1,3 +1,4 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -264,6 +265,7 @@ export function MediaPreviewLightbox({
   onOpenArtifactId,
 }: MediaPreviewLightboxProps) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const items = useMemo(() => {
     const valid = (gallery ?? []).filter(isLightboxMediaArtifact);
@@ -380,7 +382,7 @@ export function MediaPreviewLightbox({
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop forceRender className="om-sa-lightbox-backdrop" />
         <Dialog.Popup
           data-feedback-modal
