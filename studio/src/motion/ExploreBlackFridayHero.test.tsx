@@ -256,9 +256,13 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
 
   const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
   act(() => { platformerChip.focus(); platformerChip.click(); });
-  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
   expect(input.value).toContain('像素');
   expect(document.activeElement).toBe(input);
+  act(() => container.querySelector<HTMLButtonElement>('[data-hero-idea="garden-td"]')!.click());
+  expect(input.value).toContain('花园塔防');
+  expect(input.value).not.toContain('像素');
+  expect(container.querySelector('[data-hero-ideas-studio]')).not.toBeNull();
   expect(onBuildGameInSuperAgent).not.toHaveBeenCalled();
   expect(onOpenGameStudio).not.toHaveBeenCalled();
 
@@ -267,6 +271,7 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, edited);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  expect(container.querySelector('[data-hero-ideas-popover]')).toBeNull();
   act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
   expect(onBuildGameInSuperAgent).toHaveBeenCalledWith(edited);
@@ -287,12 +292,21 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.7);
   try {
     act(() => { surpriseChip.focus(); surpriseChip.click(); });
+    const firstIdea = input.value;
+    expect(firstIdea).toContain('咖啡馆');
+    expect(container.querySelector('[data-hero-idea="surprise"]')).toBe(surpriseChip);
+    act(() => surpriseChip.click());
+    expect(input.value).not.toBe(firstIdea);
   } finally {
     random.mockRestore();
   }
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
-  expect(input.value).toContain('咖啡馆');
   expect(document.activeElement).toBe(input);
+  expect(container.querySelector('[data-hero-ideas-popover]')).not.toBeNull();
+  const draft = input.value;
+  act(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+  expect(container.querySelector('[data-hero-ideas-popover]')).toBeNull();
+  expect(input.value).toBe(draft);
 });
 
 it('renders the Hot Games Bento rail without idle animation loops and opens Game Studio on card click', () => {
