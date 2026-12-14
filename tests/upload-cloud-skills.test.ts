@@ -103,6 +103,18 @@ test('front matter name must match the Skill directory', async t => {
   assert.equal(frontMatterValue('---\nname: \'quoted\'\n---\n', 'name'), 'quoted');
 });
 
+test('the packaged prototype entry covers imagery even when no specialist guide is loaded', async () => {
+  const { skills: [prototype] } = await buildSkillPackage(undefined, ['prototype']);
+  const entry = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /Core imagery(?:-by-type)? rule/i, file.path);
+  }
+  assert.match(entry, /original artwork[\s\S]*generat[\s\S]*media policy/i);
+  assert.match(entry, /real subjects[\s\S]*authentic/i);
+  assert.match(entry, /SVG[\s\S]*icons/i);
+  assert.match(entry, /code-only/i);
+});
+
 test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

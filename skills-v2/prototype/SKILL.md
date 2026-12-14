@@ -20,13 +20,16 @@ Build responsive, genuinely interactive HTML/CSS/JS prototypes, brand websites, 
    - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: primary user flow / product type, visual style, and target device (never re-ask details already stated or in composer options).
 2. **Author real interactive craftsmanship:**
    - Keep `index.html` clean, self-contained, and portable with relative asset paths under `assets/`.
+   - **Choose imagery by role before coding.** Reuse matching user or project assets first. For real subjects and products, use authentic, permitted images. If the exact image is missing, disclose a neutral placeholder.
+   - **Original artwork:** When a hero, character or scene carries the visual identity and no suitable asset exists, generate the key visual if the current media policy allows it and the user has not ruled it out. Reuse it across placements. Generate additional images only for distinct visual needs, keeping the subject and style consistent.
+   - Use SVG or CSS for icons, charts, simple decoration and requested vector work. Keep wireframes and code-only requests procedural. Respect spending restrictions and refusals. When generation is blocked or fails, use suitable free assets or a disclosed coded fallback.
    - Design real interactive states (hover, focus, active, selected, empty, loading, error, modal/drawer toggles, tab switches, realistic mock presets/data) rather than static dead mockups.
    - Reject generic template aesthetics: establish deliberate typography scale, clear spacing rhythm, WCAG AA contrast, and intentional visual identity tailored to the domain.
    - For follow-up iterations or attached preview comments, edit the existing project in place—never recreate a duplicate project when iterating.
 3. **Verify across viewports in headless browser before delivery:**
    - Inspect target viewports (desktop `1280×768` + mobile `390×844`, or portrait `390×844` for mobile-first prototypes).
    - Exercise real interactive flows (tabs, drawers, form inputs, presets) and confirm zero `consoleErrors`, zero `pageErrors`, zero broken images, and zero horizontal overflow (`overflowX`).
-   - Visually review screenshots before delivering; fix any overlapping controls, clipped text, or lifeless layouts before finishing.
+   - Visually review screenshots before delivering. Confirm the intended artwork is visible at each target size and fix overlapping controls, clipped text or lifeless layouts.
 
 ## 2. Conditional style catalog lookup
 
