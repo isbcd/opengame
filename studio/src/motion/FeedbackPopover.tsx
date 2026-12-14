@@ -295,7 +295,7 @@ export function FeedbackPopover({
           <Button
             variant="plain"
             type="button"
-            className={`motion-feedback-trigger ${styles.pillTrigger}`}
+            className={styles.pillTrigger}
             aria-label={copy.triggerLabel}
             aria-haspopup="dialog"
             aria-expanded={open}
@@ -308,7 +308,7 @@ export function FeedbackPopover({
           <IconButton
             variant="ghost"
             type="button"
-            className={`motion-icon-button motion-feedback-trigger ${styles.trigger}`}
+            className={`motion-icon-button ${styles.trigger}`}
             aria-label={copy.triggerLabel}
             aria-haspopup="dialog"
             aria-expanded={open}

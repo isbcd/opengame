@@ -43,7 +43,7 @@ describe('FeedbackPopover modal', () => {
     const onSubmit = mockSubmit();
     mount(<FeedbackPopover />, 'zh-CN');
 
-    const trigger = document.querySelector<HTMLButtonElement>('.motion-feedback-trigger');
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
     expect(trigger).not.toBeNull();
     expect(trigger?.getAttribute('aria-label')).toBe('反馈与建议');
 
@@ -119,7 +119,7 @@ describe('FeedbackPopover modal', () => {
     mount(<FeedbackPopover />, 'en');
 
     act(() => {
-      document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click();
+      document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
     });
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
@@ -156,7 +156,7 @@ describe('FeedbackPopover modal', () => {
       .mockResolvedValueOnce(Response.json({ error: 'busy' }, { status: 503 }));
     history.replaceState({}, '', '/explore?token=secret#sensitive');
     mount(<FeedbackPopover triggerVariant="icon" />);
-    act(() => document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     const field = dialog.querySelector('textarea')!;
     const change = (value: string) => act(() => {
@@ -195,7 +195,7 @@ describe('FeedbackPopover modal', () => {
 
   it('allows Escape to close the dialog without losing a draft', async () => {
     mount(<FeedbackPopover />);
-    const open = document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!;
+    const open = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
     await act(async () => { open.click(); });
     const field = document.querySelector('textarea')!;
     act(() => {
@@ -216,7 +216,7 @@ describe('FeedbackPopover modal', () => {
         init!.signal!.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
       }));
     mount(<FeedbackPopover />, 'en');
-    const open = () => act(() => document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click());
+    const open = () => act(() => document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
     open();
     const field = document.querySelector('textarea')!;
     act(() => {
@@ -244,7 +244,7 @@ describe('FeedbackPopover modal', () => {
       .mockResolvedValueOnce(Response.json({ code: 'CLOUD_ACCOUNT_MISMATCH' }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ code: 'LOCAL_ACCOUNT_UNAVAILABLE' }, { status: 409 }));
     mount(<FeedbackPopover />, 'en');
-    act(() => document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
     const field = document.querySelector('textarea')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'saved draft');
