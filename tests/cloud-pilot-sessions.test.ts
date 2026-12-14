@@ -537,11 +537,20 @@ describe('Pilot session management', () => {
     assert.equal(chat.threadId, undefined);
   });
 
-  for (const code of ['model_not_entitled', 'quota_exceeded'] as const) {
+  it('preserves explicit mount rejections without discarding the existing session', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-' + gameId }) });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+    pilot.mountFailures.push('rate_limited', 'model_not_entitled');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm2', 'Other', 'game-b')), 'rate_limited');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'model_not_entitled');
+    assert.equal(chat.threadId, session.sessionId);
+  });
+
+  for (const code of ['model_not_entitled', 'quota_exceeded', 'insufficient_balance'] as const) {
     it(`reports a create refusal with ${code} and persists the cleared pending request`, async () => {
       const { pilot, chat, sessions, persisted } = setup();
       pilot.failures.push(code);
-      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code === 'insufficient_balance' ? 'quota_exceeded' : code);
       assert.equal(chat.remote?.session?.pendingRequestId, undefined);
       assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, undefined);
       assert.equal(chat.threadId, undefined);

@@ -164,6 +164,7 @@ export type PilotSessionErrorCode =
   | 'model_unavailable'
   | 'model_not_entitled'
   | 'quota_exceeded'
+  | 'rate_limited'
   | 'no_workspace_access'
   | 'pilot_unavailable'
   | 'skills_unavailable'
@@ -228,6 +229,22 @@ type SessionReason = 'first' | 'retry' | 'restarted' | 'upgraded' | 'missing';
 function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : undefined;
+}
+
+// Preserve explicit Pilot rejections on session creation, reuse and attachment mounts.
+// The turn handler already distinguishes them from a transport outage.
+function sessionRequestError(error: unknown): PilotSessionError {
+  switch (errorCode(error)) {
+    case 'model_not_entitled':
+      return new PilotSessionError('model_not_entitled', "The account's plan does not include the selected cloud model.", { cause: error });
+    case 'insufficient_balance':
+    case 'quota_exceeded':
+      return new PilotSessionError('quota_exceeded', 'The account has used up its cloud model balance or plan quota.', { cause: error });
+    case 'rate_limited':
+      return new PilotSessionError('rate_limited', 'The cloud Agent is receiving too many requests.', { cause: error });
+    default:
+      return new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
+  }
 }
 
 /** The game store rejects a missing or malformed game ID with a `GameError`, which carries an HTTP status. */
@@ -621,7 +638,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           continue;
         }
         log('Pilot session not created', { chatId: chat.id, seq, reason, code: code ?? null });
-        if (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded'
+        if (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded' || code === 'insufficient_balance'
           || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
           // A deduplicated create would return the same unusable result after Pilot is upgraded or the plan changes.
           delete record.pendingRequestId;
@@ -630,12 +647,6 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         if (error instanceof PilotSessionError) throw error;
         if (code === 'unknown_model') {
           throw new PilotSessionError('model_unavailable', 'The selected cloud model is unavailable.', { cause: error });
-        }
-        if (code === 'model_not_entitled') {
-          throw new PilotSessionError('model_not_entitled', "The account's plan does not include the selected cloud model.", { cause: error });
-        }
-        if (code === 'quota_exceeded') {
-          throw new PilotSessionError('quota_exceeded', 'The account has used up its cloud model balance or plan quota.', { cause: error });
         }
         // Pilot could not fetch the pinned Skills package and has no cached copy; retrying later can succeed.
         if (code === 'skill_publication_unavailable') {
@@ -647,7 +658,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         if (code === 'invalid_address' || code === 'invalid_options') {
           throw new PilotSessionError('not_configured', 'The cloud Agent is not configured.', { cause: error });
         }
-        throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
+        throw sessionRequestError(error);
       }
     }
   }
@@ -710,7 +721,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
             await deps.persist(turn);
             throw error;
           }
-          throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
+          throw sessionRequestError(error);
         }
         if (current.gameId !== game?.gameId || current.shelfProjectId !== game?.shelfProjectId) {
           current.gameId = game?.gameId;
@@ -753,7 +764,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
           throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
         }
-        throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
+        throw sessionRequestError(error);
       }
       if (current && !current.mounts?.some(item => sameMount(item, mount))) {
         current.mounts = [...(current.mounts ?? []).filter(item => item.projectId !== ATTACHMENTS_MOUNT), mount];
