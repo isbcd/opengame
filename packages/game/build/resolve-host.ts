@@ -62,13 +62,14 @@ export async function resolveHost(directory = host): Promise<Plugin> {
     enforce: "pre",
     async resolveId(source, importer, options) {
       if (!importer || (!source.startsWith(".") && !isAbsolute(source))) return;
-      if (importer.includes("/node_modules/")) return;
+      const parent = normalizePath(importer);
+      if (parent.includes("/node_modules/")) return;
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
       if (!resolved || resolved.external) return resolved;
       const file = normalizePath(resolved.id.split("?")[0]);
       const mapping = mappings.get(file);
-      if (!mapping || (file === artworkIndex && importer === mapping.to)) return resolved;
-      if (file.endsWith(".json") && importer === mapping.to && source.endsWith("?url&no-inline")) return resolved;
+      if (!mapping || (file === artworkIndex && parent === mapping.to)) return resolved;
+      if (file.endsWith(".json") && parent === mapping.to && source.endsWith("?url&no-inline")) return resolved;
       if (file !== normalizePath(resolved.id)) this.error("Unexpected query on Game host dependency: " + source);
       return mapping.to;
     },

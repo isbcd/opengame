@@ -18,8 +18,8 @@ export function productCss(): Plugin {
       });
       root.walkDecls((decl) => {
         if (names.has(decl.prop)) decl.prop = names.get(decl.prop)!;
-        if (!decl.value.includes("var(") && !/(?:^|-)animation(?:-name)?$/.test(decl.prop)) return;
-        const animation = /(?:^|-)animation(?:-name)?$/.test(decl.prop);
+        if (!decl.value.includes("var(") && !/(?:^|-)(?:animation(?:-name)?|transition(?:-property)?)$/i.test(decl.prop)) return;
+        const animation = /(?:^|-)animation(?:-name)?$/i.test(decl.prop);
         const parsed = valueParser(decl.value);
         parsed.walk((node) => {
           if (node.type !== "word" || !names.has(node.value)) return;
@@ -28,7 +28,9 @@ export function productCss(): Plugin {
         decl.value = parsed.toString();
       });
       root.walkRules((rule) => {
-        if (rule.parent?.type === "atrule" && rule.parent.name.endsWith("keyframes")) return;
+        for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
+          if (parent.type === "rule" || (parent.type === "atrule" && /keyframes$/i.test(parent.name))) return;
+        }
         const selectors = selectorParser().astSync(rule.selector);
         selectors.walkPseudos((node) => {
           if (node.value === ":root") node.replaceWith(host.clone());

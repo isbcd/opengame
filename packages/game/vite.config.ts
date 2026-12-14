@@ -3,12 +3,12 @@ import { gameDefines } from "./build/workspace-inputs.ts";
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { esmExternalRequirePlugin } from "rolldown/plugins";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import { gameResolve, resolveHost } from "./build/resolve-host.ts";
 import { gamePackageGraph, isPeer, peers } from "./build/package-graph.ts";
 
 function storeReact(id: string, importer?: string) {
-  return id === "react" && importer?.includes("/use-sync-external-store/cjs/");
+  return id === "react" && importer !== undefined && normalizePath(importer).includes("/use-sync-external-store/cjs/");
 }
 
 function gameCssImports(): Plugin {

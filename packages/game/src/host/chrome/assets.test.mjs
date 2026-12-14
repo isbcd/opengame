@@ -54,7 +54,7 @@ test("Game ships original artwork, attribution and inert brief data with the pro
   const [result] = await build({ logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } });
   const files = result.output.filter((item) => item.type === "asset");
   const chunks = result.output.filter((item) => item.type === "chunk");
-  for (const path of ["platforms/meta.svg", "platforms/NOTICE.md", "providers/NOTICE.md", "brand/loading-mark.svg"]) {
+  for (const path of ["platforms/meta.svg", "platforms/NOTICE.md", "providers/NOTICE.md", "providers/models/flux.svg", "brand/loading-mark.svg"]) {
     const source = readFileSync(resolve("../design-system", path));
     assert.ok(files.some((item) => source.equals(Buffer.from(item.source))), path);
   }
@@ -111,7 +111,10 @@ test("a failed catalog load can retry before the synchronous community consumer 
   const unavailable = { request: async () => new Response(null, { status: 503 }) };
   await assert.rejects(loadGameWorkspace({ api: unavailable, signal }, evaluate), /Failed to load templates/);
   assert.equal(evaluate.mock.callCount(), 0);
-  const api = { request: async (url) => new Response(readFileSync(url)) };
+  const invalid = { request: async () => Response.json([]) };
+  await assert.rejects(loadGameWorkspace({ api: invalid, signal }, evaluate), /Invalid community template catalog/);
+  assert.equal(evaluate.mock.callCount(), 0);
+  const api = { request: t.mock.fn(async (url) => new Response(readFileSync(url))) };
   const { COMMUNITY_GAME_BRIEFS, hasCommunityShowcaseBrief } = await loadGameWorkspace({ api, signal }, evaluate);
   const original = JSON.parse(readFileSync(resolve("../../shared/community-game-briefs.json"), "utf8"));
   const id = Object.keys(original)[0];
@@ -119,4 +122,29 @@ test("a failed catalog load can retry before the synchronous community consumer 
   assert.deepEqual(COMMUNITY_GAME_BRIEFS[id], original[id]);
   await assert.rejects(loadGameWorkspace({ api, signal: AbortSignal.abort() }, evaluate), { name: "AbortError" });
   assert.equal(evaluate.mock.callCount(), 1);
+  await loadGameWorkspace({ api, signal }, evaluate);
+  assert.equal(api.request.mock.callCount(), 1);
+});
+
+test("nested styles inherit product scope and transition registered property names", async () => {
+  const input = `
+    @property --speed { syntax: "<number>"; initial-value: 0; inherits: false; }
+    @KEYFRAMES show { from { --speed: 0; } }
+    .outer { transition: --speed 1s; .inner { transition-property: --speed; } }
+  `;
+  const { css } = await postcss([productCss()]).process(input, { from: undefined });
+  assert.match(css, /@KEYFRAMES game-show \{ from/);
+  assert.equal(css.match(/data-od-product/g).length, 1);
+  assert.match(css, /transition: --game-speed 1s/);
+  assert.match(css, /transition-property: --game-speed/);
+});
+
+test("the CommonJS store shim receives the host React through an ESM import", async () => {
+  const entry = resolve("../../node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.production.js");
+  const [result] = await build({ logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } });
+  const chunk = result.output.find(item => item.type === "chunk" && item.isEntry);
+  assert.ok(chunk.imports.includes("react"));
+  assert.match(chunk.code, /import [^;]* from ["']react["']/);
+  assert.ok(!Object.keys(chunk.modules).some(name => name.includes("/node_modules/react/")));
+  assert.doesNotMatch(chunk.code, /require\(["']react["']\)/);
 });

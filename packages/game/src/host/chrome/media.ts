@@ -10,15 +10,30 @@ export function readRepositoryStars() {
   const host = getGameHost();
   const cached = stars.get(host);
   if (cached && cached.until > Date.now()) return cached.value;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 5000);
+  const signal = AbortSignal.any([host.signal, timeout.signal]);
+  const cancelTimeout = () => clearTimeout(timer);
+  host.signal.addEventListener("abort", cancelTimeout, { once: true });
   const value = host.api.request(`https://api.github.com/repos/${repository.slug}`, {
-    credentials: "omit", signal: AbortSignal.timeout(5000),
+    credentials: "omit", signal, headers: { Accept: "application/vnd.github+json" },
   }).then(async (response) => {
     if (!response.ok) throw new Error("GitHub unavailable");
     const count = (await response.json()).stargazers_count;
+    signal.throwIfAborted();
     if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid star count");
+    entry.until = Date.now() + 300_000;
     return count as number;
-  }).catch(() => cached?.value ?? repository.snapshot);
-  stars.set(host, { until: Date.now() + 300_000, value });
+  }).catch(() => {
+    if (host.signal.aborted) stars.delete(host);
+    else entry.until = Date.now() + 60_000;
+    return cached?.value ?? repository.snapshot;
+  }).finally(() => {
+    cancelTimeout();
+    host.signal.removeEventListener("abort", cancelTimeout);
+  });
+  const entry = { until: Infinity, value };
+  stars.set(host, entry);
   return value;
 }
 

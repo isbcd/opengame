@@ -1,7 +1,7 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
-  { from: "packages/design-system/index.js", to: "./designAssets.ts", exports: ["designSystemAsset"] },
+  { from: "packages/design-system/index.js", to: "./designAssets.ts", exports: ["designSystemAsset", "brand", "platformIcons", "providerIcons", "modelBrandId"] },
   { from: "shared/community-game-briefs.json", to: "./briefs.ts", exports: ["default"] },
   { from: "studio/src/motion/game/gameBundledCatalog.ts", to: "./catalog.ts", exports: ["bundledGames", "loadBundledGameHtml"] },
   { from: "studio/src/utils/chunkReload.ts", to: "./chunks.ts", exports: ["lazyWithChunkReload", "preloadableLazyWithChunkReload"] },
