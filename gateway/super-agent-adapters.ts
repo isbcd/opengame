@@ -1,3 +1,4 @@
+import { normalizeSuperAgentUsage as normalizeUsage } from './super-agent-usage.ts';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -142,37 +143,6 @@ function previewText(value: unknown, max = 2400): string | undefined {
   } catch {
     return String(value).slice(0, max);
   }
-}
-
-function normalizeUsage(raw: any): SuperAgentUsage | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined);
-  const inputTokens = num(raw.inputTokens ?? raw.input_tokens);
-  const cachedInputTokens = num(
-    raw.cachedInputTokens ?? raw.cached_input_tokens ?? raw.cacheReadInputTokens ?? raw.cache_read_input_tokens,
-  );
-  const outputTokens = num(raw.outputTokens ?? raw.output_tokens);
-  const reasoningOutputTokens = num(raw.reasoningOutputTokens ?? raw.reasoning_output_tokens);
-  const thoughtTokens = num(raw.thoughtTokens ?? raw.thought_tokens ?? reasoningOutputTokens);
-  const totalTokens = num(raw.totalTokens ?? raw.total_tokens ?? raw.used);
-  if (
-    inputTokens === undefined
-    && cachedInputTokens === undefined
-    && outputTokens === undefined
-    && reasoningOutputTokens === undefined
-    && thoughtTokens === undefined
-    && totalTokens === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
-    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
-    ...(totalTokens !== undefined ? { totalTokens } : {}),
-  };
 }
 
 function extractAcpDiffs(content: unknown): Array<{ path?: string; oldText?: string; newText?: string }> {

@@ -29,6 +29,31 @@ import { createTracker, validProperties, type PendingEvent } from '../tracking/c
 import { omEvents } from '../tracking/events.ts';
 import { fixture } from './fixtures.ts';
 
+test('provider cache aliases preserve zero, absence and inclusive input across bridge hops', () => {
+  const expected = { inputTokens: 90, cachedInputTokens: 50, cacheWriteInputTokens: 10, outputTokens: 6, totalTokens: 96 };
+  for (const raw of [
+    { input_tokens: 30, cache_read_input_tokens: 50, cache_creation_input_tokens: 10, output_tokens: 6 },
+    { inputTokens: 90, cachedReadTokens: 50, cachedWriteTokens: 10, outputTokens: 6 },
+    { inputTokens: 30, cacheReadTokens: 50, cacheWriteTokens: 10, outputTokens: 6, totalTokens: 96 },
+    { inputTokens: 90, cacheReadInputTokens: 50, cacheCreationInputTokens: 10, outputTokens: 6 },
+    { input_tokens: 90, input_tokens_details: { cached_tokens: 50 }, cache_write_input_tokens: 10, output_tokens: 6 },
+    { prompt_tokens: 90, prompt_tokens_details: { cached_tokens: 50 }, cacheWriteInputTokens: 10, completion_tokens: 6 },
+  ]) {
+    const usage = normalizeSuperAgentUsage(raw);
+    assert.deepEqual(usage, expected);
+    assert.deepEqual(normalizeSuperAgentUsage(usage), expected);
+  }
+  assert.deepEqual(normalizeSuperAgentUsage({ prompt_tokens: 90, prompt_cache_hit_tokens: 50, prompt_cache_miss_tokens: 40 }),
+    { inputTokens: 90, cachedInputTokens: 50 });
+  assert.deepEqual(normalizeSuperAgentUsage({ cachedReadTokens: 0, cachedWriteTokens: 0 }),
+    { cachedInputTokens: 0, cacheWriteInputTokens: 0 });
+  assert.deepEqual(normalizeSuperAgentUsage({ total_tokens: 10 }), { totalTokens: 10 });
+  assert.deepEqual(normalizeSuperAgentUsage({ cache_creation_input_tokens: 0 }), { cacheWriteInputTokens: 0 });
+  assert.deepEqual(addSuperAgentUsage({ cacheWriteInputTokens: 5 }, { cacheWriteInputTokens: 3 }), { cacheWriteInputTokens: 8 });
+  assert.deepEqual(computeTurnUsageDelta({ totalTokens: 12 }, expected), { totalTokens: 12 });
+  assert.deepEqual(computeTurnUsageDelta({ totalTokens: 102 }, expected), { totalTokens: 6 });
+});
+
 test('usage normalization and delta helpers capture cached/reasoning tokens, multi-turn deltas, resets, and >86.4M counts', () => {
   const normalized = normalizeSuperAgentUsage({
     inputTokens: 120_000_000,
@@ -54,12 +79,12 @@ test('usage normalization and delta helpers capture cached/reasoning tokens, mul
     reasoning_output_tokens: 2_000_000,
   });
   assert.deepEqual(snake, {
-    inputTokens: 95_000_000,
+    inputTokens: 135_000_000,
     cachedInputTokens: 40_000_000,
     outputTokens: 5_000_000,
     reasoningOutputTokens: 2_000_000,
     thoughtTokens: 2_000_000,
-    totalTokens: 100_000_000,
+    totalTokens: 140_000_000,
   });
 
   const capped = normalizeSuperAgentUsage({ inputTokens: MAX_SUPER_AGENT_TOKEN_COUNT + 500 });
@@ -166,6 +191,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
                     total: {
                       inputTokens: 100_000_000,
                       cachedInputTokens: 60_000_000,
+                      cacheWriteInputTokens: 500,
                       outputTokens: 20_000_000,
                       reasoningOutputTokens: 5_000_000,
                       totalTokens: 120_000_000,
@@ -188,6 +214,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
                     total: {
                       inputTokens: 145_000_000,
                       cachedInputTokens: 92_000_000,
+                      cacheWriteInputTokens: 500,
                       outputTokens: 32_000_000,
                       reasoningOutputTokens: 9_000_000,
                       totalTokens: 177_000_000,
@@ -195,6 +222,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
                   },
                 },
               });
+              this.onMessage({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { totalTokens: 177_000_000 } } } });
               this.onMessage({ method: 'item/completed', params: { item: { id: 'a2', type: 'agentMessage', text: 'Turn 2 done.' } } });
               this.onMessage({ method: 'turn/completed', params: { turn: { id: 't2', status: 'completed' } } });
             }
@@ -220,6 +248,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
     assert.deepEqual(afterTurn1.lastTurnUsage, {
       inputTokens: 100_000_000,
       cachedInputTokens: 60_000_000,
+      cacheWriteInputTokens: 500,
       outputTokens: 20_000_000,
       reasoningOutputTokens: 5_000_000,
       thoughtTokens: 5_000_000,
@@ -233,6 +262,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
     assert.deepEqual(afterTurn2.lastTurnUsage, {
       inputTokens: 45_000_000,
       cachedInputTokens: 32_000_000,
+      cacheWriteInputTokens: 0,
       outputTokens: 12_000_000,
       reasoningOutputTokens: 4_000_000,
       thoughtTokens: 4_000_000,
@@ -241,13 +271,14 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
     assert.deepEqual(afterTurn2.threadUsage, {
       inputTokens: 145_000_000,
       cachedInputTokens: 92_000_000,
+      cacheWriteInputTokens: 500,
       outputTokens: 32_000_000,
       reasoningOutputTokens: 9_000_000,
       thoughtTokens: 9_000_000,
       totalTokens: 177_000_000,
     });
     assert.equal(afterTurn2.turnUsageDeltas?.['1']?.totalTokens, 120_000_000);
-    assert.equal(afterTurn2.turnUsageDeltas?.['2']?.totalTokens, 57_000_000);
+    assert.deepEqual(afterTurn2.turnUsageDeltas?.['2'], afterTurn2.lastTurnUsage);
 
     await tracking.flush();
     const turnEvents = tracked.filter(e => e.event === 'super_agent_turn_result');
@@ -263,6 +294,7 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
     assert.equal(turnEvents[0]!.properties.context_compacted_count, 2);
 
     assert.equal(turnEvents[1]!.properties.input_tokens, 45_000_000);
+    assert.equal(turnEvents[1]!.properties.cache_write_input_tokens, 0);
     assert.equal(turnEvents[1]!.properties.cached_input_tokens, 32_000_000);
     assert.equal(turnEvents[1]!.properties.output_tokens, 12_000_000);
     assert.equal(turnEvents[1]!.properties.reasoning_output_tokens, 4_000_000);
@@ -508,6 +540,7 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
         usage: {
           inputTokens: 110_000_000,
           cachedInputTokens: 70_000_000,
+          cacheWriteInputTokens: 0,
           outputTokens: 12_000_000,
           reasoningOutputTokens: 3_500_000,
           totalTokens: 122_000_000,
@@ -521,6 +554,7 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
     const ev1 = sent[0];
     assert.equal(ev1.properties.$ai_input_tokens, 110_000_000);
     assert.equal(ev1.properties.$ai_cache_read_input_tokens, 70_000_000);
+    assert.equal(ev1.properties.$ai_cache_creation_input_tokens, 0);
     assert.equal(ev1.properties.cached_input_tokens, 70_000_000);
     assert.equal(ev1.properties.$ai_output_tokens, 12_000_000);
     assert.equal(ev1.properties.reasoning_output_tokens, 3_500_000);

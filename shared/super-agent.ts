@@ -557,8 +557,10 @@ export type SuperAgentPlanEntry = {
 };
 
 export type SuperAgentUsage = {
+  /** Inclusive of both cache reads and writes when reported. */
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
   reasoningOutputTokens?: number;
   thoughtTokens?: number;

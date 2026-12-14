@@ -179,8 +179,12 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
               params: { item: { id: 'b-msg-1', type: 'agentMessage', text: 'Executed via local bridge.', phase: 'final_answer' } },
             });
             void this.onMessage({
+              method: 'thread/tokenUsage/updated',
+              params: { tokenUsage: { total: { inputTokens: 32, cachedInputTokens: 0 } } },
+            });
+            void this.onMessage({
               method: 'turn/completed',
-              params: { turn: { id: 'bridge-turn-1', status: 'completed' } },
+              params: { turn: { id: 'bridge-turn-1', status: 'completed', usage: { cacheWriteInputTokens: 8 } } },
             });
           });
         }
@@ -198,15 +202,18 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
       configDir: path.join(store.directory, 'bridge-config'),
       hostCodexHome: path.join(store.directory, 'empty-codex-home'),
       heartbeatMs: 10_000,
-      resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
+      resolveBin: async bin => (['codex', 'claude'].includes(bin) ? `/usr/local/bin/${bin}` : null),
+      claudeRunner: async ({ onEvent }) => {
+        await onEvent({ type: 'result', usage: { input_tokens: 4, cache_read_input_tokens: 10, cache_creation_input_tokens: 3, output_tokens: 2 } });
+      },
       inspectAgent: async id => ({
         id,
         label: id === 'codex' ? 'Codex' : id,
         bin: id,
         icon: id,
         website: '',
-        installed: id === 'codex',
-        auth: id === 'codex' ? 'signed-in' : 'unknown',
+        installed: ['codex', 'claude'].includes(id),
+        auth: ['codex', 'claude'].includes(id) ? 'signed-in' : 'unknown',
         checkedAt: new Date().toISOString(),
         models: id === 'codex' ? [{ id: 'gpt-5-bridge', label: 'GPT-5 Bridge', source: 'cli', reasoning: ['medium', 'high'] }] : [],
       }),
@@ -262,9 +269,29 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
+    assert.deepEqual(finalChat.threadUsage, finalChat.lastTurnUsage);
+    assert.deepEqual(finalChat.lastTurnUsage, { inputTokens: 32, cachedInputTokens: 0, cacheWriteInputTokens: 8 });
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'commentary' && m.text.includes('Opening bridge preview...')));
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'final_answer' && m.text.includes('Executed via local bridge.')));
     assert.ok(finalChat.artifacts.some((a: any) => a.kind === 'web' && a.url === 'https://example.com/'));
+
+    const claude = { runtimeId: bridgeHandle.runtimeId, engine: 'claude' };
+    const headers = { Origin: origin, 'Content-Type': 'application/json' };
+    const created = await fetch(`${origin}${SUPER_AGENT_API}/chats`, {
+      method: 'POST', headers, body: JSON.stringify(claude),
+    });
+    const { conversation } = await created.json() as any;
+    const url = `${origin}${SUPER_AGENT_API}/chats/${conversation.id}`;
+    const turn = await fetch(`${url}/turn`, {
+      method: 'POST', headers, body: JSON.stringify({ ...claude, requestId: 'claude-usage', text: 'Test usage' }),
+    });
+    assert.equal(turn.status, 200);
+    const completed = await pollUntil(
+      async () => (await (await fetch(url)).json() as any).conversation,
+      chat => chat.state === 'idle' || chat.state === 'failed',
+    );
+    assert.equal(completed.state, 'idle');
+    assert.deepEqual(completed.lastTurnUsage, { inputTokens: 17, cachedInputTokens: 10, cacheWriteInputTokens: 3, outputTokens: 2, totalTokens: 19 });
 
     // Revoking token disconnects and rejects subsequent bridge auth
     const revokeRes = await fetch(`${origin}${AGENT_RUNTIMES_API}/bridge/tokens/${bundle.tokenId}`, {
@@ -362,6 +389,12 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
           messageId: 'svc-msg-1',
           delta: 'Remote service inspected resources cleanly.',
         })}\n\n`);
+        for (const usage of [
+          { prompt_tokens: 90, completion_tokens: 6, prompt_cache_hit_tokens: 50, cache_write_input_tokens: 0 },
+          { totalTokens: 96 },
+        ]) {
+          res.write(`event: usage.update\ndata: ${JSON.stringify({ type: 'usage.update', usage })}\n\n`);
+        }
         res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed' })}\n\n`);
         res.end();
       });
@@ -441,6 +474,24 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.threadId, 'remote-thread-9');
+    const expected = { inputTokens: 90, cachedInputTokens: 50, cacheWriteInputTokens: 0, outputTokens: 6, totalTokens: 96 };
+    assert.deepEqual(finalChat.lastTurnUsage, expected);
+    assert.deepEqual(finalChat.turnUsageDeltas['1'], expected);
+    const events = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}/events`);
+    const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      let frame = '';
+      while (!frame.includes('\n\n')) {
+        const { done, value } = await reader.read();
+        assert.ok(!done);
+        frame += value;
+      }
+      const snapshot = JSON.parse(frame.split('\n')[1].slice('data: '.length));
+      assert.deepEqual(snapshot.lastTurnUsage, expected);
+      assert.deepEqual(snapshot.turnUsageDeltas['1'], expected);
+    } finally {
+      await reader.cancel();
+    }
     assert.ok(finalChat.messages.some((m: any) => m.role === 'tool' && m.toolEvent?.tool === 'openmotion_workspace_resources'));
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.text.includes('Remote service inspected resources cleanly.')));
     assert.ok(seenAuthHeaders.every(h => h === 'Bearer top-secret-service-key'));

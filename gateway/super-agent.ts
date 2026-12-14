@@ -1,5 +1,6 @@
 import { hasOriginalRemakeIntent } from '../shared/game-contract.ts';
 import { isGameRuntimeKitCatalogId, resolveAcquireGameKitRequest } from '../shared/game-runtime-kit.ts';
+import { normalizeSuperAgentUsage, sanitizeSuperAgentTokenCount } from './super-agent-usage.ts';
 import {
   describeExternalMcpOrigin,
   sanitizeExternalHandoff,
@@ -521,8 +522,6 @@ interface ActiveSuperAgentChat {
   supportsChoiceCard?: boolean;
 }
 
-/** Upper bound for token counts in telemetry (10B tokens), replacing the mistaken 24h duration cap. */
-export const MAX_SUPER_AGENT_TOKEN_COUNT = 10_000_000_000;
 
 export function resolveSuperAgentWorkContext(input: {
   latestGameId?: string;
@@ -656,57 +655,15 @@ export function mapSuperAgentFeedbackReasonTag(code: string): V2FeedbackReasonTa
   return 'other';
 }
 
-export function sanitizeSuperAgentTokenCount(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.min(MAX_SUPER_AGENT_TOKEN_COUNT, Math.round(value));
-}
-
-export function normalizeSuperAgentUsage(raw: unknown): SuperAgentUsage | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const u = raw as Record<string, unknown>;
-  const inputTokens = sanitizeSuperAgentTokenCount(u.inputTokens ?? u.input_tokens);
-  const cachedInputTokens = sanitizeSuperAgentTokenCount(
-    u.cachedInputTokens ?? u.cached_input_tokens ?? u.cacheReadInputTokens ?? u.cache_read_input_tokens,
-  );
-  const outputTokens = sanitizeSuperAgentTokenCount(u.outputTokens ?? u.output_tokens);
-  const reasoningOutputTokens = sanitizeSuperAgentTokenCount(u.reasoningOutputTokens ?? u.reasoning_output_tokens);
-  const thoughtTokens = sanitizeSuperAgentTokenCount(u.thoughtTokens ?? u.thought_tokens ?? reasoningOutputTokens);
-  const totalTokens = sanitizeSuperAgentTokenCount(u.totalTokens ?? u.total_tokens ?? u.used)
-    ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
-  if (
-    inputTokens === undefined
-    && cachedInputTokens === undefined
-    && outputTokens === undefined
-    && reasoningOutputTokens === undefined
-    && thoughtTokens === undefined
-    && totalTokens === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
-    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
-    ...(totalTokens !== undefined ? { totalTokens } : {}),
-  };
-}
+export { MAX_SUPER_AGENT_TOKEN_COUNT, normalizeSuperAgentUsage, sanitizeSuperAgentTokenCount } from './super-agent-usage.ts';
 
 export function computeTurnUsageDelta(cumulative: SuperAgentUsage, baseline?: SuperAgentUsage): SuperAgentUsage {
-  if (!baseline) return { ...cumulative };
-  if (
-    (cumulative.totalTokens !== undefined && baseline.totalTokens !== undefined && cumulative.totalTokens < baseline.totalTokens)
-    || (cumulative.inputTokens !== undefined && baseline.inputTokens !== undefined && cumulative.inputTokens < baseline.inputTokens)
-    || (cumulative.outputTokens !== undefined && baseline.outputTokens !== undefined && cumulative.outputTokens < baseline.outputTokens)
-  ) {
-    // Thread counters reset (e.g. backend rotated threads); treat cumulative as this turn's usage.
-    return { ...cumulative };
-  }
+  if (!baseline || usageCountersReset(cumulative, baseline)) return { ...cumulative };
   const sub = (curr?: number, prev?: number): number | undefined =>
     curr === undefined ? undefined : Math.max(0, curr - (prev ?? 0));
   const inputTokens = sub(cumulative.inputTokens, baseline.inputTokens);
   const cachedInputTokens = sub(cumulative.cachedInputTokens, baseline.cachedInputTokens);
+  const cacheWriteInputTokens = sub(cumulative.cacheWriteInputTokens, baseline.cacheWriteInputTokens);
   const outputTokens = sub(cumulative.outputTokens, baseline.outputTokens);
   const reasoningOutputTokens = sub(cumulative.reasoningOutputTokens, baseline.reasoningOutputTokens);
   const thoughtTokens = sub(cumulative.thoughtTokens, baseline.thoughtTokens);
@@ -715,11 +672,20 @@ export function computeTurnUsageDelta(cumulative: SuperAgentUsage, baseline?: Su
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
     ...(totalTokens !== undefined ? { totalTokens } : {}),
   };
+}
+
+function usageCountersReset(cumulative: SuperAgentUsage, baseline: SuperAgentUsage): boolean {
+  return (
+    (cumulative.totalTokens !== undefined && baseline.totalTokens !== undefined && cumulative.totalTokens < baseline.totalTokens)
+    || (cumulative.inputTokens !== undefined && baseline.inputTokens !== undefined && cumulative.inputTokens < baseline.inputTokens)
+    || (cumulative.outputTokens !== undefined && baseline.outputTokens !== undefined && cumulative.outputTokens < baseline.outputTokens)
+  );
 }
 
 export function addSuperAgentUsage(base: SuperAgentUsage | undefined, delta: SuperAgentUsage): SuperAgentUsage {
@@ -728,6 +694,7 @@ export function addSuperAgentUsage(base: SuperAgentUsage | undefined, delta: Sup
     a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
   const inputTokens = add(base.inputTokens, delta.inputTokens);
   const cachedInputTokens = add(base.cachedInputTokens, delta.cachedInputTokens);
+  const cacheWriteInputTokens = add(base.cacheWriteInputTokens, delta.cacheWriteInputTokens);
   const outputTokens = add(base.outputTokens, delta.outputTokens);
   const reasoningOutputTokens = add(base.reasoningOutputTokens, delta.reasoningOutputTokens);
   const thoughtTokens = add(base.thoughtTokens, delta.thoughtTokens);
@@ -736,6 +703,7 @@ export function addSuperAgentUsage(base: SuperAgentUsage | undefined, delta: Sup
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
@@ -7494,16 +7462,18 @@ export class SuperAgentConversations {
   }
 
   private recordCumulativeThreadUsage(active: ActiveSuperAgentChat, cumulative: SuperAgentUsage): void {
+    const previous = active.chat.threadUsage;
+    if (previous && usageCountersReset(cumulative, previous)) {
+      active.turnStartThreadUsage = undefined;
+      active.turnUsage = undefined;
+      active.chat.threadUsage = undefined;
+    }
     active.hasCumulativeThreadUsage = true;
-    active.chat.threadUsage = cumulative;
-    const delta = computeTurnUsageDelta(cumulative, active.turnStartThreadUsage);
-    active.turnUsage = delta;
-    active.chat.lastTurnUsage = delta;
-    this.storeTurnUsageDelta(active, delta);
-    this.updateActivity(active, { usage: delta }, false);
+    // Subtract only reported fields. A totals-only update cannot establish a cache delta.
+    this.recordTurnUsage(active, computeTurnUsageDelta(cumulative, active.turnStartThreadUsage), cumulative);
   }
 
-  private recordTurnUsage(active: ActiveSuperAgentChat, rawUsage: SuperAgentUsage): void {
+  private recordTurnUsage(active: ActiveSuperAgentChat, rawUsage: SuperAgentUsage, cumulative?: SuperAgentUsage): void {
     const merged: SuperAgentUsage = {
       ...(active.turnUsage ?? {}),
       ...rawUsage,
@@ -7514,8 +7484,17 @@ export class SuperAgentConversations {
     active.turnUsage = merged;
     active.chat.lastTurnUsage = merged;
     this.storeTurnUsageDelta(active, merged);
-    if (!active.hasCumulativeThreadUsage) {
+    if (cumulative) {
+      active.chat.threadUsage = { ...active.chat.threadUsage, ...cumulative };
+    } else if (!active.hasCumulativeThreadUsage) {
       active.chat.threadUsage = addSuperAgentUsage(active.turnStartThreadUsage, merged);
+    } else if (active.chat.threadUsage) {
+      // A turn result can supply cache details missing from the thread totals.
+      for (const key of ['cachedInputTokens', 'cacheWriteInputTokens'] as const) {
+        if (rawUsage[key] !== undefined) {
+          active.chat.threadUsage[key] = (active.turnStartThreadUsage?.[key] ?? 0) + rawUsage[key];
+        }
+      }
     }
     this.updateActivity(active, { usage: merged }, false);
   }
@@ -12825,6 +12804,7 @@ export class SuperAgentConversations {
     const turnUsage = active.turnUsage ?? active.chat.lastTurnUsage;
     const inputTokens = sanitizeSuperAgentTokenCount(turnUsage?.inputTokens);
     const cachedInputTokens = sanitizeSuperAgentTokenCount(turnUsage?.cachedInputTokens);
+    const cacheWriteInputTokens = sanitizeSuperAgentTokenCount(turnUsage?.cacheWriteInputTokens);
     const outputTokens = sanitizeSuperAgentTokenCount(turnUsage?.outputTokens);
     const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
     const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
@@ -13017,6 +12997,7 @@ export class SuperAgentConversations {
         changed_file_count: turnChangedFileCount,
         ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
         ...(cachedInputTokens !== undefined ? { cached_input_tokens: cachedInputTokens } : {}),
+        ...(cacheWriteInputTokens !== undefined ? { cache_write_input_tokens: cacheWriteInputTokens } : {}),
         ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
         ...(reasoningOutputTokens !== undefined ? { reasoning_output_tokens: reasoningOutputTokens } : {}),
         ...(contextCompactedCount > 0 ? { context_compacted_count: contextCompactedCount } : {}),
