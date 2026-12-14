@@ -39,6 +39,8 @@ vi.mock('./AssetsPage', () => ({
     <>
       {studio?.setSceneTabsHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {studio?.dockSceneSwitcher}
+      {studio?.initialTab === 'community' && <button type="button"
+        onClick={() => studio.onSelectStudioTab?.('community', null, true)}>All models</button>}
       <input
         aria-label="Asset draft"
         defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'}
@@ -3015,6 +3017,9 @@ it.each([
     () => container.querySelector(`input[aria-label="Asset draft"][data-studio-tab="community"][data-community-hub="${hubId}"]`),
     'community studio route props',
   );
+  await click('All models');
+  expect(page().studioTab).toBe('community');
+  expect(page().communityHub).toBeFalsy();
   await waitForMount(() => container.querySelector('.om-back-to-explore'), 'Back to Explore');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-back-to-explore')!.click());
   expect(location.href).toBe(origin);

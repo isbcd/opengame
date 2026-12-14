@@ -1137,7 +1137,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       reportHubClick(sourceHubId, area, 'start_use', {
         signedIn: account?.state === 'signed-in',
         template: item.id,
-        ...(meta && meta.position >= 0 ? { position: meta.position } : {}),
+        ...(meta && meta.position > 0 ? { position: meta.position } : {}),
         model: matchedModelId ?? sourceHubId,
         promptEdited,
       });

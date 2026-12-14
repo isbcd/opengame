@@ -1,3 +1,4 @@
+import { aspectRatioLabel } from './showcaseAspectRatio';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { createPortal } from 'react-dom';
@@ -14,6 +15,7 @@ import { useTemplateImpressions } from './useTemplateImpressions';
 import { X_VIDEO_ESCAPE_EVENT, isXVideoUrl, xVideoDocument } from './xVideoEmbed';
 
 export interface ShowcaseCaseEntry extends HubShowcaseCase {
+  readonly categoryLabel?: string;
   readonly sourceModelLabel?: string;
   readonly sourceHubId?: string;
 }
@@ -93,16 +95,6 @@ function packMasonryColumns(items: readonly ShowcaseCaseEntry[], columnCount: nu
     heights[target] += 1 / Math.max(0.5, item.aspectRatio || 16 / 9) + 0.06;
   }
   return columns;
-}
-
-export function aspectRatioLabel(ratio: number): string {
-  if (ratio <= 0.62) return '9:16';
-  if (ratio <= 0.85) return '3:4';
-  if (ratio <= 1.12) return '1:1';
-  if (ratio <= 1.29) return '5:4';
-  if (ratio <= 1.42) return '4:3';
-  if (ratio <= 1.6) return '3:2';
-  return '16:9';
 }
 
 function ShowcaseHoverVideo({ src, poster, ambient = false, active = true }: { src: string; poster: string; ambient?: boolean; active?: boolean }) {
@@ -330,15 +322,15 @@ export function ModelShowcaseGallery({
     };
   }, [selectedTag, galleryKey, cases.length, locale]);
 
-  const showcaseTags = Array.from(new Map(
-    cases.map(item => [item.tag, t(item.tag)]),
-  ).entries());
+  const categoryLabels = new Map(cases.map(item => [item.tag, item.categoryLabel
+    ? t(item.categoryLabel, undefined, 'visual template category')
+    : t(item.tag)]));
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredCases: ShowcaseCaseEntry[] = cases.filter(item => {
     if (selectedTag !== 'all' && item.tag !== selectedTag) return false;
     if (!normalizedQuery) return true;
-    return [item.title, t(item.title), item.tag, t(item.tag), item.prompt, t(item.prompt), item.sourceModelLabel ?? '']
+    return [item.title, t(item.title), item.tag, categoryLabels.get(item.tag) ?? item.tag, item.prompt, t(item.prompt), item.sourceModelLabel ?? '']
       .some(field => field.toLowerCase().includes(normalizedQuery));
   });
 
@@ -358,7 +350,7 @@ export function ModelShowcaseGallery({
       if (position < 0) return false;
       const entry = filteredCases[position];
       if (!entry) return false;
-      return impressionTracking.onCardImpression(entry, position, selectedTag, impressionResultKey);
+      return impressionTracking.onCardImpression(entry, position + 1, selectedTag, impressionResultKey);
     },
     'data-template-id',
   );
@@ -397,7 +389,7 @@ export function ModelShowcaseGallery({
           </div>
 
           <div className="om-hub-editorial-controls">
-            {showcaseTags.length > 1 && (
+            {categoryLabels.size > 1 && (
               <div ref={tabsRef} className="om-hub-editorial-tabs" role="tablist" aria-label={t('Showcase categories')}>
                 <Button
                   type="button"
@@ -410,7 +402,7 @@ export function ModelShowcaseGallery({
                 >
                   {t('All')}
                 </Button>
-                {showcaseTags.map(([tagKey, tagLabel]) => (
+                {Array.from(categoryLabels).map(([tagKey, tagLabel]) => (
                   <Button
                     key={tagKey}
                     type="button"
@@ -439,7 +431,7 @@ export function ModelShowcaseGallery({
 
             {headerCta && (
               <>
-                {showcaseTags.length > 1 && <span className="om-hub-editorial-divider" aria-hidden="true" />}
+                {categoryLabels.size > 1 && <span className="om-hub-editorial-divider" aria-hidden="true" />}
                 {headerCta}
               </>
             )}
@@ -458,7 +450,7 @@ export function ModelShowcaseGallery({
               >
                 {column.map((item, rowIndex) => {
                   const itemTitle = t(item.title);
-                  const itemPosition = caseIndexById.get(item.id) ?? -1;
+                  const itemPosition = (caseIndexById.get(item.id) ?? -1) + 1;
                   const isVideo = item.destination.scene.modality === 'video';
                   const kindLabel = t(isVideo ? 'Video template' : 'Image template');
                   const eagerPoster = rowIndex < 2;
@@ -733,7 +725,7 @@ export function ModelShowcaseGallery({
                       type="button"
                       variant="plain"
                       className="om-hub-lightbox-cta"
-                      onClick={() => triggerRemix(activeCase, 'detail', currentIndex, lightboxPrompt)}
+                      onClick={() => triggerRemix(activeCase, 'detail', currentIndex + 1, lightboxPrompt)}
                     >
                       <span>{t('Remix this look')}</span>
                     </Button>

@@ -24,7 +24,8 @@ import {
   type MediaShowcaseModality,
 } from './mediaHubTargets';
 import { findModelHub, type ModelHub } from './modelHubs';
-import { aspectRatioLabel, ModelShowcaseGallery, type ShowcaseCaseEntry, type ShowcaseRemixMeta } from './ModelShowcaseGallery';
+import { aspectRatioLabel } from './showcaseAspectRatio';
+import { ModelShowcaseGallery, type ShowcaseCaseEntry, type ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import { send, slugField } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
 import { isDesktopApp } from '../utils/platformHost';
@@ -72,9 +73,10 @@ const VIDEO_ALL_SEQUENCE: readonly MediaShowcaseHubId[] = [
 function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh: boolean): ShowcaseCaseEntry[] {
   if (hub.id === 'nano-banana-3' && hub.primaryDestination) {
     const destination = hub.primaryDestination;
-    const categories = new Map(nanoCatalog.aestheticCategories.map(category => [category.id, isZh ? category.zh : category.en]));
+    const categories = new Map(nanoCatalog.aestheticCategories.map(category => [category.id, category.en]));
     return nanoCatalog.aestheticTemplates.map(item => ({
-      id: item.id, title: isZh ? item.titleZh : item.titleEn, tag: categories.get(item.category) ?? item.category,
+      id: item.id, title: isZh ? item.titleZh : item.titleEn, tag: item.category,
+      categoryLabel: categories.get(item.category),
       poster: item.imageUrl, aspectRatio: item.aspectRatio, prompt: item.prompt, destination,
       sourceModelLabel: hub.latestModel, sourceHubId: target.id,
     }));
@@ -247,7 +249,7 @@ export function StudioCommunityShowcase({
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     event.currentTarget.href = offerHref(true);
     if (hosted) {
-      markExternalCheckoutPending('bf_hub', entryId, { studioId, modality });
+      markExternalCheckoutPending('model_hub_bf_pill', entryId, { studioId, modality });
       reportOffer('landing_pricing');
     } else {
       markBfPillCheckoutReturn(entryId);
@@ -258,7 +260,7 @@ export function StudioCommunityShowcase({
   const headerPromo = showBfPill && (hosted && !signedIn ? (
     <Button variant="plain" className="om-hub-promo-pill" disabled={!account.account} onClick={() => {
       reportOffer('sign_in');
-      openEntitlementModal({ mode: 'guest', hookId: 'bf_hub', entryId, preferPopup: true, attribution: { studioId, modality } });
+      openEntitlementModal({ mode: 'guest', hookId: 'model_hub_bf_pill', entryId, preferPopup: true, attribution: { studioId, modality } });
       setEntryId(newCampaignEntryId());
     }}>{promoBadgeText}</Button>
   ) : (
@@ -388,7 +390,7 @@ export function StudioCommunityShowcase({
           reportHubClick(itemHub, 'hub_videos', 'open_detail', {
             signedIn,
             template: item.id,
-            ...(position >= 0 ? { position } : {}),
+            ...(position > 0 ? { position } : {}),
             filter: selectedTag,
           });
         }}
