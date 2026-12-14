@@ -68,6 +68,7 @@ import {
   superAgentErrorSignature,
   toolFinishedFields,
   toolInputFields,
+  type SuperAgentErrorAttribution,
   type SuperAgentFailedStage,
 } from '../tracking/tool-fields.ts';
 import {
@@ -583,13 +584,17 @@ export function resolveSuperAgentWorkContext(input: {
   return { workType, studio };
 }
 
+function turnFailureMetric(attribution: SuperAgentErrorAttribution) {
+  return attribution.error_detail === 'quota_exhausted' ? 'INSUFFICIENT_BALANCE' : attribution.error_code;
+}
+
 function settledPilotResult(outcome: SettledPilotTurn): string {
   if (outcome.state === 'idle') return 'COMPLETED';
   if (outcome.state === 'cancelled') return 'CANCELLED';
   if (outcome.terminalCode) return outcome.terminalCode;
-  return superAgentError(outcome.pilotFailure
+  return turnFailureMetric(superAgentErrorAttribution(outcome.pilotFailure
     ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
-    : outcome.error);
+    : outcome.error));
 }
 
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
@@ -5489,7 +5494,7 @@ export class SuperAgentConversations {
    */
   private async saveTurnEnd(
     active: ActiveSuperAgentChat,
-    pilotCode?: StopOptions['pilotTerminalCode'],
+    failureCode?: StopOptions['pilotTerminalCode'] | ReturnType<typeof turnFailureMetric>,
   ): Promise<CloudBridgeTurnFinishedEvent['savedDelivery']> {
     const id = active.chat.id;
     clearTimeout(this.emitTimers.get(id));
@@ -5516,7 +5521,7 @@ export class SuperAgentConversations {
       const result = state === 'idle' ? 'COMPLETED'
         : state === 'cancelled' ? 'CANCELLED'
         : turnLimitReached ? 'TURN_LIMIT'
-        : pilotCode ?? errorCode;
+        : failureCode ?? errorCode;
       countTurnEnd(active.chat, result, active);
     }
     this.scheduleNotify(active, true);
@@ -12918,7 +12923,11 @@ export class SuperAgentConversations {
       if (v2Outcome === 'failure') {
         const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
         const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-        if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
+        if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
+          v2FailureStage = 'model';
+          v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
+          v2FailureCategory = 'user';
+        } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
           v2FailureStage = 'runtime_start';
           v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
           v2FailureCategory = 'infra';
@@ -12926,17 +12935,9 @@ export class SuperAgentConversations {
           v2FailureStage = 'timeout';
           v2FailureCode = 'timeout';
           v2FailureCategory = 'infra';
-        } else if (options?.pilotFailure?.code === 'quota_exceeded' || rawErrCode.includes('BALANCE') || rawErrCode.includes('CREDIT') || rawErrDetail.includes('balance') || rawErrDetail.includes('credit')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'insufficient_balance';
-          v2FailureCategory = 'user';
         } else if (options?.pilotFailure?.code === 'model_not_entitled' || rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('RATE_LIMIT')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'rate_limited';
           v2FailureCategory = 'user';
         } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
           v2FailureStage = 'model';
@@ -13075,7 +13076,10 @@ export class SuperAgentConversations {
     const runtimeCtx = active.runtime;
     let savedDelivery: CloudBridgeTurnFinishedEvent['savedDelivery'];
     try {
-      if (!active.deleted) savedDelivery = await this.saveTurnEnd(active, options?.pilotTerminalCode);
+      if (!active.deleted) {
+        const failureCode = options?.pilotTerminalCode ?? (errorAttribution ? turnFailureMetric(errorAttribution) : undefined);
+        savedDelivery = await this.saveTurnEnd(active, failureCode);
+      }
     } finally {
       if (finishBridge && finishEvent) {
         const event = savedDelivery ? { ...finishEvent, savedDelivery } : finishEvent;

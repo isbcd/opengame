@@ -1198,16 +1198,39 @@ function trackPilotTurns(t: test.TestContext, directory: string, onGenerationFin
   return turns;
 }
 
-test('a rejected Pilot input still finishes as Pilot with no delivery', t => fixture(async store => {
+test('rejected Pilot inputs distinguish billing from throttling in tracking and metrics', t => fixture(async store => {
+  resetMetricsForTests();
   const turns = trackPilotTurns(t, store.directory);
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime }) => {
-    const chat = await service().create({ engine: 'codex' });
-    const requestId = pilotInputRequestId(chat.id, 'reject');
-    pilot.finish(requestId, 'failed', 'quota_exceeded');
-    await service().start(chat.id, { requestId: 'reject', text: 'Create a slide deck' }, runtime);
-    assert.equal((await service().waitForChat(chat.id)).state, 'failed');
-    assert.deepEqual(turns.map(turn => [turn.outcome, turn.savedDelivery?.kinds]), [['failure', []]]);
+    for (const reason of ['quota_exceeded', 'insufficient_balance', 'rate_limited']) {
+      const chat = await service().create({ engine: 'codex' });
+      pilot.finish(pilotInputRequestId(chat.id, reason), 'failed', reason);
+      await service().start(chat.id, { requestId: reason, text: 'Create a slide deck' }, runtime);
+      assert.equal((await service().waitForChat(chat.id)).state, 'failed');
+      const turn = turns.at(-1);
+      assert.equal(turn?.outcome, 'failure');
+      assert.deepEqual(turn?.savedDelivery?.kinds, []);
+      assert.equal(turn?.failureCode, reason === 'rate_limited' ? 'rate_limited' : 'insufficient_balance');
+    }
+    assert.equal(turns.length, 3);
+    assert.deepEqual(await turnSamples(), [['failed', 'insufficient_balance', 2], ['failed', 'rate_limited', 1]]);
+  });
+}));
+
+test('saved turns use the same billing and throttle attribution for HTTP failures and display text', t => fixture(async store => {
+  resetMetricsForTests();
+  const turns = trackPilotTurns(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    for (const failure of [Object.assign(new Error('Rate limit'), { status: 402 }), PILOT_MESSAGES.quotaExceeded, 'HTTP 429']) {
+      const chat = await service().create({ engine: 'codex' });
+      await service().start(chat.id, { requestId: 'failure', text: 'Hello' }, runtime);
+      await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'failure')), 'Pilot holds the input');
+      await service().stop(chat.id, failure, 'failed');
+    }
+    assert.deepEqual(turns.map(turn => turn.failureCode), ['insufficient_balance', 'insufficient_balance', 'rate_limited']);
+    assert.deepEqual(await turnSamples(), [['failed', 'insufficient_balance', 2], ['failed', 'rate_limited', 1]]);
   });
 }));
 
