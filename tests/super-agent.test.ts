@@ -1,3 +1,4 @@
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
@@ -8009,6 +8010,7 @@ test('a Pilot turn ends with one delivery card: build placeholders go, unvalidat
     const active: any = {
       chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
       deliveredGameRevisions: new Map(Object.entries(delivered)),
       writtenGameCodeIds: new Set(Object.keys(delivered).filter(id => !revalidate.includes(id))),
@@ -8149,6 +8151,7 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
         stage: 'running',
         turnIndex: 1,
         isResume: false,
+        timing: new TurnTiming(),
         turnStartedAt: Date.now(),
         holdToken: '',
         writes: Promise.resolve(),
@@ -8223,6 +8226,7 @@ test('a Pilot game whose delivery fails ends its turn unfinished: no starter or 
     const active: any = {
       chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
     };
     const extractTool = (service as unknown as {
@@ -8292,6 +8296,7 @@ test('a Pilot turn the user stops leaves its undelivered game unfinished without
     const active: any = {
       chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
     };
     const extractTool = (service as unknown as {
@@ -8359,6 +8364,7 @@ test('an edit that leaves an already playable game not ready ends with an unfini
         const active: any = {
           chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
           inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 2, isResume: false,
+          timing: new TurnTiming(),
           turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
           deliveredGameRevisions: new Map([[gameId, scenario.delivered]]),
           writtenGameCodeIds: new Set([gameId]),
