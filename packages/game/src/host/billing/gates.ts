@@ -31,14 +31,23 @@ function openGate(gate: MonetizationGateRequest) {
   const attribution = { studioId, gateReason, modality: modality === 'all' ? undefined : modality, userPlan: before.plan };
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
+  const failed = account.failureHandler('billing');
+  const scope = account.lifetime();
   void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo: currentReturnToPath() })
     .then(() => {
-      if (gate.onRecovered) account.billing.watchRecovery(before, gateReason, gate.onRecovered);
-    }, () => account.unavailable('billing'));
+      if (!scope.aborted && gate.onRecovered) account.billing.watchRecovery(before, gateReason, gate.onRecovered);
+    }, failed);
 }
 
 export function handleMonetizationGateError(error: unknown, context?: MonetizationGateContext, options?: { openModal?: boolean }) {
   const gate = detectMonetizationGateFromError(error, context);
+  if (gate && (gate.kind === 'plan' || gate.kind === 'balance')) {
+    const account = gameAccount();
+    if (account.owner()) {
+      void account.billing.refresh();
+      account.notify();
+    }
+  }
   if (gate && options?.openModal !== false) openGate(gate);
   return gate;
 }

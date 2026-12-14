@@ -27,14 +27,13 @@ export function openEntitlementModal(request: EntitlementModalRequest) {
   const account = gameAccount();
   const { hookId, entryId, mode, attribution, onAuthCancel, onAuthSuccess } = request;
   const returnTo = currentReturnToPath();
+  const failed = account.failureHandler(mode === 'guest' ? 'sign-in' : 'billing');
   if (mode === 'guest') {
     request.onBeforeAuthRedirect?.();
-    void account.login({ hookId, entryId, mode, returnTo, onAuthSuccess, onAuthCancel })
-      .catch(() => account.unavailable('sign-in'));
+    void account.login({ hookId, entryId, mode, returnTo, onAuthSuccess, onAuthCancel }).catch(failed);
     return;
   }
-  void account.billing.open({ hookId, entryId, mode, returnTo, attribution })
-    .catch(() => account.unavailable('billing'));
+  void account.billing.open({ hookId, entryId, mode, returnTo, attribution }).catch(failed);
 }
 
 function plansRequest(detail: Plans, returnTo: string): UpgradeRequest {
@@ -99,10 +98,10 @@ export function routeUpgradeClick(event: { preventDefault(): void }, source: Sou
   arm(account, detail);
   const lifetime = account.lifetime();
   const active = () => !lifetime.aborted && isCurrentGameHost(host) && pending.get(account)?.entryId === entryId;
-  const failed = (kind: 'sign-in' | 'billing') => {
+  const failed = () => {
     if (!active()) return;
     pending.delete(account);
-    account.unavailable(kind);
+    account.unavailable('billing');
   };
 
   async function open(afterLogin: boolean) {
@@ -119,15 +118,16 @@ export function routeUpgradeClick(event: { preventDefault(): void }, source: Sou
   }
 
   if (account.owner()) {
-    return open(false).catch(() => { failed('billing'); return false; });
+    return open(false).catch(() => { failed(); return false; });
   } else {
+    const rejected = account.failureHandler('sign-in');
     return account.login({
       hookId: detail.hookId, entryId, returnTo: request.returnTo,
-      onAuthSuccess: async () => { await open(true).catch(() => failed('billing')); },
-      onAuthCancel: () => failed('sign-in'),
+      onAuthSuccess: async () => { await open(true).catch(failed); },
+      onAuthCancel: () => { if (active()) pending.delete(account); },
     }).then(() => {
       if (active()) options.report?.('sign_in');
       return false;
-    }, () => { failed('sign-in'); return false; });
+    }, error => { rejected(error); return false; });
   }
 }

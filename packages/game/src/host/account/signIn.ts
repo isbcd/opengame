@@ -16,8 +16,7 @@ type Login = Pick<SignInRequest, 'hookId' | 'mode' | 'returnTo' | 'intent' | 'en
 
 interface Callbacks {
   changed(): void;
-  confirm(account: SessionAccount): Promise<void>;
-  unavailable(): void;
+  confirm(account: SessionAccount, cancelled?: boolean): Promise<void>;
 }
 
 export function createSignIn(
@@ -49,8 +48,15 @@ export function createSignIn(
     const previous = takeAttempt();
     if (!previous) return;
     callbacks.changed();
-    previous.onAuthCancel?.();
-    await clearIntent(previous.intent);
+    try {
+      previous.onAuthCancel?.();
+    } catch {
+      console.warn('Game sign-in cancellation callback failed');
+    }
+    // A declined prompt cannot authorize a replay, but another tab may have signed in.
+    const sync = !attempt && previous.confirmation && !signal.aborted
+      ? callbacks.confirm(previous.confirmation, true) : undefined;
+    await Promise.all([sync, clearIntent(previous.intent)]);
   }
 
   async function login(request: Login) {
@@ -71,7 +77,7 @@ export function createSignIn(
       // product, so wait for durable writes before asking the shell to leave this page.
       await mount.storage.flush();
       signal.throwIfAborted();
-      if (!isCurrentGameHost(mount) || attempt !== pending) throw new Error('Sign-in cancelled');
+      if (!isCurrentGameHost(mount) || attempt !== pending) throw new DOMException('Sign-in cancelled', 'AbortError');
       if (intent) {
         const saved = await session.savePendingIntent({ intent });
         signal.throwIfAborted();
@@ -88,13 +94,16 @@ export function createSignIn(
       if (pending.confirmation) {
         await callbacks.confirm(pending.confirmation);
       } else {
-        timer = setTimeout(() => { void cancel().catch(callbacks.unavailable); }, 5 * 60_000);
+        timer = setTimeout(() => {
+          void cancel().catch(() => console.warn('Could not clear timed-out Game sign-in intent'));
+        }, 5 * 60_000);
       }
       // Only accountChanged or a fresh account read confirms completion. A synchronous event
       // may have already resumed the publish effect before this request settled.
       return { state: 'authorizing', signInEntryId: entryId, consoleUrl: basePath } satisfies AccountSummary;
     } catch (error) {
-      if (attempt === pending) await cancel();
+      if (attempt !== pending) throw new DOMException('Sign-in cancelled', 'AbortError');
+      await cancel();
       throw error;
     }
   }

@@ -28,17 +28,25 @@ export async function createGameAccount(host: AccountHost) {
   let epoch = 0;
   let revision = 0;
   let lifetime = new AbortController();
+  let publishSession = new AbortController();
   const listeners = new Set<() => void>();
   const notifications = new Set<() => void>();
   const views = new Set<() => void>();
   const unavailable = (problem: Problem) => {
     if (!signal.aborted) host.onUnavailable(problem);
   };
-  const billing = createBilling(host, publish, () => unavailable('billing'));
+  function failureHandler(problem: Problem) {
+    const current = epoch;
+    const scope = lifetime.signal;
+    return (error: unknown) => {
+      if (current !== epoch || scope.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
+      unavailable(problem);
+    };
+  }
+  const billing = createBilling(host, publish);
   const signIn = createSignIn(host, {
     changed() { revision++; publish(); },
-    confirm: next => apply(next, false, true),
-    unavailable: () => unavailable('sign-in'),
+    confirm: (next, cancelled) => apply(next, false, cancelled ? 'cancelled' : 'event'),
   });
 
   function subscribeTo(set: Set<() => void>, listener: () => void): Off {
@@ -57,7 +65,7 @@ export async function createGameAccount(host: AccountHost) {
       ...(signInEntryId && { signInEntryId }),
       ...(signedIn && {
         user: { name: account.user?.name, email: account.user?.email },
-        billingUnavailable: !available,
+        billingUnavailable: billing.loading() ? undefined : !available,
         plan, balance,
         quota: quota && { kind: quota.window, remainingPercent: quota.remainingPercent, resetsAt: quota.resetsAt },
       }),
@@ -71,36 +79,54 @@ export async function createGameAccount(host: AccountHost) {
     notifications.forEach(listener => listener());
   }
 
-  async function apply(next: SessionAccount, forceBilling: boolean, event = false) {
+  async function apply(next: SessionAccount, forceBilling: boolean, source: 'read' | 'event' | 'cancelled' = 'read') {
     // A fast account event can race the shell's permission to start. Do not publish
     // or replay guest work until the shell has accepted this particular request.
-    if (ownerOf(next) && !ownerOf(account) && signIn.deferConfirmation(next)) return;
     const previous = account;
+    const previousOwner = ownerOf(previous);
+    const nextOwner = ownerOf(next);
+    const confirmsLogin = nextOwner && (!previousOwner || (source === 'event' && nextOwner === previousOwner));
+    if (confirmsLogin && signIn.deferConfirmation(next)) return;
     account = normalize(next);
-    const switched = ownerOf(previous) !== ownerOf(account) || previous.state !== account.state;
+    const switched = previousOwner !== nextOwner || previous.state !== account.state;
     if (switched) {
       // A guest signing in continues the same handoff. Leaving an authenticated scope
       // must release its retained cards, even if the conversation is currently hidden.
-      if (ownerOf(previous)) {
+      if (previousOwner || source === 'cancelled') {
+        const stale = signIn.takeAttempt();
+        if (stale) void signIn.clearIntent(stale.intent).catch(() => {
+          console.warn('Could not clear expired Game sign-in intent');
+        });
         lifetime.abort();
         lifetime = new AbortController();
       }
       epoch++;
       billing.reset(account.state === 'signed-in');
     }
-    const completed = account.state === 'signed-in' || event ? signIn.takeAttempt() : undefined;
-    publish(switched);
-    if (switched || event) notify();
+    const completed = source === 'event' || (switched && nextOwner) ? signIn.takeAttempt() : undefined;
+    if (switched || (completed && account.state === 'signed-in')) {
+      publishSession.abort();
+      publishSession = new AbortController();
+    }
     const current = epoch;
+    const summary = forceBilling && !switched ? billing.refresh() : billing.loading();
+    publish(switched);
+    if (switched || source === 'event') notify();
     if (completed) {
-      await signIn.clearIntent(completed.intent);
+      try {
+        await signIn.clearIntent(completed.intent);
+      } catch {
+        console.warn('Could not clear completed Game sign-in intent');
+      }
       if (signal.aborted || current !== epoch) return;
-      if (account.state === 'signed-in') await completed.onAuthSuccess?.();
-      else completed.onAuthCancel?.();
+      try {
+        if (account.state === 'signed-in') await completed.onAuthSuccess?.();
+        else completed.onAuthCancel?.();
+      } catch {
+        console.warn('Game sign-in continuation failed');
+      }
     }
-    if (!signal.aborted && current === epoch && account.state === 'signed-in' && (switched || forceBilling)) {
-      await billing.refresh(forceBilling);
-    }
+    await summary;
   }
 
   async function refresh(forceBilling = false) {
@@ -117,6 +143,12 @@ export async function createGameAccount(host: AccountHost) {
     } else if (current !== epoch) {
       throw new Error('Game account changed');
     }
+    const pending = billing.loading();
+    if (pending) {
+      const owner = epoch;
+      await pending;
+      if (owner !== epoch) throw new Error('Game account changed');
+    }
     signal.throwIfAborted();
     return snapshot;
   }
@@ -124,12 +156,14 @@ export async function createGameAccount(host: AccountHost) {
   const off = session.on('accountChanged', next => {
     if (signal.aborted) return;
     revision++;
-    void apply(next, false, true).catch(() => unavailable('sign-in'));
+    const failed = failureHandler('sign-in');
+    void apply(next, false, 'event').catch(failed);
   });
   function dispose() {
     signal.removeEventListener('abort', dispose);
     off();
     lifetime.abort();
+    publishSession.abort();
     signIn.takeAttempt();
     billing.reset(false);
     account = { state: 'unavailable' };
@@ -160,6 +194,8 @@ export async function createGameAccount(host: AccountHost) {
     read: () => snapshot,
     epoch: () => epoch,
     lifetime: () => lifetime.signal,
+    publishSession: () => publishSession.signal,
+    failureHandler,
     invalidate() {
       revision++;
       return apply({ state: 'reauth-required' }, false);

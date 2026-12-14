@@ -1,11 +1,13 @@
 import type { BillingSummary, CheckoutRequest, UpgradeAttribution, UpgradeRequest } from '@opendesignai/contracts';
 import type { GameHost, Off } from '../types.ts';
+import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 
 export type BillingHost = Pick<GameHost, 'billing' | 'signal'>;
 
-export function createBilling(host: BillingHost, changed: () => void, unavailable: () => void) {
+export function createBilling(host: BillingHost, changed: () => void) {
   const { billing, signal } = host;
   let summary: BillingSummary = { available: false };
+  let firstRead: Promise<void> | undefined;
   let generation = 0;
   let version = 0;
   let unsubscribe: Off | undefined;
@@ -20,29 +22,36 @@ export function createBilling(host: BillingHost, changed: () => void, unavailabl
       if (Date.now() >= deadline) { recover = undefined; return; }
       if (!next.available) return;
       const balanceIncreased = next.balance != null && before.balance != null && Number(next.balance) > Number(before.balance);
-      const unlocked = next.mediaEntitlement === 'included' && before.mediaEntitlement === 'not-included';
+      const unlocked = (next.mediaEntitlement ?? planMediaEntitlement(next.plan)) === 'included'
+        && (before.mediaEntitlement ?? planMediaEntitlement(before.plan)) === 'not-included';
       if (reason === 'insufficient_credits' ? !balanceIncreased : !unlocked) return;
       recover = undefined;
       void Promise.resolve().then(() => {
         if (!signal.aborted && generation === current) return resume();
-      }).catch(unavailable);
+      }).catch(() => {
+        if (!signal.aborted && generation === current) console.warn('Game action failed after billing recovery');
+      });
     };
     recover(summary);
   }
 
   function update(next: BillingSummary) {
     version++;
+    firstRead = undefined;
     summary = next.available ? next : { available: false };
     changed();
     recover?.(summary);
   }
 
-  async function refresh(force = true) {
-    if (signal.aborted || !unsubscribe) return;
+  function refresh(force = true): Promise<void> {
+    if (signal.aborted || !unsubscribe) return Promise.resolve();
+    if (firstRead) return firstRead;
     const stamp = ++version;
-    const result = await billing.getSummary({ refresh: force });
-    if (signal.aborted || version !== stamp) return;
-    update(result.ok ? result.data : { available: false });
+    return billing.getSummary({ refresh: force }).then(result => {
+      if (!signal.aborted && version === stamp) update(result.ok ? result.data : { available: false });
+    }, () => {
+      if (!signal.aborted && version === stamp) update({ available: false });
+    });
   }
 
   // summaryChanged has no account id. Rebind the listener and invalidate every outstanding
@@ -50,6 +59,7 @@ export function createBilling(host: BillingHost, changed: () => void, unavailabl
   function reset(signedIn: boolean) {
     const current = ++generation;
     version++;
+    firstRead = undefined;
     unsubscribe?.();
     unsubscribe = undefined;
     recover = undefined;
@@ -58,6 +68,7 @@ export function createBilling(host: BillingHost, changed: () => void, unavailabl
       unsubscribe = billing.on('summaryChanged', next => {
         if (!signal.aborted && generation === current) update(next);
       });
+      firstRead = refresh(false);
     }
   }
 
@@ -71,6 +82,7 @@ export function createBilling(host: BillingHost, changed: () => void, unavailabl
 
   async function open(request: UpgradeRequest | CheckoutRequest) {
     signal.throwIfAborted();
+    if (firstRead) await forAccount(firstRead);
     recover = undefined;
     if (!summary.available) throw new Error('Billing unavailable');
     const result = await forAccount('mode' in request
@@ -86,5 +98,5 @@ export function createBilling(host: BillingHost, changed: () => void, unavailabl
     return result.data.cap;
   }
 
-  return { reset, refresh, open, resolutionCap, watchRecovery, read: () => summary };
+  return { reset, refresh, open, resolutionCap, watchRecovery, loading: () => firstRead, read: () => summary };
 }

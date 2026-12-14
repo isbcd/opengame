@@ -137,3 +137,56 @@ test('manual and automatic cards wait for opened and remain retryable on refusal
     }
   }
 });
+
+test('late failures from gates and entitlement prompts cannot surface in a different workspace', async t => {
+  const { openEntitlementModal } = await import('./upgrade.ts');
+  const { host, state } = await mount(t, signedIn());
+  const opened = Promise.withResolvers();
+  host.billing.openCheckout = host.billing.openUpgrade = () => opened.promise;
+  openBalanceGate({ reason: 'insufficient_balance' });
+  openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+  await settle();
+  state.change(signedIn('other'));
+  opened.reject(new Error('Old checkout failed'));
+  await settle();
+  assert.deepEqual(state.problems, []);
+});
+
+test('server denials refresh stale entitlements even for inline gates', async t => {
+  const { handleMonetizationGateError } = await import('./gates.ts');
+  const { host, account, state } = await mount(t, signedIn());
+  let notified = 0;
+  account.subscribeNotifications(() => notified++);
+  host.billing.getSummary = async ({ refresh }) => {
+    assert.equal(refresh, true);
+    return ok({ available: true, plan: 'go' });
+  };
+  handleMonetizationGateError({ status: 403, code: 'plan_required' }, {}, { openModal: false });
+  await settle();
+  assert.equal(account.read().plan, 'go');
+  assert.equal(notified, 1);
+  assert.deepEqual(state.calls, []);
+});
+
+test('guest cancellation is silent whereas a rejected sign-in reports a failure', async t => {
+  const { host, account, state } = await mount(t);
+  const click = () => routeUpgradeClick({ preventDefault() {} }, 'opengame_agent_upgrade', 'guest');
+  await click();
+  await account.cancel();
+  assert.deepEqual(state.problems, []);
+  host.chrome.requestSignIn = async () => ok({ started: false });
+  await click();
+  assert.deepEqual(state.problems, ['sign-in']);
+});
+
+test('plan-only summaries can unlock a gate without misclassifying a failed continuation', async t => {
+  const { state } = await mount(t, signedIn());
+  state.update({ available: true, plan: 'go' });
+  let resumed = 0;
+  openBalanceGate({ reason: 'plan_not_included', onRecovered: async () => { resumed++; throw new Error('Retry failed'); } });
+  await settle();
+  state.update({ available: true, plan: 'plus' });
+  await settle();
+  assert.equal(resumed, 1);
+  assert.deepEqual(state.problems, []);
+});

@@ -44,6 +44,11 @@ export function runUpgradeHandoff(open: () => void | Promise<void>, wait: () => 
   }
 }
 
+// Hosted standalone publishing reloads the page after sign-in.
+export function usePublishSession(_enabled: boolean): AbortSignal | undefined {
+  return undefined;
+}
+
 export function startPublishSignIn(attribution: { hookId: string; entryId: string; studio: string; workType: string }) {
   window.location.assign(buildLoginUrl(undefined, attribution));
 }

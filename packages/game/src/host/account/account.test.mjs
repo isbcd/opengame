@@ -171,15 +171,21 @@ test('a cancelled or denied sign-in cannot resume a reaction from an early accou
     const decision = Promise.withResolvers();
     host.chrome.requestSignIn = () => decision.promise;
     let resumed = 0;
-    const request = account.login({ hookId: 'header_signin', onAuthSuccess: () => resumed++ });
+    let cancelled = 0;
+    const scope = account.lifetime();
+    const request = account.login({
+      hookId: 'header_signin', onAuthSuccess: () => resumed++, onAuthCancel: () => cancelled++,
+    });
     state.change(signedIn());
     await settle();
     assert.equal(account.read().state, 'authorizing');
     if (cancel) await account.cancel();
     decision.resolve(ok({ started: cancel }));
-    await assert.rejects(request, /start sign-in/);
+    await assert.rejects(request, cancel ? /cancelled/ : /start sign-in/);
     assert.equal(resumed, 0);
-    assert.equal(account.read().state, 'signed-out');
+    assert.equal(cancelled, 1);
+    assert.equal(scope.aborted, true);
+    assert.equal(account.read().state, 'signed-in');
     abort();
   }
 });
@@ -243,4 +249,124 @@ test('hosted web publishing sends the original sign-in entry through chrome and 
   await settle();
   assert.deepEqual(state.problems, ['sign-in']);
   assert.equal(account.read().state, 'signed-out');
+});
+
+test('polls and upgrade clicks wait for initial billing even if the intent or continuation fails', async t => {
+  for (const failure of ['intent', 'continuation']) {
+    const { host, account, state, abort } = await mount(t);
+    const billing = Promise.withResolvers();
+    let reads = 0;
+    host.billing.getSummary = () => { reads++; return billing.promise; };
+    if (failure === 'intent') host.session.clearPendingIntent = async () => unsupported;
+    await account.login({
+      intent: { action: 'game_reaction', returnTo: currentReturnToPath(), idempotencyKey: 'game:key' },
+      onAuthSuccess() {
+        if (failure === 'continuation') throw new Error('Could not resume');
+      },
+    });
+    state.change(signedIn());
+    assert.equal(account.read().billingUnavailable, undefined);
+    let polled = false;
+    const poll = account.refresh().then(snapshot => { polled = true; return snapshot; });
+    const open = account.billing.open({ mode: 'upgrade', hookId: 'studio_free_gate' });
+    await settle();
+    assert.equal(polled, false);
+    assert.equal(reads, 1);
+    assert.equal(state.calls.filter(([name]) => name === 'upgrade').length, 0);
+    billing.resolve(ok({ available: true, plan: 'free' }));
+    assert.equal((await poll).plan, 'free');
+    await open;
+    assert.equal(account.read().billingUnavailable, false);
+    assert.deepEqual(state.problems, []);
+    abort();
+  }
+});
+
+test('late sign-in failures after scope changes never reach the next account', async t => {
+  const { startPublishSignIn } = await import('./boundary.ts');
+  for (const start of [
+    () => startPublishSignIn({ hookId: 'game_publish_signin', entryId: 'entry' }),
+    () => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }),
+    () => requestInteractionSignIn({ action: 'game_favorite', gameId: 'g', favoriteValue: true }),
+  ]) {
+    const { host, state, abort } = await mount(t, signedIn());
+    const login = Promise.withResolvers();
+    host.chrome.requestSignIn = () => login.promise;
+    start();
+    await settle();
+    state.change(signedIn('second'));
+    login.reject(new Error('Old sign-in failed'));
+    await settle();
+    assert.deepEqual(state.problems, []);
+    abort();
+  }
+});
+
+test('redirect replay stops on disposal during intent read and account changes during clear', async t => {
+  const intent = { action: 'game_reaction', idempotencyKey: 'game:key', returnTo: '/studios/game/play?game=a#details',
+    data: { gameId: 'g', reactionValue: 1, savedAt: Date.now() } };
+  for (const step of ['read', 'clear']) {
+    const { host, state, abort } = await mount(t, signedIn());
+    state.intent = intent;
+    const paused = Promise.withResolvers();
+    if (step === 'read') host.session.readPendingIntent = () => paused.promise;
+    else host.session.clearPendingIntent = () => paused.promise;
+    const replay = resumeGameInteraction({ react: () => assert.fail(), favorite: () => assert.fail() });
+    await settle();
+    if (step === 'read') abort();
+    else state.change(signedIn('second'));
+    paused.resolve(ok(step === 'read' ? { intent } : null));
+    assert.equal(await replay, false);
+    assert.equal(state.intent, intent);
+    abort();
+  }
+});
+
+test('same-page publish sign-in invalidates expired status without replaying a mutation', async t => {
+  const { startPublishSignIn } = await import('./boundary.ts');
+  for (const initial of [{ state: 'signed-out' }, signedIn()]) {
+    const { state, account, abort } = await mount(t, initial);
+    let scope = account.publishSession();
+    const expired = scope;
+    let refreshes = 0;
+    account.subscribeView(() => {
+      if (scope === account.publishSession()) return;
+      assert.equal(scope.aborted, true);
+      scope = account.publishSession();
+      refreshes++;
+    });
+    startPublishSignIn({ hookId: 'game_publish_signin', entryId: 'entry' });
+    await settle();
+    await account.refresh();
+    assert.equal(refreshes, 0);
+    state.change(signedIn());
+    await settle();
+    assert.equal(expired.aborted, true);
+    assert.equal(refreshes, 1);
+    assert.deepEqual(state.calls.map(([name]) => name), ['login']);
+    state.change(signedIn('second'));
+    assert.equal(refreshes, 2);
+    assert.equal(scope.aborted, false);
+    abort();
+    assert.equal(scope.aborted, true);
+  }
+});
+
+test('a prompt from a previous workspace cannot resume work or retain a replayable intent', async t => {
+  const { host, account, state } = await mount(t, signedIn());
+  const decision = Promise.withResolvers();
+  host.chrome.requestSignIn = () => decision.promise;
+  let resumed = 0;
+  const login = account.login({
+    hookId: 'header_signin', onAuthSuccess: () => resumed++,
+    intent: { action: 'game_reaction', idempotencyKey: 'game:stale', returnTo: currentReturnToPath() },
+  });
+  await settle();
+  assert.ok(state.intent);
+  state.change(signedIn('next'));
+  decision.resolve(ok({ started: true }));
+  await assert.rejects(login, { name: 'AbortError' });
+  await settle();
+  assert.equal(resumed, 0);
+  assert.equal(state.intent, null);
 });

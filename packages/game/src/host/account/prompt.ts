@@ -21,9 +21,10 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
     },
   };
   const account = gameAccount();
+  const failed = account.failureHandler('sign-in');
   void account.login({
     mode: 'guest', hookId: 'header_signin', returnTo, intent, onAuthSuccess, onAuthCancel,
-  }).catch(() => account.unavailable('sign-in'));
+  }).catch(failed);
   return true;
 }
 

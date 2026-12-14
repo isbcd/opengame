@@ -14,6 +14,12 @@ export function useAccountLifetime(reset?: () => void) {
   return signal;
 }
 
+export function usePublishSession(enabled: boolean) {
+  const account = gameAccount();
+  const session = useSyncExternalStore(account.subscribeView, account.publishSession);
+  return enabled ? session : undefined;
+}
+
 export function runUpgradeHandoff(open: () => Promise<boolean | void>, wait: () => void, onOpened?: () => void) {
   const account = gameAccount();
   const signal = account.lifetime();
@@ -28,5 +34,6 @@ export function runUpgradeHandoff(open: () => Promise<boolean | void>, wait: () 
 
 export function startPublishSignIn({ hookId, entryId }: { hookId: string; entryId: string }) {
   const account = gameAccount();
-  void startAccountLogin({ hookId, entryId }).catch(() => account.unavailable('sign-in'));
+  const failed = account.failureHandler('sign-in');
+  void startAccountLogin({ hookId, entryId }).catch(failed);
 }
