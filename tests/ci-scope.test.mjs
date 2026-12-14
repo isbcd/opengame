@@ -114,6 +114,19 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('CI builds and contract-tests the Game package with public dependencies', async () => {
+  const ci = await readFile(ciPath, 'utf8');
+  assert.ok(ci.includes('\n  game:\n'), 'Missing Game package CI job');
+  const game = jobBody(ci, 'game');
+  assert.equal(classifyChanges(['packages/game/src/App.tsx']).full, true);
+  assert.match(game, /^    needs: policy$/m);
+  assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true'\n"));
+  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
+  assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
+  assert.doesNotMatch(game, /environment:|secrets\.|warp-tarballs|ci-install/);
+  assert.match(jobCommands(game), /^npm ci --prefix packages\/game\nnpm run test:game$/m);
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');
@@ -135,7 +148,7 @@ test('CI computes scope once without credentials and gates each full job before 
     assert.equal(validate(full, docs), 1, `${full}, ${docs}`);
   }
 
-  for (const job of ['checks', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
+  for (const job of ['checks', 'game', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert.match(lane, /^    needs: policy$/m, job);
     const platform = job === 'platform-reliability' ? "github.event_name != 'pull_request' && " : '';
@@ -272,7 +285,7 @@ test('CI timing budget fails pull_request jobs over 10 minutes and stays informa
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
