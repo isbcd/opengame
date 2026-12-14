@@ -1,75 +1,8 @@
 import { posix, resolve } from "node:path";
 import { esmExternalRequirePlugin } from "rolldown/plugins";
-import { defineConfig, normalizePath, type Plugin } from "vite";
-import pkg from "./package.json" with { type: "json" };
-
-const peers = Object.keys(pkg.peerDependencies).map((peer) => new RegExp("^" + RegExp.escape(peer) + "(?:/|$)"));
-const isPeer = (id: string) => peers.some((peer) => peer.test(id));
-const legacyStudio = /(?:^|\/)studio\/src\/(?:(?:design|player|render|router|legacy-host|legacy-shell)\/|motion\/(?!game\/)|(?:App|main|playerEntry|startStudio)\.[jt]sx?$)/;
-const legacyShellModule = /(?:^|\/)studio\/src\/.*\/(?:externalConflictStorage|googleOneTap|popupAuth|campaign[^/]*|[^/]*launchModal[^/]*)\.[\w.]+$/i;
-const editorKernel = /(?:^|\/)(?:packages\/edit-core\/|(?:editor-runtime|editor-server|kernel-dispatcher)\.ts$|node_modules\/@hyperframes\/(?:core|studio-server)\/)/;
-
-function gamePackageGraph(): Plugin {
-  function forbiddenInput(id: string) {
-    const file = normalizePath(id.split("?")[0].replace(/^\0/, ""));
-    if (
-      legacyStudio.test(file) ||
-      legacyShellModule.test(file) ||
-      editorKernel.test(file) ||
-      file.endsWith("/shared/auth-popup.ts")
-    ) {
-      return "Legacy Studio, editor, auth, or campaign input";
-    }
-    const dependency = file.split("/node_modules/").at(-1) ?? "";
-    if (file !== dependency && isPeer(dependency)) return "Bundled host peer";
-  }
-
-  return {
-    name: "game:package-graph",
-    configResolved(config) {
-      for (const name of ["vite:css", "vite:asset-import-meta-url"]) {
-        const hook = config.plugins.find((plugin) => plugin.name === name)?.transform;
-        if (!hook || typeof hook === "function") throw new Error(`Cannot inspect dependencies of ${name}`);
-        const transform = hook.handler;
-        hook.handler = async function (...args) {
-          const dependencies = new Set<string>();
-          const context: typeof this = Object.create(this);
-          context.addWatchFile = (file) => {
-            dependencies.add(file);
-            this.addWatchFile(file);
-          };
-          const result = await transform.apply(context, args);
-          for (const file of dependencies) {
-            const reason = forbiddenInput(file);
-            if (reason) this.error(`${reason}: ${file} from ${args[1]}`);
-          }
-          return result;
-        };
-      }
-    },
-    load: {
-      order: "pre",
-      handler(id) {
-        const reason = forbiddenInput(id);
-        if (reason) this.error(reason + ": " + id);
-        return null;
-      },
-    },
-    generateBundle: {
-      order: "post",
-      handler(_options, bundle) {
-        for (const output of Object.values(bundle)) {
-          if (output.type !== "asset") continue;
-          for (const source of output.originalFileNames) {
-            const file = resolve(this.environment.config.root, source);
-            const reason = forbiddenInput(file);
-            if (reason) this.error(`${reason}: ${file} in ${output.fileName}`);
-          }
-        }
-      },
-    },
-  };
-}
+import { defineConfig, type Plugin } from "vite";
+import { gameResolve, resolveHost } from "./build/resolve-host.ts";
+import { gamePackageGraph, isPeer, peers } from "./build/package-graph.ts";
 
 function gameCssImports(): Plugin {
   return {
@@ -104,8 +37,9 @@ function gameCssImports(): Plugin {
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: false,
-  plugins: [gamePackageGraph(), gameCssImports(), esmExternalRequirePlugin({ external: peers })],
-  worker: { plugins: () => [gamePackageGraph()] },
+  resolve: gameResolve,
+  plugins: [resolveHost(), gamePackageGraph(), gameCssImports(), esmExternalRequirePlugin({ external: peers })],
+  worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   build: {
     lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
     cssCodeSplit: true,
