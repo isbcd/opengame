@@ -271,17 +271,37 @@ button, input, select, textarea { font-family: inherit; }
   }
 }
 
-@container (max-width: 580px) {
-  /* Wrap timeline tool groups cleanly before zoom controls clip in narrow embedded panes. */
-  .motion-timeline-toolbar > .motion-timeline-toolbar > div {
-    flex-wrap: wrap;
-    row-gap: var(--motion-space-4);
-  }
-  .motion-timeline-toolbar > .motion-timeline-toolbar > div > div,
+/* Wrap complete tool groups at their intrinsic widths, including translated
+ * caption states. Keep the slider and both zoom buttons together. */
+.motion-timeline-toolbar-shell .motion-timeline-icon-controls > div {
+  flex-wrap: wrap;
+  row-gap: var(--motion-space-4);
+}
+.motion-timeline-toolbar-shell .motion-timeline-icon-controls > div > div {
+  flex: none;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 640px) {
   .motion-timeline-media-actions { flex-shrink: 0; }
-  .motion-timeline-icon-controls > div > div { max-inline-size: 100%; flex-wrap: wrap; }
-  :root[data-motion-ui] .motion-timeline-zoom { margin-inline: var(--motion-space-4); }
-  :root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-56); }
+  .motion-timeline-icon-controls > div > div { gap: 0; }
+  .motion-timeline-caption-actions { gap: 0; }
+  :root[data-motion-ui] .motion-timeline-zoom { margin-inline: var(--motion-space-8) 0; }
+}
+
+@container (max-width: 580px) {
+  .motion-timeline-status-control > span { display: none; }
+  :root[data-motion-ui] .motion-timeline-toolbar-shell .motion-timeline-zoom input[type="range"] { width: var(--motion-space-32); }
+}
+
+/* Below the combined minimum width, center the two rows as a single block. */
+@container (max-width: 537px) {
+  .motion-timeline-toolbar-shell .motion-timeline-icon-controls > div > div {
+    margin-inline: auto;
+    gap: var(--motion-space-2);
+  }
+  .motion-timeline-caption-actions { gap: var(--motion-space-4); }
 }
 
 @container (max-width: 480px) {
@@ -292,7 +312,6 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 @container (max-width: 420px) {
-  :root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-32); }
   .motion-studio-header.motion-studio-header-centered { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--motion-space-6); }
   .motion-studio-header.motion-studio-header-centered > div:last-child { gap: var(--motion-space-8); }
   .motion-header-brand img { width: 72px; }
