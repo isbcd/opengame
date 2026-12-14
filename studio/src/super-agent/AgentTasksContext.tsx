@@ -154,14 +154,14 @@ export function AgentTasksProvider({
     if (!hasLoadedRef.current) setLoading(true);
     void listSuperAgentChats(undefined, options)
       .then(result => {
-        if (superAgentCacheOwner() !== requestOwner || refreshSeqRef.current !== seq) return;
+        if (refreshSeqRef.current !== seq || superAgentCacheOwner() !== requestOwner) return;
         hasLoadedRef.current = true;
         setConversations(Array.isArray(result?.conversations) ? result.conversations : []);
         setExternalTasks(Array.isArray(result?.externalTasks) ? result.externalTasks : []);
       })
       .catch(() => { /* Non-blocking sidebar refresh */ })
       .finally(() => {
-        if (superAgentCacheOwner() === requestOwner && refreshSeqRef.current === seq) {
+        if (refreshSeqRef.current === seq && superAgentCacheOwner() === requestOwner) {
           setLoading(false);
         }
       });
@@ -187,6 +187,8 @@ export function AgentTasksProvider({
       setViewedChatState(null);
     }
     refresh();
+    const sequence = refreshSeqRef;
+    return () => { sequence.current++; };
   }, [cloudGuest, owner, refresh]);
 
   // Refresh silently when returning to Studio so newly created external MCP games appear without a reload.

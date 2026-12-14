@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { productBasePath } from "@opendesignai/contracts";
 import { checkProduct } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
 import { parseAst } from "vite";
@@ -203,7 +204,7 @@ function usesWebStorage(program, source) {
 async function checkCssScope(stylesheets) {
   if (!stylesheets.size) return;
 
-  const window = new Window({ url: "http://localhost/game" });
+  const window = new Window({ url: new URL(productBasePath(manifest.name), "http://localhost").href });
   const { document } = window;
   try {
     const styles = [...stylesheets.values()].map((source) => {

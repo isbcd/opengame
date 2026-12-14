@@ -1,3 +1,7 @@
+import { productBasePath } from "@opendesignai/contracts";
+import manifest from "./open-design.json" with { type: "json" };
+import tailwindcss from "@tailwindcss/vite";
+import { gameLocalePlugin } from "./src/locales/plugin.ts";
 import { productCss } from "./build/product-css.ts";
 import { gameDefines } from "./build/workspace-inputs.ts";
 import { odDevShell } from "@opendesignai/dev-runtime/vite";
@@ -18,6 +22,7 @@ export default defineConfig({
   worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   optimizeDeps: { entries: [entry] },
   plugins: [
+    tailwindcss(), gameLocalePlugin(),
     resolveHost(),
     gamePackageGraph(),
     react(),
@@ -34,7 +39,7 @@ export default defineConfig({
     odDevShell({
       manifestPath: "open-design.json",
       entry: `/${entry}`,
-      home: "/game",
+      home: productBasePath(manifest.name),
       strictNegotiation: true,
     }),
   ],

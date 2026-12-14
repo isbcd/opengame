@@ -184,3 +184,27 @@ test("handoff subscription can retry and listeners added during dispatch wait fo
   queueSuperAgentHandoff({ prompt: "second" });
   assert.equal(later.mock.callCount(), 1);
 });
+
+test("child routes resolve only explicit Game objects and reject unmatched or encoded segments", async () => {
+  const { knownPage } = await import("./routes.ts");
+  const url = new URL("https://shell.example/custom/game?game=wrong&templatePublicationId=locked&chat=other");
+  for (const path of ["/editor/owned", "/play/owned/"]) {
+    assert.ok(knownPage(path));
+    const page = gamePage(url, path);
+    assert.equal(page.chatId, null);
+    assert.equal(page.requestedGameId, "owned");
+    assert.equal(page.requestedGamePublicationId, "locked");
+  }
+  assert.equal(gamePage(url, "/explore").browseGameTemplates, true);
+  for (const path of ["/editor", "/editor/..", "/Editor/a", "/play/a%2Fb", "/shorts", "/arcade/level", "/application"]) {
+    assert.equal(knownPage(path), false, path);
+  }
+});
+
+test("closing a child route cannot reactivate a shadowed chat or directory view", () => {
+  const url = new URL("https://shell.example/custom/game/play/owned?chat=other&view=news&game=old&id=stale&templatePublicationId=locked&via=share#stage");
+  assert.equal(updateGamePage(url, { game: null }, "/play/owned"), "/?via=share#stage");
+  assert.equal(updateGamePage(url, { game: "next" }, "/play/owned"), "/?via=share&game=next#stage");
+  assert.equal(updateGamePage(url, { chat: "new" }, "/play/owned"), "/?via=share&chat=new#stage");
+  assert.equal(updateGamePage(url, { game: null }), "/?chat=other&view=news&via=share#stage");
+});

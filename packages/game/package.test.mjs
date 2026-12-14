@@ -2,22 +2,27 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { serveRelease } from "./fixtures/release.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { productBasePath, validateManifest } from "@opendesignai/contracts";
-import { checkProduct, createFakeHost, formatReport } from "@opendesignai/contracts/testing";
-import { Window } from "happy-dom";
+import { gameStorageConfig } from "./src/host/storage/keys.ts";
+import { gameTrackingConfig } from "./src/host/tracking/index.ts";
+import { hostErr, storageKey, productApiPrefix, productBasePath, validateManifest } from "@opendesignai/contracts";
+import { checkProduct, createFakeHost, formatReport, requestFakeLeave } from "@opendesignai/contracts/testing";
+import { PropertySymbol, Window } from "happy-dom";
+import { createHash } from "node:crypto";
 import { act } from "react";
+import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import manifest from "@opendesignai/game/open-design.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 import { checkDist } from "./check-dist.mjs";
 
 const entry = pkg.name + manifest.od.app.mount.expose.slice(1);
-const cssImports = stubCssImports(new URL("./dist/", import.meta.url));
-after(() => cssImports.deregister());
+const release = await serveRelease();
+after(() => release.close());
 
 function stubCssImports(directory) {
   return registerHooks({
@@ -34,11 +39,16 @@ function temporaryDirectory(t) {
   return directory;
 }
 
-function browser(t, path = "/game") {
-  const window = new Window({ url: "http://localhost" + path });
+function browser(t, path = productBasePath(manifest.name)) {
+  const window = new Window({ url: release.origin + path });
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const keys = ["MutationObserver", "ResizeObserver", "IntersectionObserver", "HTMLElement", "HTMLInputElement",
+    "Element", "Node", "location", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "matchMedia"];
+  const added = keys.filter((key) => !(key in globalThis));
+  for (const key of added) globalThis[key] = window[key];
   t.after(async () => {
     await window.close();
+    for (const key of added) delete globalThis[key];
     delete globalThis.window;
     delete globalThis.document;
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
@@ -56,19 +66,29 @@ function buildFixture(probe, options = {}) {
 
 test("the manifest maps to a built ESM mount with declarations for the pinned development shell", async () => {
   assert.deepEqual(validateManifest(manifest), []);
-  assert.equal(productBasePath(manifest.name), "/game");
+  assert.equal(productBasePath(manifest.name), "/studios/game");
+  assert.equal(createFakeHost({ product: manifest.name }).context().basePath, productBasePath(manifest.name));
   assert.equal(manifest.version, pkg.version);
+  assert.deepEqual(manifest.od.storage, gameStorageConfig);
+  assert.deepEqual(manifest.od.tracking, gameTrackingConfig);
+  const labels = JSON.parse(readFileSync(new URL("../../studio/src/i18n/game-studio-ui.json", import.meta.url)));
+  assert.deepEqual(manifest.od.app.nav[0].label_i18n,
+    Object.fromEntries(Object.entries(labels).map(([locale, terms]) => [locale, terms["Game Studio"]])));
   assert.match(readFileSync(new URL(pkg.exports["./App"].types, import.meta.url), "utf8"), /function mount\(/);
   const module = await import(entry);
   assert.deepEqual(Object.keys(module), ["mount"]);
   assert.equal(typeof module.mount, "function");
 });
 
-test("the mount displays the shell account, reacts to changes, and cleans up on unmount", async (t) => {
+test("the workspace observes the shell account, reacts to changes, and cleans up on unmount", async (t) => {
   browser(t);
 
   const report = await checkProduct({
     manifest,
+    // Allow the loopback transport's 499 ms connection timer to expire before teardown.
+    async settle() {
+      await act(async () => { await delay(document.querySelector("[data-game-root]") ? 550 : 0); });
+    },
     async load() {
       const { mount } = await import(entry);
       return {
@@ -83,16 +103,151 @@ test("the mount displays the shell account, reacts to changes, and cleans up on 
     },
     host: { state: { account: { state: "signed-in", user: { id: "test-user" } } } },
     async exercise({ element, host }) {
-      assert.equal(element.querySelector("h1")?.textContent, "OpenGame");
-      const status = element.querySelector('[role="status"]');
-      assert.equal(status?.textContent, "Signed in");
+      assert.ok(element.querySelector(".om-super-agent"), element.textContent.slice(0, 180));
+      const reads = () => host.calls.filter((call) => call.capability === "storage@1" && call.method === "get").length;
+      const prior = reads();
+      assert.ok(host.calls.some((call) => call.capability === "billing@1" && call.method === "getSummary"));
       await act(async () => {
         host.emit("session@1", "accountChanged", { state: "signed-out" });
       });
-      assert.equal(status?.textContent, "Signed out");
+      assert.ok(reads() > prior, "The account switch reads a new storage partition");
     },
   });
-  assert.ok(report.ok, formatReport(report));
+  const failures = [...report.checks, ...report.runtimeChecks].filter((check) => check.status === "fail");
+  // Lexical registers one timestamp callback per window. This pin must be
+  // rechecked on upgrade, including whether the registration is still needed.
+  const lexical = new URL("../../node_modules/lexical/", import.meta.url);
+  assert.equal(JSON.parse(readFileSync(new URL("package.json", lexical), "utf8")).version, "0.53.0");
+  const module = readFileSync(new URL("dist/Lexical.prod.js", lexical));
+  assert.equal(createHash("sha256").update(module).digest("hex"),
+    "1c907970cf54c14fa4e4fce4bcaf067389854c0434ad3df654945c857c4074b3");
+  assert.deepEqual(failures.map(({ id, details }) => [id, details]),
+    [["unmount.releases-listeners", ["window: textInput (capture)"]]], formatReport(report));
+});
+
+test("five workspace mounts reuse one Lexical textInput capture listener", async (t) => {
+  const window = browser(t, "/studios/game");
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({ product: manifest.name, basePath: "/studios/game", state: { account: { state: "signed-out" } } });
+  const { mount } = await import(entry);
+  const listeners = () => window[PropertySymbol.listeners].capturing.get("textInput") ?? [];
+  assert.equal(listeners().length, 0);
+  let timestampListener;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    try {
+      assert.ok(element.querySelector(".om-super-agent"));
+      assert.equal(listeners().length, 1);
+      timestampListener ??= listeners()[0];
+      assert.equal(listeners()[0], timestampListener);
+    } finally {
+      await act(async () => handle.unmount());
+    }
+    assert.equal(host.activeSubscriptions(), 0);
+    assert.equal(element.childElementCount, 0);
+    assert.deepEqual(listeners(), [timestampListener]);
+  }
+});
+
+test("a concurrent mount cannot replace the active workspace or mutate another product root", async (t) => {
+  const { document } = browser(t);
+  const root = document.body.appendChild(document.createElement("div"));
+  const other = document.body.appendChild(document.createElement("div"));
+  other.textContent = "Other product";
+  const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => {
+    const first = mount(root, host.context());
+    await assert.rejects(mount(other, host.context()), /already mounted/);
+    handle = await first;
+  });
+  try {
+    const workspace = root.querySelector(".om-super-agent");
+    assert.ok(workspace);
+    await assert.rejects(mount(other, host.context()), /already mounted/);
+    assert.equal(root.querySelector(".om-super-agent"), workspace);
+    assert.equal(host.state.leaveGuards.size, 1);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  assert.equal(host.activeSubscriptions(), 0);
+  assert.equal(other.innerHTML, "Other product");
+});
+
+test("mount hydrates a declared legacy preference and leaves the rollback key intact", async (t) => {
+  const window = browser(t);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const { legacyKeys, schemaVersion } = manifest.od.storage;
+  const host = createFakeHost({
+    product: manifest.name, legacyKeys, storageSchemaVersion: schemaVersion,
+    state: { account: { state: "signed-out" } },
+  });
+  const local = host.state.storage.local;
+  local.set("om.game-feed.audio.v1", "off");
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.equal(local.get(storageKey(manifest.name, "feed.audio.v1", schemaVersion)), "off");
+    assert.equal(local.get("om.game-feed.audio.v1"), "off");
+  } finally {
+    await act(async () => handle.unmount());
+  }
+});
+
+test("leave confirmation follows the workspace save exactly once", async (t) => {
+  const window = browser(t);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.equal(host.state.leaveGuards?.size, 1);
+    await act(async () => { assert.equal(await requestFakeLeave(host), true); });
+    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 1);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  assert.equal(host.state.leaveGuards?.size, 0);
+  assert.equal(host.activeSubscriptions(), 0);
+});
+
+test("failed storage writes keep the workspace mounted without confirming leave", async (t) => {
+  const window = browser(t);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const unavailable = t.mock.fn(() => hostErr("QUOTA_EXCEEDED", "no space"));
+  const host = createFakeHost({
+    product: manifest.name, state: { account: { state: "signed-out" } },
+    handlers: { "storage@1": { set: unavailable, remove: unavailable } },
+  });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.ok(unavailable.mock.callCount(), "the workspace attempted a write");
+    await act(async () => { assert.equal(await requestFakeLeave(host, "navigate", 100), false); });
+    assert.equal(host.calls.filter(call => call.method === "confirmLeave").length, 0);
+    assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not save/);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  assert.equal(host.activeSubscriptions(), 0);
+});
+
+test("failed storage initialization releases the account before any workspace render", async (t) => {
+  const window = browser(t);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({
+    product: manifest.name, state: { account: { state: "signed-out" } },
+    handlers: { "storage@1": { get: () => hostErr("UNSUPPORTED", "storage unavailable") } },
+  });
+  const { mount } = await import(entry);
+  await assert.rejects(mount(element, host.context()), /Game storage read failed/);
+  assert.equal(host.activeSubscriptions(), 0);
+  assert.equal(element.childElementCount, 0);
 });
 
 test("a failed mount disposes the browser router", async (t) => {
@@ -102,14 +257,21 @@ test("a failed mount disposes the browser router", async (t) => {
   const context = createFakeHost({ product: manifest.name }).context();
   const { mount } = await import(entry);
 
-  await assert.rejects(mount(window.document.createTextNode("invalid container"), context), /not a DOM element/);
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const listen = window.HTMLElement.prototype.addEventListener;
+  t.mock.method(window.HTMLElement.prototype, "addEventListener", function (...args) {
+    if (this.hasAttribute("data-game-viewport")) throw new Error("Render initialization failed");
+    return listen.apply(this, args);
+  });
+  await assert.rejects(mount(element, context), /Render initialization failed/);
+  assert.equal(element.childElementCount, 0);
   const registered = added.mock.calls.find(({ arguments: args }) => args[0] === "popstate");
   assert.ok(registered, "The router registered a popstate listener");
   assert.ok(removed.mock.calls.some(({ arguments: args }) =>
     args[0] === "popstate" && args[1] === registered.arguments[1]), "The router released its popstate listener");
 });
 
-for (const basePath of [productBasePath(manifest.name), "/studios/game"]) {
+for (const basePath of [productBasePath(manifest.name), "/custom/game"]) {
   test(`an unknown route returns to Game at ${basePath} and unmounts only once`, async (t) => {
     const window = browser(t, `${basePath}/unknown/child`);
     const removed = t.mock.method(window, "removeEventListener");
@@ -120,18 +282,53 @@ for (const basePath of [productBasePath(manifest.name), "/studios/game"]) {
     let handle;
     await act(async () => { handle = await mount(element, context); });
     try {
-      assert.equal(element.querySelector("h1")?.textContent, "Game page not found");
+      assert.equal(element.querySelector("h1")?.textContent, "Page not found");
       const link = element.querySelector(`a[href="${basePath}"]`);
       assert.ok(link);
       await act(async () => link.click());
       assert.equal(window.location.pathname, basePath);
-      assert.equal(element.querySelector("h1")?.textContent, "OpenGame");
+      assert.ok(element.querySelector(".om-super-agent"));
     } finally {
       await act(async () => handle.unmount());
       const removals = removed.mock.callCount();
       await act(async () => handle.unmount());
       assert.equal(removed.mock.callCount(), removals);
     }
+  });
+}
+
+for (const path of ["explore", "editor/trial", "play/trial"]) {
+  test(`the mounted ${path} route keeps the shell basename and the original publication`, async (t) => {
+    const basePath = "/custom/game";
+    const query = "?templatePublicationId=release&via=share#stage";
+    const window = browser(t, basePath + "/" + path + query);
+    const element = window.document.body.appendChild(window.document.createElement("div"));
+    const host = createFakeHost({ product: manifest.name, basePath, state: { account: { state: "signed-out" } } });
+    const { mount } = await import(entry);
+    const start = release.requests.length;
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    try {
+      assert.ok(element.querySelector(".om-super-agent"));
+      await act(async () => { await delay(100); });
+      const cards = release.requests.slice(start).filter((url) => url.pathname.endsWith("/card"));
+      if (path === "explore") {
+        assert.deepEqual(cards, []);
+      } else {
+        assert.ok(cards.length);
+        for (const url of cards) {
+          assert.equal(url.pathname, productApiPrefix(manifest.name) + "/games/trial/card");
+          assert.equal(url.searchParams.get("templatePublicationId"), "release");
+          assert.equal(url.searchParams.get("details"), "play");
+        }
+        assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not load games/);
+      }
+      assert.equal(window.location.pathname + window.location.search + window.location.hash, basePath + "/" + path + query);
+    } finally {
+      await act(async () => handle.unmount());
+    }
+    assert.equal(host.activeSubscriptions(), 0);
+    assert.equal(element.childElementCount, 0);
   });
 }
 

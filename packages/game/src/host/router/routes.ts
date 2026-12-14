@@ -1,11 +1,17 @@
 import { isInAppPath } from "@opendesignai/contracts";
 import type { GameHost } from "../types.ts";
 
-export function gamePage(url: Pick<URL, "searchParams">) {
+const objectRoute = /^\/(?:editor|play)\/([\w~-]+)\/?$/;
+
+export function knownPage(path: string) {
+  return path === "/" || /^\/explore\/?$/.test(path) || objectRoute.test(path);
+}
+
+export function gamePage(url: Pick<URL, "searchParams">, path = "/") {
   const query = url.searchParams;
-  const chatId = query.get("chat") || null;
-  const requestedGameId = query.get("game") || query.get("id") || null;
-  const view = requestedGameId || chatId ? null : query.get("view");
+  const chatId = path === "/" ? query.get("chat") || null : null;
+  const requestedGameId = path === "/" ? query.get("game") || query.get("id") || null : objectRoute.exec(path)?.[1] ?? null;
+  const view = path.startsWith("/explore") ? "templates" : requestedGameId || chatId ? null : query.get("view");
   return {
     chatId,
     requestedGameId,
@@ -18,13 +24,14 @@ export function gamePage(url: Pick<URL, "searchParams">) {
   };
 }
 
-export function updateGamePage(url: URL, patch: { chat?: string | null; game?: string | null }): string {
+export function updateGamePage(url: URL, patch: { chat?: string | null; game?: string | null }, path = "/"): string {
   const query = new URLSearchParams(url.search);
-  const currentGame = gamePage(url).requestedGameId;
+  const currentGame = gamePage(url, path).requestedGameId;
   if (patch.chat || ("game" in patch && patch.game !== currentGame) || ("chat" in patch && !patch.game)) {
     query.delete("templatePublicationId");
   }
-  if ("chat" in patch) {
+  // Child routes ignore root-only selectors. Do not revive them on return.
+  if (path !== "/" || "chat" in patch) {
     query.delete("chat");
     query.delete("game");
     query.delete("id");
