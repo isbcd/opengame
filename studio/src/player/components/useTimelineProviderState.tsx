@@ -258,9 +258,7 @@ export function useTimelineProviderState({
     totalRowCount: displayLayout.displayTrackOrder.length,
     zoomMode,
   });
-  const { labelMode, contentOrigin, contentGutter, labelColumn } = useTimelineLabelColumn(
-    gsapAnimations, timelineElements, viewport.clientWidth,
-  );
+  const { labelMode, contentOrigin, contentGutter } = useTimelineLabelColumn(gsapAnimations, timelineElements);
   const assetDrop = useTimelineAssetDrop({
     scrollRef,
     ppsRef,
@@ -604,7 +602,6 @@ export function useTimelineProviderState({
       overlays,
     },
     actions: {
-      labelColumn,
       renderClipContent: timelineRenderClipContent,
       renderClipOverlay,
       setFocusedEaseSegment,

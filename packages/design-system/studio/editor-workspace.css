@@ -154,10 +154,6 @@
 .motion-track-controls button:hover:enabled { color: var(--motion-strong); background: var(--motion-hover); }
 .motion-track-controls button[aria-pressed="true"] { color: var(--motion-accent); }
 .motion-track-controls button:disabled { color: var(--motion-control-disabled); cursor: not-allowed; }
-.motion-track-column-resize { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 45; cursor: col-resize; touch-action: none; }
-.motion-track-column-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
-.motion-track-column-resize:is(:hover, :focus-visible, :active)::after { background: var(--motion-accent); }
-.motion-track-column-resize:focus-visible { outline: none; }
 
 .motion-timeline-follower-marker {
   position: absolute;

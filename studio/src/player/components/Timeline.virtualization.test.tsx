@@ -541,31 +541,24 @@ describe("Timeline without row virtualization", { timeout: 30_000 }, () => {
     };
   }
 
-  it("resizes the control column with the final pointer sample and keeps the saved width across narrow hosts", async () => {
+  it("keeps time zero fixed when switching projects with different legacy column widths", async () => {
     const { host, dispose } = await renderUnvirtualizedTimeline(true);
+    const { usePlayerStore } = await import("../store/playerStore");
+    const projects = { first: 159, second: 220 };
     try {
-      const handle = host.querySelector<HTMLElement>('[aria-label="Resize track controls"]')!;
-      handle.setPointerCapture = vi.fn(); handle.releasePointerCapture = vi.fn();
-      const pointer = (type: string, x: number) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientX: x }));
-      await act(async () => pointer("pointerdown", 132));
-      await act(async () => pointer("pointermove", 180));
-      await act(async () => pointer("pointerup", 220));
-      const origin = () => Number(host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!.dataset.timelineContentOrigin);
-      expect(origin()).toBe(220);
-      expect(host.querySelector<HTMLElement>('[role="rowheader"]')!.style.width).toBe("220px");
-      clientWidth = 320;
-      await act(async () => resizeObservers.forEach(observer => observer.resize()));
-      expect(origin()).toBe(106);
-      clientWidth = 900;
-      await act(async () => resizeObservers.forEach(observer => observer.resize()));
-      expect(origin()).toBe(220);
-      await act(async () => handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true })));
-      expect(origin()).toBe(210);
-      await act(async () => pointer("pointerdown", 210));
-      await act(async () => pointer("pointermove", 180));
-      await act(async () => pointer("pointercancel", 180));
-      expect(origin()).toBe(210);
-    } finally { dispose(); localStorage.clear(); }
+      for (const [id, width] of Object.entries(projects)) {
+        localStorage.setItem(`hf-studio-ui-preferences:${id}`, JSON.stringify({ timelineLabelWidth: width }));
+      }
+      for (const id of ["first", "second", "first"]) {
+        await act(async () => usePlayerStore.setState({ timelineProjectId: id }));
+        expect(host.querySelector('[role="separator"][aria-orientation="vertical"]')).toBeNull();
+        expect(host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!.dataset.timelineContentOrigin).toBe("132");
+        expect(host.querySelector<HTMLElement>('[role="rowheader"]')!.style.width).toBe("132px");
+      }
+    } finally {
+      dispose();
+      for (const id of Object.keys(projects)) localStorage.removeItem(`hf-studio-ui-preferences:${id}`);
+    }
   });
 
   it("keeps narrow MVP headers, ruler seeking and drag bounds aligned through resizing", async () => {
@@ -585,7 +578,7 @@ describe("Timeline without row virtualization", { timeout: 30_000 }, () => {
         expect(Number(scroller.dataset.timelineAutoScrollLeftInset)).toBe(labelWidth);
         expect(host.querySelector<HTMLElement>(".sticky.left-0")!.style.width).toBe(`${origin}px`);
         expect(width - origin).toBeGreaterThan(width / 2);
-        if (width === 900) expect(labelWidth).toBe(132);
+        expect(labelWidth).toBe(132);
         const tick = host.querySelectorAll<HTMLElement>('[data-timeline-grid-cell="major"]')[1]!;
         const [, minutes, seconds] = /(\d+):(\d+)/.exec(tick.textContent ?? "")!;
         const at = { bubbles: true, clientX: origin + parseFloat(tick.style.left) + 0.5, clientY: 4, button: 0, pointerId: 1 };
