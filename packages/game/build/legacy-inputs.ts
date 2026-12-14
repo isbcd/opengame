@@ -1,3 +1,4 @@
+import { workspaceInputs } from "./workspace-inputs.ts";
 import { resolve } from "node:path";
 import { normalizePath } from "vite";
 
@@ -17,7 +18,7 @@ sharedLeaves.add(normalizePath(resolve(import.meta.dirname, "../../../studio/src
 
 export function isLegacyInput(file: string) {
   return (
-    (legacyStudio.test(file) && !sharedLeaves.has(file)) ||
+    (legacyStudio.test(file) && !sharedLeaves.has(file) && !workspaceInputs.has(file)) ||
     legacyHostUtility.test(file) ||
     legacyHostComponent.test(file) ||
     legacyShellModule.test(file) ||

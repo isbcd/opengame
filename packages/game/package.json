@@ -36,6 +36,8 @@
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.3.1",
     "happy-dom": "21.0.4",
+    "postcss-selector-parser": "7.1.7",
+    "postcss-value-parser": "4.2.0",
     "react": "19.2.9",
     "react-dom": "19.2.9",
     "react-router": "8.5.3",

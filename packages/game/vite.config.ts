@@ -1,8 +1,15 @@
+import { productCss } from "./build/product-css.ts";
+import { gameDefines } from "./build/workspace-inputs.ts";
+import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { esmExternalRequirePlugin } from "rolldown/plugins";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import { gameResolve, resolveHost } from "./build/resolve-host.ts";
 import { gamePackageGraph, isPeer, peers } from "./build/package-graph.ts";
+
+function storeReact(id: string, importer?: string) {
+  return id === "react" && importer !== undefined && normalizePath(importer).includes("/use-sync-external-store/cjs/");
+}
 
 function gameCssImports(): Plugin {
   return {
@@ -36,13 +43,40 @@ function gameCssImports(): Plugin {
 
 export default defineConfig({
   root: import.meta.dirname,
+  base: "./",
   publicDir: false,
+  css: { postcss: { plugins: [productCss()] }, modules: { generateScopedName: "game-[local]-[hash:base64:6]" } },
+  define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
   resolve: gameResolve,
-  plugins: [resolveHost(), gamePackageGraph(), gameCssImports(), esmExternalRequirePlugin({ external: peers })],
+  plugins: [
+    resolveHost(), gamePackageGraph(), gameCssImports(),
+    {
+      name: "game:artwork-notices",
+      generateBundle(_options, bundle) {
+        if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
+        for (const name of [
+          "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
+          "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",
+          "remix-icon-LICENSE.txt", "remix-icon-NOTICE.txt",
+        ]) {
+          const source = readFileSync(resolve(import.meta.dirname, "../design-system", name));
+          this.emitFile({ type: "asset", fileName: "notices/" + name, source });
+        }
+      },
+    },
+    {
+      name: "game:store-react-peer",
+      enforce: "pre",
+      resolveId(id, importer) {
+        if (storeReact(id, importer)) return resolve(import.meta.dirname, "build/react-peer.js");
+      },
+    },
+    esmExternalRequirePlugin({ external: peers }),
+  ],
   worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   build: {
     lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
     cssCodeSplit: true,
-    rolldownOptions: { external: isPeer },
+    rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
   },
 });
