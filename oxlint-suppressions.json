@@ -3086,9 +3086,6 @@
     }
   },
   "shared/asset-library.ts": {
-    "od/no-api-path-literal": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
       "count": 2
     }
@@ -3976,7 +3973,7 @@
   },
   "shared/taptap-publish.ts": {
     "od/no-api-path-literal": {
-      "count": 3
+      "count": 2
     }
   },
   "shared/template-guide.ts": {

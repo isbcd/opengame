@@ -3964,8 +3964,8 @@ export function ArtifactBrowserPane({
     : undefined;
 
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
-    ? gameResourceUrl(activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId
-        ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : ''))
+    ? activeArtifact.url ? gameResourceUrl(activeArtifact.url)
+      : activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined
     : undefined;
   const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportPlayUrl(activeArtifact, cloud)

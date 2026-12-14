@@ -7,7 +7,9 @@ import { productApiPrefix } from '@opendesignai/contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'vite';
-import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
+import { CLOUD_API_PREFIX, LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
+import * as studioAssets from '../../../../../shared/asset-library.ts';
+import * as studioPublish from '../../../../../shared/taptap-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
 
 // Render the real cards and links. Isolate their unrelated editor actions and controls.
@@ -34,6 +36,43 @@ const standIns = new Map([
   ['../utils/workspaceLink', 'export const openWorkspaceLink = () => null, resolveWorkspaceLink = () => null'],
 ]);
 
+function checkSharedUrls(assets, publish, prefix) {
+  const legacy = new URL('https://game.invalid/api');
+  const { origin } = legacy;
+  const assetId = 'ab123456-1234-1234-1234-123456789abc';
+  const versionId = 'cd123456-1234-1234-1234-123456789abc';
+  const path = '/assets/' + assetId + '/versions/' + versionId;
+  const file = prefix + path + '/file';
+  const thumbnail = prefix + path + '/thumbnail?spec=w640_webp';
+  assert.equal(assets.assetMediaUrl(assetId, versionId), file);
+  assert.equal(assets.assetDownloadUrl(assetId, versionId, 'a b'), file + '?download=&title=a+b');
+  assert.equal(assets.assetThumbnailUrl(assetId, versionId), thumbnail);
+  assert.equal(assets.assetImagePreviewUrl(assetId, { id: versionId, mimeType: 'image/png' }), thumbnail);
+  assert.equal(assets.assetImagePreviewUrl(assetId, { id: versionId, mimeType: 'image/gif' }), file);
+  for (const source of [prefix, LEGACY_API_PREFIX, legacy.pathname]) {
+    assert.deepEqual(assets.parseLibraryAssetRef(source + path + '/media'), { assetId, versionId });
+    assert.deepEqual(assets.parseLibraryAssetRef(origin + source + path + '/file?download', origin), { assetId, versionId });
+  }
+  assert.equal(assets.parseLibraryAssetRef('https://other.invalid' + file, origin), null);
+  const play = '/games/snow%20day/play/index.html';
+  const url = publish.gamePublishPath('snow day', 'play/index.html', 'a+b');
+  assert.equal(url, prefix + play + '?revision=a%2Bb');
+  assert.equal(publish.gamePublishPath('snow day', 'export'), prefix + '/games/snow%20day/export');
+  assert.equal(publish.selectedGameRevision('snow day', url), 'a+b');
+  assert.equal(publish.selectedGameRevision('snow day', prefix + '/games/snow%20day/play?rev=b'), 'b');
+  assert.equal(publish.selectedGameRevision('another', url), undefined);
+  assert.equal(publish.gamePlayUrl('snow day', origin + url, origin).pathname, prefix + play);
+  assert.equal(publish.gamePlayUrl('snow day', 'https://other.invalid' + url, origin), undefined);
+  for (const source of [LEGACY_API_PREFIX, CLOUD_API_PREFIX, legacy.pathname]) {
+    assert.equal(publish.selectedGameRevision('snow day', source + play + '?rev=one'), 'one');
+  }
+}
+
+test('standalone media and publish builders keep their original URL contract', () => {
+  checkSharedUrls(studioAssets, studioPublish, LEGACY_API_PREFIX);
+  assert.equal(studioPublish.selectedGameRevision('one', productApiPrefix('game') + '/games/one/play?rev=a'), undefined);
+});
+
 test('mounted mixed cards omit foreign covers and retain gateway previews and download links', async t => {
   const root = resolve(import.meta.dirname, '../../..');
   const dir = mkdtempSync(resolve(root, '.game-resources-'));
@@ -42,6 +81,8 @@ test('mounted mixed cards omit foreign covers and retain gateway previews and do
   writeFileSync(entry, `
     export { bindGameHost } from '../src/host/binding';
     export { createGameApi } from '../src/host/api/index';
+    export * as assets from '../../../shared/asset-library';
+    export * as publish from '../../../shared/taptap-publish';
     export { ArtifactDeliverableCard } from '../../../studio/src/super-agent/ArtifactDeliverableCard';
     export { PreviewLink } from '../../../studio/src/super-agent/PreviewLink';
     export { resolveArtifactMediaUrl } from '../../../studio/src/super-agent/MediaPreviewLightbox';
@@ -64,6 +105,7 @@ test('mounted mixed cards omit foreign covers and retain gateway previews and do
   const api = ui.createGameApi({ sdk: {}, signal, origin, account: { subscribe: () => () => {} } });
   t.after(ui.bindGameHost({ api, signal, route: { current: () => new URL('/studios/game', origin) } }));
   const base = productApiPrefix('game');
+  checkSharedUrls(ui.assets, ui.publish, base);
   const card = (kind, path) => renderToStaticMarkup(createElement(ui.ArtifactDeliverableCard, {
     artifact: { kind, id: kind, title: kind, previewUrl: LEGACY_API_PREFIX + path },
   }));
