@@ -154,6 +154,56 @@ test("the artifact scan rejects shared runtimes and browser side effects in lazy
   }
 });
 
+test("the artifact scan distinguishes publishing text from executable Web Storage access", async (t) => {
+  const directory = temporaryDirectory(t);
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  writeFileSync(join(directory, "App.js"), peers.map(id => `import "${id}";`).join("\n") + '\nimport("./publish.mjs");');
+  const chunk = join(directory, "publish.mjs");
+  const text = [
+    'const guide = "Do not use localStorage or sessionStorage.";',
+    'const sdk = `window.localStorage.getItem("${key}"); sessionStorage.setItem("old", "1");`;',
+    'export { guide, sdk };',
+  ].join("\n");
+  writeFileSync(chunk, text);
+  assert.equal(await checkDist(directory), 2);
+  for (const expression of [
+    "window.localStorage", "sessionStorage.clear()", "globalThis?.sessionStorage",
+    'window?.["localStorage"]', "window[`sessionStorage`]", 'window["local" + "Storage"]',
+    'const { localStorage: cache } = window', 'const { "sessionStorage": cache } = self',
+    'window[useLocal ? "localStorage" : "sessionStorage"]', 'window[`local${"Storage"}`]',
+    'Reflect.get(window, "sessionStorage")', 'const name = "localStorage"; window[name]',
+    'const sdkPart = `value: ${localStorage.getItem("key")}`',
+    'const task = () => window["session\\u0053torage"]',
+    'eval("localStorage.clear()")', 'new Function("return sessionStorage")',
+  ]) {
+    writeFileSync(chunk, text + "\n" + expression);
+    await assert.rejects(checkDist(directory), /raw browser/, expression);
+  }
+  writeFileSync(chunk, "export const broken =");
+  await assert.rejects(checkDist(directory));
+});
+
+test("the artifact scan rejects the real Rolldown require shim but accepts publishing instructions", async (t) => {
+  const directory = temporaryDirectory(t);
+  const entry = join(temporaryDirectory(t), "fixture.js");
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  const imports = peers.map(id => `import "${id}";`).join("\n");
+  const guide = readFileSync(join(import.meta.dirname, "../../skills/openmotion-game/references/openpaas-runtime3-port.md"), "utf8");
+  assert.ok(guide.includes("Calling `require("));
+  writeFileSync(join(directory, "App.js"), imports + "\nexport const guide = " + JSON.stringify(guide));
+  assert.equal(await checkDist(directory), 1);
+
+  writeFileSync(entry, "export const load = name => require(name)");
+  const [result] = await build({
+    configFile: false, logLevel: "silent",
+    build: { lib: { entry, formats: ["es"] }, write: false },
+  });
+  const generated = result.output.find(item => item.isEntry);
+  assert.ok(Object.hasOwn(generated.modules, "\0rolldown/runtime.js"));
+  writeFileSync(join(directory, "runtime.js"), generated.code);
+  await assert.rejects(checkDist(directory), /through CommonJS/);
+});
+
 test("the Game build rejects editor and legacy shell imports", async (t) => {
   const directory = temporaryDirectory(t);
   const probe = join(directory, "probe.js");
