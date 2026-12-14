@@ -19,7 +19,7 @@ test('mounted clients route account operations to the host and isolate late tuni
     export { useMediaCatalog } from '../../../studio/src/motion/useMediaCatalog';
     export { studioApiFetch, studioProjectUrl } from '../../../studio/src/utils/studioApiFetch';
     export { readPreviewBytes } from '../../../studio/src/motion/gameAssetPreview/formats';
-    export { webPublishClient, webPublishErrorKind } from '../../../studio/src/components/webPublishClient';
+    export { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind } from '../../../studio/src/components/webPublishClient';
     export { gameTuningActions, gameTuningSession } from '../../../studio/src/super-agent/gameTuningStore';
     export { resolveMotionExportPlayUrl, resolveMotionExportDownloadUrl } from '../../../studio/src/super-agent/motionExportUrls';
   `);
@@ -92,6 +92,14 @@ test('mounted clients route account operations to the host and isolate late tuni
   await assert.rejects(ui.webPublishClient.getStatus('game', 'a', { revision: 'one', refresh: true }),
     error => ui.webPublishErrorKind(error) === 'conflict');
   assert.match(calls.at(-1).url, /revision=one/);
+  assert.equal(ui.supportsHostedWebPublish('html'), false);
+  for (const kind of ['game', 'motion', 'design']) {
+    assert.equal(ui.supportsHostedWebPublish(kind), true);
+    await assert.rejects(ui.webPublishClient.unpublish(kind, 'a', { filePath: 'index.html' }), ui.WebPublishApiError);
+    assert.equal(calls.at(-1).url, '/motion-api/web-publish/' + kind + '/a');
+    assert.equal(calls.at(-1).init.method, 'DELETE');
+    assert.equal(JSON.parse(calls.at(-1).init.body).filePath, 'index.html');
+  }
   const { gameTuningActions: tuning, gameTuningSession: session } = ui;
   const old = tuning.commit('same');
   change();

@@ -13,5 +13,6 @@ export default [
   { from: 'studio/src/motion/useAgentRuntimes.ts', to: './agents.ts',
     exports: ['useAgentRuntimes', 'notifyRuntimesChanged', 'inspectBridgeAgent', 'openAgentRuntimesSettings'] },
   { from: 'studio/src/motion/useLocalAgents.ts', to: './agents.ts', exports: ['notifyAgentsChanged', 'useLocalAgents'] },
-  { from: 'studio/src/components/webPublishClient.ts', to: './publish.ts', exports: ['webPublishClient', 'webPublishErrorKind'] },
+  { from: 'studio/src/components/webPublishClient.ts', to: './publish.ts',
+    exports: ['supportsHostedWebPublish', 'WebPublishApiError', 'webPublishClient', 'webPublishErrorKind'] },
 ] as const satisfies readonly HostMapping[];

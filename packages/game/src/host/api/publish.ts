@@ -1,7 +1,11 @@
-import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
-import { normalizeWebPublicationRecord, normalizeWebPublishStatus } from '../../../../../studio/src/components/webPublishStats.ts';
+import { webPublishRoutes, type WebPublishTargetKind } from '../../../../../shared/web-publish.ts';
+import { normalizeWebPublicationRecord, normalizeWebPublishList, normalizeWebPublishStatus } from '../../../../../studio/src/components/webPublishStats.ts';
 import type { webPublishClient as StudioClient } from '../../../../../studio/src/components/webPublishClient.ts';
 import { getGameHost } from '../binding.ts';
+
+export function supportsHostedWebPublish(kind: WebPublishTargetKind) {
+  return kind === 'game' || kind === 'motion' || kind === 'design';
+}
 
 export class WebPublishApiError extends Error {
   readonly code: string;
@@ -22,9 +26,9 @@ export function webPublishErrorKind(error: unknown) {
   return 'other';
 }
 
-async function request<T>(url: string, payload?: unknown): Promise<T> {
+async function request<T>(url: string, payload?: unknown, method = 'POST'): Promise<T> {
   const response = await getGameHost().api.request(url, payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }).catch(error => {
     if (error?.name === 'AbortError') throw error;
     throw new WebPublishApiError('NETWORK_ERROR', 'Could not reach the cloud service. Check your connection and try again.', 0);
@@ -36,7 +40,10 @@ async function request<T>(url: string, payload?: unknown): Promise<T> {
 }
 
 type Client = typeof StudioClient;
-export const webPublishClient: Pick<Client, 'getStatus' | 'publish'> = {
+export const webPublishClient: Client = {
+  async list() {
+    return normalizeWebPublishList(await request(webPublishRoutes.list));
+  },
   async getStatus(kind, id, options) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(options ?? {})) {
@@ -47,6 +54,10 @@ export const webPublishClient: Pick<Client, 'getStatus' | 'publish'> = {
   },
   async publish(kind, id, payload = {}) {
     const result = await request<Awaited<ReturnType<Client['publish']>>>(webPublishRoutes.target(kind, id), payload);
+    return { ...result, publication: normalizeWebPublicationRecord(result.publication), deployment: normalizeWebPublicationRecord(result.deployment) };
+  },
+  async unpublish(kind, id, payload = {}) {
+    const result = await request<Awaited<ReturnType<Client['unpublish']>>>(webPublishRoutes.target(kind, id), payload, 'DELETE');
     return { ...result, publication: normalizeWebPublicationRecord(result.publication), deployment: normalizeWebPublicationRecord(result.deployment) };
   },
 };
