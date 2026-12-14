@@ -1,4 +1,9 @@
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
+import {
+  renderRoutePreloadHints,
+  routePreloadKeyForPath,
+  type RoutePreloadManifest,
+} from './route-preloads.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -6451,8 +6456,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     pathname.startsWith('/.well-known/') ||
     pathname === '/__hyperframes_config';
 
-  type RoutePreloadEntry = { images?: string[]; modules?: string[]; styles?: string[] };
-  type RoutePreloadManifest = Partial<Record<'explore' | 'design' | 'game', RoutePreloadEntry>>;
   let cachedRoutePreloadManifest: RoutePreloadManifest | null = null;
   let routePreloadManifestLoaded = false;
 
@@ -6471,43 +6474,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
       }
     }
     return cachedRoutePreloadManifest;
-  }
-
-  function routePreloadKeyForPath(pathname: string): 'explore' | 'design' | 'game' | null {
-    const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-    if (normalized === '/' || normalized === '/explore') return 'explore';
-    if (normalized === '/studios/design' || normalized.startsWith('/studios/design/')) return 'design';
-    if (normalized === '/studios/game' || normalized.startsWith('/studios/game/')) return 'game';
-    return null;
-  }
-
-  function renderRoutePreloadHints(
-    manifest: RoutePreloadManifest | null,
-    routeKey: 'explore' | 'design' | 'game' | null,
-    existingHtml: string,
-  ): string {
-    if (!manifest || !routeKey) return '';
-    const entry = manifest[routeKey];
-    if (!entry) return '';
-    const safeAssetPath = (value: unknown): value is string =>
-      typeof value === 'string' && /^\/editor-assets\/[A-Za-z0-9._-]+$/.test(value);
-    const tags: string[] = [];
-    for (const href of entry.images ?? []) {
-      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
-        tags.push(`<link rel="preload" as="image" href="${href}" fetchpriority="high">`);
-      }
-    }
-    for (const href of entry.modules ?? []) {
-      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`) && !existingHtml.includes(`src="${href}"`)) {
-        tags.push(`<link rel="modulepreload" crossorigin href="${href}">`);
-      }
-    }
-    for (const href of entry.styles ?? []) {
-      if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
-        tags.push(`<link rel="preload" as="style" href="${href}">`);
-      }
-    }
-    return tags.join('');
   }
 
   app.get('*', async (c) => {

@@ -37,6 +37,17 @@ const mentionTitlesZh = {
   skills: new Map(Object.entries(designMentionTitlesZh.skills)),
 };
 const mentionKindLabels = { template: 'Template', skill: 'Skill', prompt: 'Prompt' } as const;
+/** Matches the initial template catalog count (`limit: 24`) per scene so the Design brief below does not shift on cold loads. */
+const DESIGN_LOADING_PLACEHOLDER_COUNTS: Partial<Record<DesignTabId, number>> = {
+  prototype: 24,
+  deck: 24,
+  document: 12,
+  webgl: 11,
+  'mobile-app': 9,
+  'live-artifact': 4,
+  poster: 2,
+  'web-clone': 1,
+};
 
 export function DesignScenePage({
   scene,
@@ -508,7 +519,18 @@ export function DesignScenePage({
 
               {templatesLoading ? (
                 <div className="om-studio-template-grid om-design-template-grid-loading" role="status" aria-label={t('Loading templates…')}>
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
+                  {Array.from({ length: DESIGN_LOADING_PLACEHOLDER_COUNTS[scene] ?? 12 }, (_, item) => (
+                    <div key={item} className="om-design-card om-design-gallery-card om-design-template-placeholder" aria-hidden="true">
+                      <Skeleton className="om-design-card-thumb" />
+                      <div className="om-design-card-body om-design-gallery-body">
+                        <div className="om-design-gallery-copy">
+                          <Skeleton className="om-design-template-placeholder-title" />
+                          <Skeleton className="om-design-template-placeholder-desc" />
+                        </div>
+                        <Skeleton className="om-design-template-placeholder-action" />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : deferred ? (
                 <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 24, alignItems: 'center', textAlign: 'center', gap: 8 }}>

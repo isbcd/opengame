@@ -3,9 +3,11 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
+import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -22,6 +24,11 @@ const skillPreviewUrls = Object.fromEntries(
 const modelHubPreviewUrls = Object.fromEntries(
   previewAssets.filter(([name]) => name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
 );
+const bundledCommunityItemIds = (
+  JSON.parse(readFileSync(local('../shared/game-community-feed.json'), 'utf8')) as CommunityFeedItem[]
+)
+  .filter(isDisplayableCommunityItem)
+  .map(item => item.id);
 
 function openmotionBootLoadingPlugin() {
   let bootCss = '';
@@ -280,6 +287,7 @@ export default defineConfig({
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
     __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
     __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
+    __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(bundledCommunityItemIds),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },

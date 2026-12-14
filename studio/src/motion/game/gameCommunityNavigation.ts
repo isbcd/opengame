@@ -23,18 +23,25 @@ export function isCommunityTabVisitedHint(): boolean {
   try { return globalThis.localStorage?.getItem(COMMUNITY_VISITED_PENDING_KEY) === '1'; } catch { return false; }
 }
 
+declare const __GAME_COMMUNITY_ITEM_IDS__: readonly string[] | undefined;
+
 /**
  * Lightweight unread-dot check for routes (like Super Agent Game Studio) that lazy-load
  * `GameCommunityFeed` so they never pull the ~880 KB `shared/game-community-feed.json`
- * bundle into their initial JS graph.
+ * bundle into their initial JS graph while still detecting newly shipped feed items for
+ * returning visitors.
  */
 export function hasUnseenCommunityItemsHint(): boolean {
   if (isCommunityTabVisitedHint()) return false;
+  const bundledIds = typeof __GAME_COMMUNITY_ITEM_IDS__ !== 'undefined' ? __GAME_COMMUNITY_ITEM_IDS__ : [];
+  if (bundledIds.length === 0) return false;
   try {
     const raw = globalThis.localStorage?.getItem(COMMUNITY_SEEN_KEY);
     if (!raw) return true;
     const parsed: unknown = JSON.parse(raw);
-    return !Array.isArray(parsed) || parsed.length === 0;
+    if (!Array.isArray(parsed)) return true;
+    const seen = new Set(parsed.filter((id): id is string => typeof id === 'string'));
+    return bundledIds.some(id => !seen.has(id));
   } catch {
     return true;
   }

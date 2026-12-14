@@ -254,12 +254,16 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
       if (typeof window.requestIdleCallback === 'function') {
         idleId = window.requestIdleCallback(arm, { timeout: 2500 });
       } else {
-        timerId = window.setTimeout(arm, 1800);
+        timerId = window.setTimeout(arm, 1200);
       }
     };
     const onLoad = () => scheduleArm();
     if (document.readyState === 'complete') {
-      scheduleArm();
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(arm, { timeout: 2500 });
+      } else {
+        arm();
+      }
     } else {
       window.addEventListener('load', onLoad, { once: true });
     }

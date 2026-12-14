@@ -905,7 +905,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         onOpenGameStudio={() => openGame()}
       />
     )}
-    {isExploreHome && <Suspense fallback={<div className="om-home-landing" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
+    {isExploreHome && <Suspense fallback={<div data-home-landing-placeholder="true" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
       onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
       afterModelsSlot={showArcadeYearEndHero ? (

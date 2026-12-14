@@ -2781,6 +2781,10 @@ it('opens the Community tab from the Explore News shelf', async () => {
   const selected = () => container.querySelector('.om-sa-game-showcase-tabs [aria-selected="true"]')?.textContent;
   await waitForMount(() => selected() === 'Community', 'selected Community tab');
   expect(selected()).toBe('Community');
+  await waitForMount(
+    () => container.querySelector('[data-community-detail] .om-game-community-post-title'),
+    'community post detail',
+  );
   expect(container.querySelector('[data-community-detail] .om-game-community-post-title')?.textContent).toBe(postTitle);
 });
 
