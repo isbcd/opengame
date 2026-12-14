@@ -7,15 +7,17 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { startAccountLogin } from './accountLogin';
 import { useAccountSummary } from './AccountSettings';
+import { yearEndFields } from './yearEndTracking';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { BackToExploreButton } from './BackToExploreButton';
 import { CategoryStrip } from './CategoryStrip';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -24,7 +26,7 @@ import {
 import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportHubClick } from './exploreTracking';
 import { GameMasonry } from './game/GameMasonry';
-import { coverUrl, isTopEarningGame } from './game/gameCatalog';
+import { coverUrl, isTopEarningGame } from './game/gameCatalogRuntime';
 import { localizedGameDescription, localizedGameTitle } from './game/gameSuperAgent';
 import './fableSpotlight.css';
 import './game/gameStudio.css';
@@ -106,6 +108,7 @@ export function FableModelHubView({
   onRemixGame,
 }: FableModelHubViewProps) {
   const { t, locale } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const toast = useToast();
   const { account, error: accountError } = useAccountSummary();
   const { data: agentDir } = useLocalAgents();
@@ -285,7 +288,7 @@ export function FableModelHubView({
       trackHub('hub_hero', 'view_plans', {
         hookId: 'model_hub_upgrade',
         entryId: clickedId,
-        ...(bfActive ? { campaignId: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(bfActive ? { campaignId: YEAR_END_CAMPAIGN } : {}),
       });
       openMonetizationGate({
         kind: 'balance',
@@ -370,7 +373,7 @@ export function FableModelHubView({
       report: destination => trackHub('hub_header', 'claim_offer', {
         hookId: 'model_hub_bf_pill',
         entryId: clickedId,
-        campaignId: BLACK_FRIDAY_CAMPAIGN,
+        yearEnd: yearEndFields('ye_07', { account, campaign: true }),
         destination,
       }),
     });
@@ -500,7 +503,7 @@ export function FableModelHubView({
               )}
             </div>
 
-            {!access.canBuildDirectly && (
+            {!access.canBuildDirectly && (access.kind === 'plan-upgrade-required' || modelProvidersEnabled) && (
               <div className="om-fable-access-hint" data-access-state={access.kind}>
                 {access.kind === 'plan-upgrade-required' && (
                   <Button
@@ -512,18 +515,20 @@ export function FableModelHubView({
                     {t('View plans')}
                   </Button>
                 )}
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-fable-access-hint-link"
-                  onClick={() => {
-                    trackHub('hub_availability', 'connect_key');
-                    onProvider('anthropic');
-                  }}
-                >
-                  <RemixIcon name="plug-line" size={13} />
-                  <span>{t('Connect your own API key')}</span>
-                </Button>
+                {modelProvidersEnabled && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-fable-access-hint-link"
+                    onClick={() => {
+                      trackHub('hub_availability', 'connect_key');
+                      onProvider('anthropic');
+                    }}
+                  >
+                    <RemixIcon name="plug-line" size={13} />
+                    <span>{t('Connect your own API key')}</span>
+                  </Button>
+                )}
               </div>
             )}
           </div>

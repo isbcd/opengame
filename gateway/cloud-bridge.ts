@@ -19,7 +19,15 @@ import type { PilotTurnTokenIssuer } from '../src/auth/pilot-turn-grants.ts';
 import type { PilotTurnStores } from '../src/contracts/pilot-turns.ts';
 import type { ChatProjectStores } from '../src/contracts/agent-chat-projects.ts';
 import { setChatProjectStore, setPilotWriteAccess } from './chat-project-bindings.ts';
-import type { CloudDesignCreateCall, CloudDesignCreated, CloudGameCreateCall, CloudGameCreated, CloudGameToolCall } from './cloud/game-tools.ts';
+import type {
+  CloudDesignAppliedSystem,
+  CloudDesignApplySystemCall,
+  CloudDesignCreateCall,
+  CloudDesignCreated,
+  CloudGameCreateCall,
+  CloudGameCreated,
+  CloudGameToolCall,
+} from './cloud/game-tools.ts';
 import type { ConversationStoresByOwner } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts';
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
@@ -51,7 +59,7 @@ import {
   type CloudMotionProjectSummary,
 } from './cloud/motion-projects.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
-import { cloudTrailerRunner, type CloudTrailerServices } from './cloud/game-trailer.ts';
+import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices } from './cloud/game-trailer.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
@@ -172,8 +180,10 @@ export type CloudBridge = {
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<void>;
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): ReturnType<import('../game-projects.ts').GameProjects['importBuiltInProp']>;
+  installGameRuntimeKits(owner: CloudDataOwner, gameId: string, kits: unknown): ReturnType<import('../game-projects.ts').GameProjects['installRuntimeKits']>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
+  serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
@@ -229,6 +239,8 @@ export type CloudBridge = {
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
   indexGameAssets(
     claims: PilotTurnClaims,
@@ -554,6 +566,10 @@ export async function createCloudBridge(
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).importBuiltInProp(gameId, catalogId, palette);
     },
+    async installGameRuntimeKits(owner, gameId, kits) {
+      const store = await storeFor(owner);
+      return games.gameProjectsFor(store.directory).installRuntimeKits(gameId, kits);
+    },
     async customizeGame(owner, args) {
       if (!isCloudDataOwner(owner)) throw new games.GameError('Invalid workspace', 400);
       const store = await storeFor(owner);
@@ -567,6 +583,11 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) return undefined;
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
+    },
+    async serveTrailerMedia(owner, gameId, request) {
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      return serveCloudTrailerMedia(games.gameProjectsFor(store.directory), gameId, request);
     },
     async previewDesignFile(owner, projectId, filePath, params) {
       if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
@@ -640,6 +661,10 @@ export async function createCloudBridge(
     async getDesign(claims, projectId) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.getDesign(claims, projectId);
+    },
+    async applyDesignSystem(claims, call) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.applyDesignSystem(claims, call);
     },
     async indexGameAssets(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);

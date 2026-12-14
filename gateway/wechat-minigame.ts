@@ -17,8 +17,11 @@ import { readGameAdsManifest } from '../shared/game-sdk/schema.ts';
 
 import { appId, validAppid, keyRejection, unknownUpload, newVersionUploaded, previewUrl, PublishError,
   updateManualSteps, validateWechatAction, wechatPublishStatus, parseWechatAdUnits, hasWechatAdUnitInput,
+  WECHAT_MAIN_PACKAGE_LIMIT_BYTES, WECHAT_TOTAL_PACKAGE_LIMIT_BYTES,
+  isWechatIgnoredUploadFile, measureWechatPackage, verifyWechatPortReport, wechatPackageSizeWarning, wechatPackIgnores,
   type PublishState, type WechatAdUnitInput, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
-export { deriveWechatGuidance, PublishError, type ConfirmStep, type StepKey, type WechatGuidanceOwner,
+export { deriveWechatGuidance, PublishError, WECHAT_MAIN_PACKAGE_LIMIT_BYTES, WECHAT_TOTAL_PACKAGE_LIMIT_BYTES,
+  type ConfirmStep, type StepKey, type WechatGuidanceOwner,
   type WechatCallableAction, type WechatPublishGuidance, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
 const gameBusy = new Set<string>();
 const TEMP_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
@@ -54,49 +57,7 @@ type Options = {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
 };
-/** WeChat Mini Game package limits: the main package is capped at 4 MB, all packages together at 30 MB. */
-export const WECHAT_MAIN_PACKAGE_LIMIT_BYTES = 4 * 1024 * 1024;
-export const WECHAT_TOTAL_PACKAGE_LIMIT_BYTES = 30 * 1024 * 1024;
-/** Root-level files miniprogram-ci is told to skip (see the `ignores` passed to ci.Project); they never count toward package size. */
-const isIgnoredUploadFile = (relative: string) => relative === 'port-report.json' || /^mock-[^/]*\.js$/.test(relative);
-/** Subpackage roots declared in game.json (`subpackages` / `subPackages`); a root is a folder or a single .js entry file. */
-function subpackageRoots(gameJson: unknown): string[] {
-  const config = gameJson && typeof gameJson === 'object' ? gameJson as Record<string, unknown> : {};
-  const list = Array.isArray(config.subpackages) ? config.subpackages : Array.isArray(config.subPackages) ? config.subPackages : [];
-  const roots: string[] = [];
-  for (const entry of list) {
-    const raw = entry && typeof entry === 'object' ? (entry as Record<string, unknown>).root : undefined;
-    if (typeof raw !== 'string') continue;
-    const root = raw.replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '');
-    if (root && !root.split('/').includes('..')) roots.push(root);
-  }
-  return roots;
-}
-/**
- * The common `packOptions.ignore` rules (folder/file/suffix/prefix) from project.config.json, for the size estimate only.
- * glob/regexp rules and `packOptions.include` are not modelled; the estimate never blocks preview/upload.
- */
-type PackIgnore = { type: 'folder' | 'file' | 'suffix' | 'prefix'; value: string };
-function packIgnores(projectConfig: unknown): PackIgnore[] {
-  const config = projectConfig && typeof projectConfig === 'object' ? projectConfig as Record<string, any> : {};
-  const list = Array.isArray(config.packOptions?.ignore) ? config.packOptions.ignore : [];
-  const rules: PackIgnore[] = [];
-  for (const entry of list) {
-    const type = entry?.type, value = entry?.value;
-    if (!['folder', 'file', 'suffix', 'prefix'].includes(type) || typeof value !== 'string' || !value) continue;
-    rules.push({ type, value: type === 'folder' || type === 'file' ? value.replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '') : value });
-  }
-  return rules;
-}
-const packIgnored = (relative: string, rules: PackIgnore[]) => rules.some(({ type, value }) => {
-  const name = relative.slice(relative.lastIndexOf('/') + 1);
-  if (type === 'folder') return relative.startsWith(`${value}/`);
-  if (type === 'file') return relative === value;
-  if (type === 'suffix') return name.toLowerCase().endsWith(value.toLowerCase());
-  return name.toLowerCase().startsWith(value.toLowerCase());
-});
-const inSubpackage = (relative: string, roots: string[]) => roots.some(root => relative === root || relative.startsWith(`${root}/`));
-const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+const REPORT_EXEMPT_FILES = new Set([MINIGAME_BRIDGE_SCRIPT_FILE]);
 
 const busy = new Set<string>();
 const services = new Map<string, WechatMinigame>();
@@ -187,11 +148,8 @@ export class WechatMinigame {
         ...(p.label ? { label: p.label } : {}),
       })),
     };
-    const status = wechatPublishStatus(id, state, { ...project, portReady }, game, hasKey, keyRejected, adsConfig);
-    return { ...status, project: { ...status.project,
-      mainPackageBytes: project.mainPackageBytes, totalLimitBytes: project.totalLimitBytes,
-      subpackageRoots: project.subpackageRoots, missingSubpackageEntries: project.missingSubpackageEntries, sizeWarning,
-    } };
+    const status = wechatPublishStatus(id, state, { ...project, portReady, sizeWarning }, game, hasKey, keyRejected, adsConfig);
+    return status;
   }
   /** Shared MCP and panel operation; only CI internals ever receive credential paths/text. */
   async action(input: any) {
@@ -282,9 +240,8 @@ export class WechatMinigame {
     const root = await info(projectDir);
     if (root?.isSymbolicLink() || (root && !root.isDirectory())) throw new PublishError(400, 'PROJECT_MISSING', 'Invalid WeChat project directory');
     const files: { path: string; bytes: number }[] = [];
-    // Every uploaded file (uncapped), used to split main-package bytes from subpackage bytes.
+    // Every non-ignored file (uncapped), used by shared package measurement and port-report freshness verification.
     const sized: { path: string; bytes: number }[] = [];
-    let totalBytes = 0;
     const walk = async (prefix = '') => {
       for (const entry of await readdir(path.join(projectDir, prefix), { withFileTypes: true })) {
         const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -298,8 +255,7 @@ export class WechatMinigame {
         else if (entry.isFile()) {
           const bytes = (await lstat(path.join(projectDir, relative))).size;
           if (files.length < 500) files.push({ path: relative, bytes });
-          if (isIgnoredUploadFile(relative)) continue;
-          totalBytes += bytes;
+          if (isWechatIgnoredUploadFile(relative)) continue;
           sized.push({ path: relative, bytes });
         }
       }
@@ -319,20 +275,27 @@ export class WechatMinigame {
       try { return JSON.parse(await readFile(path.join(projectDir, name), 'utf8')); }
       catch { return undefined; /* Missing or malformed: WeChat CI reports syntax errors itself. */ }
     };
-    const roots = hasGameJson ? subpackageRoots(await readJson('game.json')) : [];
-    const ignores = packIgnores(await readJson('project.config.json'));
-    const packed = sized.filter(file => !packIgnored(file.path, ignores));
-    totalBytes = packed.reduce((sum, file) => sum + file.bytes, 0);
-    const mainPackageBytes = packed.reduce((sum, file) => inSubpackage(file.path, roots) ? sum : sum + file.bytes, 0);
-    // A folder subpackage needs its own game.js entry; a .js root is itself the entry.
-    const missingSubpackageEntries: string[] = [];
-    for (const subRoot of roots) {
-      const entry = /\.js$/.test(subRoot) ? subRoot : `${subRoot}/game.js`;
-      if (!(await info(path.join(projectDir, entry)))?.isFile()) missingSubpackageEntries.push(entry);
-    }
-    return { gameId, projectDir, exists: Boolean(root), files, totalBytes, mainPackageBytes, mainPackageLimitBytes: WECHAT_MAIN_PACKAGE_LIMIT_BYTES,
-      totalLimitBytes: WECHAT_TOTAL_PACKAGE_LIMIT_BYTES, subpackageRoots: roots, missingSubpackageEntries,
-      hasGameJs: await hasFile('game.js'), hasGameJson, hasProjectConfig: await hasFile('project.config.json') };
+    const measured = measureWechatPackage({
+      files: sized,
+      gameJson: hasGameJson ? await readJson('game.json') : undefined,
+      packIgnoreRules: wechatPackIgnores(await readJson('project.config.json')),
+    });
+    return {
+      gameId,
+      projectDir,
+      exists: Boolean(root),
+      files,
+      sizedFiles: sized,
+      totalBytes: measured.totalBytes,
+      mainPackageBytes: measured.mainPackageBytes,
+      mainPackageLimitBytes: measured.mainPackageLimitBytes,
+      totalLimitBytes: measured.totalLimitBytes,
+      subpackageRoots: measured.subpackageRoots,
+      missingSubpackageEntries: measured.missingSubpackageEntries,
+      hasGameJs: await hasFile('game.js'),
+      hasGameJson,
+      hasProjectConfig: await hasFile('project.config.json'),
+    };
   }
   /**
    * Port readiness: entry files, a game.js in every folder subpackage, and a passed smoke test.
@@ -344,16 +307,21 @@ export class WechatMinigame {
     if (project.missingSubpackageEntries.length) {
       return { ready: false, reason: `Subpackage entry missing: ${project.missingSubpackageEntries.join(', ')}; every folder subpackage declared in game.json needs its own game.js (an empty file is fine for asset-only subpackages)` };
     }
-    if (checkSize && project.mainPackageBytes > project.mainPackageLimitBytes) {
-      return { ready: false, reason: `Main package is ${mib(project.mainPackageBytes)}, over the WeChat ${mib(project.mainPackageLimitBytes)} limit; compress assets or move them into subpackages declared in game.json` };
+    if (checkSize) {
+      const sizeReason = wechatPackageSizeWarning(
+        project.mainPackageBytes,
+        project.totalBytes,
+        project.mainPackageLimitBytes,
+        project.totalLimitBytes,
+      );
+      if (sizeReason) return { ready: false, reason: sizeReason };
     }
-    if (checkSize && project.totalBytes > project.totalLimitBytes) {
-      return { ready: false, reason: `All packages total ${mib(project.totalBytes)}, over the WeChat ${mib(project.totalLimitBytes)} limit; compress images and audio` };
-    }
-    let smokeTest: unknown;
-    try { smokeTest = JSON.parse(await readFile(path.join(project.projectDir, 'port-report.json'), 'utf8')).smokeTest; }
+    let report: unknown;
+    try { report = JSON.parse(await readFile(path.join(project.projectDir, 'port-report.json'), 'utf8')); }
     catch { /* Missing or malformed reports do not establish a verified port. */ }
-    if (smokeTest !== 'passed') return { ready: false, reason: 'Port is not verified: run the smoke test and write port-report.json with "smokeTest":"passed" first' };
+    if (!verifyWechatPortReport(report, project.sizedFiles, REPORT_EXEMPT_FILES)) {
+      return { ready: false, reason: 'Port is not verified: run the smoke test and write port-report.json with "smokeTest":"passed" first' };
+    }
     return { ready: true };
   }
   private async readWechatAdsState(gameDir: string) {

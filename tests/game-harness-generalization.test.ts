@@ -1,3 +1,4 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -160,6 +161,7 @@ test('H1: adaptive validation supports modular solo ESM games without logic.js a
       setting: 'fantasy',
       multiplayer: false,
     });
+    await installLegacyArcade(service, game.id);
     // Replace entry with modular ESM under src/ without importing logic.js.
     await service.write(game.id, [
       {
@@ -702,22 +704,36 @@ test('H5: HumanoidRigController eliminates 30Hz leg flicker, 1-frame joint snaps
   rig.dispose();
 });
 
-test('H6: validate detects 3D kinematics anti-patterns, scaffolds HumanoidRigController.js, and playtest validates burst + kinematics assertions', () =>
+test('H6: validate detects 3D kinematics anti-patterns, opts into HumanoidRigController.js via runtimeKits, and playtest validates burst + kinematics assertions', () =>
   withWorkspace(async (_workspace, service) => {
+    const { game: blank3d } = await service.create({
+      prompt: '3D third-person wuxia sword boss duel without kits',
+      genre: 'casual',
+      style: '3d',
+      setting: null,
+      multiplayer: false,
+    });
+    await assert.rejects(
+      readFile(path.join(service.root, blank3d.id, 'vendor/HumanoidRigController.js'), 'utf8'),
+      /ENOENT/,
+      'style: "3d" alone must stay blank unless runtimeKits includes "three-3d"',
+    );
     const { game } = await service.create({
       prompt: '3D third-person wuxia sword boss duel',
       genre: 'casual',
       style: '3d',
       setting: null,
       multiplayer: false,
+      runtimeKits: ['three-3d'],
     });
-    // style: '3d' automatically scaffolds vendor/HumanoidRigController.js alongside Three.js.
+    // Explicit runtimeKits: ['three-3d'] installs vendor/HumanoidRigController.js alongside Three.js.
     const rigController = await readFile(path.join(service.root, game.id, 'vendor/HumanoidRigController.js'), 'utf8');
     assert.match(rigController, /export function createHumanoidRig/);
 
     // Broken manual IK actor (rest-pose reset without slerp + raw frame-delta walking on 30Hz logic) triggers warnings.
     await service.write(game.id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./client.js"></script>' },
+      { path: 'logic.js', content: await readFile(path.join(service.kits, 'arcade-2d', 'logic.js'), 'utf8') },
       { path: 'client.js', content: 'import { animateActor } from "./actors.js"; import * as L from "./logic.js"; export { animateActor, L };' },
       {
         path: 'actors.js',

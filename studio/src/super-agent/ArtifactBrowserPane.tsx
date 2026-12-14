@@ -9,6 +9,7 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
@@ -87,10 +88,15 @@ import {
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { getPrivateCacheEpoch } from '../motion/swrCache';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
+import { generateRandomUuid, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
+import { trackV2WorkLoadFinished } from '../motion/trackingV2';
 import { GameBuildWaitStage } from './GameBuildWait';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { useCloudWebMode as useBuildWaitCloudWebMode } from '../motion/entitlementModalBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
@@ -464,6 +470,8 @@ function ProjectPreviewCodeView({
   frameRef,
   iframeRef,
   onIframeLoad,
+  onFrameReady,
+  onFrameFailed,
   fitTrialFrame = false,
   loadingBrand = false,
   revealTimeoutMs,
@@ -493,6 +501,8 @@ function ProjectPreviewCodeView({
   frameRef?: RefObject<HTMLDivElement | null>;
   iframeRef?: RefObject<HTMLIFrameElement | null>;
   onIframeLoad?: () => void;
+  onFrameReady?: () => void;
+  onFrameFailed?: (reason: 'startup_failed' | 'timeout') => void;
   fitTrialFrame?: boolean;
   loadingBrand?: boolean;
   revealTimeoutMs?: number;
@@ -513,14 +523,22 @@ function ProjectPreviewCodeView({
   onRevealTimeoutRef.current = onRevealTimeout;
   const onBackgroundLoadingChangeRef = useRef(onBackgroundLoadingChange);
   onBackgroundLoadingChangeRef.current = onBackgroundLoadingChange;
+  const onFrameReadyRef = useRef(onFrameReady);
+  onFrameReadyRef.current = onFrameReady;
+  const onFrameFailedRef = useRef(onFrameFailed);
+  onFrameFailedRef.current = onFrameFailed;
+  const reportedFrameOutcomeRef = useRef<string | null>(null);
 
   const hasFrameSource = mode === 'preview' && Boolean(previewUrl || srcDoc);
   const localIframeRef = useRef<HTMLIFrameElement | null>(null);
   const effectiveIframeRef = iframeRef ?? localIframeRef;
   const iframeKey = `${frameKey}\0${sandbox}`;
   const sourceReady = useDeferredIframeSource(effectiveIframeRef, iframeKey, hasFrameSource);
-  const [startup, setStartup] = useState<{ frame: string; state: 'loading' | 'ready' | 'failed' } | null>(null);
+  const [startup, setStartup] = useState<{ frame: string; state: 'loading' | 'ready' | 'failed'; reason?: 'startup_failed' | 'timeout' } | null>(null);
   const startupState = startup?.frame === frameIdentity ? startup.state : undefined;
+  const startupFailureReason = startup?.frame === frameIdentity && startup.state === 'failed'
+    ? (startup.reason ?? 'startup_failed')
+    : undefined;
   useEffect(() => {
     if (
       !hasFrameSource
@@ -544,23 +562,55 @@ function ProjectPreviewCodeView({
       // Startup failure responses (503/404) use `CSP: sandbox allow-scripts` without `allow-same-origin`,
       // resulting in opaque origin `'null'`. Permit `'null'` alongside the exact isolated origin while
       // keeping `event.source` strictly bound to this iframe's `contentWindow`.
-      if (expectedOrigin && event.origin && event.origin !== 'null' && event.origin !== expectedOrigin) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const state = event.data.state;
-      if (state === 'loading' || state === 'ready' || state === 'failed') setStartup({ frame: frameIdentity, state });
+      if (state === 'loading' || state === 'ready' || state === 'failed') {
+        setStartup({
+          frame: frameIdentity,
+          state,
+          ...(state === 'failed' ? { reason: 'startup_failed' as const } : {}),
+        });
+      }
     };
     window.addEventListener('message', onStartup);
     return () => window.removeEventListener('message', onStartup);
   }, [hasFrameSource, frameIdentity, effectiveIframeRef, previewUrl]);
   useEffect(() => {
     if (startupState !== 'loading') return;
-    const timer = window.setTimeout(() => setStartup({ frame: frameIdentity, state: 'failed' }), 120_000);
+    const timer = window.setTimeout(() => setStartup({ frame: frameIdentity, state: 'failed', reason: 'timeout' }), 120_000);
     return () => window.clearTimeout(timer);
   }, [frameIdentity, startupState]);
   const frameLoaded = hasFrameSource && sourceReady && loadedFrameIdentity === frameIdentity && startupState !== 'loading' && startupState !== 'failed';
   const frameRevealTimedOut = hasFrameSource && revealedFrameIdentity === frameIdentity;
 
   useEffect(() => {
+    if (!frameLoaded) return;
+    if (reportedFrameOutcomeRef.current === frameIdentity) return;
+    // Defer one macrotask so any inline opengame:startup failure/loading postMessage
+    // queued during HTML parse (e.g. 503/404 stub) cancels this before reporting success.
+    const timer = window.setTimeout(() => {
+      if (reportedFrameOutcomeRef.current === frameIdentity) return;
+      reportedFrameOutcomeRef.current = frameIdentity;
+      onFrameReadyRef.current?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [frameLoaded, frameIdentity]);
+
+  useEffect(() => {
+    if (startupState !== 'failed' || !startupFailureReason) return;
+    if (reportedFrameOutcomeRef.current === frameIdentity) return;
+    reportedFrameOutcomeRef.current = frameIdentity;
+    onFrameFailedRef.current?.(startupFailureReason);
+  }, [startupState, startupFailureReason, frameIdentity]);
+
+  useEffect(() => {
     if (mode !== 'preview') {
+      reportedFrameOutcomeRef.current = null;
+      setStartup(null);
       setLoadedFrameIdentity(null);
       setRevealedFrameIdentity(null);
     }
@@ -815,6 +865,7 @@ function ProjectPreviewCodeView({
       title={title}
       {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
       sandbox={sandbox}
+      referrerPolicy="no-referrer"
       {...(allow ? { allow } : {})}
       onLoad={() => {
         if (!sourceReady) return;
@@ -847,6 +898,7 @@ function ProjectPreviewCodeView({
               <>
                 <span>{t('This game could not be loaded.')}</span>
                 <Button variant="secondary" onClick={() => {
+                  reportedFrameOutcomeRef.current = null;
                   setStartup(null);
                   setLoadedFrameIdentity(null);
                   if (onRetry) onRetry();
@@ -1430,6 +1482,10 @@ function GameProjectArtifactView({
   onPlayWhileBuilding?: (artifact: SuperAgentArtifact, intent?: 'play' | 'follow') => void;
 }) {
   const { t } = useI18n();
+  // Touchpoint 09 outcome: the build-wait strip unmounts when the build finishes, often while the visitor is at checkout.
+  const buildWaitCloudWeb = useBuildWaitCloudWebMode();
+  // Cloud Web follows the hosted checkout through markExternalCheckoutPending in the strip instead.
+  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: !buildWaitCloudWeb });
   const { account: feedAccount } = useAccountSummary({
     eager: isTrial && Boolean(gameFeed) && getMotionSignedIn() === undefined,
   });
@@ -1826,6 +1882,131 @@ function GameProjectArtifactView({
 
   const resolvedFeedGame = trialActionRail?.game
     ?? matchCurrentFeedGame(artifact, gameFeed?.currentGame) ?? gameMeta;
+  const frameKey = `${projectId || artifact.id}:${effectiveRevision}:${previewPublication ?? ''}:${reloadKey}`;
+  const resolvedWorkId = sanitizeV2EntityId(projectId || resolvedFeedGame?.id || communityMatch?.id || bundledMatch?.id);
+  const knownGameSource = deliveryCard?.source ?? gameMeta?.source;
+  const isOwnerPreview = !isTrial && (
+    knownGameSource
+      ? knownGameSource === 'mine'
+      : Boolean(projectId && !communityMatch && !bundledMatch)
+  );
+  const loadScene: 'studio_preview' | 'gallery' = isOwnerPreview ? 'studio_preview' : 'gallery';
+  const shouldTrackPreviewLoad = (
+    mode === 'preview'
+    && !trialActionRail
+    && !isBuilding
+    && !isDraftOrFailed
+    && !nonEmbeddableExternal
+    && !privatePreviewBlocked
+    && Boolean(resolvedWorkId)
+  );
+  const hasIsolatedPreviewError = Boolean(
+    shouldTrackPreviewLoad
+    && isolatedPreview?.original === defaultPreviewUrl
+    && isolatedPreview.error,
+  );
+  const v2LoadMetaRef = useRef<{
+    workId: string | undefined;
+    loadScene: 'studio_preview' | 'gallery';
+    isOwnerView: boolean;
+  }>({
+    workId: resolvedWorkId,
+    loadScene,
+    isOwnerView: isOwnerPreview,
+  });
+  v2LoadMetaRef.current = {
+    workId: resolvedWorkId,
+    loadScene,
+    isOwnerView: isOwnerPreview,
+  };
+  const v2LoadStateRef = useRef<{
+    frameKey: string;
+    loadId: string;
+    startedAt: number;
+    settled: boolean;
+    workId: string | undefined;
+    loadScene: 'studio_preview' | 'gallery';
+    isOwnerView: boolean;
+  } | null>(null);
+  if (
+    v2LoadStateRef.current
+    && v2LoadStateRef.current.frameKey === frameKey
+    && !v2LoadStateRef.current.settled
+  ) {
+    if (resolvedWorkId) v2LoadStateRef.current.workId = resolvedWorkId;
+    v2LoadStateRef.current.loadScene = loadScene;
+    v2LoadStateRef.current.isOwnerView = isOwnerPreview;
+  }
+  const settleV2PreviewLoad = useCallback(
+    (
+      expectedFrameKey: string,
+      outcome: 'success' | 'failure' | 'cancelled',
+      failure?: { code: 'network_error' | 'timeout' | 'runtime_error'; category: 'upstream' | 'infra' | 'product' },
+    ) => {
+      const state = v2LoadStateRef.current;
+      if (!state || state.settled || state.frameKey !== expectedFrameKey || !state.workId) return;
+      state.settled = true;
+      trackV2WorkLoadFinished(
+        {
+          load_id: state.loadId,
+          work_id: state.workId,
+          load_scene: state.loadScene,
+          is_owner_view: state.isOwnerView,
+          outcome,
+          ...(outcome === 'failure' && failure
+            ? { failure_code: failure.code, failure_category: failure.category }
+            : {}),
+          duration_ms: Math.max(0, Date.now() - state.startedAt),
+        },
+        { studio: 'game', workType: 'game', traceId: state.loadId },
+      );
+    },
+    [],
+  );
+  // Key strictly on [shouldTrackPreviewLoad, frameKey] so async gameMeta hydration
+  // never tears down an active attempt or emits a spurious cancelled event mid-load.
+  useEffect(() => {
+    if (!shouldTrackPreviewLoad) {
+      v2LoadStateRef.current = null;
+      return;
+    }
+    const meta = v2LoadMetaRef.current;
+    const state = {
+      frameKey,
+      loadId: generateRandomUuid(),
+      startedAt: Date.now(),
+      settled: false,
+      workId: meta.workId,
+      loadScene: meta.loadScene,
+      isOwnerView: meta.isOwnerView,
+    };
+    v2LoadStateRef.current = state;
+    return () => {
+      if (!state.settled) {
+        state.settled = true;
+        if (state.workId) {
+          trackV2WorkLoadFinished(
+            {
+              load_id: state.loadId,
+              work_id: state.workId,
+              load_scene: state.loadScene,
+              is_owner_view: state.isOwnerView,
+              outcome: 'cancelled',
+              duration_ms: Math.max(0, Date.now() - state.startedAt),
+            },
+            { studio: 'game', workType: 'game', traceId: state.loadId },
+          );
+        }
+      }
+      if (v2LoadStateRef.current === state) {
+        v2LoadStateRef.current = null;
+      }
+    };
+  }, [shouldTrackPreviewLoad, frameKey]);
+  useEffect(() => {
+    if (!hasIsolatedPreviewError) return;
+    settleV2PreviewLoad(frameKey, 'failure', { code: 'network_error', category: 'upstream' });
+  }, [hasIsolatedPreviewError, frameKey, settleV2PreviewLoad]);
   const detailReportedIdRef = useRef<string | null>(null);
   const playReportedKeyRef = useRef<string | null>(null);
 
@@ -1901,7 +2082,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }}
@@ -1985,6 +2166,7 @@ function GameProjectArtifactView({
       <GameBuildWaitStage
         startedAt={buildStartedAt}
         followKey={{ chatId, artifactId: artifact.id }}
+        onCheckout={markBuildWaitCheckoutReturn}
         onPlayWhileWaiting={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'play_while_waiting', gameMeta);
           onPlayWhileBuilding(artifact, 'play');
@@ -2043,8 +2225,6 @@ function GameProjectArtifactView({
     );
   }
 
-  const frameKey = `${projectId || artifact.id}:${effectiveRevision}:${previewPublication ?? ''}:${reloadKey}`;
-
   const posterUrl = resolvedFeedGame
     ? (coverUrl(resolvedFeedGame) ?? genreCovers[resolvedFeedGame.genre] ?? null)
     : null;
@@ -2098,7 +2278,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }
@@ -2107,6 +2287,14 @@ function GameProjectArtifactView({
           focusGameFrame();
         }
       }}
+      onFrameReady={() => settleV2PreviewLoad(frameKey, 'success')}
+      onFrameFailed={reason => settleV2PreviewLoad(
+        frameKey,
+        'failure',
+        reason === 'timeout'
+          ? { code: 'timeout', category: 'infra' }
+          : { code: 'runtime_error', category: 'product' },
+      )}
       loadingBrand
       posterUrl={posterUrl}
       awaitingSource={awaitingTrialPreview}
@@ -2132,7 +2320,7 @@ function GameProjectArtifactView({
         }
       } : undefined}
       onBackgroundLoadingChange={onBackgroundLoadingChange}
-      onRetry={cloudPreview && resolveIsolatedPreview ? onReloadPreview : undefined}
+      onRetry={onReloadPreview}
       overlay={annotateActive && Boolean(projectId) && effectiveMode === 'preview' ? (
         <BrowserAnnotationOverlay
           mode="game-iframe"
@@ -2433,6 +2621,9 @@ function WorkspaceFileArtifactView({
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
   const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
+  // `assets_name.png` (OPEND-6755).
+  const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
 
   const handleCopyText = async (value: string, markCopied = false) => {
     try {
@@ -2509,7 +2700,7 @@ function WorkspaceFileArtifactView({
               <a
                 className="motion-icon-button"
                 href={downloadHref}
-                download={artifact.title}
+                download={downloadName}
                 aria-label={t('Download')}
               >
                 <RemixIcon name="download-2-line" size={14} />
@@ -2585,7 +2776,7 @@ function WorkspaceFileArtifactView({
               {[data?.mimeType || artifact.mimeType, sizeLabel].filter(Boolean).join(' · ')}
             </p>
             {downloadHref && (
-              <a className="om-button" href={downloadHref} download={artifact.title}>
+              <a className="om-button" href={downloadHref} download={downloadName}>
                 {t('Download')}
               </a>
             )}
@@ -2821,6 +3012,7 @@ export function ArtifactBrowserPane({
 }) {
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const fallbackPreviewSessionIdRef = useRef(
     `preview-${Math.random().toString(36).slice(2, 8)}`,
   );
@@ -3774,16 +3966,22 @@ export function ArtifactBrowserPane({
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
     : undefined;
-  const downloadHref = activeArtifact?.downloadUrl
-    ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+  const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportPlayUrl(activeArtifact, cloud)
+    : undefined;
+  const downloadHref = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
+    : activeArtifact?.downloadUrl
+      ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
 
   const isGameStudio = studioMode === 'game';
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))
+    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)))
+    // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
+    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -4109,7 +4307,7 @@ export function ArtifactBrowserPane({
       autoOpen={pendingDeployArtifactId === activeArtifact.id || localShareAutoOpenArtifactId === activeArtifact.id}
       onAutoOpenConsumed={handleConsumeShareAutoOpen}
       revisionKey={activeArtifact.revision ?? String(activeArtifact.updatedAt)}
-      triggerPlaysCount={liveSharePlays}
+      triggerPlaysCount={sharePlayStatsEnabled ? liveSharePlays : (liveSharePlays !== undefined ? 0 : undefined)}
       onStatusChange={next => setShareStatusEntry({ artifactId: activeArtifact.id, status: next })}
       onOpenChange={open => setSharePanelOpenArtifactId(prev => (open ? activeArtifact.id : prev === activeArtifact.id ? null : prev))}
       onOpenAccount={onOpenAccountSettings}
@@ -4169,7 +4367,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
     <Button
       variant="plain"
       type="button"
@@ -5410,6 +5608,7 @@ export function ArtifactBrowserPane({
             artifact={activeArtifact}
             chatId={chatId}
             reloadKey={reloadKey}
+            generating={Boolean(chatRunning)}
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
             onSnapshotChange={setMotionSnapshot}
@@ -5418,9 +5617,9 @@ export function ArtifactBrowserPane({
               : undefined}
             onNotify={onNotify}
           />
-        ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
+        ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.downloadUrl} />
+            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ModelAssetPreview

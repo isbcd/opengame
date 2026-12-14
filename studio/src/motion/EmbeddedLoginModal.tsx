@@ -171,11 +171,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
+      <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
-        <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
           <h1>{t('Welcome to OpenDesign')}</h1>
-          <p className="om-muted">{t('Turn your ideas into designs.')}</p>
         </div>}
         {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
@@ -191,7 +190,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={transport}
           renderChallenge={challenge => <EmbeddedTurnstile {...challenge} theme={theme} />}
           onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
-          hostedRecoveryLabel={t('Continue on OpenDesign')} showReturnNotice compactEmailPlaceholder={!showcaseVisible}
+          hostedRecoveryLabel={t('Continue on OpenDesign')} compactEmailPlaceholder={!showcaseVisible}
+          hideSubtitle surfaceVariant="embedded"
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
           redirectProviders={['google', 'github', 'apple']} termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
@@ -208,7 +208,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           onError={() => setGoogleError(true)} locale={locale} />}
       </div>
       {showcaseVisible && <div className="om-embedded-auth-showcase">
-        <AuthRightShowcase theme={theme} locale={locale} initialSlide={1} />
+        <AuthRightShowcase theme={theme} locale={locale} variant="opengame" />
       </div>}
     </div>
   </dialog>;

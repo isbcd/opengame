@@ -4,7 +4,7 @@ Optional story guidance for a template adaptation that needs an editorial outlin
 
 For a requested starter draft, selected template defaults and graphics are usable without optional media. For an actual product film, adapt copy, sample brands and data to verified facts; apply the [shared material policy](../../media/references/materials.md) when selecting, obtaining or replacing assets.
 
-The three recipes below help adapt the story. They do not identify installed presets or impose a fixed scene count. Implement the chosen outline as native compositions with source files or Studio, following the pinned authoring guide.
+The three recipes below help adapt the story. They do not identify installed presets or impose a fixed scene count. Implement the chosen outline as native compositions in the cloud motion project following the active motion runtime's authoring rules.
 
 ## `product-proof` — show one useful transformation
 
@@ -38,12 +38,12 @@ Character: fewer words, longer holds, variety through the supplied views. Requir
 Best when the user supplies a reference clip and replacement material. Duration and scene count come from inspected cut points and the agreed delivery specification.
 
 1. Inspect the reference and state what will be reused: timing, order of reveals, crop relationships or caption placement.
-2. Inspect candidate cuts with available reference-analysis tools or player/frame review; record evidence. The removed legacy cut detector is not an available MCP tool.
+2. Inspect candidate cuts with available reference-analysis tools or player/frame review; record evidence.
 3. Write a reference-time → new-shot → new-asset mapping. A detected cut is not semantic scene understanding.
 4. Build native compositions and clips with approved final material, then adapt copy, audio and `data-media-start` source ranges.
 5. Inspect each cut and the overall pacing again after replacements; different assets may need longer holds.
 
-Character: resembles the reference's rhythm while expressing this project's content. Validate each effect against the pinned native guide and rendered evidence; do not promise baked-in text removal or pixel-perfect reconstruction without suitable tools and comparison. Reference clips can remain in a delivered film only if the user explicitly wants that material and its use is authorized.
+Character: resembles the reference's rhythm while expressing this project's content. Validate each effect against the motion runtime's capabilities and rendered evidence; do not promise baked-in text removal or pixel-perfect reconstruction without suitable tools and comparison. Reference clips can remain in a delivered film only if the user explicitly wants that material and its use is authorized.
 
 ## Custom direction
 
@@ -64,4 +64,4 @@ Preview: actual image path or “text storyboard; not yet rendered”
 Tradeoff: what this direction emphasizes or requires
 ```
 
-Allow a choice by ID/name, a requested adjustment, or “you decide.” Record the native template ID separately from any editorial recipe and note earlier authorization in `STATE.md`; refine the selected outline into `STORYBOARD.md`. Do not apply competing templates to the live project just to show samples; use the gallery preview or separate artifacts. Keep sample labels and template IDs out of final footage.
+Allow a choice by ID/name, a requested adjustment, or “you decide.” Record the native template ID separately from any editorial recipe and note earlier authorization in the working notes; refine the selected outline into the storyboard record. Do not apply competing templates to the live project just to show samples; use the catalog preview or separate preview records. Keep sample labels and template IDs out of final footage.

@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
@@ -15,11 +15,10 @@ import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { homeBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
-import { HorizontalRail } from './HorizontalRail';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useRotatingIndex } from './HomePromptBox';
-import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
+import { HorizontalRail } from './HorizontalRail';
 import type { StudioDestination } from './creativeStudios';
 import happyWanPreviewVideo from './model-hubs/hellowan/explore-featured-happywan.mp4?no-inline';
 import happyWanWordmark from './model-hubs/hellowan/wordmark.webp';
@@ -215,10 +214,12 @@ function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: 
   );
 }
 
-/** The landscape home page with the campaign, Agent entry, model hubs and featured models. */
-export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
-  /** The Black Friday hero shows while the campaign runs and the visitor has not dismissed it. */
+/** The landscape home page: the Agent entry (when the Year-End hero is not rendered above it), the model hubs, optional editorial slot, then the model grid. */
+export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel, afterModelsSlot }: {
+  /** Whether an active campaign card should appear beside the model grid. */
   showCampaignHero: boolean;
+  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
+  heroRenderedExternally?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
   onMarkHeroCheckoutReturn?: (entryId: string) => void;
@@ -226,7 +227,10 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
   onOpenModelHub: (id: string) => void;
   onOpenAgent: () => void;
   onOpenModel: (target: StudioDestination) => void;
+  /** Optional shelf rendered directly below the featured model strip (e.g. PR #747 Hot Games remix rail). */
+  afterModelsSlot?: ReactNode;
 }) {
+  const { t } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const cloudMode = useCloudDisklessMode();
   const hostedGame = cloudMode && currentProductId() === 'opengame';
@@ -250,11 +254,8 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
 
   return (
     <div className="om-home-landing">
-      {(showCampaignHero || showAgent) && <div className="om-home-row om-home-row-hero" data-campaign={(showCampaignHero && showAgent) || undefined}>
-        {showCampaignHero && <div className="om-home-campaign">
-          <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
-        </div>}
-        {showAgent && <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
+      {!heroRenderedExternally && showAgent && <div className="om-home-row om-home-row-hero">
+        <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
           // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
           trackV2ElementClicked(
             {
@@ -269,32 +270,32 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
           track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
           queueSuperAgentHandoff(handoff);
           onOpenAgent();
-        }} />}
+        }} />
       </div>}
-      <HorizontalRail
-        label="Models"
-        viewportClassName="om-home-studios-viewport"
-      >
-        {hubs.map((hub, index) => (
-          <ModelHubCard
-            key={hub.id}
-            hub={hub}
-            active={active && allowPreviewPlayback}
-            onOpen={() => {
-              trackV2ElementClicked({
-                page: 'explore',
-                area: 'home_model_rail',
-                element: 'open',
-                position: index + 1,
-                option_value: sanitizeSnakeEnum(hub.id),
-                nav_target: 'explore',
-              });
-              track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>);
-              onOpenModelHub(hub.id);
-            }}
-          />
-        ))}
-      </HorizontalRail>
+      <section className="om-home-row-studios-section" aria-label={t('Models')}>
+        <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
+          {hubs.map((hub, index) => (
+            <ModelHubCard
+              key={hub.id}
+              hub={hub}
+              active={active && allowPreviewPlayback}
+              onOpen={() => {
+                trackV2ElementClicked({
+                  page: 'explore',
+                  area: 'home_model_rail',
+                  element: 'open',
+                  position: index + 1,
+                  option_value: sanitizeSnakeEnum(hub.id),
+                  nav_target: 'explore',
+                });
+                track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>);
+                onOpenModelHub(hub.id);
+              }}
+            />
+          ))}
+        </HorizontalRail>
+      </section>
+      {afterModelsSlot}
       <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );

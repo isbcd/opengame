@@ -1823,5 +1823,6 @@
   "Trim right to playhead": "재생 헤드까지 오른쪽 자르기",
   "Screen too small to expand this panel": "화면이 너무 작아 패널을 펼칠 수 없습니다",
   "{label} picker": "{label} 선택기",
-  "Pick {value0}": "{value0} 선택"
+  "Pick {value0}": "{value0} 선택",
+  "Generating video — export unlocks once the first version is ready": "영상을 생성 중입니다. 첫 번째 버전이 준비되면 내보낼 수 있습니다"
 }

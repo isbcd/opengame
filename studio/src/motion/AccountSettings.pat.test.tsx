@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces, I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { AccountSettings, resetAccountSummaryCacheForTest, type PersonalAccessTokenRecord } from './AccountSettings';
 
@@ -156,4 +156,44 @@ it('renders #account-tokens when patAuthEnabled is true and supports create (90d
     'DELETE',
   );
   expect(section?.textContent).toContain('No active personal access tokens yet.');
+});
+
+it('renders the PAT description in Chinese under zh-CN locale', async () => {
+  await ensureLocaleNamespaces('zh-CN', ['core', 'settings']);
+  setCachedCloudDisklessMode(true);
+  hooks.request.mockImplementation(async (endpoint: string) => {
+    if (endpoint.startsWith('account/summary')) {
+      return {
+        authenticated: true,
+        authMode: 'oidc',
+        patAuthEnabled: true,
+        consoleUrl: 'https://open-design.ai/cloud',
+        user: { id: 'u-1', email: 'eval@example.test', displayName: 'Eval User' },
+        activeWorkspace: { id: 'ws-1', slug: 'eval', name: 'Eval WS', role: 'owner' },
+        billing: { plan: 'max', balanceUsd: 100 },
+      };
+    }
+    if (endpoint === 'tokens') return { tokens: [] };
+    throw new Error(`Unexpected gatewayRequest: ${endpoint}`);
+  });
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <AccountSettings openProviders={() => {}} />
+      </I18nProvider>,
+    );
+  });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  const section = container.querySelector<HTMLElement>('#account-tokens');
+  expect(section).not.toBeNull();
+  expect(section?.textContent).toContain('个人访问令牌（PAT）');
+  expect(section?.textContent).toContain('当 OAuth 2.1 不可用时，可使用 Bearer 令牌连接外部 MCP Agent 或评测运行器。');
+  expect(section?.textContent).not.toContain('Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.');
 });

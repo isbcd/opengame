@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -13,8 +12,16 @@ import { routeUpgradeClick, type UpgradeDestination } from '../upgradeRouting';
 import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 import * as tracking from '../pageTracking';
 import { send } from '../reporting';
-import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import {
+  isTrackingV2Active,
+  isTrackingV2Protocol,
+  onTrackingV2Activated,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from '../trackingV2';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
+import { useV2RouteContext } from '../../router/V2RouteContext';
+import { yearEndFields } from '../yearEndTracking';
 import styles from './StudioFreeGateCard.module.css';
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -32,6 +39,8 @@ export interface StudioFreeGateCardProps {
   entryId?: string;
   /** Kept optional for caller compatibility; pre-work inline bar surfaces a single direct upgrade action. */
   onManageSubscription?: () => void;
+  /** Optional callback fired before navigating to pricing (e.g., to pin the targeted account model across upgrade return). */
+  onUpgrade?: () => void;
 }
 
 /**
@@ -47,18 +56,33 @@ export function StudioFreeGateCard({
   cloudCheckout,
   suppressViewTracking = false,
   entryId: externalEntryId,
+  onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(() => externalEntryId ?? newCampaignEntryId());
+  const entryIdRef = useRef(entryId);
+  entryIdRef.current = entryId;
+  useEffect(() => {
+    if (externalEntryId && externalEntryId !== entryIdRef.current) {
+      entryIdRef.current = externalEntryId;
+      setEntryId(externalEntryId);
+    }
+  }, [externalEntryId]);
   const effectiveStudioId = studioId ?? (pageName === 'assets' ? 'assets' : 'unknown');
   const validGameId = gameId && gameIdPattern.test(gameId) ? gameId : undefined;
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
+  const routeCtxRef = useRef(routeCtx);
+  routeCtxRef.current = routeCtx;
   const markCheckoutReturn = useCheckoutReturnRefresh(pageName, 'studio_free_gate', {
     studioId: effectiveStudioId,
     ...(modality ? { modality } : {}),
     ...(validGameId ? { gameId: validGameId } : {}),
   }, { enabled: !cloudCheckout });
   const reportedRef = useRef(false);
+  const v2ReportedRef = useRef(false);
+  // Touchpoint 10: shown to Free accounts entering a Studio; the offer is Plus.
+  const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
     if (reportedRef.current) return;
@@ -67,29 +91,53 @@ export function StudioFreeGateCard({
       studio_id: effectiveStudioId,
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),
-      entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      entry_id: entryIdRef.current,
+      ...yearEnd,
     });
-    if (!suppressViewTracking) {
-      trackV2ElementViewed(
+  }, [pageName, effectiveStudioId, modality, validGameId, campaign]);
+
+  useEffect(() => {
+    if (suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
+    const emitV2View = () => {
+      const currentRoute = routeCtxRef.current;
+      if (v2ReportedRef.current || currentRoute.suppressed) return;
+      const result = trackV2ElementViewedWithEntryId(
         {
-          page: mapCreativePageToV2Page(pageName),
+          page: currentRoute.page,
+          ...(currentRoute.scene ? { scene: currentRoute.scene } : {}),
           area: 'entitlement_gate',
           element: 'gate',
           hook_id: 'free_limit_gate',
-          entry_id: entryId,
+          entry_id: entryIdRef.current,
           ...(validGameId ? { work_id: validGameId } : {}),
         },
-        { studio: effectiveStudioId },
+        {
+          studio: effectiveStudioId,
+          viewKey: `studio_free_gate_inline:${effectiveStudioId}`,
+        },
       );
+      if (result.status === 'queued' || result.status === 'duplicate') {
+        v2ReportedRef.current = true;
+        if (result.status === 'duplicate' && result.entryId && result.entryId !== entryIdRef.current) {
+          entryIdRef.current = result.entryId;
+          setEntryId(result.entryId);
+        }
+      }
+    };
+    if (isTrackingV2Active()) {
+      emitV2View();
+      return;
     }
-  }, [pageName, effectiveStudioId, modality, validGameId, entryId, campaign, suppressViewTracking]);
+    return onTrackingV2Activated(emitV2View);
+  }, [suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
-    const clickedId = entryId;
+    const clickedId = entryIdRef.current;
+    onUpgrade?.();
     trackV2ElementClicked(
       {
-        page: mapCreativePageToV2Page(pageName),
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'entitlement_gate',
         element: 'upgrade',
         hook_id: 'free_limit_gate',
@@ -105,7 +153,7 @@ export function StudioFreeGateCard({
       hook_id: 'studio_free_gate',
       entry_id: clickedId,
       destination,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...yearEnd,
       studio_id: effectiveStudioId,
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),
@@ -127,7 +175,9 @@ export function StudioFreeGateCard({
         report,
       });
     }
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    if (!isTrackingV2Protocol()) {
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    }
   };
 
   return (

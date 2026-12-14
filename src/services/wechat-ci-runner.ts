@@ -9,11 +9,21 @@ import {
   MINIGAME_BRIDGE_SCRIPT_FILE,
 } from '../../shared/game-sdk/minigame-bridge.ts';
 import type { GameAdPlacement } from '../../shared/game-sdk/schema.ts';
-import { keyRejection, PublishError, unknownUpload, type WechatProjectStatus } from '../../shared/wechat-publish.ts';
+import {
+  isWechatIgnoredUploadFile,
+  keyRejection,
+  measureWechatPackage,
+  PublishError,
+  unknownUpload,
+  verifyWechatPortReport,
+  WECHAT_TOTAL_PACKAGE_LIMIT_BYTES,
+  type WechatProjectStatus,
+} from '../../shared/wechat-publish.ts';
 import type { GameBundleFiles, GameFileLocation } from './game-bundle-files.ts';
 
 const prefix = 'wechat-minigame/';
-const mainPackageLimitBytes = 4 * 1024 * 1024;
+const metadataReadLimitBytes = 256 * 1024;
+const reportExemptFiles = new Set([MINIGAME_BRIDGE_SCRIPT_FILE]);
 
 export type WechatMaterializeBridgeOptions = {
   gameId?: string;
@@ -29,30 +39,86 @@ export async function inspectWechatProject(files: GameBundleFiles, game: GameFil
     ? (await files.shelf.getRevision({ projectId: game.shelfProjectId })).revision : undefined;
   const entries = (await files.list(game, revision, 'wechat-minigame')).filter(entry =>
     entry.path.startsWith(prefix) && !entry.path.split('/').includes('node_modules'));
-  const has = (name: string) => entries.some(entry => entry.path === prefix + name);
-  const totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
-  const report = entries.find(entry => entry.path === prefix + 'port-report.json');
-  let passed = false;
-  if (report && report.bytes <= mainPackageLimitBytes) {
-    const data = await files.read(game, report.path, revision, mainPackageLimitBytes);
-    try { passed = JSON.parse(data.toString('utf8'))?.smokeTest === 'passed'; }
-    catch { /* Invalid reports do not establish readiness. */ }
+  const relativeEntries = entries.map(entry => ({
+    path: entry.path,
+    relative: entry.path.slice(prefix.length),
+    bytes: entry.bytes,
+  }));
+  const has = (name: string) => relativeEntries.some(entry => entry.relative === name);
+  const hasGameJs = has('game.js');
+  const hasGameJson = has('game.json');
+
+  // Parse game.json to account for declared subpackages (main <= 4 MiB, total <= 30 MiB).
+  // Cloud CI overwrites project.config.json without developer packOptions.ignore, so packIgnoreRules are omitted here
+  // to keep size estimates aligned with what materialize() writes and miniprogram-ci uploads.
+  let gameJson: unknown;
+  const gameJsonEntry = relativeEntries.find(entry => entry.relative === 'game.json');
+  if (gameJsonEntry && gameJsonEntry.bytes <= metadataReadLimitBytes) {
+    try {
+      const rawGameJson = await files.read(game, gameJsonEntry.path, revision, metadataReadLimitBytes, metadataReadLimitBytes);
+      gameJson = JSON.parse(rawGameJson.toString('utf8'));
+    } catch { /* Malformed game.json falls back to default single-package measurement; WeChat CI reports syntax errors. */ }
   }
-  const hasGameJs = has('game.js'), hasGameJson = has('game.json');
-  const status: WechatProjectStatus = { exists: entries.length > 0, hasGameJs, hasGameJson, totalBytes, mainPackageLimitBytes,
-    portReady: hasGameJs && hasGameJson && passed && totalBytes <= mainPackageLimitBytes };
+
+  const relativeFiles = relativeEntries.map(entry => ({ path: entry.relative, bytes: entry.bytes }));
+  const measured = measureWechatPackage({ files: relativeFiles, gameJson });
+
+  const report = relativeEntries.find(entry => entry.relative === 'port-report.json');
+  let passed = false;
+  if (report && report.bytes <= metadataReadLimitBytes) {
+    try {
+      const data = await files.read(game, report.path, revision, metadataReadLimitBytes, metadataReadLimitBytes);
+      passed = verifyWechatPortReport(JSON.parse(data.toString('utf8')), relativeFiles, reportExemptFiles);
+    } catch { /* Invalid reports do not establish readiness. */ }
+  }
+
+  // Match local WechatMinigame: portReady reflects entry completeness, subpackage entries, and smoke-test report;
+  // source-size estimates surface as sizeWarning so users can optimize or let WeChat CI verify minified output.
+  const portReady = hasGameJs && hasGameJson && measured.missingSubpackageEntries.length === 0 && passed;
+  const status: WechatProjectStatus = {
+    exists: entries.length > 0,
+    hasGameJs,
+    hasGameJson,
+    totalBytes: measured.totalBytes,
+    mainPackageLimitBytes: measured.mainPackageLimitBytes,
+    portReady,
+    mainPackageBytes: measured.mainPackageBytes,
+    totalLimitBytes: measured.totalLimitBytes,
+    subpackageRoots: measured.subpackageRoots,
+    missingSubpackageEntries: measured.missingSubpackageEntries,
+    sizeWarning: portReady ? measured.sizeWarning : null,
+  };
+
+  const uploadEntries = relativeEntries.filter(entry => !isWechatIgnoredUploadFile(entry.relative));
+
   return { revision, status, async materialize(dir: string, bridgeOptions?: WechatMaterializeBridgeOptions) {
     if (!hasGameJs || !hasGameJson) throw new PublishError(400, 'PROJECT_MISSING', 'WeChat project requires game.js and game.json.');
-    if (totalBytes > mainPackageLimitBytes) throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
-    let remaining = mainPackageLimitBytes;
+    if (measured.missingSubpackageEntries.length > 0) {
+      throw new PublishError(
+        409,
+        'PORT_NOT_READY',
+        `Subpackage entry missing: ${measured.missingSubpackageEntries.join(', ')}; every folder subpackage declared in game.json needs its own game.js (an empty file is fine for asset-only subpackages).`,
+      );
+    }
+    if (measured.totalBytes > WECHAT_TOTAL_PACKAGE_LIMIT_BYTES) {
+      throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 30 MiB.');
+    }
+    let remaining = WECHAT_TOTAL_PACKAGE_LIMIT_BYTES;
     let existingBridgeBytes = 0;
-    for (const entry of entries) {
-      const data = await files.read(game, entry.path, revision, remaining);
+    for (const entry of uploadEntries) {
+      let data: Buffer;
+      try {
+        data = await files.read(game, entry.path, revision, remaining, WECHAT_TOTAL_PACKAGE_LIMIT_BYTES);
+      } catch (error) {
+        if ((error as { status?: number; code?: string })?.status === 413 || (error as { code?: string })?.code === 'QUOTA_EXCEEDED') {
+          throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 30 MiB.');
+        }
+        throw error;
+      }
       remaining -= data.length;
-      if (remaining < 0) throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
-      const relative = entry.path.slice(prefix.length);
-      if (relative === MINIGAME_BRIDGE_SCRIPT_FILE) existingBridgeBytes = data.length;
-      const target = path.join(dir, relative);
+      if (remaining < 0) throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 30 MiB.');
+      if (entry.relative === MINIGAME_BRIDGE_SCRIPT_FILE) existingBridgeBytes = data.length;
+      const target = path.join(dir, entry.relative);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, data, { flag: 'wx' });
     }
@@ -70,7 +136,7 @@ export async function inspectWechatProject(files: GameBundleFiles, game: GameFil
     });
     const scriptBytes = Buffer.byteLength(script, 'utf8');
     if (remaining + existingBridgeBytes - scriptBytes < 0) {
-      throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
+      throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 30 MiB.');
     }
     await writeFile(path.join(dir, MINIGAME_BRIDGE_SCRIPT_FILE), script, 'utf8');
   } };

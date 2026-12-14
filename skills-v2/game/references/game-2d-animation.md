@@ -2,7 +2,7 @@
 
 # 2D Sprite Animation (Video-to-Spritesheet Pipeline)
 
-Use for animated 2D characters, objects, and effects. Embed the game's pinned English style prefix in every prompt; discover live image/video/background-removal capabilities first (capability discovery / multimodal media generation).
+Use for animated 2D characters, objects, and effects. Embed the game's pinned English style prefix in every prompt; discover live image, video, and background-removal capabilities first.
 
 **Why video → frames:** Generating independent frames per pose causes silhouette drift ("boiling"). Animating ONE approved key-pose image with a first-frame video model preserves character identity across frames.
 
@@ -27,12 +27,12 @@ Use for animated 2D characters, objects, and effects. Embed the game's pinned En
    - Put the subject in the action's **characteristic mid/peak phase** (`idle` relaxed stance, `walk/run` mid-stride, `attack` wind-up, `jump` crouch, `cast` gathered energy).
    - Demand full body with top/bottom margin and a **flat uniform chroma-key background** whose hue never appears on the subject (video frames cannot carry alpha, so do not request transparent PNGs for Stage 2→3 video inputs; for static/key-pose-only sprites without video, prefer native `background:"transparent"` or live `remove-background`).
 2. **First-Frame Video Generation:**
-   - Pass the Stage-2 key pose in `references`, shortest clip duration covering one full cycle (~4–5 s), `720p`, `ratio: "adaptive"` (or omit), `generate_audio: false` where supported.
+   - Pass the Stage-2 key pose as the reference image, shortest clip duration covering one full cycle (~4–5 s), `720p`, `ratio: "adaptive"` (or omit), `generate_audio: false` where supported.
    - **Prompt = ONE motion verb + mandatory negative lock block:**
      - *Camera lock:* `camera locked, no camera movement, no zoom, subject stays fully in frame, plain static background`.
      - *Prop/action inertia:* `the character performs ONLY this action, nothing else happens` (if holding a weapon/tool during locomotion, explicitly keep it inert).
      - *Facing lock:* `the subject keeps facing the SAME direction for the entire video — never turns around` (except when the action itself is a turn).
-   - Inspect with `action:"read"` passing explicit `timestamps` (start/mid/end) before proceeding.
+   - Inspect start/mid/end frames of the generated clip (via asset preview or frame extraction) before proceeding.
 3. **In-Browser Frame Extraction & Selection:**
    - Never decode 5 s of full-res 720p frames into memory (~420 MiB) or block boot indefinitely: keep the static sprite as an immediate fallback, attach load/seek timeouts, scan downscaled grayscale frames (e.g. `96×96`) to find a real motion cycle with minimal start/end seam error, then decode only the selected `frame_count` timestamps at sprite size.
    - **Frame counts:** idle/breathing `8–16`; pixel walk/run `8–12`; HD walk/run `16–24`; attack/hit/jump `10–20`; fluid FX `24–48` (default `25`). Keep pixel art strictly `8–16` frames at `8–12 fps` and downscale with **nearest-neighbor** only to prevent shimmer.

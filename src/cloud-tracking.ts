@@ -1,4 +1,4 @@
-import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/tracert/node';
+import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,
   CLOUD_V2_CLIENT_EVENTS,
@@ -10,6 +10,7 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
+import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
   TRACKING_V2_PRODUCT,
@@ -38,6 +39,7 @@ import {
   normalizeWorkspaceType,
   sanitizeAppCommit,
   sanitizeSearchQuery,
+  sanitizeV2CapabilityId,
   sanitizeV2EntityId,
   sanitizeV2Uuid,
   validateV2Event,
@@ -75,6 +77,8 @@ const MAX_POSTHOG_QUEUE_SIZE = 1024;
 const POSTHOG_BATCH_CHUNK_SIZE = 20;
 const POSTHOG_FLUSH_INTERVAL_MS = 500;
 const MAX_SEEN_EVENT_IDS = 4096;
+const MAX_CLIENT_FUTURE_SKEW_MS = 60_000;
+const MAX_CLIENT_PAST_SKEW_MS = 24 * 60 * 60 * 1000;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const CLIENT_EVENT_SET: ReadonlySet<string> = new Set(V2_CLIENT_EVENT_NAMES);
 const CLIENT_ALLOWED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
@@ -201,6 +205,7 @@ export interface CloudTrackingHandle {
   isTracertEnabled(): boolean;
   lockReason(): 'environment' | null;
   env(): V2Env;
+  isExternalProductionAccount(accountId: string, email?: string | null): boolean;
   browserConfig(): BrowserTrackingRuntimeConfig;
   setInternalPrincipalsMatcher(matcher: InternalPrincipalsMatcher): void;
   flushUnknownHostSummary(now?: Date): UnknownHostSummary;
@@ -253,6 +258,7 @@ function disabledCloudTracking(
     isTracertEnabled: () => false,
     lockReason: () => reason,
     env: () => envValue,
+    isExternalProductionAccount: () => false,
     browserConfig: () => browserRuntimeConfig,
     setInternalPrincipalsMatcher: () => {},
     flushUnknownHostSummary: (now?: Date) => hostGate.flushDailySummary(now),
@@ -313,6 +319,24 @@ function toIsoTimestamp(value: Date | string | undefined, fallback: Date): strin
   return Number.isFinite(date.getTime()) ? date.toISOString() : fallback.toISOString();
 }
 
+/**
+ * Clamps skewed or invalid browser-supplied `occurred_at` timestamps to `receivedAt`.
+ * Preserves valid client timestamps within `[-24h, +60s]` of `receivedAt` so intra-batch
+ * ordering and legitimate offline-retry batches remain intact.
+ */
+export function clampClientOccurredAt(raw: string | undefined, receivedAt: Date): string {
+  const receivedIso = receivedAt.toISOString();
+  if (!raw) return receivedIso;
+  const parsed = new Date(raw);
+  const ts = parsed.getTime();
+  if (!Number.isFinite(ts)) return receivedIso;
+  const receivedMs = receivedAt.getTime();
+  if (ts > receivedMs + MAX_CLIENT_FUTURE_SKEW_MS || ts < receivedMs - MAX_CLIENT_PAST_SKEW_MS) {
+    return receivedIso;
+  }
+  return parsed.toISOString();
+}
+
 function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
@@ -332,12 +356,22 @@ function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
  * - Preserves array<enum> properties natively (`tool_sequence`, `attachment_kinds`, `reason_tags`)
  * - Deterministic `event_id` for every business/process/milestone/offline event
  */
+export function resolveCloudTrackingAppCommit(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackCommit: string | null = BUILD_APP_COMMIT ?? null,
+): string {
+  const explicit = [env.APP_COMMIT, env.GIT_COMMIT, env.VERCEL_GIT_COMMIT_SHA]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .find((value) => value.length > 0);
+  return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
+}
+
 export function createCloudTracking(
   appVersion: string,
   env: NodeJS.ProcessEnv = process.env,
   options: CloudTrackingOptions = {},
 ): CloudTrackingHandle {
-  const appCommit = sanitizeAppCommit(env.APP_COMMIT ?? env.GIT_COMMIT ?? env.VERCEL_GIT_COMMIT_SHA);
+  const appCommit = resolveCloudTrackingAppCommit(env);
   const lockReason = cloudTrackingLockReason(env);
   if (lockReason !== null) {
     return disabledCloudTracking(lockReason, 'development', appVersion, appCommit);
@@ -475,6 +509,8 @@ export function createCloudTracking(
         timestamp: record.occurred_at,
         properties: {
           ...record,
+          // Provide PostHog's ingestion deduplication key across 5xx requeues and multi-pod retries.
+          $insert_id: record.event_id,
           // Always disable PostHog IP GeoIP resolution on server-forwarded batches so the
           // datacenter egress IP never overwrites edge-header geo (client) or nulls (server/offline).
           $geoip_disable: true,
@@ -677,6 +713,10 @@ export function createCloudTracking(
     isTracertEnabled: isTracertActive,
     lockReason: () => cloudTrackingLockReason(env),
     env: () => trackingEnv,
+    isExternalProductionAccount(accountId, email) {
+      return trackingEnv === 'production' && isActive() && Boolean(sanitizeV2EntityId(accountId))
+        && !principalsMatcher.isInternal({ accountId, email });
+    },
     browserConfig() {
       const currentLock = cloudTrackingLockReason(env);
       if (currentLock !== null) {
@@ -856,14 +896,15 @@ export function createCloudTracking(
           typeof item.app_version === 'string' && item.app_version.trim() && item.app_version.trim().length <= 128
             ? item.app_version.trim()
             : appVersion;
-        const clientAppCommit =
-          typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : appCommit;
+        const rawClientAppCommit =
+          typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : '0000000';
+        const clientAppCommit = rawClientAppCommit !== '0000000' ? rawClientAppCommit : appCommit;
 
         const record = stripUndefined({
           event_id: eventId,
           event_name: eventName,
           schema_version: TRACKING_V2_SCHEMA_VERSION,
-          occurred_at: toIsoTimestamp(
+          occurred_at: clampClientOccurredAt(
             typeof item.occurred_at === 'string' ? item.occurred_at : undefined,
             now,
           ),
@@ -960,6 +1001,13 @@ export function createCloudTracking(
       );
     },
     trackGenerationFinished(actor, props, meta) {
+      const capabilityId = sanitizeV2CapabilityId(props.capability_id);
+      const normalizedProps: Record<string, unknown> = { ...props };
+      if (capabilityId) {
+        normalizedProps.capability_id = capabilityId;
+      } else {
+        delete normalizedProps.capability_id;
+      }
       return emitServerOrOfflineEvent(
         'server',
         'generation_finished',
@@ -967,7 +1015,7 @@ export function createCloudTracking(
           ? deterministicV2EventId('generation_finished', props.generation_id, props.attempt_no, 'lost')
           : deterministicV2EventId('generation_finished', props.generation_id, props.attempt_no),
         actor,
-        props as unknown as Record<string, unknown>,
+        normalizedProps,
         meta,
       );
     },

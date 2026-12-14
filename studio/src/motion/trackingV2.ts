@@ -143,12 +143,21 @@ interface VisitScopedUtm {
   utmTerm?: string;
 }
 
+export interface V2ActivePageContext {
+  readonly page: V2Page;
+  readonly scene?: V2PageScene;
+  readonly studio: V2Studio;
+  readonly workType: V2WorkType;
+}
+
 let memoryDeviceId: string | null = null;
 let memoryVisit: { id: string; lastActiveMs: number; day: string } | null = null;
 let memoryVisitUtm: VisitScopedUtm | null = null;
 let lastPageArrivalKey: string | null = null;
 let activePage: V2Page | undefined;
 let activePageScene: V2PageScene | undefined;
+let activeStudio: V2Studio | undefined;
+let activeWorkType: V2WorkType | undefined;
 let flushInFlight: Promise<V2FlushStatus> | null = null;
 let flushAbortController: AbortController | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -179,8 +188,21 @@ function hasIdentitySensitiveEntityProps(properties: Record<string, unknown>): b
   );
 }
 
+/**
+ * Pre-hydration entity filtering applies to non-`page_viewed` events so cached UI actions
+ * (`element_clicked`, `element_viewed`, `work_load_finished`) cannot be retroactively stamped
+ * onto a newly hydrated account, while live-URL `page_viewed` arrivals (emitted solely by
+ * `WorkspaceFrame.tsx` from the browser URL) still queue and defer flush until identity resolves.
+ */
+function isIdentitySensitivePreHydrationEvent(
+  eventName: V2ClientEventName,
+  properties: Record<string, unknown>,
+): boolean {
+  return eventName !== 'page_viewed' && hasIdentitySensitiveEntityProps(properties);
+}
+
 const queue: V2ClientPacket[] = [];
-const seenViewsByVisit = new Map<string, Set<string>>();
+const seenViewsByVisit = new Map<string, Map<string, string | null>>();
 const activationListeners = new Set<() => void>();
 
 export function onTrackingV2Activated(listener: () => void): () => void {
@@ -854,7 +876,11 @@ function enqueueV2Event(
   },
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
-  if (identityPending && !currentSessionIdentity.known && hasIdentitySensitiveEntityProps(properties)) {
+  if (
+    identityPending &&
+    !currentSessionIdentity.known &&
+    isIdentitySensitivePreHydrationEvent(eventName, properties)
+  ) {
     return 'disabled';
   }
   if (queue.length >= MAX_QUEUE_SIZE) return 'full';
@@ -907,10 +933,41 @@ function enqueueV2Event(
   return 'queued';
 }
 
+/**
+ * Synchronizes the active route context synchronously (e.g. from `WorkspaceFrame`'s
+ * `useLayoutEffect`) without mutating `lastPageArrivalKey` or emitting `page_viewed`.
+ */
+export function syncV2ActivePageContext(ctx: V2ActivePageContext | null): void {
+  if (!ctx) {
+    activePage = undefined;
+    activePageScene = undefined;
+    activeStudio = undefined;
+    activeWorkType = undefined;
+    return;
+  }
+  activePage = ctx.page;
+  activePageScene = ctx.scene;
+  activeStudio = normalizeStudio(ctx.studio);
+  activeWorkType = normalizeWorkType(ctx.workType);
+}
+
+/** Returns the currently synced active v2 route context, or `null` when unavailable/suppressed. */
+export function getV2ActivePageContext(): V2ActivePageContext | null {
+  if (!activePage) return null;
+  return {
+    page: activePage,
+    ...(activePageScene ? { scene: activePageScene } : {}),
+    studio: activeStudio ?? 'none',
+    workType: activeWorkType ?? 'none',
+  };
+}
+
 export function clearV2ActivePageContext(): void {
   lastPageArrivalKey = null;
   activePage = undefined;
   activePageScene = undefined;
+  activeStudio = undefined;
+  activeWorkType = undefined;
 }
 
 export function trackV2PageViewed(
@@ -920,9 +977,10 @@ export function trackV2PageViewed(
   if (!isTrackingV2Active()) return 'disabled';
   activePage = props.page;
   activePageScene = props.scene;
-  if (ctx?.arrivalKey) {
-    if (lastPageArrivalKey === ctx.arrivalKey) return 'duplicate';
-    lastPageArrivalKey = ctx.arrivalKey;
+  activeStudio = normalizeStudio(ctx?.studio);
+  activeWorkType = normalizeWorkType(ctx?.workType);
+  if (ctx?.arrivalKey && lastPageArrivalKey === ctx.arrivalKey) {
+    return 'duplicate';
   }
   const clean: Record<string, unknown> = { page: props.page };
   if (props.scene) clean.scene = props.scene;
@@ -945,14 +1003,20 @@ export function trackV2PageViewed(
   if (typeof props.load_ms === 'number' && Number.isFinite(props.load_ms) && props.load_ms >= 0) {
     clean.load_ms = Math.min(86_400_000, Math.round(props.load_ms));
   }
-  return enqueueV2Event('page_viewed', clean, { ctx });
+  const status = enqueueV2Event('page_viewed', clean, { ctx });
+  if (status === 'queued' && ctx?.arrivalKey) {
+    lastPageArrivalKey = ctx.arrivalKey;
+  }
+  return status;
 }
 
-export function trackV2ElementViewed(
+function recordV2ElementViewed(
   props: V2ElementViewedProps,
   ctx?: V2ClientEventContext & { viewKey?: string },
-): V2TrackStatus {
-  if (!isTrackingV2Active()) return 'disabled';
+): { status: V2TrackStatus; entryId: string | undefined } {
+  if (!isTrackingV2Active()) {
+    return { status: 'disabled', entryId: sanitizeV2EntityId(props.entry_id) };
+  }
   const visitId = getV2VisitId();
   const validWorkId = sanitizeV2EntityId(props.work_id);
   const validTemplateId = sanitizeV2EntityId(props.template_id);
@@ -972,10 +1036,19 @@ export function trackV2ElementViewed(
   ].join('|');
   let seen = seenViewsByVisit.get(visitId);
   if (!seen) {
-    seen = new Set<string>();
+    seen = new Map<string, string | null>();
     seenViewsByVisit.set(visitId, seen);
   }
-  if (seen.has(dedupKey)) return 'duplicate';
+  if (seen.has(dedupKey)) {
+    return {
+      status: 'duplicate',
+      entryId: seen.get(dedupKey) ?? sanitizeV2EntityId(props.entry_id),
+    };
+  }
+
+  const resolvedEntryId = props.hook_id
+    ? (sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid())
+    : sanitizeV2EntityId(props.entry_id);
 
   const clean: Record<string, unknown> = {
     page: props.page,
@@ -989,18 +1062,33 @@ export function trackV2ElementViewed(
   if (validWorkId) clean.work_id = validWorkId;
   if (validTemplateId) clean.template_id = validTemplateId;
   if (validShareId) clean.share_id = validShareId;
-  if (props.hook_id) {
-    clean.hook_id = props.hook_id;
-    clean.entry_id = sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid();
-  } else if (props.entry_id) {
-    clean.entry_id = sanitizeV2EntityId(props.entry_id);
-  }
+  if (props.hook_id) clean.hook_id = props.hook_id;
+  if (resolvedEntryId) clean.entry_id = resolvedEntryId;
 
   const status = enqueueV2Event('element_viewed', clean, { ctx });
   if (status === 'queued') {
-    seen.add(dedupKey);
+    seen.set(dedupKey, resolvedEntryId ?? null);
   }
-  return status;
+  return { status, entryId: resolvedEntryId };
+}
+
+export function trackV2ElementViewed(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): V2TrackStatus {
+  return recordV2ElementViewed(props, ctx).status;
+}
+
+/**
+ * Emits a per-visit deduplicated `element_viewed` event and returns the `entry_id`
+ * associated with the emitted impression (reusing the previously emitted `entry_id`
+ * when the view is deduplicated within the same visit).
+ */
+export function trackV2ElementViewedWithEntryId(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): { status: V2TrackStatus; entryId: string | undefined } {
+  return recordV2ElementViewed(props, ctx);
 }
 
 export function trackV2ElementClicked(
@@ -1262,10 +1350,11 @@ export function setTrackingV2SessionIdentity(identity: {
     workspaceId,
   };
   if (queuedSessionIdentity !== null && !queuedSessionIdentity.known) {
-    // Never retroactively stamp pre-hydration entity-scoped events (`work_id`/`export_id`/`turn_id`)
-    // onto whichever account or workspace auth hydration resolves to.
+    // Never retroactively stamp pre-hydration entity-scoped non-page_viewed events
+    // (`work_id`/`export_id`/`turn_id`) onto whichever account or workspace auth hydration resolves to.
     for (let i = queue.length - 1; i >= 0; i -= 1) {
-      if (hasIdentitySensitiveEntityProps(queue[i]!.properties)) {
+      const packet = queue[i]!;
+      if (isIdentitySensitivePreHydrationEvent(packet.event_name, packet.properties)) {
         queue.splice(i, 1);
       }
     }
@@ -1319,6 +1408,8 @@ export function resetTrackingV2ForTests(): void {
   lastPageArrivalKey = null;
   activePage = undefined;
   activePageScene = undefined;
+  activeStudio = undefined;
+  activeWorkType = undefined;
   flushInFlight = null;
   queueGeneration = 0;
   currentSessionIdentity = {

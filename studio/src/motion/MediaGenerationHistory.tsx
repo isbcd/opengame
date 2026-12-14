@@ -1000,7 +1000,7 @@ export function MediaGenerationHistory({
         />
       )}
 
-      {(!blankCanvas || alwaysShowHeader) && !(browser.authRequired && !hasJobs) && (
+      {(!blankCanvas || alwaysShowHeader) && (
         <header className="om-gen-header" data-studio-bar={alwaysShowHeader || undefined}>
           <div className="om-gen-header-meta">
             {alwaysShowHeader ? (

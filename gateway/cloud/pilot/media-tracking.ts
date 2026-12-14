@@ -13,7 +13,11 @@ import {
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
 } from '../../../shared/cloud-tracking-bridge.ts';
-import { sanitizeV2EntityId, sanitizeV2ShortText } from '../../../tracking/v2/contract.ts';
+import {
+  sanitizeV2EntityId,
+  sanitizeV2ShortText,
+  sanitizeV2UpstreamErrorCode,
+} from '../../../tracking/v2/contract.ts';
 import type {
   V2FailureCategory,
   V2GenerationFailureCode,
@@ -66,7 +70,7 @@ export function isPilotBuiltinMediaTool(tool: string): boolean {
   return PILOT_BUILTIN_MEDIA_TOOLS.has(tool);
 }
 
-const MOUNTED_PROJECT_PATH_RE = /^(?:\/?workspace\/)?projects\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,199})(?:\/|$)/i;
+const MOUNTED_PROJECT_PATH_RE = /^(?:\/?workspace\/)?projects\/([A-Za-z0-9_-][A-Za-z0-9_.:-]{0,199})(?:\/|$)/i;
 const STANDALONE_EXPORT_PATH_RE = /^(?:\/?workspace\/)?exports(?:\/|$)/i;
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
 
@@ -200,6 +204,47 @@ function splitPilotModelIdentity(rawModel: string | undefined): {
   return { modelProvider: 'amr_media', modelId: safe };
 }
 
+const PILOT_INTERNAL_ERROR_CODES = new Set([
+  'capability_run_failed',
+  'job_read_failed',
+  'job_write_failed',
+  'outbound_host_denied',
+  'paid_generation_forbidden',
+  'paid_media_forbidden',
+  'storage_failed',
+  'media_save_failed',
+  'project_write_failed',
+  'write_failed',
+  'media_api_disabled',
+  'aborted',
+  'cancelled',
+  'canceled',
+]);
+
+function readHttpStatus(obj: Record<string, unknown> | null): number | undefined {
+  if (!obj) return undefined;
+  const raw = obj.httpStatus ?? obj.status;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 100 && raw <= 599
+    ? raw
+    : undefined;
+}
+
+function extractPilotUpstreamErrorCode(
+  record: Record<string, unknown> | null,
+  httpStatus?: number,
+): string | undefined {
+  const rawCode = readString(record, 'errorCode') ?? readString(record, 'code');
+  const sanitized = sanitizeV2UpstreamErrorCode(rawCode);
+  if (sanitized && !PILOT_INTERNAL_ERROR_CODES.has(sanitized)) {
+    return sanitized;
+  }
+  const status = httpStatus ?? readHttpStatus(record);
+  if (status !== undefined) {
+    return sanitizeV2UpstreamErrorCode(`http_${status}`);
+  }
+  return undefined;
+}
+
 function classifyPilotMediaFailure(
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
@@ -210,6 +255,7 @@ function classifyPilotMediaFailure(
   failureCategory?: V2FailureCategory;
 } {
   const lower = rawErrorText.toLowerCase();
+  const httpStatus = readHttpStatus(outputObj);
   const explicitCategory = (
     readString(outputObj, 'errorCategory') ??
     readString(outputObj, 'category') ??
@@ -240,6 +286,7 @@ function classifyPilotMediaFailure(
     lower.includes('failed to create assets directory') ||
     lower.includes('cross-mount') ||
     lower.includes('storage_failed') ||
+    explicitCode === 'media_save_failed' ||
     explicitCode.includes('storage') ||
     explicitCode.includes('write_failed')
   ) {
@@ -297,6 +344,8 @@ function classifyPilotMediaFailure(
 
   if (
     explicitCategory === 'invalid_parameters' ||
+    explicitCode === 'invalid_request' ||
+    explicitCode === 'invalid_parameters' ||
     lower.includes('invalid_parameters') ||
     lower.includes('parameter validation failed')
   ) {
@@ -309,16 +358,37 @@ function classifyPilotMediaFailure(
   }
 
   if (
-    lower.includes('rate_limit') ||
-    lower.includes('tier_limit') ||
-    lower.includes('too many requests') ||
-    lower.includes('429')
+    explicitCode === 'tier_limit_exceeded' ||
+    explicitCode === 'video_concurrency_limit_exceeded' ||
+    explicitCode === 'tenant_concurrency' ||
+    explicitCode === 'concurrency_limit' ||
+    explicitCode === 'concurrency_limit_exceeded' ||
+    explicitCode.includes('tier_limit') ||
+    lower.includes('tier_limit')
   ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
       failureCode: 'rate_limited',
       failureCategory: 'user',
+    };
+  }
+
+  if (
+    explicitCode === 'provider_concurrency_exceeded' ||
+    explicitCode === 'upstream_rate_limited' ||
+    explicitCode === 'rate_limited' ||
+    explicitCode === 'too_many_requests' ||
+    httpStatus === 429 ||
+    lower.includes('provider_concurrency') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'rate_limited',
+      failureCategory: 'upstream',
     };
   }
 
@@ -336,11 +406,28 @@ function classifyPilotMediaFailure(
       outcome: 'failure',
       failureStage: 'download',
       failureCode: 'download_failed',
-      failureCategory: 'upstream',
+      failureCategory: 'infra',
     };
   }
 
-  if (explicitCategory === 'model_unavailable' || explicitCategory === 'media_api_disabled') {
+  if (explicitCategory === 'media_api_disabled' || explicitCode === 'media_api_disabled') {
+    return {
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'internal_error',
+      failureCategory: 'infra',
+    };
+  }
+
+  if (
+    explicitCategory === 'model_unavailable' ||
+    explicitCategory === 'provider_error' ||
+    explicitCategory === 'upstream_error' ||
+    explicitCode === 'provider_error' ||
+    explicitCode === 'model_unavailable' ||
+    explicitCode === 'remote_task_failed' ||
+    (httpStatus !== undefined && httpStatus >= 500)
+  ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
@@ -353,7 +440,7 @@ function classifyPilotMediaFailure(
     outcome: 'failure',
     failureStage: 'upstream',
     failureCode: 'unknown_error',
-    failureCategory: 'upstream',
+    failureCategory: 'product',
   };
 }
 
@@ -405,7 +492,7 @@ function resolvePilotMediaWorkContext(
     'boundProjects' | 'activeArtifacts' | 'touchedGameIds' | 'touchedMotionIds' | 'touchedDesignIds'
   >,
 ): { workId?: string; workType: V2WorkType; studio: V2Studio } {
-  const standalone = { workType: 'none' as const, studio: 'super_agent' as const };
+  const noWork = { workType: 'none' as const, studio: 'super_agent' as const };
   const findByProjectId = (projectId: string) => {
     const bound = input.boundProjects.find(project => project.projectId === projectId);
     if (bound) return projectToWorkContext(bound);
@@ -428,12 +515,13 @@ function resolvePilotMediaWorkContext(
     .replace(/^\.\//, '');
   if (rawPath) {
     if (STANDALONE_EXPORT_PATH_RE.test(rawPath)) {
-      return standalone;
+      return noWork;
     }
     const mountedMatch = MOUNTED_PROJECT_PATH_RE.exec(rawPath);
     if (mountedMatch?.[1]) {
-      const matched = findByProjectId(mountedMatch[1]);
-      if (matched) return matched;
+      // The conversation's _outputs mount and a project unbound since submission
+      // must never inherit the project active when the job is polled.
+      return findByProjectId(mountedMatch[1]) ?? noWork;
     }
   }
 
@@ -443,10 +531,7 @@ function resolvePilotMediaWorkContext(
     readString(outputObj, 'gameId') ??
     readString(args, 'projectId') ??
     readString(args, 'gameId');
-  if (explicitProjectId) {
-    const matched = findByProjectId(explicitProjectId);
-    if (matched) return matched;
-  }
+  if (explicitProjectId) return findByProjectId(explicitProjectId) ?? noWork;
 
   // 3. Relative project asset path (e.g. `assets/hero.png`) or early error without path:
   //    attribute to the active writable project in this conversation if one exists; otherwise standalone (`work_type='none'`).
@@ -470,7 +555,7 @@ function resolvePilotMediaWorkContext(
     if (ctx) return ctx;
   }
 
-  return standalone;
+  return noWork;
 }
 
 function buildDeterministicPilotGenerationId(rawKey: string): string {
@@ -492,6 +577,7 @@ function buildGenerationFinishedEvent(
   input: PilotMediaGenerationInput,
   params: {
     generationKey: string;
+    attemptNo?: number;
     args: Record<string, unknown> | null;
     record: Record<string, unknown> | null;
     outcomeInfo: {
@@ -521,10 +607,14 @@ function buildGenerationFinishedEvent(
   const durationMs = Number.isFinite(params.durationMs)
     ? Math.min(86_400_000, Math.max(0, Math.round(params.durationMs)))
     : 0;
+  const upstreamErrorCode =
+    params.outcomeInfo.outcome !== 'success'
+      ? extractPilotUpstreamErrorCode(params.record)
+      : undefined;
 
   return {
     generationId,
-    attemptNo: 1,
+    attemptNo: params.attemptNo ?? 1,
     modality: resolvedModality.modality,
     modelId,
     modelProvider,
@@ -535,6 +625,7 @@ function buildGenerationFinishedEvent(
     ...(params.outcomeInfo.failureStage ? { failureStage: params.outcomeInfo.failureStage } : {}),
     ...(params.outcomeInfo.failureCode ? { failureCode: params.outcomeInfo.failureCode } : {}),
     ...(params.outcomeInfo.failureCategory ? { failureCategory: params.outcomeInfo.failureCategory } : {}),
+    ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
     durationMs,
     ...(safeWorkId ? { workId: safeWorkId } : {}),
     workType: safeWorkId ? workCtx.workType : 'none',
@@ -564,7 +655,7 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
  * Cloud Pilot built-in media tool result:
  * - Legacy `generate_media` (1 event per call, keyed by `pilot:<callId>`)
  * - Kernel v2 `opendesign_capability_run`, `opendesign_job_read`, and `opendesign_job_write`
- *   (1 event per terminal job, keyed deterministically by `pilot:job:<jobId>`, ignoring `dryRun`,
+ *   (1 event per terminal attempt, keyed by `pilot:job:<jobId>` and the attempt number, ignoring `dryRun`,
  *   `asr-transcribe`, and non-terminal `queued`/`running` states).
  */
 export function extractPilotMediaGenerationEvents(
@@ -627,7 +718,11 @@ export function extractPilotMediaGenerationEvents(
       (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined) ??
       input.callId.trim();
     const generationKey = `job:${rawJobId}`;
-    if (seenKeys.has(generationKey)) continue;
+    // Only AMR knows whether recovery actually advanced the job. Reads and replays keep its number.
+    const attemptNo = typeof job.attemptNo === 'number' && Number.isSafeInteger(job.attemptNo) && job.attemptNo > 0
+      ? job.attemptNo : 1;
+    const attemptKey = `${generationKey}:${attemptNo}`;
+    if (seenKeys.has(attemptKey)) continue;
 
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
     const outcomeInfo =
@@ -645,6 +740,7 @@ export function extractPilotMediaGenerationEvents(
 
     const event = buildGenerationFinishedEvent(input, {
       generationKey,
+      attemptNo,
       args: input.tool === 'opendesign_capability_run' ? args : null,
       record: job,
       outcomeInfo,
@@ -652,7 +748,7 @@ export function extractPilotMediaGenerationEvents(
       durationMs: jobDurationMs,
     });
     if (event) {
-      seenKeys.add(generationKey);
+      seenKeys.add(attemptKey);
       events.push(event);
     }
   }

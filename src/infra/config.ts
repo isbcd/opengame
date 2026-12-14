@@ -210,6 +210,8 @@ const rawConfigSchema = z.object({
   APP_TRACKING_INTERNAL_ACCOUNTS: optionalNonEmptyString,
   APP_TRACKING_INTERNAL_DEVICES: optionalNonEmptyString,
   APP_TRACKING_INTERNAL_EMAIL_DOMAINS: optionalNonEmptyString,
+  APP_TRACKING_PILOT_FIRST_FULL_DAY: optionalNonEmptyString.pipe(z.iso.date().optional()),
+  APP_TRACKING_PILOT_REPORT_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   APP_COMMIT: optionalNonEmptyString,
   APP_TRACKING_PROD_API_KEY: optionalNonEmptyString,
   APP_TRACKING_NONPROD_API_KEY: optionalNonEmptyString,
@@ -266,6 +268,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const config = parsed.data;
+  if (config.APP_TRACKING_PILOT_REPORT_TOKEN &&
+    [config.OPENGAME_INTERNAL_API_TOKEN, config.OPENDESIGN_INTERNAL_API_TOKEN].includes(config.APP_TRACKING_PILOT_REPORT_TOKEN)) {
+    throw new Error('INVALID_CONFIG: APP_TRACKING_PILOT_REPORT_TOKEN must be a dedicated credential.');
+  }
   if (config.OPENGAME_INTERNAL_API_TOKEN) {
     config.AMR_API_INTERNAL_URL ??= config.OPENDESIGN_API_URL;
     const url = new URL(config.AMR_API_INTERNAL_URL);
@@ -332,6 +338,18 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       throw new Error(
         'INVALID_CONFIG: PILOT_OAUTH_CLIENT_SECRET is required in production cloud mode when PILOT_URLS is configured.',
       );
+    }
+    if (config.WORKER_ROLE === 'api') {
+      if (!config.PREVIEW_PUBLIC_ORIGIN) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be configured in production cloud mode to isolate previews from the app origin.',
+        );
+      }
+      if (new URL(config.PREVIEW_PUBLIC_ORIGIN).origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be strictly cross-origin from APP_PUBLIC_ORIGIN in production cloud mode.',
+        );
+      }
     }
   }
 

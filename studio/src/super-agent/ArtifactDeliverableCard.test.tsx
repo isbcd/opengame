@@ -272,6 +272,46 @@ describe('ArtifactDeliverableCard', () => {
     container.remove();
   });
 
+  it('OPEND-6782: shows a game that ended its turn still building as unfinished, without play, publish, share or export', () => {
+    const onOpenArtifactId = vi.fn();
+    const unfinished: SuperAgentArtifact = {
+      id: 'game:starter-left',
+      kind: 'game-project',
+      title: 'Starter left behind',
+      subtitle: 'casual · Game Studio',
+      projectId: 'starter-left',
+      buildPhase: 'building',
+      url: '/motion-api/games/starter-left/play/index.html?revision=1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    for (const isActiveInViewer of [false, true]) {
+      const { container, root } = renderCard(unfinished, { layout: 'hero', isActiveInViewer, onOpenArtifactId });
+      const card = container.querySelector('.om-sa-deliverable-card')!;
+      expect(card.getAttribute('data-unfinished')).toBe('true');
+      expect(card.getAttribute('data-has-stage')).toBeNull();
+      expect(card.querySelector('img')).toBeNull();
+      expect(card.textContent).toContain('The Agent stopped before finishing this game.');
+      const buttons = [...card.querySelectorAll('.om-sa-deliverable-btn')].map(button => button.textContent ?? '');
+      expect(buttons).toEqual([expect.stringContaining('Open')]);
+      expect(card.textContent).not.toContain('Playing in Viewer');
+      expect(card.textContent).not.toContain('Export ZIP');
+      expect(card.textContent).not.toContain('Publish');
+      act(() => (card.querySelector('.om-sa-deliverable-btn[data-primary]') as HTMLElement).click());
+      expect(onOpenArtifactId).toHaveBeenLastCalledWith('game:starter-left');
+      act(() => root.unmount());
+      container.remove();
+    }
+
+    // A building card that already has a playable revision keeps the normal game actions.
+    const { container, root } = renderCard({ ...unfinished, playableRevision: '2' }, { layout: 'hero' });
+    const card = container.querySelector('.om-sa-deliverable-card')!;
+    expect(card.getAttribute('data-unfinished')).toBeNull();
+    expect(card.textContent).toContain('Export ZIP');
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it('strips internal routing prefixes from model subtitles, frames portrait covers, and reflects active Viewer state', async () => {
     let allowManualError = false;
     const imgErrorSpy = vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, ev: Event) {
@@ -1092,5 +1132,79 @@ describe('ArtifactDeliverableCard', () => {
     expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export PDF', 'Export PPTX', 'Export HTML', 'Export ZIP']);
     expect(await openExportMenuLabels(docArtifact)).toEqual(['Export PDF', 'Export HTML', 'Export ZIP']);
     expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export PNG', 'Export PDF', 'Export HTML', 'Export ZIP']);
+  });
+
+  it('OPEND-6865: hides local-only PDF/PNG/PPTX design exports in cloud mode while keeping HTML/ZIP and workspace-file downloads', async () => {
+    setCachedCloudDisklessMode(true);
+
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-deck',
+      kind: 'design-project',
+      title: 'Cloud Deck',
+      scenario: 'deck',
+      projectId: 'd-cloud-deck',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const docArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-doc',
+      kind: 'design-project',
+      title: 'Cloud Doc',
+      scenario: 'document',
+      projectId: 'd-cloud-doc',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const posterArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-poster',
+      kind: 'design-project',
+      title: 'Cloud Poster',
+      scenario: 'poster',
+      projectId: 'd-cloud-poster',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const webArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-web',
+      kind: 'design-project',
+      title: 'Cloud Prototype',
+      scenario: 'prototype',
+      projectId: 'd-cloud-web',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
+      const { container, root } = renderCard(artifact);
+      await flush();
+      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+        .find(btn => btn.textContent?.includes('Export'))!;
+      await act(async () => exportBtn.click());
+      await flush();
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
+      act(() => root.unmount());
+      container.remove();
+      return labels;
+    };
+
+    expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(docArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(webArtifact)).toEqual(['Export ZIP', 'Export HTML', 'OpenDesign ZIP']);
+
+    // Direct downloadable workspace-file artifacts remain unaffected in cloud mode.
+    const workspaceFile: SuperAgentArtifact = {
+      id: 'file:export-1',
+      kind: 'workspace-file',
+      title: 'report.pdf',
+      downloadUrl: '/cloud-api/files/export-1/download',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container, root } = renderCard(workspaceFile);
+    await flush();
+    expect(container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Download');
+    act(() => root.unmount());
+    container.remove();
   });
 });

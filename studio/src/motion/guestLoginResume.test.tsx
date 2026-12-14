@@ -60,10 +60,10 @@ afterEach(() => {
 });
 
 async function settle(until: () => boolean = () => false, timeoutMs = 400) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   do {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  } while (!until() && Date.now() < deadline);
+  } while (!until() && performance.now() < deadline);
 }
 
 async function mountApp() {
@@ -191,13 +191,20 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   else writes = stubGameApi(entry === 'retry');
   history.replaceState(null, '', '/explore');
   await mountApp();
-  const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
+  const findHomePromptInput = () =>
+    host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+      'textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]',
+    )!;
+  const input = findHomePromptInput();
   const prompt = 'Race gliders through a canyon.';
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, prompt);
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(input, prompt);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const send = () => host.querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!;
+  const send = () => host.querySelector<HTMLButtonElement>(
+    '.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]',
+  )!;
   let expectedKey: string | undefined;
   if (guest) {
     const returnTo = await signInFrom(send);
@@ -220,7 +227,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(location.pathname).toBe('/explore');
     expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
     expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
-    expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+    expect(findHomePromptInput()?.value).toBe(prompt);
     expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
     await act(async () => send().click());
   } else {
@@ -264,13 +271,16 @@ it('restores a legacy Home auto-resume draft without sending or navigating', asy
   await mountApp();
   await settle();
   expect(location.pathname).toBe('/explore');
-  expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+  expect(host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+    '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]',
+  )?.value).toBe(prompt);
   expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
   expect(writes).toEqual([]);
 });
 
 it('rotates cross-modality examples on hosted Home and opens the selected example as an editable draft', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(Date.parse('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   setCloudAuthHint('authenticated');

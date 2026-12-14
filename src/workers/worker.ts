@@ -41,6 +41,7 @@ import {
   validateMediaIngestPayload,
   validateRenderExportPayload,
 } from '../infra/queues.ts';
+import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { RedisEventBus, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
@@ -320,6 +321,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const library = new ShelfLibraryFileStore({ db, client: gameShelf });
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
+  const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
 
@@ -354,9 +356,11 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               eventBus,
               queues,
               library,
+              prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,
               allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
+              isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
             },
             name,
             validated,

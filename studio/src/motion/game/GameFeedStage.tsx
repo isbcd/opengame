@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -40,16 +39,6 @@ import {
   type FeedTransitionDirection,
 } from './gameFeedEngine';
 import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
-import {
-  BLACK_FRIDAY_CAMPAIGN,
-  blackFridayActive,
-  campaignPricingUrl,
-  newCampaignEntryId,
-  readBlackFridayCountdown,
-  useBlackFridayActive,
-} from '../campaignAttribution';
-import { routeUpgradeClick } from '../upgradeRouting';
-import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
@@ -361,14 +350,6 @@ export function GameFeedStage({
   const [githubStars, setGithubStars] = useState<number | null>(null);
   const initialGameIdRef = useRef<string>(game.id);
   const [highIntentReached, setHighIntentReached] = useState(false);
-  const bfWindowActive = useBlackFridayActive();
-  const [bfExpired, setBfExpired] = useState(false);
-  const [bfCountdown, setBfCountdown] = useState(() => readBlackFridayCountdown());
-  const [bfEntryId, setBfEntryId] = useState(newCampaignEntryId);
-  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'bf_banner', {
-    studioId: 'game',
-    modality: 'all',
-  });
   const [activeBackgroundLoading, setActiveBackgroundLoading] = useState(false);
   const [activeLoaded, setActiveLoaded] = useState(!useWarmFramePool);
   const [localReloadById, setLocalReloadById] = useState<Record<string, number>>({});
@@ -613,10 +594,6 @@ export function GameFeedStage({
     return () => window.clearTimeout(timer);
   }, [highIntentReached, readyForNudge]);
 
-  useEffect(() => {
-    if (bfWindowActive) setBfExpired(false);
-  }, [bfWindowActive]);
-
   // Sync Web Audio / media volume & mute state with embedded iframe bridge (legacy non-pool slot).
   useEffect(() => {
     if (useWarmFramePool) return;
@@ -626,10 +603,27 @@ export function GameFeedStage({
   useEffect(() => {
     if (useWarmFramePool) return;
     const onMessage = (event: MessageEvent) => {
+      const frame = iframeRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      let expectedOrigin: string | null = null;
+      const rawSrc = frame.getAttribute('src') || frame.src;
+      if (rawSrc) {
+        try {
+          const parsed = new URL(rawSrc, window.location.href);
+          if (parsed.origin !== window.location.origin && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+            expectedOrigin = parsed.origin;
+          }
+        } catch { /* ignore unparseable src */ }
+      }
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin) return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown } | null;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'vela:game-audio-ready') {
-        postGameAudioState(iframeRef.current, audioPref);
+        postGameAudioState(frame, audioPref, expectedOrigin);
       }
     };
     window.addEventListener('message', onMessage);
@@ -1106,98 +1100,6 @@ export function GameFeedStage({
     && !activeBackgroundLoading
     && readyForNudge;
 
-  const bfActive = bfWindowActive && !bfExpired && blackFridayActive();
-
-  useEffect(() => {
-    if (!carouselVisible || !highIntentReached || !bfActive) return;
-    let timer: number | undefined;
-    const stopTimer = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer);
-        timer = undefined;
-      }
-    };
-    const tick = () => {
-      if (document.hidden) {
-        stopTimer();
-        return;
-      }
-      if (!blackFridayActive()) {
-        stopTimer();
-        setBfExpired(true);
-        return;
-      }
-      setBfCountdown(readBlackFridayCountdown());
-      if (timer === undefined) {
-        timer = window.setInterval(tick, 1000);
-      }
-    };
-    tick();
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      stopTimer();
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [bfActive, carouselVisible, highIntentReached]);
-
-  const bfPricingHref = useMemo(
-    () => campaignPricingUrl(locale, 'openmotion_bf_banner', bfEntryId, { studioId: 'game', modality: 'all' }),
-    [bfEntryId, locale],
-  );
-
-  useEffect(() => {
-    if (!bfActive || !carouselVisible || !highIntentReached) return;
-    trackV2ElementViewed(
-      {
-        page: 'studio',
-        area: 'campaign_banner',
-        element: 'banner',
-        hook_id: 'campaign_cta',
-        entry_id: bfEntryId,
-        work_id: sanitizeV2EntityId(game.id),
-      },
-      { studio: 'game', workType: 'game' },
-    );
-  }, [bfActive, carouselVisible, highIntentReached, bfEntryId, game.id]);
-
-  const handleBlackFridayClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>) => {
-    const clickedEntryId = bfEntryId;
-    markCheckoutReturn(clickedEntryId);
-    const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    trackV2ElementClicked(
-      {
-        page: 'studio',
-        area: 'campaign_banner',
-        element: 'cta_primary',
-        hook_id: 'campaign_cta',
-        entry_id: clickedEntryId,
-        work_id: sanitizeV2EntityId(game.id),
-      },
-      { studio: 'game', workType: 'game' },
-    );
-    event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, {
-      studioId: 'game',
-      modality: 'all',
-      persistAuthContext: true,
-    });
-    routeUpgradeClick(event, 'openmotion_bf_banner', clickedEntryId, {
-      context: { studioId: 'game', modality: 'all' },
-      report: destination => sendMotionReport('ui_click', {
-        page_name: 'creative_studio',
-        area: 'campaign_banner',
-        element: 'claim_offer',
-        campaign_id: BLACK_FRIDAY_CAMPAIGN,
-        hook_id: 'bf_banner',
-        entry_id: clickedEntryId,
-        destination,
-        studio_id: 'game',
-        modality: 'all',
-        interaction_method: interactionMethod,
-      }),
-    });
-    window.setTimeout(() => setBfEntryId(newCampaignEntryId()), 0);
-  }, [bfEntryId, game.id, locale, markCheckoutReturn]);
-
   const nudgeItems = useMemo<FeedNudgeItem[]>(() => {
     const list: FeedNudgeItem[] = [];
     if (highIntentReached) {
@@ -1239,19 +1141,6 @@ export function GameFeedStage({
           });
         }
       }
-      if (bfActive) {
-        const countdownText = `${bfCountdown.hours}:${bfCountdown.minutes}:${bfCountdown.seconds}`;
-        list.push({
-          id: 'black-friday',
-          icon: 'flashlight-fill',
-          label: t('Black Friday 50% Off'),
-          badge: countdownText,
-          tone: 'campaign',
-          href: bfPricingHref,
-          onLinkClick: handleBlackFridayClick,
-          ariaLabel: t('Black Friday 50% Off · Ends in {time}', { time: countdownText }),
-        });
-      }
     }
     if (!isLiked) {
       list.push({
@@ -1276,16 +1165,10 @@ export function GameFeedStage({
     }
     return list;
   }, [
-    bfActive,
-    bfCountdown.hours,
-    bfCountdown.minutes,
-    bfCountdown.seconds,
-    bfPricingHref,
     canRemix,
     extraNudges,
     game.source,
     githubStarsLabel,
-    handleBlackFridayClick,
     handleReact,
     highIntentReached,
     isCloudMode,

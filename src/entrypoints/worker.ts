@@ -1,8 +1,11 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createRedisAuthCache } from '../auth/index.ts';
 import { getConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { createCloudNodeLens, lensLogContextProvider } from '../infra/node-lens.ts';
+import { createRedisClient } from '../infra/redis.ts';
+import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { createPlatformModelGateway } from '../services/model-gateway.ts';
 import { startWorkerRuntime, type WorkerRuntimeHandle } from '../workers/worker.ts';
 import { VERSION } from '../../shared/version.ts';
@@ -31,26 +34,49 @@ export async function runWorkerEntrypoint(): Promise<WorkerRuntimeHandle> {
     modelGatewayMode: config.MODEL_GATEWAY_MODE,
     otlpTracesEnabled: role === 'worker-media' && Boolean(config.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT),
   });
-  const modelGateway =
-    config.WORKER_ROLE === 'media'
-      ? createPlatformModelGateway(config, {
-          opendesign: {
-            wrapFetcher: (base, targets) =>
-              lens.createFetch({
-                fetchImpl: base as typeof fetch,
-                targets,
-                spanNamePrefix: 'opendesign-gateway',
-              }),
-          },
-        })
-      : undefined;
-  return startWorkerRuntime({
-    config,
+  const shutdownTimeoutMs = config.WORKER_ROLE === 'render' ? 1_700_000 : 90_000;
+  const shutdownCoordinator = new ShutdownCoordinator({
     logger,
-    lens,
-    modelGateway,
-    installSignals: true,
+    timeoutMs: shutdownTimeoutMs,
   });
+  const redisCacheClient =
+    config.WORKER_ROLE === 'media' && config.MODEL_GATEWAY_MODE === 'opendesign'
+      ? createRedisClient(config.REDIS_URL, 'command')
+      : undefined;
+  if (redisCacheClient) {
+    shutdownCoordinator.register('redis-model-cache', async () => {
+      await redisCacheClient.quit();
+    });
+  }
+  try {
+    const modelGateway =
+      config.WORKER_ROLE === 'media'
+        ? createPlatformModelGateway(config, {
+            opendesign: {
+              wrapFetcher: (base, targets) =>
+                lens.createFetch({
+                  fetchImpl: base as typeof fetch,
+                  targets,
+                  spanNamePrefix: 'opendesign-gateway',
+                }),
+              ...(redisCacheClient ? { cache: createRedisAuthCache(redisCacheClient) } : {}),
+            },
+          })
+        : undefined;
+    return await startWorkerRuntime({
+      config,
+      logger,
+      lens,
+      modelGateway,
+      shutdownCoordinator,
+      installSignals: true,
+    });
+  } catch (error) {
+    if (redisCacheClient && !shutdownCoordinator.isShuttingDown()) {
+      await redisCacheClient.quit().catch(() => {});
+    }
+    throw error;
+  }
 }
 
 function isDirectEntry(): boolean {

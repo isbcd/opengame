@@ -7,7 +7,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "dev": "npm run build:studio && node --env-file=.env.development --experimental-strip-types server.ts",
+    "dev": "node --experimental-strip-types scripts/dev.mjs",
     "studio:dev": "vite --config studio/vite.dev.config.ts",
     "mcp": "node --experimental-strip-types mcp.ts",
     "start": "node --experimental-strip-types preview.ts",
@@ -35,6 +35,7 @@
     "export:adapters": "node --experimental-strip-types scripts/export-adapters.ts",
     "storage:check": "node --experimental-strip-types scripts/check-repository-storage.ts",
     "templates:check": "node --experimental-strip-types scripts/check-template-library.ts",
+    "templates:sdk:check": "node --experimental-strip-types scripts/check-game-template-sdk.ts",
     "templates:export": "node --experimental-strip-types scripts/template-library.ts export",
     "templates:manifest": "node --experimental-strip-types scripts/template-library.ts manifest",
     "media:pull": "node --experimental-strip-types scripts/repository-media.ts",
@@ -51,7 +52,7 @@
     "typecheck:template-cards": "tsc -p mcp-ui/tsconfig.json",
     "build:template-cards": "npm run typecheck:template-cards && node --experimental-strip-types scripts/build-template-cards.mjs",
     "design:metrics": "node scripts/ui-metrics.ts",
-    "dev:web": "node scripts/dev-unified.mjs --mode=web",
+    "dev:web": "node --experimental-strip-types scripts/dev.mjs",
     "dev:desktop": "node scripts/dev-unified.mjs --mode=desktop",
     "desktop:build": "node desktop/scripts/build.mjs",
     "desktop:build:hosted": "node desktop/scripts/build-hosted.mjs",
@@ -67,6 +68,7 @@
     "worker:render": "WORKER_ROLE=render node --experimental-strip-types src/entrypoints/worker.ts",
     "typecheck:cloud": "tsc -p tsconfig.cloud.json",
     "catalog:sync": "node --experimental-strip-types scripts/sync-catalog-cas.ts",
+    "games:sync-s3": "node --experimental-strip-types scripts/sync-prism-game-templates-s3.ts",
     "templates:filmstrips": "node --experimental-strip-types scripts/generate-template-filmstrips.ts",
     "test:preview-collaboration": "node studio/tests/e2e/preview-receipt-ownership.mjs && node studio/tests/e2e/preview-peer-recovery.mjs && node studio/tests/e2e/ordered-canvas-drags.mjs --lose-first-response",
     "db:generate": "drizzle-kit generate",
@@ -74,7 +76,7 @@
     "s3:init": "node --experimental-strip-types scripts/init-s3.ts",
     "library:migrate-to-shelf": "node --experimental-strip-types scripts/migrate-library-to-shelf.ts",
     "start:cloud": "node --experimental-strip-types src/entrypoints/api.ts",
-    "dev:cloud": "npm run build:studio && node --env-file=.env.development --experimental-strip-types src/entrypoints/api.ts"
+    "dev:cloud": "node --experimental-strip-types scripts/dev.mjs --local-backend"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1173.0",
@@ -91,9 +93,8 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@powerformer-internal/auth-ui": "0.1.0",
     "@powerformer-internal/pilot-sdk": "0.7.0",
-    "@powerformer-internal/shelf-sdk": "0.1.0-test.4",
-    "@powerformer/lens": "0.1.3",
-    "@powerformer/tracert": "0.9.0",
+    "@powerformer-internal/shelf-sdk": "0.1.0-test.5",
+    "@powerformer/lens": "0.1.7",
     "@powerformer/vela-cli": "0.1.13",
     "@zumer/snapdom": "3.8.1",
     "acorn": "8.19.0",

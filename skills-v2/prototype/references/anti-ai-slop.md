@@ -1,26 +1,21 @@
 # Anti-AI-slop rules
 
 Concrete, checkable rules that distinguish "designed by a human who has
-shipped product" from "default LLM output." Several rules below are
-auto-enforced by the daemon's `lint-artifact` linter — failing an
-enforced rule is not a style preference, it is a regression. The
-rest are guidance for agents and reviewers and are flagged inline as
-"(guidance, not auto-checked)" so the contract with the linter stays
-honest.
+shipped product" from "default LLM output." Treat the P0 rules below as
+must-fix regressions during authoring and headless browser review, P1 rules
+as high-signal quality fixes, and P2 rules as polish improvements.
 
 > Adapted from [refero_skill](https://github.com/referodesign/refero_skill)
-> (MIT), tightened to match OpenDesign's lint surface.
+> (MIT), tightened for OpenDesign's visual craft standards.
 
 ## The seven cardinal sins
 
-These are the patterns the linter blocks at P0 (must-fix):
+These are must-fix P0 regressions — never ship an artifact with any of these:
 
 1. **Default Tailwind indigo as accent** — exactly `#6366f1`, `#4f46e5`,
    `#4338ca`, `#3730a3`, `#8b5cf6`, `#7c3aed`, `#a855f7`. The active
    `DESIGN.md` provides `--accent`; use it. Indigo is the textbook AI
-   tell. (The daemon's `lint-artifact` flags any of these as a solid
-   accent; keep this list in sync with `AI_DEFAULT_INDIGO` in
-   `apps/daemon/src/lint-artifact.ts`.)
+   tell.
 2. **Two-stop "trust" gradient on the hero** — purple→blue, blue→cyan,
    indigo→pink. A flat surface + intentional type beats this every
    time.
@@ -43,13 +38,13 @@ These are the patterns the linter blocks at P0 (must-fix):
 ## Soft tells (P1 — should fix)
 
 - **Standard "Hero → Features → Pricing → FAQ → CTA" sequence with no
-  variation** *(guidance, not auto-checked)*. This is the AI-template
-  skeleton; introduce at least one unconventional section (testimonial
-  wall as full-bleed quote, pricing as comparison-against-status-quo,
-  an inline mini-product-demo).
+  variation.** This is the AI-template skeleton; introduce at least one
+  unconventional section (testimonial wall as full-bleed quote, pricing
+  as comparison-against-status-quo, an inline mini-product-demo).
 - **External placeholder image CDNs** (`unsplash.com`, `placehold.co`,
-  `placekitten.com`, `picsum.photos`). Fragile and obvious. Use the
-  shipped `.ph-img` placeholder class.
+  `placekitten.com`, `picsum.photos`). Fragile and obvious. Use
+  self-contained inline SVG or styled CSS placeholders, or real local
+  images under `assets/`.
 - **More than ~12 raw hex values outside `:root`.** Tokens were not
   honoured.
 - **`var(--accent)` used 6+ times in the rendered body.** Cap at 2
@@ -58,11 +53,10 @@ These are the patterns the linter blocks at P0 (must-fix):
 ## Polish tells (P2 — nice to fix)
 
 - **Sections without `data-od-id`** — comment mode can't target them.
-- **Decorative blob / wave SVG backgrounds** *(guidance, not
-  auto-checked)* — meaningless geometry.
-- **Perfect symmetric layout with no visual tension** *(guidance, not
-  auto-checked)* — alternating density (one tight section, one
-  breathing section) reads as intentional.
+- **Decorative blob / wave SVG backgrounds** — meaningless geometry.
+- **Perfect symmetric layout with no visual tension** — alternating
+  density (one tight section, one breathing section) reads as
+  intentional.
 
 ## How to add soul without breaking the rules
 

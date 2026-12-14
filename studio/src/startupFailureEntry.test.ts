@@ -59,3 +59,26 @@ it('replaces the initial loading shell when the required main import rejects aft
     expect(reload).not.toHaveBeenCalled();
   });
 });
+
+it('OPEND-6657: automatically reloads once when main dynamic import fails with a chunk load error without vite:preloadError', async () => {
+  vi.doMock('./main', () => {
+    throw new TypeError('Failed to fetch dynamically imported module: https://studio.test/editor-assets/main-zSmyRxQ4.js');
+  });
+  await startAndCheck(async reload => {
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.querySelector('#root > .motion-loading')?.getAttribute('role')).toBe('status');
+    expect(document.querySelector('#root > .motion-loading button')).toBeNull();
+  });
+
+  // A repeated chunk failure within the cooldown window must show manual recovery instead of looping or hanging.
+  vi.resetModules();
+  await startAndCheck(async reload => {
+    reload.mockClear();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#root > .motion-loading[role="alert"] button')?.textContent)
+        .toBe('Failed to load · Click to reload');
+    });
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
