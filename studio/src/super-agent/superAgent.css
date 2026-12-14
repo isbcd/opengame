@@ -16667,6 +16667,34 @@
   text-overflow: ellipsis;
 }
 
+.om-sa-prompt-starter-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--motion-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.55;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.om-sa-prompt-starter-card:hover .om-sa-prompt-starter-go {
+  opacity: 1;
+  color: var(--motion-text);
+}
+
+.om-sa-prompt-starter-go[data-ready='true'] {
+  opacity: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--motion-accent);
+  color: var(--motion-on-action);
+}
+
 .om-sa-starter-guide-hand {
   position: absolute;
   inset-inline-end: -4px;

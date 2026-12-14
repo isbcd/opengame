@@ -3167,6 +3167,22 @@ export function ExecutionTimeline({
       {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} onChooseModel={onChooseModel} />}
 
       {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
+        const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(chat.error, chat.errorCode);
+        if (quotaOrRateLimited === 'quota') {
+          return (
+            <GateActionCard
+              card={{
+                id: 'fallback-quota',
+                kind: 'top_up',
+                entry: 'agent_media_balance_low',
+              }}
+              handoffKey={`fallback-quota:${chat.id}`}
+              onTrigger={onTriggerActionCard}
+              onResume={onResumeAfterAccount}
+              onOpenSettings={onOpenActionCardSettings}
+            />
+          );
+        }
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">
@@ -3174,9 +3190,22 @@ export function ExecutionTimeline({
               <RemixIcon name="error-warning-line" size={18} />
             </span>
             <div className="om-sa-error-copy">
-              <strong>{t('Conversation paused')}</strong>
-              <p className="om-muted" title={formattedErr.detail}>{formattedErr.summary}</p>
+              <strong>{quotaOrRateLimited === 'rate_limited' ? t('Request temporarily limited') : t('Conversation paused')}</strong>
+              <p className="om-muted" title={formattedErr.detail}>
+                {quotaOrRateLimited === 'rate_limited'
+                  ? t('This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.')
+                  : formattedErr.summary}
+              </p>
             </div>
+            {quotaOrRateLimited === 'rate_limited' && (
+              <Button
+                variant="plain"
+                className="om-sa-continue-btn"
+                onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup' })}
+              >
+                <span>{t('Check plan & credits')}</span>
+              </Button>
+            )}
             {onContinue && (
               <Button
                 variant="plain"
@@ -3185,7 +3214,7 @@ export function ExecutionTimeline({
                 onClick={onContinue}
               >
                 <RemixIcon name="play-fill" size={14} />
-                <span>{t('Continue')}</span>
+                <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
               </Button>
             )}
           </div>
@@ -3230,6 +3259,31 @@ export function ExecutionTimeline({
     </div>
     </PreviewLinkContext.Provider>
   );
+}
+
+function isQuotaOrRateLimitedTurnError(
+  rawError: string,
+  errorCode?: string,
+): 'quota' | 'rate_limited' | null {
+  const lower = rawError.toLowerCase();
+  if (
+    /\b402\b/.test(lower)
+    || lower.includes('quota_exceeded')
+    || lower.includes('quota exceeded')
+    || lower.includes('quota depleted')
+    || lower.includes('insufficient_balance')
+    || lower.includes('insufficient balance')
+    || lower.includes('insufficient credits')
+    || lower.includes('credits exhausted')
+    || lower.includes('out of credits')
+    || lower.includes('balance is too low')
+  ) {
+    return 'quota';
+  }
+  if (errorCode === 'RATE_LIMITED' || lower.includes('rate_limited') || lower.includes('rate limit')) {
+    return 'rate_limited';
+  }
+  return null;
 }
 
 function PilotFailureCard({ failure, message, onChooseModel }: {

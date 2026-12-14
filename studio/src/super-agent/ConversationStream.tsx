@@ -4335,34 +4335,51 @@ export function ConversationStream({
         </div>
         {showPromptStarters && promptStarters.length > 0 && (
           <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')}>
-            {promptStarters.slice(0, 4).map((starter, index) => (
-              <Button
-                key={starter.id}
-                type="button"
-                variant="plain"
-                className="om-sa-prompt-starter-card"
-                title={starter.hint}
-                aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
-                data-active={selectedStarterId === starter.id && (isHomeComposer || exampleDraftRef.current?.text === starter.prompt) ? 'true' : undefined}
-                onClick={() => applyStarterPrompt(starter, index + 1)}
-              >
-                <img
-                  className="om-sa-prompt-starter-thumb"
-                  src={starter.coverUrl}
-                  alt=""
-                  width={28}
-                  height={28}
-                  decoding="async"
-                />
-                <span className="om-sa-prompt-starter-title">{starter.label}</span>
-                {isHomeComposer && selectedStarterId === starter.id && <RemixIcon name="check-line" size={14} />}
-                {index === 0 && !starterHandDismissed && (
-                  <span className="om-sa-starter-guide-hand" aria-hidden="true">
-                    <img src={guideHandUrl} alt="" />
+            {promptStarters.slice(0, 4).map((starter, index) => {
+              const isStarterActive = selectedStarterId === starter.id
+                && (isHomeComposer || exampleDraftRef.current?.text === starter.prompt || text.trim() === starter.prompt.trim());
+              return (
+                <Button
+                  key={starter.id}
+                  type="button"
+                  variant="plain"
+                  className="om-sa-prompt-starter-card"
+                  title={isStarterActive ? t('Click again to start now') : starter.hint}
+                  aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
+                  data-active={isStarterActive ? 'true' : undefined}
+                  onClick={() => {
+                    if (isStarterActive) {
+                      void (signInToSend ? startSignInToSend() : handleSubmit());
+                      return;
+                    }
+                    applyStarterPrompt(starter, index + 1);
+                  }}
+                >
+                  <img
+                    className="om-sa-prompt-starter-thumb"
+                    src={starter.coverUrl}
+                    alt=""
+                    width={28}
+                    height={28}
+                    decoding="async"
+                  />
+                  <span className="om-sa-prompt-starter-title">{starter.label}</span>
+                  <span
+                    className="om-sa-prompt-starter-go"
+                    data-ready={isStarterActive ? 'true' : undefined}
+                    aria-hidden="true"
+                  >
+                    {isStarterActive && <span>{t('Run')}</span>}
+                    <RemixIcon name="arrow-up-line" size={13} />
                   </span>
-                )}
-              </Button>
-            ))}
+                  {index === 0 && !starterHandDismissed && (
+                    <span className="om-sa-starter-guide-hand" aria-hidden="true">
+                      <img src={guideHandUrl} alt="" />
+                    </span>
+                  )}
+                </Button>
+              );
+            })}
           </div>
         )}
       </div>, composerHost)}

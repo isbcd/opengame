@@ -3368,4 +3368,78 @@ describe('failed turn recovery cards', () => {
     expect(expanded!.textContent).not.toContain('set_status');
     expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
   });
+
+  it('reuses the unified top_up GateActionCard for 402 / quota errors instead of generic paused card', async () => {
+    const onContinue = vi.fn();
+    const chat: SuperAgentChat = {
+      id: 'chat-quota-402',
+      title: 'Quota 402 test',
+      state: 'failed',
+      error: 'HTTP 402 quota_exceeded: free credits exhausted',
+      errorCode: 'RATE_LIMITED',
+      createdAt: 1,
+      updatedAt: 2,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Create a launch video', createdAt: 1 },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={onContinue}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain('Top up OpenDesign balance');
+    expect(card!.textContent).toContain('Top up credits');
+    expect(container!.querySelector('.om-sa-error-card')).toBeNull();
+  });
+
+  it('adds Check plan & credits and Retry on the paused error card for RATE_LIMITED', async () => {
+    const onContinue = vi.fn();
+    const chat: SuperAgentChat = {
+      id: 'chat-rl',
+      title: 'Rate limit test',
+      state: 'failed',
+      error: 'Upstream model rate_limited',
+      errorCode: 'RATE_LIMITED',
+      createdAt: 1,
+      updatedAt: 2,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={onContinue}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain('Request temporarily limited');
+    expect(card!.textContent).toContain('Check plan & credits');
+    expect(card!.textContent).toContain('Retry');
+  });
 });
