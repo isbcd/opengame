@@ -72,11 +72,13 @@ test('PKCE handoff checks state and Cloud app user ID before forwarding a signed
   configure(t);
   const loopback = globalThis.fetch;
   const feedbackId = randomUUID();
+  const switches: Array<string | null> = [];
   let start!: URL;
   let badStateStatus: number | undefined;
   let callback!: Promise<Response>;
   const launch = async (url: string) => {
     start = new URL(url);
+    switches.push(start.searchParams.get('switch'));
     const redirect = new URL(start.searchParams.get('redirect_uri')!);
     redirect.search = new URLSearchParams({ state: 'invalid', code: 'test-code' }).toString();
     badStateStatus = (await loopback(redirect)).status;
@@ -84,9 +86,10 @@ test('PKCE handoff checks state and Cloud app user ID before forwarding a signed
     callback = loopback(redirect);
     await callback;
   };
+  let stale = false;
   const upstream = t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url === origin + '/auth/desktop/exchange') return Response.json({ ok: true }, { headers: { 'Set-Cookie': 'om_session=test-cloud; HttpOnly; Secure' } });
-    if (url === origin + '/auth/me') return Response.json({ user: { appUserId: 'app-user' } });
+    if (url === origin + '/auth/me') return Response.json({ user: { appUserId: stale && !start.searchParams.has('switch') ? 'stale' : 'app-user' } });
     return Response.json({ feedbackId });
   });
   const result = await forwardUserFeedback(draft, { ...options(), launch });
@@ -105,11 +108,16 @@ test('PKCE handoff checks state and Cloud app user ID before forwarding a signed
   assert.equal(calls[2][1].headers.cookie, 'om_session=test-cloud');
   assert.equal(calls[2][1].headers.Origin, origin);
   const wrongAccount = await forwardUserFeedback(draft, { ...options(), launch, accountId: async () => 'other-user' });
-  assert.equal(wrongAccount.status, 401);
+  assert.deepEqual(wrongAccount, { status: 409, body: { code: 'CLOUD_ACCOUNT_MISMATCH' } });
+  assert.deepEqual(switches, [null, null, '1']);
   let reads = 0;
   const switched = await forwardUserFeedback(draft, { ...options(), launch, accountId: async () => ++reads === 1 ? 'app-user' : null });
   assert.equal(switched.status, 409);
   assert.equal(upstream.mock.calls.filter(call => call.arguments[0] === origin + endpoint).length, 1);
+  stale = true;
+  assert.equal((await forwardUserFeedback(draft, { ...options(), launch })).status, 200);
+  assert.deepEqual(switches.slice(-2), [null, '1']);
+  assert.equal(upstream.mock.calls.filter(call => call.arguments[0] === origin + endpoint).length, 2);
 });
 
 test('cancelling verification releases the listener and never resubmits as a guest', async t => {
@@ -133,3 +141,14 @@ test('invalid upstream settings, missing receipts and upstream failures produce 
   upstream.mock.mockImplementation(async () => Response.json({ error: 'secret' }, { status: 429 }));
   assert.deepEqual(await forwardUserFeedback(draft, guest), { status: 429, body: { code: 'FEEDBACK_REJECTED' } });
 });
+
+test('an incomplete local profile requires sign-in and never falls back to guest delivery', t => fixture(async store => {
+  configure(t);
+  const account = gatewayFor(store).account;
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'config.json'), JSON.stringify({ profiles: { prod: { user: { id: 'app-user' } } } }));
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.error());
+  const result = await forwardUserFeedback(draft, { ...options(), accountId: () => account.feedbackAccountId() });
+  assert.deepEqual(result, { status: 409, body: { code: 'LOCAL_ACCOUNT_UNAVAILABLE' } });
+  assert.equal(upstream.mock.callCount(), 0);
+}, false));

@@ -60,7 +60,12 @@ export async function submitFeedback(payload: FeedbackSubmissionPayload, verify:
     body: JSON.stringify(payload),
     signal: AbortSignal.any([signal, AbortSignal.timeout(verify ? 140_000 : 18_000)]),
   });
-  if (response.status === 428 || (verify && response.status === 401)) return 'verify';
+  if (response.status === 428) return 'verify';
+  if (response.status === 409) {
+    const { code } = await response.json();
+    if (code === 'LOCAL_ACCOUNT_UNAVAILABLE' || code === 'ACCOUNT_CHANGED') return 'account';
+    if (code === 'CLOUD_ACCOUNT_MISMATCH') return 'mismatch';
+  }
   if (!response.ok) throw new Error('Feedback submission failed');
   const receipt = await response.json();
   if (typeof receipt?.feedbackId !== 'string' || !receipt.feedbackId.trim()) {

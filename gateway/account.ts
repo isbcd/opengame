@@ -481,6 +481,8 @@ function consoleAttributionParams(entryId: string, attribution?: AccountAttribut
   };
 }
 
+export class FeedbackAccountUnavailable extends Error {}
+
 export class OpenDesignAccount {
   readonly home: string;
   private child?: ChildProcess;
@@ -1703,10 +1705,10 @@ export class OpenDesignAccount {
   /** Compare with Cloud /auth/me without disclosing any connector credentials to Cloud. */
   async feedbackAccountId(): Promise<string | null> {
     const profile = await this.profile();
-    if (this.connecting || this.signingOut || profile?.pendingLogin) throw new Error('Account transition in progress');
+    if (this.connecting || this.signingOut || profile?.pendingLogin) throw new FeedbackAccountUnavailable('Account transition in progress');
     if (!profile?.controlKey && !profile?.runtimeKey && !profile?.user?.id) return null;
     if (!signedInProfile(profile) || !profile?.user?.id || this.rejectedKeyId === profile.controlKeyId || !await this.identity()) {
-      throw new Error('Account needs verification');
+      throw new FeedbackAccountUnavailable('Account needs verification');
     }
     return profile.user.id;
   }

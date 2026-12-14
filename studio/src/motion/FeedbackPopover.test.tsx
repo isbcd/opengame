@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, languages } from '../i18n/I18n';
-import { FEEDBACK_COPY_BY_LOCALE } from './feedbackCopy';
+import { getFeedbackCopy } from './feedbackCopy';
 import { FeedbackPopover } from './FeedbackPopover';
 
 function mockSubmit() {
@@ -177,16 +177,17 @@ describe('FeedbackPopover modal', () => {
     expect(body(0)).not.toHaveProperty('user');
     expect(body(0).context.pagePath).toBe('/explore');
     expect(body(0).context).not.toHaveProperty('url');
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(FEEDBACK_COPY_BY_LOCALE['zh-CN'].errorFallback);
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('.hf-toast-viewport [role="alert"]')?.textContent).toContain(getFeedbackCopy('zh-CN').errorFallback);
     expect(field.value).toBe('test message');
     await act(async () => { send.click(); });
     expect(body(1)).toEqual(body(0));
-    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.hf-toast-viewport [role="alert"]')).not.toBeNull();
     change('new message');
     await act(async () => { send.click(); });
     expect(body(2).requestId).not.toBe(body(0).requestId);
     expect(field.value).toBe('new message');
-    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.hf-toast-viewport [role="alert"]')).not.toBeNull();
     await act(async () => { send.click(); });
     expect(body(3)).toEqual(body(2));
     expect(dialog.textContent).toContain('收到啦！');
@@ -237,9 +238,32 @@ describe('FeedbackPopover modal', () => {
     expect(document.querySelector('textarea')!.value).toBe('signed-in draft');
   });
 
+  it('distinguishes a mismatched Cloud account from a local sign-in problem and preserves the draft', async () => {
+    mockSubmit()
+      .mockResolvedValueOnce(Response.json({ code: 'VERIFY_CLOUD_ACCOUNT' }, { status: 428 }))
+      .mockResolvedValueOnce(Response.json({ code: 'CLOUD_ACCOUNT_MISMATCH' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ code: 'LOCAL_ACCOUNT_UNAVAILABLE' }, { status: 409 }));
+    mount(<FeedbackPopover />, 'en');
+    act(() => document.querySelector<HTMLButtonElement>('.motion-feedback-trigger')!.click());
+    const field = document.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'saved draft');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => { send.click(); });
+    await act(async () => { send.click(); });
+    expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain(getFeedbackCopy('en').verifyAccount);
+    expect(send.textContent).toContain('Verify and send');
+    await act(async () => { send.click(); });
+    expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain(getFeedbackCopy('en').signInAgain);
+    expect(send.textContent).toContain(getFeedbackCopy('en').submitLabel);
+    expect(field.value).toBe('saved draft');
+  });
+
   it('provides localized copy and compact pill labels for all 11 supported locales', () => {
     for (const { locale } of languages) {
-      const copy = FEEDBACK_COPY_BY_LOCALE[locale];
+      const copy = getFeedbackCopy(locale);
       expect(copy).toBeDefined();
       expect(copy.pillLabel.length).toBeGreaterThan(0);
       expect(copy.pillLabel.length).toBeLessThanOrEqual(10);

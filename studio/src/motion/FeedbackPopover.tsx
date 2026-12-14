@@ -1,3 +1,5 @@
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
@@ -36,7 +38,7 @@ export function FeedbackPopover({
   const [sourceOther, setSourceOther] = useState('');
   const [contact, setContact] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const titleId = useId();
@@ -53,7 +55,6 @@ export function FeedbackPopover({
     setSourceOther('');
     setContact('');
     pending.current = null;
-    setError(null);
     setSubmitting(false);
   };
 
@@ -84,7 +85,6 @@ export function FeedbackPopover({
     const controller = new AbortController();
     inFlight.current = controller;
     setSubmitting(true);
-    setError(null);
     try {
       const draft = {
         message: trimmedMessage,
@@ -102,6 +102,12 @@ export function FeedbackPopover({
       }
       const result = await submitFeedback(payload, verify, controller.signal);
       if (controller.signal.aborted) return;
+      if (result === 'account' || result === 'mismatch') {
+        setVerify(result === 'mismatch');
+        toast.showToast(result === 'account' ? copy.signInAgain : copy.verifyAccount, 'error', 'feedback');
+        reportFeedback('error', triggerVariant);
+        return;
+      }
       if (result === 'verify') {
         setVerify(true);
         return;
@@ -112,7 +118,7 @@ export function FeedbackPopover({
     } catch {
       if (controller.signal.aborted) return;
       setVerify(false);
-      setError(copy.errorFallback);
+      toast.showToast(copy.errorFallback, 'error', 'feedback');
       reportFeedback('error', triggerVariant);
     } finally {
       inFlight.current = null;
@@ -180,7 +186,6 @@ export function FeedbackPopover({
                       placeholder={copy.messagePlaceholder}
                       onChange={event => {
                         setMessage(event.target.value);
-                        if (error) setError(null);
                       }}
                       onKeyDown={handleTextareaKeyDown}
                     />
@@ -243,11 +248,6 @@ export function FeedbackPopover({
                   </div>
 
                   {verify && <p className={styles.optional} role="status">{copy.verifyAccount}</p>}
-                  {error && (
-                    <p className={styles.error} role="alert">
-                      {error}
-                    </p>
-                  )}
                 </form>
 
                 <div className={styles.footer}>
@@ -318,6 +318,7 @@ export function FeedbackPopover({
         )}
       </Tooltip>
       {modal}
+      <StudioToastViewport {...toast} />
     </>
   );
 }

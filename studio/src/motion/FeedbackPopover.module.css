@@ -47,20 +47,18 @@
 
 .backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 900;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--motion-space-32) var(--motion-space-20);
   background: var(--motion-overlay);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .dialog {
   width: min(560px, 100%);
-  max-height: calc(100dvh - var(--motion-space-64));
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-64));
   display: flex;
   flex-direction: column;
   border-radius: var(--motion-radius-xl);
@@ -215,12 +213,6 @@
 
 .otherInput {
   margin-top: var(--motion-space-4);
-}
-
-.error {
-  margin: 0;
-  font-size: var(--motion-text-sm);
-  color: var(--motion-danger);
 }
 
 .footer {

@@ -37,7 +37,8 @@ test('Bitable disables incomplete configuration and uses one UUIDv4 client_token
   const requests: string[] = [];
   const send = createFeedbackSender(config, async (input, options) => {
     const url = new URL(String(input));
-    assert.equal(url.origin, 'https://open.feishu.cn');
+    assert.equal(url.protocol, 'https:');
+    assert.equal(url.host, 'open.feishu.cn');
     assert.equal(options?.method, 'POST');
     assert.equal(options?.redirect, 'error');
     if (url.pathname.endsWith('/internal')) {

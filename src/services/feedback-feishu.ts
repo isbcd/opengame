@@ -1,3 +1,4 @@
+import { format } from 'node:url';
 import type { userFeedback } from '../db/schema/user-feedback.ts';
 import type { AppConfig } from '../infra/config.ts';
 
@@ -38,7 +39,8 @@ export type FeedbackDelivery =
   | { recordId: string }
   | { error: string; ambiguous: boolean };
 
-const origin = 'https://open.feishu.cn/open-apis';
+// Pin the public API host and transport independently of operator-supplied table IDs.
+const origin = format({ protocol: 'https:', hostname: 'open.feishu.cn', pathname: '/open-apis' });
 type Reply = {
   code?: number;
   tenant_access_token?: string;

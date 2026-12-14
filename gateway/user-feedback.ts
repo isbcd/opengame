@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { loadDeviceIdentity } from '../tracking/device.ts';
 import { loadIdentity } from '../tracking/node.ts';
-import { openSystemBrowser } from './account.ts';
+import { FeedbackAccountUnavailable, openSystemBrowser } from './account.ts';
 
 interface FeedbackOptions {
   accountId: () => Promise<string | null>;
@@ -25,8 +25,7 @@ function cloudOrigin() {
   return target.origin;
 }
 
-async function handoff(origin: string, expectedId: string, options: FeedbackOptions) {
-  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(120_000)]);
+async function handoff(origin: string, expectedId: string, options: FeedbackOptions, signal: AbortSignal, switchAccount: boolean) {
   const state = randomBytes(32).toString('base64url');
   const codeVerifier = randomBytes(32).toString('base64url');
   const callback = createServer();
@@ -41,6 +40,7 @@ async function handoff(origin: string, expectedId: string, options: FeedbackOpti
       state, redirect_uri: redirectUri, code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(codeVerifier).digest('base64url'),
     }).toString();
+    if (switchAccount) start.searchParams.set('switch', '1');
     const code = await new Promise<string>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       callback.on('request', (req, res) => {
@@ -66,7 +66,10 @@ async function handoff(origin: string, expectedId: string, options: FeedbackOpti
     const cookie = exchange.headers.getSetCookie().find(value => value.startsWith('om_session='))?.split(';')[0];
     if (!exchange.ok || !cookie || !(await exchange.json()).ok) throw new Error('Cloud sign-in failed');
     const me = await fetch(origin + '/auth/me', { redirect: 'error', signal, headers: { cookie } });
-    if (!me.ok || (await me.json()).user?.appUserId !== expectedId) throw new Error('Account mismatch');
+    if (!me.ok) throw new Error('Cloud account lookup failed');
+    const actualId = (await me.json()).user?.appUserId;
+    if (!actualId) throw new Error('Missing Cloud account');
+    if (actualId !== expectedId) return null;
     return cookie;
   } finally {
     callback.close();
@@ -99,7 +102,11 @@ export async function forwardUserFeedback(input: unknown, options: FeedbackOptio
       if (verifying) return failure(409, 'VERIFICATION_IN_PROGRESS');
       verifying = true;
       try {
-        cookie = await handoff(origin, accountId, options);
+        const signal = AbortSignal.any([options.signal, AbortSignal.timeout(120_000)]);
+        const session = await handoff(origin, accountId, options, signal, false)
+          ?? await handoff(origin, accountId, options, signal, true);
+        if (!session) return failure(409, 'CLOUD_ACCOUNT_MISMATCH');
+        cookie = session;
       } catch {
         return failure(401, 'VERIFY_CLOUD_ACCOUNT');
       } finally {
@@ -120,7 +127,8 @@ export async function forwardUserFeedback(input: unknown, options: FeedbackOptio
     if (!response.ok) return failure(response.status, 'FEEDBACK_REJECTED');
     const { feedbackId } = await response.json();
     if (typeof feedbackId === 'string' && feedbackId.trim()) return { status: response.status, body: { feedbackId } };
-  } catch {
+  } catch (error) {
+    if (error instanceof FeedbackAccountUnavailable) return failure(409, 'LOCAL_ACCOUNT_UNAVAILABLE');
     // Keep credentials, upstream response bodies and personal data out of local logs.
   }
   return failure(502, 'FEEDBACK_UNAVAILABLE');
