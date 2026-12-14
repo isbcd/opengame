@@ -516,8 +516,10 @@ describe('Write authz negative matrix and /share/game header contract', () => {
       assert.equal((await fetch(alias)).status, 401);
       const bare = await fetch(base + legacyVideo.split('?')[0], { ...owner, redirect: 'manual' });
       assert.equal(bare.status, 307);
-      assert.equal(bare.headers.get('location'), job.videoUrl.split('?')[0]);
+      assert.equal(bare.headers.get('location'), job.videoUrl);
       assertPrivate(bare);
+      assert.equal((await fetch(alias.split('?')[0], owner)).status, 404);
+      assert.equal((await fetch(alias + '&run=' + run, owner)).status, 404);
       const invalid = await fetch(alias, { headers: { ...owner.headers, Range: 'bytes=100-' } });
       assert.equal(invalid.status, 416);
       assertPrivate(invalid);
@@ -525,6 +527,37 @@ describe('Write authz negative matrix and /share/game header contract', () => {
       for (const tail of ['trailer/job.json', 'trailer/video.mp4', 'trailer/clips/' + clip + '.mp4', 'play/trailer/job.json', 'play/trailer/trailer.mp4?revision=1']) {
         assert.equal((await fetch(`${base}${root}/${tail}`, owner)).status, 404, tail);
       }
+
+      const replaceTrailer = async (directory: string) => {
+        const runId = randomUUID();
+        const videoUrl = `${root}/trailer/video?run=${runId}`;
+        await writeFile(path.join(directory, 'trailer.mp4'), 'newer video');
+        await writeFile(path.join(directory, 'job.json'), JSON.stringify({
+          runId, status: 'ready', updatedAt: new Date().toISOString(), videoUrl, clips: [],
+        }));
+        return videoUrl;
+      };
+      const peerGame = path.join(cloudDataDir(dataDir, peerEditorA), 'games', gameId);
+      await mkdir(path.join(peerGame, 'trailer'), { recursive: true });
+      try {
+        await writeFile(path.join(peerGame, 'game.json'), JSON.stringify({ id: gameId, title: 'Peer game', source: 'mine' }));
+        const peerVideo = await replaceTrailer(path.join(peerGame, 'trailer'));
+        const peer = { headers: peerEditorA.cookieHeaders, redirect: 'manual' as const };
+        assert.equal(await (await fetch(base + peerVideo, peer)).text(), 'newer video');
+        for (const url of [job.videoUrl, legacyVideo, job.clips[0], legacyClip]) {
+          assert.equal((await fetch(base + url, peer)).status, 404, 'a matching game ID does not authorize another run');
+        }
+      } finally {
+        await rm(peerGame, { recursive: true, force: true });
+      }
+      const nextVideo = await replaceTrailer(trailer);
+      const remainder = { headers: { ...owner.headers, Range: 'bytes=5-' }, redirect: 'manual' as const };
+      for (const url of [job.videoUrl, legacyVideo, job.clips[0], legacyClip]) {
+        const stale = await fetch(base + url, remainder);
+        assert.equal(stale.status, 404, 'a later range cannot switch recordings');
+        assertPrivate(stale);
+      }
+      assert.equal(await (await fetch(base + nextVideo, owner)).text(), 'newer video');
     });
 
     const assetId = randomUUID();

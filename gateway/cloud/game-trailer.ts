@@ -18,21 +18,31 @@ import type { CreateProjectInput } from '../../src/services/workspace-service.ts
 import { GAME_TRAILER_RECORDING_FILE, type GameTrailerRecording } from '../../src/workers/game-trailer-record.ts';
 
 /** Serve only the authenticated owner's trailer. Legacy MP4 links redirect without returning any video bytes. */
-export async function serveCloudTrailerMedia(games: GameProjects, id: string, request: Request): Promise<Response> {
+export async function serveCloudTrailerMedia(games: Pick<GameProjects, 'trailer' | 'staticFile'>, id: string, request: Request): Promise<Response> {
   const url = new URL(request.url);
   const headers = { ...EDGE_NO_STORE_HEADERS, 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' };
   const missing = () => new Response(null, { status: 404, headers });
   try {
     const legacy = /\/games\/[^/]+\/play\/(trailer\/.*)$/.exec(url.pathname);
-    if (legacy) {
-      const location = cloudTrailerMediaUrl(id, legacy[1], url.searchParams.get('run') ?? undefined);
-      await games.trailer(id);
-      return new Response(null, { status: 307, headers: { ...headers, Location: location } });
-    }
     const clip = /\/trailer\/clips\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-    const file = clip ? `trailer/clips/${clip[1]}.mp4` : url.pathname.endsWith('/trailer/video') ? 'trailer/trailer.mp4' : null;
+    const file = legacy?.[1] ?? (clip ? `trailer/clips/${clip[1]}.mp4`
+      : url.pathname.endsWith('/trailer/video') ? 'trailer/trailer.mp4' : null);
     if (!file) return missing();
+    const job = await games.trailer(id);
+    if (job.status !== 'ready' || !job.videoUrl) return missing();
+    const run = new URL(job.videoUrl, url).searchParams.get('run');
+    const requested = url.searchParams.getAll('run');
+    if (!run || requested.length > 1 || (requested.length && requested[0] !== run)) return missing();
+    const location = cloudTrailerMediaUrl(id, file, run);
+    if (file === 'trailer/trailer.mp4') {
+      if (!legacy && !requested.length) return missing();
+    } else if (!job.clips?.includes(location)) return missing();
+    if (legacy) return new Response(null, { status: 307, headers: { ...headers, Location: location } });
+
     const { data } = await games.staticFile(id, file);
+    // The MP4 is overwritten in place. Discard bytes if a new recording began during the read.
+    const current = await games.trailer(id);
+    if (current.status !== 'ready' || current.videoUrl !== job.videoUrl) return missing();
     const rangeHeader = request.method === 'GET' && !request.headers.has('if-range') ? request.headers.get('range') : null;
     const range = rangeHeader ? singleByteRange(rangeHeader, data.length) : undefined;
     if (range === null) {

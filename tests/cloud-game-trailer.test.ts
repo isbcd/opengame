@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { cloudTrailerRunner, type CloudTrailerServices, type TrailerRecordJobState } from '../gateway/cloud/game-trailer.ts';
+import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices, type TrailerRecordJobState } from '../gateway/cloud/game-trailer.ts';
 import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../src/contracts/game-media.ts';
 import type { StoragePort } from '../src/contracts/storage.ts';
 import { gameTrailerRecordChannel, jobChannel } from '../src/infra/redis.ts';
@@ -335,6 +335,23 @@ test('a finished export is kept with the game in Shelf, earlier clips are droppe
   assert.ok(!kept.has('trailer/clips/old-run-1.mp4'));
   assert.equal(staged(objects, runId).length, 0);
   assert.equal(listeners.size, 0, 'nothing is listened to once the run ended');
+});
+
+test('a range read discards a replacement MP4 if the recording changed during the read', async () => {
+  const videoUrl = `/motion-api/games/${GAME}/trailer/video?run=${randomUUID()}`;
+  let current = videoUrl;
+  const response = await serveCloudTrailerMedia({
+    async trailer() {
+      return { status: 'ready', videoUrl: current, updatedAt: new Date().toISOString() };
+    },
+    async staticFile() {
+      current = `/motion-api/games/${GAME}/trailer/video?run=${randomUUID()}`;
+      return { data: Buffer.from('replacement video'), mime: 'video/mp4' };
+    },
+  }, GAME, new Request(new URL(videoUrl, 'https://studio.example.test'), { headers: { Range: 'bytes=1-4' } }));
+  assert.notEqual(current, videoUrl);
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), '');
 });
 
 test('an export that ends while a status read is moving the run on still moves it on', async () => {

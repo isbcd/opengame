@@ -203,7 +203,9 @@ On the cloud API with the game bridge enabled, set `APP_PRISM_ENV` to the game c
 
 ### Private game trailers
 
-Serve the returned `videoUrl` and `clips` with the owner's credentials. Configure the CDN to bypass caching for `/motion-api/games/*/trailer/*` and `/motion-api/games/*/play/trailer/*`, including their `/cloud-api` equivalents. Apply the bypass to all query strings and methods. Check that no later static-file or TTL rule overrides it. On rollout, purge old trailer and clip entries, including URLs with a `run` query. A cached response can bypass the API entirely.
+Use the returned `videoUrl` and `clips` with the owner's credentials. Preserve the `run` query on the video URL. A new recording invalidates the previous links, so refresh the trailer status for the current URLs.
+
+Configure the CDN to bypass caching for `/motion-api/games/*/trailer/*` and `/motion-api/games/*/play/trailer/*`, including their `/cloud-api` equivalents. Apply the bypass to all query strings and methods. Check that no later static-file or TTL rule overrides it. On rollout, purge old trailer and clip entries, including URLs with a `run` query. A cached response can bypass the API entirely.
 
 After deployment, play a newly recorded trailer as its owner. Repeat GET and HEAD against the identical URL at the same edge without credentials and verify HTTP 401. A different account must receive 403 or 404. Repeat with the old MP4 path and a clip. Only an authenticated owner should receive a redirect from a legacy MP4 URL to the private playback route.
 
