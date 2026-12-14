@@ -8,9 +8,10 @@
  *
  * Requires `lighthouse` and a Chromium executable (resolved via CHROME_PATH or Playwright).
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DESKTOP_THROTTLING_PROFILE,
   evaluateDesktopPerformance,
@@ -26,7 +27,9 @@ function parseArgs(argv) {
     config: defaultConfigPath,
     rounds: undefined,
     jsonOut: undefined,
+    summaryFile: undefined,
     only: undefined,
+    warnOnly: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -34,7 +37,9 @@ function parseArgs(argv) {
     else if (token === '--config' && argv[i + 1]) args.config = argv[++i];
     else if (token === '--rounds' && argv[i + 1]) args.rounds = Number.parseInt(argv[++i], 10);
     else if (token === '--json' && argv[i + 1]) args.jsonOut = argv[++i];
+    else if (token === '--summary-file' && argv[i + 1]) args.summaryFile = argv[++i];
     else if (token === '--only' && argv[i + 1]) args.only = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
+    else if (token === '--warn-only') args.warnOnly = true;
   }
   return args;
 }
@@ -49,6 +54,16 @@ async function resolveChromeExecutable() {
   }
 }
 
+async function loadOptionalTool(specifier) {
+  const externalDir = process.env.LIGHTHOUSE_MODULES_DIR?.trim();
+  if (externalDir) {
+    const externalRequire = createRequire(path.join(externalDir, 'package.json'));
+    const resolved = externalRequire.resolve(specifier);
+    return import(pathToFileURL(resolved).href);
+  }
+  return import(specifier);
+}
+
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   const config = JSON.parse(readFileSync(args.config, 'utf8'));
@@ -60,8 +75,8 @@ async function run() {
   let lighthouseModule;
   let chromeLauncherModule;
   try {
-    lighthouseModule = await import('lighthouse');
-    chromeLauncherModule = await import('chrome-launcher');
+    lighthouseModule = await loadOptionalTool('lighthouse');
+    chromeLauncherModule = await loadOptionalTool('chrome-launcher');
   } catch {
     console.error(
       'Missing optional dev tools `lighthouse` and `chrome-launcher`. Install them (or run in a CI job with them installed) to execute live Desktop Lighthouse audits.',
@@ -127,13 +142,32 @@ async function run() {
     defaultMinScore: config.defaultMinScore ?? 90,
   });
 
-  console.log('\n' + formatMarkdownSummary(report) + '\n');
+  const summaryMd = formatMarkdownSummary(report);
+  console.log('\n' + summaryMd + '\n');
+  if (args.summaryFile) {
+    const statusLabel = report.passed ? 'PASS' : (args.warnOnly ? 'WARN (non-blocking)' : 'FAIL');
+    appendFileSync(
+      args.summaryFile,
+      [
+        `## Desktop Lighthouse Audit (${origin}) — ${statusLabel}`,
+        '',
+        summaryMd,
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+  }
   if (args.jsonOut) {
     writeFileSync(args.jsonOut, JSON.stringify({ origin, generatedAt: new Date().toISOString(), report, samplesByPath }, null, 2));
   }
   if (!report.passed) {
-    console.error('Desktop performance gate failed:', [...report.missing, ...report.regressions].map(p => `${p.path} (${p.reasons.join(', ')})`).join('; '));
-    process.exit(1);
+    const detail = [...report.missing, ...report.regressions].map(p => `${p.path} (${p.reasons.join(', ')})`).join('; ');
+    if (args.warnOnly) {
+      console.warn('Desktop performance audit reported regressions (warn-only mode):', detail);
+    } else {
+      console.error('Desktop performance gate failed:', detail);
+      process.exit(1);
+    }
   }
 }
 
