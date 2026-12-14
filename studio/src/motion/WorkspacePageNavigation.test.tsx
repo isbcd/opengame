@@ -17,6 +17,7 @@ import { apiUrl } from '../../../shared/api-paths';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { observeStudioSavedAt } from '../utils/studioSaveState';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { resetBannerDismissal } from './campaignAttribution';
 import { CAMPAIGN_BANNER_HEIGHT_VAR, resetBlackFridayImpression } from './BlackFridayTopBanner';
@@ -36,6 +37,7 @@ vi.mock('./AssetsPage', () => ({
     onBackToSource?: () => void;
   }) => (
     <>
+      {studio?.setSceneTabsHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {studio?.dockSceneSwitcher}
       <input aria-label="Asset draft" defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'} />
       {onBackToSource && <button type="button" onClick={onBackToSource}>{backLabel ?? 'Back'}</button>}
@@ -472,7 +474,7 @@ it('keeps project rows in place while switching, updating selection and reloadin
 });
 
 it('restores a rejected project history entry without losing the later Forward destination', async () => {
-  await mount(); await openMcp(); await click('Motion Studio'); await click('Open Motion Editor');
+  await mount(); await openMcp(); await click('Motion Studio'); await click('Continue editing “First project”');
   await click('Second project');
   expect(container.querySelector('[data-project]')?.getAttribute('data-project')).toBe(second);
   editor.fail = true;
@@ -496,10 +498,11 @@ it('opens settings without starting the retained project and resolves it only on
   expect(page().explore).toBe(true);
   // Home trades the left sidebar for the top bar; its wordmark carries the brand.
   await waitForMount(() => container.querySelector('.om-home-topnav-brand'), 'home top bar');
-  expect(container.querySelector('.om-home-topnav-brand')?.getAttribute('aria-label')).toBe('OpenDesign');
+  expect(container.querySelector('.om-home-topnav-brand')?.getAttribute('aria-label')).toBe('OpenDesign (Beta)');
+  expect(container.querySelector('.om-home-topnav-brand .om-beta-badge')?.textContent).toBe('Beta');
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
   expect(container.querySelector('.om-app-rail, [data-project]')).toBeNull();
-  await click('Motion Studio'); await click('Open Motion Editor');
+  await click('Motion Studio'); await click('Continue editing “First project”');
   expect(container.querySelector('[data-project]')?.getAttribute('data-project')).toBe(first);
   expect(fetcher.mock.calls.some(([url]) => url.includes('/preview/open'))).toBe(true);
 });
@@ -604,7 +607,7 @@ it('switches studios and restores a scene through history while retaining the ed
   expect(container.querySelector('.motion-sidebar')).toBeNull();
   expect(container.querySelector('.motion-session-list [aria-current="page"]')).toBeNull();
   expect(container.querySelector<HTMLElement>('.motion-workspace-content')?.hidden).toBe(true);
-  await click('Open Motion Editor');
+  await click('Continue editing “First project”');
   expect(page().superAgent).toBe(false);
   expect(container.querySelector('[aria-label="Editor draft"]')).toBe(draft);
   expect(location.hash).toContain('t=12');
@@ -643,15 +646,45 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(button('Open project list')).toBeUndefined();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Direct an editable Motion film');
   expect(container.querySelectorAll('.om-sa-motion-deck button')).toHaveLength(6);
+  expect(container.querySelector('.om-sa-motion-landing-actions')?.textContent).toBe('Continue editing “First project”');
   // Unified top nav stays persistently visible alongside the docked workspace rail in studios.
   expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
   expect(container.querySelector('.om-home-topnav')).not.toBeNull();
-  await click('Open Motion Editor');
+  await click('Continue editing “First project”');
   expect(container.querySelector<HTMLElement>('.motion-workspace-content')?.hidden).toBe(false);
   expect(container.querySelector('#om-project-navigation')?.getAttribute('aria-hidden')).toBe('true');
   expect(container.querySelector('[aria-label="Editor draft"]')).toBe(draft);
   expect(draft.value).toBe('Keep this edit');
   expect(location.hash).toContain('t=12');
+});
+
+it('applies Motion scene and starter settings to the composer alongside their prompts', async () => {
+  await mount();
+  await click('Motion Studio');
+  const composerText = () => container.querySelector('[contenteditable="true"]')?.textContent;
+  const summary = () => container.querySelector('.om-sa-mode-param-label')?.textContent;
+
+  expect(summary()).toBe('16:9 · 15s · 30fps');
+  await click('Vertical short');
+  expect(composerText()).toContain('9:16 vertical short');
+  expect(summary()).toBe('9:16 · 15s · 30fps');
+
+  await click('Launch film');
+  await click('3D intro');
+  expect(summary()).toBe('9:16 · 8s · 30fps');
+  await click('9:16 · 8s · 30fps');
+  await click('16:9');
+  await click('16:9 · 8s · 30fps');
+
+  await click('Social promo');
+  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+  expect(summary()).toBe('9:16 · 12s · 30fps');
+  await click('9:16 · 12s · 30fps');
+  expect(button('9:16').getAttribute('aria-pressed')).toBe('true');
+  expect(button('12s').getAttribute('aria-pressed')).toBe('true');
+  await click('20s');
+  expect(summary()).toBe('9:16 · 20s · 30fps');
+  expect(composerText()).toContain('12-second high-energy vertical promo reel');
 });
 
 it('tracks active and expanded state on the sidebar All projects action while the dialog is open', async () => {
@@ -738,7 +771,7 @@ it('restores the narrow Motion Studio landing and opens the editor from its bann
   expect(container.querySelector('[aria-label="Editor draft"]')).toBeNull();
   expect(button('Open project list')).toBeUndefined();
   expect(document.querySelector('.motion-sidebar-drawer')).toBeNull();
-  await click('Open Motion Editor');
+  await click('Continue editing “First project”');
   expect(page().motion).toBe(false);
   expect(container.querySelector('[aria-label="Editor draft"]')).not.toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -1214,15 +1247,15 @@ it('opens the Gemini 4 hub from its home model card and returns with browser Bac
   expect(page().explore).toBe(true);
 });
 
-it('opens the first project from the Motion Studio banner even if another project is open', async () => {
+it('resumes the current project from Motion Studio when edit timestamps are missing', async () => {
   history.replaceState(null, '', firstUrl.replaceAll(first, second));
   await mount();
   expect(container.querySelector('[aria-label="Editor draft"]')?.getAttribute('data-project')).toBe(second);
   await click('Motion Studio');
-  await click('Open Motion Editor');
+  await click('Continue editing “Second project”');
   expect(page()).toMatchObject({ explore: false, motion: false, templates: false });
-  expect(container.querySelector('[aria-label="Editor draft"]')?.getAttribute('data-project')).toBe(first);
-  expect(container.querySelector('.motion-session-list [aria-current="page"]')?.getAttribute('aria-label')).toBe('First project');
+  expect(container.querySelector('[aria-label="Editor draft"]')?.getAttribute('data-project')).toBe(second);
+  expect(container.querySelector('.motion-session-list [aria-current="page"]')?.getAttribute('aria-label')).toBe('Second project');
 });
 
 it('resumes the open project from Explore with browser Back without remounting its editor', async () => {
@@ -1244,23 +1277,62 @@ it('resumes the open project from Explore with browser Back without remounting i
 });
 
 it.each([
-  ['opens the first project on a fresh visit', first],
-  ['still opens the first project when another was opened last', second],
-])('%s from the Motion Studio banner reached from home', async (_name, activeId) => {
-  // The Motion Studio banner reached from home always opens the first project, whatever was active.
-  history.replaceState(null, '', '/?page=explore');
+  { name: 'sample only', projects: [{ id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video' }], label: 'Edit sample', target: 'project' },
+  { name: 'recent personal project before the sample', projects: [
+    { id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video', openedAt: 300 },
+    { id: first, title: 'First project', openedAt: 100 },
+    { id: second, title: 'Second project', openedAt: 200 },
+  ], label: 'Continue editing “Second project”', target: second },
+  { name: 'user-renamed sample', projects: [{ id: 'project', title: 'My film', titleKey: null }], label: 'Continue editing “My film”', target: 'project' },
+])('uses the same Motion editor label and destination for $name', async ({ projects, label, target }) => {
+  history.replaceState(null, '', '/agent?mode=motion');
+  const sessions = projects.map(({ id, title }) => ({
+    id, artifacts: [{ id, projectId: id, kind: 'motion-project', title }],
+  }));
+  const fallback = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path.endsWith('/projects') && !init?.method) return Promise.resolve(Response.json({ projects, sessions, activeId: projects[0].id }));
+    if (path.includes('/sessions/')) return Promise.resolve(Response.json(sessions.find(session => path.endsWith(session.id))));
+    return fallback(input, init);
+  });
+  await mount();
+  await click(label);
+  expect(editorProjectIdFromPath(location.pathname)).toBe(target);
+  expect(container.querySelector('[aria-label="Editor draft"]')?.getAttribute('data-project')).toBe(target);
+});
+
+it('omits the Motion editor action without an available project', async () => {
+  history.replaceState(null, '', '/agent?mode=motion');
   const fallback = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((input: string, init?: RequestInit) =>
     new URL(input, location.origin).pathname.endsWith('/projects') && !init?.method
-      ? Promise.resolve(Response.json({ ...catalog, activeId }))
+      ? Promise.resolve(Response.json({ projects: [], activeId: null }))
       : fallback(input, init));
   await mount();
-  await waitForMount(() => button('Motion Studio'), 'Motion Studio');
-  await click('Motion Studio');
-  await click('Open Motion Editor');
-  expect(page()).toMatchObject({ explore: false, motion: false, templates: false });
-  expect(container.querySelector('[aria-label="Editor draft"]')?.getAttribute('data-project')).toBe(first);
-  expect(container.querySelector('.motion-session-list [aria-current="page"]')?.getAttribute('aria-label')).toBe('First project');
+  expect(container.querySelector('.om-sa-motion-deck')).not.toBeNull();
+  expect(container.querySelector('.om-sa-motion-landing-actions')).toBeNull();
+});
+
+it('resumes a confirmed Motion edit ahead of a more recently opened project', async () => {
+  const edited = '33333333-3333-3333-3333-333333333333';
+  const fallback = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input: string, init?: RequestInit) =>
+    new URL(input, location.origin).pathname.endsWith('/projects') && !init?.method
+      ? Promise.resolve(Response.json({ ...catalog, projects: [
+          { id: first, title: 'First project', openedAt: 300 },
+          { id: edited, title: 'Edited film', openedAt: 100 },
+        ] }))
+      : fallback(input, init));
+  history.replaceState(null, '', '/agent?mode=motion');
+  await mount();
+  expect(button('Continue editing “First project”')).toBeTruthy();
+  await act(async () => {
+    observeStudioSavedAt(edited, 200);
+    observeStudioSavedAt(first, 150);
+  });
+  await click('Continue editing “Edited film”');
+  expect(editorProjectIdFromPath(location.pathname)).toBe(edited);
 });
 
 it('opens each home example and the image creation entry', async () => {
@@ -1594,16 +1666,17 @@ it('lists primary destinations in the persistent top bar and keeps personal work
     expect(container.querySelectorAll('.om-dock-scene-tab > svg')).toHaveLength(5);
   }
 
-  // Video tabs open Multi-shot directly.
+  // All three video scenes keep their text-only tabs in the parameter panel.
   await click('Video');
-  await click('Multi-shot');
-  expect(page().studio).toMatchObject({ studio: { id: 'cinema' }, scene: { id: 'video-multi-shot' }, landing: true });
-  const videoHeader = container.querySelector('.om-studio-bar')!;
-  expect(videoHeader.getAttribute('data-video-bar')).toBe('true');
-  expect(videoHeader.querySelector('h1.sr-only')?.textContent).toBe('Multi-shot');
-  expect(videoHeader.querySelector('.om-studio-heading-icon')).toBeNull();
-  expect(videoHeader.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Multi-shot');
-  expect(videoHeader.querySelectorAll('.om-video-scene-tab > svg')).toHaveLength(4);
+  for (const [label, scene] of [['Camera control', 'video-camera-control'], ['Multi-shot', 'video-multi-shot'], ['Create video', 'text-to-video']]) {
+    await click(label);
+    expect(page().studio).toMatchObject({ studio: { id: 'cinema' }, scene: { id: scene }, landing: true });
+    const modes = container.querySelector('.om-video-panel-modes nav')!;
+    expect(modes.querySelector('[aria-current="page"]')?.textContent).toBe(label);
+    expect(modes.querySelectorAll('button')).toHaveLength(3);
+    expect(modes.querySelector('svg')).toBeNull();
+    expect(container.querySelector('.om-studio-bar h1.sr-only')?.textContent).toBe(label);
+  }
 });
 
 it('localizes every top navigation destination and workspace rail label in Chinese', async () => {
@@ -1615,7 +1688,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库']);
+  expect(railDestinations).toEqual(['资产库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
@@ -2422,7 +2495,25 @@ it('reopens the desktop sidebar to reach pricing from a collapsed Agent conversa
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
 });
 
-it('opens workspace search separately from Game Studio attachment actions', async () => {
+it('opens Game Studio workspace search beside the attachment actions with the keyboard', async () => {
+  history.replaceState(null, '', '/studios/game');
+  await mount();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.click());
+  const list = document.querySelector<HTMLElement>('.om-sa-mention-list')!;
+  const press = async (target: HTMLElement, key: string) => {
+    await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+  };
+  await press(list, 'ArrowUp');
+  await press(list, 'ArrowRight');
+  expect(list.querySelectorAll('[role="option"]')).toHaveLength(3);
+  const input = document.querySelector<HTMLInputElement>('.om-sa-mention-menu[data-flyout] input')!;
+  expect(input).not.toBeNull();
+  await press(input, 'Escape');
+  expect(document.querySelector('.om-sa-mention-menu[data-flyout]')).toBeNull();
+  expect(document.activeElement).toBe(list);
+});
+
+it('opens workspace search in place when neither side of the Game Studio menu fits', async () => {
   history.replaceState(null, '', '/studios/game');
   await mount();
   const composer = container.querySelector('.om-sa-stream[data-mode="game"] .om-sa-composer')!;
@@ -2433,6 +2524,7 @@ it('opens workspace search separately from Game Studio attachment actions', asyn
   await act(async () => plus.click());
   expect(optionLabels()).toEqual(['Upload files…', 'Attach folder…', 'Select from workspace']);
   expect(menu()!.querySelector('input')).toBeNull();
+  vi.spyOn(menu()!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, window.innerWidth - 20, 120));
   await act(async () => menu()!.querySelectorAll<HTMLButtonElement>('[role="option"]')[2]!.click());
   expect(menu()!.querySelector('input[aria-label="Search context to mention"]')).not.toBeNull();
   expect(menu()!.querySelector('[data-entry-type="command"]')).toBeNull();
@@ -2502,17 +2594,20 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
-const creationBreadcrumb = () => container.querySelector<HTMLElement>('.om-sa-mode-breadcrumb');
-const returnToCreationHome = async () => {
-  const parent = creationBreadcrumb()?.querySelector('button');
-  expect(parent?.textContent).toBe('New task');
-  await act(async () => parent!.click());
+const creationBreadcrumb = () => container.querySelector('.om-sa-mode-hero .om-breadcrumb');
+const creationExit = () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero button[aria-label="Back to home"]');
+const selectedDesignModule = () => container.querySelector('.om-sa-design-deck-card[aria-pressed="true"]')?.textContent?.trim();
+
+const openNewTaskFromSidebar = async () => {
+  expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
 };
 
-it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New task after feature-menu navigation from %s without changing browser Back', async source => {
+it.each(['/motion', '/explore?medium=video', '/assets'])('preserves browser Back to %s after opening a creation mode and then New task', async source => {
   history.replaceState(null, '', source);
   await mount();
   const sourceIndex = workspaceHistoryIndex()!;
@@ -2521,16 +2616,20 @@ it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New
   await act(async () => writeWorkspaceHistory('/agent?mode=image', false, {
     page: null, settings: null, selectedAgentMode: 'image',
   }));
-  await waitForMount(() => creationBreadcrumb(), 'creation breadcrumb');
+  await waitForMount(selectedDesignModule, 'selected design module');
   expect(location.pathname + location.search).toBe('/agent?mode=image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   const modeIndex = workspaceHistoryIndex();
   expect(modeIndex).toBe(sourceIndex + 1);
 
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(modeIndex);
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(modeIndex + 1);
+  await traverse(-1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(-1);
   expect(location.pathname + location.search).toBe(source);
+  await traverse(1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(1);
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
@@ -2542,22 +2641,55 @@ it('returns home from a local audio mode without adding a history entry', async 
   const index = workspaceHistoryIndex();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Create audio');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Create audio');
+  expect(container.querySelector('.om-sa-stream[data-mode="audio"]')).not.toBeNull();
   expect(location.pathname + location.search).toBe('/agent');
-  await returnToCreationHome();
+  await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it('returns from a refreshed Motion landing through the sidebar without a breadcrumb', async () => {
+  history.replaceState(null, '', '/agent?mode=motion');
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  await mount();
+  expect(creationBreadcrumb()).toBeNull();
+  await mount(1);
+  expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
+  await click('Open sidebar');
+  await click('New task');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+});
+
+it('keeps the update check running without showing the notice on creation landings', async () => {
+  const baseFetcher = fetcher.getMockImplementation()!;
+  const statusUrl = '/motion-api/update/status?automatic=1';
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => input === statusUrl
+    ? Response.json({ restartRequired: true, currentCommit: 'abc1234' })
+    : baseFetcher(input, init));
+  history.replaceState(null, '', '/agent?mode=motion');
+  await mount();
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('New task');
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('Game Studio');
+  expect(location.pathname).toBe('/studios/game');
+  expect(container.querySelector('.om-header-update-notice')).toBeNull();
+  await click('Library');
+  expect(container.querySelector('.om-header-update-notice')?.textContent).toContain('Restart to apply');
+  expect(fetcher.mock.calls.filter(([input]) => input === statusUrl)).toHaveLength(1);
 });
 
 it.each([
   ['image', 'Image design'],
-  ['motion', 'Motion Video'],
-  ['audio', 'Create audio'],
-  ['media', 'Cinema Video'],
+  ['motion', null],
+  ['audio', null],
+  ['media', null],
   ['deck', 'Slide deck'],
   ['website', 'Prototype'],
-  ['coding', 'Coding'],
-  ['research', 'Research'],
-  ['visualization', 'Visualization'],
+  ['coding', null],
+  ['research', null],
+  ['visualization', null],
   ['document', 'Document'],
   ['design&scene=prototype', 'Prototype'],
   ['design&scene=mobile-app', 'Mobile App'],
@@ -2565,16 +2697,17 @@ it.each([
   ['design&scene=live-artifact', 'Live artifact'],
   ['design&scene=poster', 'Poster'],
   ['design&scene=webgl', 'WebGL'],
-])('returns home from a direct and refreshed %s deep link with the sidebar collapsed', async (mode, label) => {
+])('omits the hero exit and breadcrumb on a direct and refreshed %s deep link with the sidebar collapsed', async (mode, designModule) => {
   history.replaceState(null, '', `/agent?mode=${mode}`);
   localStorage.setItem('openmotion.app-sidebar.open', '0');
-  await mount();
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  await mount(1);
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  for (const revision of [0, 1]) {
+    await mount(revision);
+    expect(creationBreadcrumb()).toBeNull();
+    expect(creationExit()).toBeNull();
+    expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe(designModule ? 'design' : mode);
+    if (designModule) expect(selectedDesignModule()).toBe(designModule);
+  }
+  await openNewTaskFromSidebar();
 });
 
 it('returns home from Image design selected inside New task and reflects module changes', async () => {
@@ -2582,28 +2715,33 @@ it('returns home from Image design selected inside New task and reflects module 
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Generate image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Slide deck');
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  expect(selectedDesignModule()).toBe('Slide deck');
+  const index = workspaceHistoryIndex()!;
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(index + 1);
+  // Picking a module changes local controls. Back restores the route opened from New task.
+  await traverse(-1);
+  expect(selectedDesignModule()).toBe('Image design');
 });
 
-it('names the video mode selected by the creation home and returns without adding a history entry', async () => {
+it('opens AI Video from the creation home and returns without adding a history entry', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   const index = workspaceHistoryIndex();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Make a video'))!.click());
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Cinema Video');
+  expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
+  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
   expect(location.pathname + location.search).toBe('/agent');
-  await returnToCreationHome();
+  await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
-it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
+it.each(['New task', 'Clear mode'])('handles the unsent draft and attachment when leaving a mode via %s', async action => {
   history.replaceState(null, '', '/agent?mode=audio');
   const baseFetcher = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
@@ -2629,17 +2767,20 @@ it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and
   expect(editor().textContent).toContain('notes.txt');
   const attachedDraft = editor().textContent;
   const index = workspaceHistoryIndex();
-  if (action === 'breadcrumb') {
-    await returnToCreationHome();
+  if (action === 'New task') {
+    await openNewTaskFromSidebar();
+    expect(editor().textContent).toBe('');
+    expect(editor().querySelector('.om-sa-inline-mention')).toBeNull();
+    return;
   } else {
     await click('Clear mode');
     expect(location.pathname + location.search).toBe('/agent');
     expect(container.querySelector('.om-sa-home')).not.toBeNull();
+    expect(workspaceHistoryIndex()).toBe(index);
+    await waitForMount(() => document.activeElement === editor(), 'composer focus');
   }
-  expect(workspaceHistoryIndex()).toBe(index);
   expect(editor().textContent).toBe(attachedDraft);
   expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
-  await waitForMount(() => document.activeElement === editor(), 'composer focus');
 });
 
 it('does not put a creation breadcrumb on the Game Studio landing', async () => {
@@ -2647,6 +2788,7 @@ it('does not put a creation breadcrumb on the Game Studio landing', async () => 
   await mount();
   expect(container.querySelector('.om-sa-stream[data-mode="game"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
 });
 
 it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {
@@ -2822,4 +2964,21 @@ it('opens the localized NB3 hub from Explore and exposes Nano Banana 3 and Happy
   const happyLink = topNav.querySelector<HTMLAnchorElement>('a[data-external-product="happywan"]')!;
   expect(nanoLink.getAttribute('href')).toBe('https://banana3.live/');
   expect(happyLink.getAttribute('href')).toBe('https://happywan4.live/');
+});
+
+it('merges Image to video into Create video in the Video Studio top bar while preserving /create/image-to-video deep links', async () => {
+  history.replaceState(null, '', '/create/image-to-video');
+  await mount();
+  await waitForMount(() => container.querySelector('.om-studio-bar[data-video-bar="true"]'), 'Video studio bar');
+  const bar = container.querySelector('.om-studio-bar[data-video-bar="true"]')!;
+  const tabs = [...bar.querySelectorAll<HTMLButtonElement>('nav[aria-label="Scenes"] button')];
+  expect(tabs.map(button => button.textContent?.trim())).toEqual(['Create video', 'Camera control', 'Multi-shot']);
+  expect(tabs[0].getAttribute('aria-current')).toBe('page');
+  await act(async () => tabs[0].click());
+  expect(location.pathname).toBe('/create/image-to-video');
+  await act(async () => tabs[2].click());
+  expect(location.pathname).toBe('/create/video-multi-shot');
+  const nextTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-panel-modes nav[aria-label="Scenes"] button')];
+  await act(async () => nextTabs[0].click());
+  expect(location.pathname).toBe('/create/text-to-video');
 });

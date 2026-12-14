@@ -557,8 +557,10 @@ export type SuperAgentPlanEntry = {
 };
 
 export type SuperAgentUsage = {
+  /** Inclusive of both cache reads and writes when reported. */
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
   reasoningOutputTokens?: number;
   thoughtTokens?: number;
@@ -1064,6 +1066,12 @@ export type SuperAgentChat = {
   queuedMessages?: SuperAgentQueuedMessage[];
   turnActivity?: SuperAgentTurnActivity;
   lastTurnDurationMs?: number;
+  /** Last turn's provider API time, or measured request time excluding tools and approvals. */
+  modelDurationMs?: number;
+  /** Queued message creation to turn start, only for dequeued messages. */
+  queueDurationMs?: number;
+  /** Turn start through gateway prompt assembly, before runtime dispatch. */
+  prepareDurationMs?: number;
   lastTurnUsage?: SuperAgentUsage;
   /** Cumulative token usage across the active Agent thread, used to compute per-turn deltas. */
   threadUsage?: SuperAgentUsage;

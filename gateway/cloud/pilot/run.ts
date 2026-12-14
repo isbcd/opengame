@@ -291,8 +291,11 @@ function failedTurn(error: string, code?: string | null): PilotTurnFailure {
       return { state: 'failed', error, terminalCode: 'INTERRUPTED' };
     case 'network':
       return { state: 'failed', error, terminalCode: 'NETWORK_ERROR' };
+    case 'insufficient_balance':
     case 'quota_exceeded':
-      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'top_up' } };
+      return { state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } };
+    case 'rate_limited':
+      return { state: 'failed', error: PILOT_MESSAGES.rateLimited };
     case 'model_not_entitled':
       return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } };
     default:
@@ -363,6 +366,7 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
       return PILOT_MESSAGES.authFailed;
+    case 'insufficient_balance':
     case 'quota_exceeded':
       return PILOT_MESSAGES.quotaExceeded;
     case 'turn_limit':

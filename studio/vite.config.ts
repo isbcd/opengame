@@ -202,7 +202,6 @@ export default defineConfig({
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },
   resolve: { alias: [
-    { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
     { find: /^@openmotion\/observability\/(.+)$/, replacement: local('../packages/observability/$1.ts') },
     { find: '@openmotion/observability', replacement: local('../packages/observability/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },

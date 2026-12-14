@@ -424,6 +424,7 @@ export const omEvents = {
     turn_index: 'integer', is_resume: 'boolean', resumed_from_stale: 'boolean',
     input_tokens: { min: 0, max: 10_000_000_000, integer: true },
     cached_input_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    cache_write_input_tokens: { min: 0, max: 10_000_000_000, integer: true },
     output_tokens: { min: 0, max: 10_000_000_000, integer: true },
     reasoning_output_tokens: { min: 0, max: 10_000_000_000, integer: true },
     context_compacted_count: 'integer',

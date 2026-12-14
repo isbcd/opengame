@@ -34,6 +34,7 @@ import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } fro
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
+import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
@@ -1226,7 +1227,7 @@ export function AppSidebar({
               variant="plain"
               type="button"
               className="om-nav-item om-app-brand"
-              aria-label={brand.editorName}
+              aria-label={`${brand.editorName} (Beta)`}
               onClick={() => {
                 trackV2ElementClicked({
                   page: routeCtx.page,
@@ -1239,6 +1240,7 @@ export function AppSidebar({
               }}
             >
               <BrandLogo variant="editor" compact />
+              <BetaBadge />
             </Button>
           </Tooltip>
           <div className="om-app-sidebar-head-actions">
@@ -1929,10 +1931,11 @@ export function AppCollapsedTopBar({
             variant="plain"
             type="button"
             className="om-nav-item om-app-brand"
-            aria-label={brand.editorName}
+            aria-label={`${brand.editorName} (Beta)`}
             onClick={() => onOpenPage('explore')}
           >
             <BrandLogo variant="editor" compact />
+            <BetaBadge />
           </Button>
         ) : null)}
       </div>

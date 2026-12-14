@@ -103,6 +103,7 @@ import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
 import { AgentModelPicker } from './AgentModelPicker';
+import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
 import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
@@ -153,6 +154,7 @@ import {
   buildModeContextTags,
   buildModeHiddenDirective,
   DEFAULT_MODE_COMPOSER_OPTIONS,
+  designReferenceUrl,
   designScenarioOptionsPatch,
   formatModePromptPrefix,
   getModeComposerPlaceholder,
@@ -563,7 +565,6 @@ export function ConversationStream({
   onOpenInMotionStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onOpenInAssets,
   onOpenInBrandKit,
   onOpenAgentSettings,
@@ -698,9 +699,8 @@ export function ConversationStream({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -1094,6 +1094,7 @@ export function ConversationStream({
     else focusEditor();
   }, [focusEditor]);
   const composerShellRef = useRef<HTMLDivElement>(null);
+  const attachmentTriggerRef = useRef<HTMLButtonElement>(null);
   const getGameRemixPrompt = useCallback((game: GameCard) => (
     t('Make a game based on {title}.', { title: localizedGameTitle(game, locale) })
   ), [locale, t]);
@@ -1338,6 +1339,7 @@ export function ConversationStream({
       requestAnimationFrame(focusModeComposer);
       return;
     }
+    if (starter.motionOptions) updateModeOptions(starter.motionOptions);
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
@@ -1406,14 +1408,15 @@ export function ConversationStream({
   const showHostHandoff = !cloud && Boolean(hostAppLabel(launchHostAgent))
     && (activeMode ? activeMode.id === 'game' : !chat?.messages.length || chat.intent === 'game')
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
-  const hasDraft = Boolean(text.trim()) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
+  const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
+  const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = cloudGuest && !editingQueuedId;
   const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id]);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   async function startSignInToSend() {
@@ -1455,7 +1458,7 @@ export function ConversationStream({
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate);
+    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
@@ -2553,7 +2556,7 @@ export function ConversationStream({
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
       const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
-        || annotationSummary || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
+        || annotationSummary || cloneUrl || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
         || snap.mentions.map(item => `@${item.title}`).join(' ');
       const bodySegments = outgoingSegments && communityRemix
         ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${communityRemix}` }]
@@ -3021,6 +3024,8 @@ export function ConversationStream({
   const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !pendingSubmission && !isExternalHandoffReady;
   const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady;
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
+  const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
+  const compactAgentPicker = integratedComposer || isGameStudioRoute;
   // Inside a Game Studio conversation the composer stays plain (attach, agent, send): the game's options
   // were picked on the landing page and still travel with each message.
   const gameConversation = activeMode?.id === 'game' && !gameHeroOnScreen;
@@ -3049,7 +3054,7 @@ export function ConversationStream({
         onOpenModelSettings={openTopBarModelSettings}
       />
   ) : null;
-  const designHeaderBar = designIntegratedComposer ? (
+  const designHeaderBar = designIntegratedComposer && !hasModeLanding ? (
     <ModeComposerTopBar
       active={active}
       modeId="design"
@@ -3062,6 +3067,42 @@ export function ConversationStream({
       onOpenModelSettings={openTopBarModelSettings}
     />
   ) : null;
+  const randomInspiration = !chat && promptStarters.length > 0 && (
+    <Button
+      type="button"
+      variant="plain"
+      className="om-sa-inspire-btn"
+      disabled={loading || sending || scaffoldingGame || hasPendingApproval}
+      onClick={handlePickRandomStarter}
+    >
+      <RemixIcon name="sparkling-line" size={14} />
+      <span>{t('Random inspiration')}</span>
+    </Button>
+  );
+  const agentModelPicker = (
+    <AgentModelPicker
+      open={modelMenuOpen}
+      onOpenChange={setModelMenuOpen}
+      disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
+      selection={selection}
+      compact={compactAgentPicker}
+      activeAgent={activeAgent}
+      activeRuntime={activeRuntime}
+      runtimes={runtimes}
+      runtimeOnline={runtimeOnline}
+      runtimesLoading={runtimesLoading}
+      onRefreshRuntimes={onRefreshRuntimes}
+      engineChoices={engineChoices}
+      noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
+      browsingEngine={browsingEngine}
+      inspectingEngine={inspectingEngine}
+      onBrowseEngine={setBrowsingEngine}
+      onChangeSelection={onChangeSelection}
+      onOpenRuntimeSettings={onOpenRuntimeSettings}
+      onOpenAgentSettings={onOpenAgentSettings}
+      mediaToolsExpected={!codingConversation}
+    />
+  );
   const designFooterControls = designIntegratedComposer ? (
     <ModeComposerTopBar
       active={active}
@@ -3398,6 +3439,7 @@ export function ConversationStream({
                     onComposerFocusCapture={handleComposerFocusCapture}
                     preview={text.trim() || getModeComposerPlaceholder(activeMode, modeOptions, t)}
                     action={sendAction} />}
+              designInspiration={designIntegratedComposer ? randomInspiration : null}
               onApplyTemplate={handleApplyTemplate}
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
@@ -3423,8 +3465,6 @@ export function ConversationStream({
               onOpenGameStudio={onOpenGameStudio}
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
-              onStartMotionScenario={onStartMotionScenario}
-              onClose={exitActiveMode}
             />
           ) : (
             <CreationHome
@@ -3738,7 +3778,7 @@ export function ConversationStream({
           </div>
         )}
 
-        {activeMode?.id !== 'game' && !designIntegratedComposer && !motionIntegratedComposer && modeTopBar}
+        {!integratedComposer && modeTopBar}
 
         <div
           ref={composerShellRef}
@@ -3976,7 +4016,7 @@ export function ConversationStream({
             ref={mentionMenuRef}
             open={mentionMenuOpen && !hasPendingApproval}
             source={mentionMenuSource}
-            anchorRef={composerShellRef}
+            anchorRef={mentionMenuSource === 'design-attachments' ? attachmentTriggerRef : composerShellRef}
             query={mentionQuery}
             category={mentionCategory}
             currentChatId={chat?.id}
@@ -4115,6 +4155,7 @@ export function ConversationStream({
               <IconButton
                 variant="plain"
                 className="om-sa-composer-icon-btn"
+                ref={attachmentTriggerRef}
                 data-mention-trigger="plus"
                 data-active={mentionMenuOpen || undefined}
                 aria-label={t('Attach workspace resources')}
@@ -4124,7 +4165,9 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
-                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : 'plus');
+                    setMentionMenuSource(motionIntegratedComposer ? 'motion-attachments'
+                      : isGameStudioRoute ? 'attachments'
+                      : designIntegratedComposer ? 'design-attachments' : 'plus');
                     setMentionQuery('');
                     setMentionCategory('all');
                     setMentionMenuOpen(true);
@@ -4133,20 +4176,10 @@ export function ConversationStream({
                 icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={18} />}
               />
 
-              {!chat && promptStarters.length > 0 && (
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-sa-inspire-btn"
-                  disabled={loading || sending || scaffoldingGame || hasPendingApproval}
-                  onClick={handlePickRandomStarter}
-                >
-                  <RemixIcon name="sparkling-line" size={14} />
-                  <span>{t('Random inspiration')}</span>
-                </Button>
-              )}
+              {!integratedComposer && randomInspiration}
 
-              {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
+              {active && activeMode && !isGameStudioRoute && !gameConversation
+                && activeMode.id !== 'game' && activeMode.id !== 'design' && activeMode.id !== 'motion' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
                   <Select
                     appearance="boxed"
@@ -4183,59 +4216,12 @@ export function ConversationStream({
                 />
               )}
 
-              {!(designIntegratedComposer && modeOptions.designFormat === 'image') && (
-                <AgentModelPicker
-                  open={modelMenuOpen}
-                  onOpenChange={setModelMenuOpen}
-                  disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                  selection={selection}
-                  activeAgent={activeAgent}
-                  activeRuntime={activeRuntime}
-                  runtimes={runtimes}
-                  runtimeOnline={runtimeOnline}
-                  runtimesLoading={runtimesLoading}
-                  onRefreshRuntimes={onRefreshRuntimes}
-                  engineChoices={engineChoices}
-                  noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                  browsingEngine={browsingEngine}
-                  inspectingEngine={inspectingEngine}
-                  onBrowseEngine={setBrowsingEngine}
-                  onChangeSelection={onChangeSelection}
-                  onOpenRuntimeSettings={onOpenRuntimeSettings}
-                  onOpenAgentSettings={onOpenAgentSettings}
-                  mediaToolsExpected={!codingConversation}
-                />
-              )}
-
+              {!compactAgentPicker && agentModelPicker}
               {designFooterControls}
             </div>
 
-            <div className="om-sa-composer-send">
-              {designIntegratedComposer && modeOptions.designFormat === 'image' && (
-                <span className="om-sa-design-agent-compact">
-                  <AgentModelPicker
-                    open={modelMenuOpen}
-                    onOpenChange={setModelMenuOpen}
-                    disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                    selection={selection}
-                    activeAgent={activeAgent}
-                    activeRuntime={activeRuntime}
-                    runtimes={runtimes}
-                    runtimeOnline={runtimeOnline}
-                    runtimesLoading={runtimesLoading}
-                    onRefreshRuntimes={onRefreshRuntimes}
-                    engineChoices={engineChoices}
-                    noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                    browsingEngine={browsingEngine}
-                    inspectingEngine={inspectingEngine}
-                    onBrowseEngine={setBrowsingEngine}
-                    onChangeSelection={onChangeSelection}
-                    onOpenRuntimeSettings={onOpenRuntimeSettings}
-                    onOpenAgentSettings={onOpenAgentSettings}
-                    mediaToolsExpected={!codingConversation}
-                  />
-                </span>
-              )}
+            <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
+              {compactAgentPicker && agentModelPicker}
               <Popover
                 open={approvalMenuOpen}
                 onOpenChange={setApprovalMenuOpen}
@@ -4338,36 +4324,36 @@ export function ConversationStream({
             {promptStarters.slice(0, 4).map((starter, index) => {
               const isStarterActive = selectedStarterId === starter.id
                 && (isHomeComposer || exampleDraftRef.current?.text === starter.prompt || text.trim() === starter.prompt.trim());
+              const starterRunReady = signInToSend ? !startingSignIn : canSubmit;
+              const triggerStarterRun = (event: React.MouseEvent | React.KeyboardEvent) => {
+                if (!isStarterActive || !starterRunReady) return;
+                event.stopPropagation();
+                event.preventDefault();
+                void (signInToSend ? startSignInToSend() : handleSubmit());
+              };
               return (
-                <Button
+                <PromptStarterCard
                   key={starter.id}
-                  type="button"
-                  variant="plain"
-                  className="om-sa-prompt-starter-card"
-                  title={isStarterActive ? t('Click again to start now') : starter.hint}
+                  coverUrl={starter.coverUrl}
+                  title={starter.hint}
                   aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
                   data-active={isStarterActive ? 'true' : undefined}
-                  onClick={() => {
-                    if (isStarterActive) {
-                      void (signInToSend ? startSignInToSend() : handleSubmit());
-                      return;
-                    }
-                    applyStarterPrompt(starter, index + 1);
-                  }}
+                  onClick={() => applyStarterPrompt(starter, index + 1)}
                 >
-                  <img
-                    className="om-sa-prompt-starter-thumb"
-                    src={starter.coverUrl}
-                    alt=""
-                    width={28}
-                    height={28}
-                    decoding="async"
-                  />
                   <span className="om-sa-prompt-starter-title">{starter.label}</span>
                   <span
                     className="om-sa-prompt-starter-go"
-                    data-ready={isStarterActive ? 'true' : undefined}
-                    aria-hidden="true"
+                    data-ready={isStarterActive && starterRunReady ? 'true' : undefined}
+                    data-disabled={isStarterActive && !starterRunReady ? 'true' : undefined}
+                    role={isStarterActive && starterRunReady ? 'button' : undefined}
+                    tabIndex={isStarterActive && starterRunReady ? 0 : undefined}
+                    aria-label={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                    aria-hidden={!isStarterActive || !starterRunReady ? true : undefined}
+                    title={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                    onClick={triggerStarterRun}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') triggerStarterRun(event);
+                    }}
                   >
                     {isStarterActive && <span>{t('Run')}</span>}
                     <RemixIcon name="arrow-up-line" size={13} />
@@ -4377,9 +4363,10 @@ export function ConversationStream({
                       <img src={guideHandUrl} alt="" />
                     </span>
                   )}
-                </Button>
+                </PromptStarterCard>
               );
             })}
+            {integratedComposer && randomInspiration}
           </div>
         )}
       </div>, composerHost)}
