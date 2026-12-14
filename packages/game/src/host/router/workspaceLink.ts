@@ -1,7 +1,7 @@
 import { isInAppPath } from "@opendesignai/contracts";
 import { isSpaRoutePath } from "../../../../../shared/spa-routes.ts";
 import { getGameHost } from "../binding.ts";
-import { navigateShell } from "./routes.ts";
+import { gameRoutePath, navigateShell } from "./routes.ts";
 
 const trackingId = /^[0-9a-f-]{36}$/i;
 
@@ -11,7 +11,11 @@ export function resolveWorkspaceLink(href: string, currentHref: string): URL | n
   const target = new URL(href, current);
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || target.origin !== current.origin) return null;
   const { basePath } = getGameHost();
-  if (target.pathname !== basePath && !target.pathname.startsWith(basePath + "/") && !isSpaRoutePath(target.pathname)) return null;
+  if (target.pathname === basePath || target.pathname.startsWith(basePath + "/")) {
+    const path = gameRoutePath((target.pathname.slice(basePath.length) || "/") + target.search + target.hash, basePath);
+    // Reuse the Studio extension filter even under a custom shell basename.
+    if (path === null || !isSpaRoutePath("/game" + path)) return null;
+  } else if (!isSpaRoutePath(target.pathname)) return null;
   for (const key of ["embed", "sidebar", "conversation", "hostChrome"]) {
     const value = current.searchParams.get(key);
     if (value === null) target.searchParams.delete(key);
@@ -33,7 +37,7 @@ export async function openWorkspaceLink(target: URL) {
   if (next.pathname === basePath || next.pathname.startsWith(basePath + "/")) {
     return route.go((next.pathname.slice(basePath.length) || "/") + suffix);
   }
-  if (next.pathname === "/game" || next.pathname === "/game/app") {
+  if (/^\/game(?:\/app)?\/?$/.test(next.pathname)) {
     return route.go("/" + suffix);
   }
   return navigateShell(host, next.pathname + suffix);

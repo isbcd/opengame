@@ -1,3 +1,4 @@
+import { gameRoutePath } from "../router/routes.ts";
 import { getGameHost } from "../binding.ts";
 
 export function getGameRoot(): ParentNode {
@@ -28,7 +29,10 @@ export function replaceGameUrl(url: string | URL): void {
     throw new Error("Game URL is outside the mounted route");
   }
   const path = next.pathname.slice(basePath.length) || "/";
-  void route.go(path + next.search + next.hash, { replace: true });
+  const relative = path + next.search + next.hash;
+  if (gameRoutePath(relative, basePath) === null) throw new Error("Invalid Game route");
+  // fail-open: A route that closes during replacement keeps its previous URL.
+  void route.go(relative, { replace: true }).catch(() => undefined);
 }
 
 // Match stored Studio links and mounted gateway URLs without changing the request.
@@ -40,7 +44,9 @@ export function notifyGameBuild(title: string, body: string, getChatId: () => st
   const host = getGameHost();
   if (!host.root.ownerDocument.hidden) return;
   const chatId = getChatId();
-  if (chatId) void host.notifyBuild(chatId, [title, body].filter(Boolean).join(" · "));
+  if (!chatId) return;
+  // fail-open: A missed background notice must not interrupt build completion.
+  void host.notifyBuild(chatId, [title, body].filter(Boolean).join(" · ")).catch(() => false);
 }
 
 export function gameKeyframe(name: string): string {

@@ -9,7 +9,7 @@ export function gamePage(url: Pick<URL, "searchParams">) {
   return {
     chatId,
     requestedGameId,
-    requestedGamePublicationId: requestedGameId ? query.get("templatePublicationId") || undefined : undefined,
+    requestedGamePublicationId: requestedGameId && !chatId ? query.get("templatePublicationId") || undefined : undefined,
     requestedMode: "game" as const,
     requestedModeExplicit: query.get("mode") === "game",
     isGameStudioRoute: !chatId,
@@ -49,6 +49,25 @@ export async function navigateShell(host: Pick<GameHost, "chrome" | "signal">, t
   if (!result.ok) throw new Error("Shell navigation unavailable");
 }
 
+// Validate the decoded segments but navigate with the original query and fragment.
+export function gameRoutePath(relative: string, basePath: string): string | null {
+  if (!isInAppPath(relative)) return null;
+  const parts = relative.split(/[?#]/, 1)[0].split("/");
+  let decoded: string[];
+  try {
+    decoded = parts.map(part => decodeURIComponent(part));
+  } catch {
+    // fail-open: Malformed input is not an application route. Leave it to the caller.
+    return null;
+  }
+  for (const part of decoded) {
+    if (part === "." || part === ".." || /[\\/%]/.test(part)) return null;
+    if (Array.from(part).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return null;
+  }
+  const path = decoded.join("/");
+  return path === basePath || path.startsWith(basePath + "/") ? null : path;
+}
+
 type RouteOptions = Pick<GameHost, "root" | "basePath" | "chrome" | "signal"> & {
   navigate: (relative: string, options?: { replace?: boolean }) => Promise<void>;
 };
@@ -60,8 +79,7 @@ export function createGameRoute(options: RouteOptions): GameHost["route"] {
     current,
     async go(relative, config) {
       signal.throwIfAborted();
-      const path = relative.split(/[?#]/, 1)[0];
-      if (!isInAppPath(relative) || path.includes("%") || path === basePath || path.startsWith(basePath + "/")) {
+      if (gameRoutePath(relative, basePath) === null) {
         throw new Error("Invalid Game route");
       }
       await options.navigate(relative, config);

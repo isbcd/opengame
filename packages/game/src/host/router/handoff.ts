@@ -10,7 +10,6 @@ function slot() {
   const existing = slots.get(host);
   if (existing) return existing;
   const state: Slot = { pending: null, listeners: new Set() };
-  slots.set(host, state);
   const unsubscribe = host.account.subscribe(() => { state.pending = null; });
   host.signal.addEventListener("abort", () => {
     unsubscribe();
@@ -18,13 +17,15 @@ function slot() {
     state.pending = null;
     slots.delete(host);
   }, { once: true });
+  slots.set(host, state);
   return state;
 }
 
 export function queueSuperAgentHandoff(payload: SuperAgentHandoffPayload) {
   const state = slot();
   state.pending = payload;
-  for (const listener of state.listeners) listener();
+  const listeners = [...state.listeners];
+  for (const listener of listeners) listener();
 }
 
 export function holdSuperAgentHandoff(payload: SuperAgentHandoffPayload) {

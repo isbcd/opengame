@@ -119,6 +119,9 @@ test("chat links preserve the shell presentation and use the product router only
 test("a publication stays pinned only while viewing the same game", () => {
   const url = new URL("https://shell.example/custom/game?id=old&templatePublicationId=release&via=share#stage");
   assert.equal(gamePage(url).requestedGamePublicationId, "release");
+  url.searchParams.set("chat", "conversation");
+  assert.equal(gamePage(url).requestedGamePublicationId, undefined);
+  url.searchParams.delete("chat");
   const same = new URL(updateGamePage(url, { game: "old" }), url);
   assert.equal(gamePage(same).requestedGamePublicationId, "release");
   for (const patch of [{ game: "other" }, { chat: "next" }, { game: null }, { chat: null }]) {
@@ -129,4 +132,55 @@ test("a publication stays pinned only while viewing the same game", () => {
   }
   url.searchParams.delete("id");
   assert.equal(gamePage(url).requestedGamePublicationId, undefined);
+});
+
+test("best-effort URL replacement and hidden build notices handle asynchronous failures", async (t) => {
+  const { document, navigate, notifyBuild } = mounted(t);
+  Object.defineProperty(document, "hidden", { value: true });
+  navigate.mock.mockImplementation(async () => { throw new Error("router disposed"); });
+  notifyBuild.mock.mockImplementation(async () => { throw new DOMException("cancelled", "AbortError"); });
+  replaceGameUrl("/studios/game?source=retry");
+  notifyGameBuild("Ready", "", () => "c");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(navigate.mock.callCount(), 1);
+  assert.equal(notifyBuild.mock.callCount(), 1);
+  assert.throws(() => replaceGameUrl("/studios/game?bad=\\"), /Invalid/);
+  assert.throws(() => replaceGameUrl("/studios/game/play/a%2Fb"), /Invalid/);
+  assert.equal(navigate.mock.callCount(), 1);
+});
+
+test("relative paths accept encoded text and reject malformed or escaping segments", async (t) => {
+  const { route, navigate } = mounted(t);
+  for (const path of ["/play/%E6%B8%B8%E6%88%8F", "/editor/a%20b"]) await route.go(path);
+  for (const path of ["/play/%", "/play/%2e", "/%2E./x", "/play/a%2Fb", "/play/a%5cb",
+    "/play/%00", "/play/%7F", "/play/%252e", "/studios/%67ame/explore"]) {
+    await assert.rejects(route.go(path), /Invalid/);
+  }
+  assert.equal(navigate.mock.callCount(), 2);
+});
+
+test("mounted chat links leave static files alone and normalize trailing slashes", async (t) => {
+  const { route, navigate, chrome } = mounted(t, "/custom/game");
+  const current = route.current().href;
+  for (const path of ["/custom/game/image.png", "/custom/game/files/report.PDF?view=1", "/custom/game/foo%2Ejs"]) {
+    assert.equal(resolveWorkspaceLink(path, current), null);
+  }
+  for (const path of ["/game/", "/game/app/", "/custom/game/"]) {
+    await openWorkspaceLink(resolveWorkspaceLink(path + "?game=trial", current));
+    assert.deepEqual(navigate.mock.calls.at(-1).arguments, ["/?game=trial", undefined]);
+  }
+  assert.equal(chrome.navigate.mock.callCount(), 0);
+});
+
+test("handoff subscription can retry and listeners added during dispatch wait for the next payload", (t) => {
+  const { account } = mounted(t);
+  account.subscribe.mock.mockImplementationOnce(() => { throw new Error("subscribe failed"); });
+  assert.throws(() => consumeSuperAgentHandoff(), /subscribe failed/);
+  const later = t.mock.fn();
+  subscribeSuperAgentHandoff(() => subscribeSuperAgentHandoff(later));
+  assert.equal(account.subscribe.mock.callCount(), 2);
+  queueSuperAgentHandoff({ prompt: "first" });
+  assert.equal(later.mock.callCount(), 0);
+  queueSuperAgentHandoff({ prompt: "second" });
+  assert.equal(later.mock.callCount(), 1);
 });
