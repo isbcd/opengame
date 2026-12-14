@@ -51,7 +51,6 @@
 [data-motion-studio] .motion-autosave-status { color: var(--motion-muted); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; }
 [data-motion-studio] .motion-autosave-status[data-state="error"] { color: var(--motion-danger); }
 /* Dual-tone review ink remains legible over authored artwork in either theme. */
-[data-motion-studio] .motion-review-player { border-radius: var(--motion-radius-md); background: var(--motion-panel); }
 [data-motion-studio] .motion-review-composer { max-height: inherit; overflow-y: auto; background: var(--motion-bg); color: var(--motion-text); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); box-shadow: var(--motion-shadow-lg); }
 [data-motion-studio] .motion-review-hint { background: var(--motion-bg); color: var(--motion-muted); box-shadow: var(--motion-shadow-sm); }
 [data-motion-studio] .motion-review-pin { fill: var(--motion-selected); stroke: var(--motion-panel); stroke-width: 2px; }
@@ -138,7 +137,7 @@
 .motion-track-controls-row { display: flex; align-items: center; padding-inline: var(--motion-space-4); }
 .motion-track-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: 100%; }
 .motion-track-kind { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; color: var(--motion-control-disabled); }
-.motion-track-badge { min-width: 24px; width: auto; padding: var(--motion-space-2) var(--motion-space-4); margin-right: var(--motion-space-2); border-radius: var(--motion-radius-xs); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: var(--motion-strong); background: var(--motion-hover); }
+.motion-track-badge { min-width: 24px; width: auto; padding: var(--motion-space-2) var(--motion-space-4); margin-right: var(--motion-space-2); border-radius: var(--motion-radius-xs); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: light-dark(var(--motion-strong), var(--motion-muted)); background: light-dark(var(--motion-hover), color-mix(in srgb, var(--motion-bg), var(--motion-dark-card-bg))); }
 /* Leave room for two controls beside the label so five controls fit on two rows. */
 .motion-track-badge[data-main-track] {
   display: block;
@@ -193,7 +192,7 @@
   background: color-mix(in srgb, var(--motion-muted) 32%, transparent);
 }
 
-.motion-track-badge[data-main-track] { color: var(--motion-accent); background: var(--motion-accent-soft); }
+.motion-track-badge[data-main-track] { color: var(--motion-accent); background: light-dark(var(--motion-accent-soft), color-mix(in srgb, var(--motion-accent) 5%, var(--motion-bg))); }
 
 :root[data-motion-ui] .motion-timeline-icon-controls > div { padding-block: var(--motion-space-4); }
 
@@ -215,7 +214,7 @@
 }
 :root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button:is(.motion-timeline-tool-picker, .motion-timeline-status-control) { width: auto; min-width: var(--motion-space-28); padding-inline: var(--motion-space-4); }
 :root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button:hover:enabled { background: var(--motion-hover); }
-:root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button[aria-pressed="true"]:enabled { background: light-dark(var(--motion-chrome-active), var(--motion-nav-hover)); }
+:root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button[aria-pressed="true"]:enabled { background: var(--motion-chrome-active); }
 :root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button:disabled { color: var(--motion-control-disabled); background: transparent; opacity: 1; }
 :root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button:enabled { color: var(--motion-strong); }
 /* Full-editor recording and current-keyframe indicators carry semantic state. */

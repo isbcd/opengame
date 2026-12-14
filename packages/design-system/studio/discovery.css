@@ -13,7 +13,7 @@
 [data-motion-studio] .om-gallery-filter-body { display: flex; height: 300px; max-height: max(100px, calc(var(--available-height) - 126px)); min-height: 0; }
 [data-motion-studio] .om-gallery-filter-tabs { display: flex; flex-direction: column; align-items: stretch; flex: 0 0 152px; gap: var(--motion-space-4); padding: var(--motion-space-12) var(--motion-space-8); border-radius: 0; border-right: 1px solid var(--motion-border); background: var(--motion-panel); overflow-y: auto; overscroll-behavior: contain; }
 [data-motion-studio] .om-gallery-filter-tab { display: flex; justify-content: space-between; gap: var(--motion-space-6); flex: none; width: 100%; height: auto; min-height: var(--motion-control); padding: var(--motion-space-8) var(--motion-space-10); border-radius: var(--motion-radius-md); white-space: normal; text-align: left; font-size: var(--motion-text-sm); color: var(--motion-muted); }
-[data-motion-studio] .om-gallery-filter-tab[aria-selected=true] { background: var(--motion-hover); color: var(--motion-strong); }
+[data-motion-studio] .om-gallery-filter-tab[aria-selected=true] { background: light-dark(var(--motion-hover), var(--motion-chrome-active)); color: var(--motion-strong); }
 [data-motion-studio] .om-gallery-filter-panel { flex: 1; min-width: 0; padding: var(--motion-space-16) var(--filter-gutter); overflow-y: auto; overscroll-behavior: contain; }
 [data-motion-studio] .om-gallery-filter-panel[hidden] { display: none; }
 [data-motion-studio] .om-gallery-facet-header { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); margin-bottom: var(--motion-space-12); font-size: var(--motion-text-md); }

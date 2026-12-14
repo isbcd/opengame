@@ -555,7 +555,7 @@
 }
 
 .om-game-share-card-icon-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -685,7 +685,7 @@
 
 .om-game-share-card-cta:hover,
 .om-game-share-card-link-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-game-share-card-cta[data-primary="true"] {

@@ -1572,7 +1572,7 @@
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
-.om-hub-showcase-cta:hover { background: var(--motion-neutral-n9); }
+.om-hub-showcase-cta:hover { background: light-dark(var(--motion-neutral-n9), var(--motion-hover)); }
 @media (hover: none) {
   .om-hub-showcase-kind { top: 8px; bottom: auto; }
   .om-hub-showcase-media::after,
@@ -2285,7 +2285,7 @@ body:has(.om-hub-lightbox-backdrop) .om-explore { overflow: hidden; }
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 .om-fable-game-tile-remix:is(:hover, :focus-visible) {
-  background: var(--motion-neutral-n9);
+  background: light-dark(var(--motion-neutral-n9), var(--motion-hover));
   color: var(--motion-neutral-n0);
 }
 .om-fable-game-tile-meta {

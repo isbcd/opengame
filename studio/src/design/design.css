@@ -55,7 +55,7 @@
 .om-design-title-input:hover,
 .motion-media-surface .om-design-header input.om-design-title-input:hover {
   border-color: var(--motion-border);
-  background: var(--motion-inset);
+  background: light-dark(var(--motion-inset), var(--motion-hover));
 }
 
 .om-design-title-input:focus,
@@ -1680,7 +1680,7 @@
 }
 
 .om-design-file-row-wrap .om-design-file-attach-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -1716,7 +1716,7 @@
 }
 
 .om-design-tonal-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 15%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 15%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 

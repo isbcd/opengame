@@ -25,6 +25,17 @@ async function listen(t, server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
+test('dark Studio shares neutral hover and selection colors across the shell and editor', () => {
+  const { dark } = original.themes;
+  assert.equal(dark.hover, original.shared['neutral-n10']);
+  assert.equal(dark['nav-hover'], dark.hover);
+  assert.equal(dark['chrome-hover'], 'var(--motion-hover)');
+  assert.equal(dark['editor-menu-hover'], 'var(--motion-hover)');
+  assert.equal(dark['chrome-active'], original.shared['dark-card-bg']);
+  assert.equal(dark['button-tab-selected'], 'var(--motion-chrome-active)');
+  assert.notEqual(dark.hover, dark['chrome-active']);
+});
+
 test('shared values update both generated contracts while preserving source metadata and themes', async t => {
   const directory = await fixture(t), source = new DesignSource(directory);
   const before = await source.snapshot();

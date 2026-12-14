@@ -119,7 +119,7 @@
 }
 
 .om-sa-new-chat-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -191,7 +191,7 @@
 }
 
 .om-sa-search-modal-item[data-active] {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   font-weight: var(--motion-weight-medium);
 }
 
@@ -279,11 +279,11 @@
 }
 
 .om-sa-chat-row:is(:hover, :has(> .om-sa-chat-more[data-popup-open])) {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
 }
 
 .om-sa-chat-row[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-chrome-active));
   box-shadow: none;
 }
 
@@ -762,7 +762,7 @@
 
 :root[data-motion-ui][data-motion-studio] .om-sa-stream-head .om-sa-model-trigger:not(.om-sa-mode-param-trigger):hover:not(:disabled) {
   border: 0;
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   box-shadow: none;
 }
 
@@ -1219,7 +1219,7 @@
 }
 
 .om-sa-user-collapse-pill:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -1283,7 +1283,7 @@
 }
 
 .om-sa-user-bubble-toggle:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -1306,7 +1306,7 @@
 }
 
 .om-sa-user-bubble-toggle:hover .om-sa-user-toggle-cta {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -1456,7 +1456,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .om-sa-code-card-copy:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+    background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
     color: var(--motion-strong);
   }
 }
@@ -1495,7 +1495,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .om-sa-code-card-toggle:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+    background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
     color: var(--motion-strong);
   }
 }
@@ -1581,12 +1581,12 @@
 
 @media (hover: hover) and (pointer: fine) {
   .om-sa-code-card-foot:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+    background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
     color: var(--motion-strong);
   }
 
   .om-sa-code-card-foot:hover:not(:disabled) .om-sa-code-card-cta {
-    background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+    background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
   }
 }
 
@@ -1933,7 +1933,7 @@
 }
 
 .om-super-agent .om-sa-agent-banner .om-button:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 /* Continue in the launching app: tonal notice with one solid primary and quiet secondary actions. */
@@ -2137,7 +2137,7 @@
 }
 
 .om-sa-attachment-chip:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, var(--motion-inset)), var(--motion-hover));
 }
 
 .om-sa-attachment-chip[data-kind='browser-annotation'],
@@ -2348,6 +2348,10 @@
   color: var(--motion-accent);
 }
 
+.om-sa-settings-trigger[data-active] {
+  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+}
+
 .om-sa-composer-divider {
   width: 1px;
   height: 16px;
@@ -2394,7 +2398,7 @@
 }
 
 .om-sa-engine-btn[data-active] {
-  background: var(--motion-raised);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
   color: var(--motion-text);
   font-weight: var(--motion-weight-semibold);
   box-shadow: var(--motion-shadow-xs);
@@ -2817,7 +2821,7 @@
 .om-sa-model-empty-cta:active,
 [data-motion-studio] .om-sa-model-empty-cta:hover,
 [data-motion-studio] .om-sa-model-empty-cta:active {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
   box-shadow: none;
   transform: none;
@@ -3429,7 +3433,7 @@
 }
 
 .om-sa-popover-seg-btn[data-active] {
-  background: var(--motion-accent-soft);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   color: var(--motion-accent);
   font-weight: var(--motion-weight-semibold);
 }
@@ -3457,7 +3461,7 @@
 }
 
 .om-sa-popover-pill[data-active] {
-  background: var(--motion-raised);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
   color: var(--motion-text);
   font-weight: var(--motion-weight-semibold);
 }
@@ -3668,13 +3672,13 @@
 }
 
 .om-sa-viewer-tab:hover:not([data-active]) {
-  background: light-dark(var(--motion-hover), var(--design-card));
+  background: var(--motion-hover);
   color: var(--motion-text);
 }
 
 .om-sa-viewer-tab[data-active],
 .om-sa-viewer-tab[data-active]:hover {
-  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-nav-hover));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
 }
@@ -3720,7 +3724,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sa-viewer-tab .om-sa-viewer-tab-close:is(:hover, :focus-visible) {
-  background-color: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background-color: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -4062,7 +4066,7 @@
 }
 
 .om-sa-segmented > button[data-active] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-strong);
   box-shadow: var(--motion-shadow-xs);
 }
@@ -4309,7 +4313,7 @@
 }
 
 .om-sa-code-file-row[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
 }
@@ -4814,7 +4818,7 @@
 }
 
 .om-sa-browser-seg-btn[data-active='true'] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-strong);
   box-shadow: var(--motion-shadow-xs);
 }
@@ -4988,7 +4992,7 @@
 
 .om-sa-game-studio-tab[data-active] {
   padding: 0 var(--motion-space-10);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
   box-shadow: var(--motion-shadow-xs);
@@ -5297,7 +5301,7 @@
 }
 
 .om-sa-game-url-clear:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -5346,7 +5350,7 @@
 }
 
 .om-sa-game-tab-row[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-chrome-active));
 }
 
 .om-sa-game-tab-select {
@@ -5410,7 +5414,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sa-game-tab-row .om-sa-game-tab-close:is(:hover, :focus-visible) {
-  background-color: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background-color: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -5760,7 +5764,7 @@
 }
 
 .om-sa-console-filter-btn[data-active='true'] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-strong);
   box-shadow: var(--motion-shadow-xs);
 }
@@ -6858,7 +6862,7 @@
 }
 
 .om-sa-idea-chip:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
 }
 
 /* Borderless showcase container — melts directly into the ambient canvas */
@@ -7017,12 +7021,12 @@
 }
 
 .om-sa-showcase-tab:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
 .om-sa-showcase-tab[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
   color: var(--motion-text);
   font-weight: var(--motion-weight-semibold);
 }
@@ -7226,7 +7230,7 @@
 }
 
 .om-sa-showcase-more:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -7664,7 +7668,7 @@
 }
 
 .om-sa-mode-sub-btn[data-active] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-text);
   font-weight: var(--motion-weight-semibold);
   box-shadow: var(--motion-shadow-xs);
@@ -9271,7 +9275,7 @@
 }
 
 .om-sa-files-changed[data-subtle]:not([data-expanded]) .om-sa-files-changed-head-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -9306,7 +9310,7 @@
 }
 
 .om-sa-files-changed-head-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 4%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 4%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -9353,7 +9357,7 @@
 }
 
 .om-sa-files-head-action-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -9396,7 +9400,7 @@
 
 .om-sa-file-folder-row:hover,
 .om-sa-file-change-row:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
 }
 
 .om-sa-file-folder-trigger,
@@ -9609,7 +9613,7 @@
 }
 
 .om-sa-files-dir-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 4%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 4%, transparent), var(--motion-hover));
   color: var(--motion-muted);
 }
 
@@ -10099,7 +10103,7 @@
 }
 
 .om-sa-deliverable-main:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
   transform: none;
 }
 
@@ -10222,7 +10226,7 @@
 }
 
 .om-sa-deliverable-main:hover .om-sa-deliverable-open-cue {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -10364,12 +10368,12 @@
 }
 
 .om-sa-supporting-filter-pill:hover {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
 .om-sa-supporting-filter-pill[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 13%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 13%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -10451,7 +10455,7 @@
 }
 
 .om-sa-rail-nav:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, var(--motion-panel)), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -10478,7 +10482,7 @@
 }
 
 .om-sa-visual-card:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset)), var(--motion-hover));
 }
 
 .om-sa-visual-card-trigger {
@@ -10747,7 +10751,7 @@
 }
 
 .om-sa-visual-action-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -10791,7 +10795,7 @@
 }
 
 .om-sa-audio-row:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset)), var(--motion-hover));
 }
 
 .om-sa-audio-play-btn {
@@ -10813,7 +10817,7 @@
 }
 
 .om-sa-audio-play-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 15%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 15%, transparent), var(--motion-hover));
   transform: none;
 }
 
@@ -10963,7 +10967,7 @@
 }
 
 .om-sa-audio-icon-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -10987,7 +10991,7 @@
 }
 
 .om-sa-supporting-expand-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 7%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, var(--motion-inset)), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -11004,7 +11008,7 @@
 }
 
 .om-sa-supporting-icon-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -11155,7 +11159,7 @@
 }
 
 .om-sa-lightbox-zoom-readout:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -11379,7 +11383,7 @@
 }
 
 .om-sa-action-card-ghost:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -11649,7 +11653,7 @@
 [data-motion-studio] .om-sa-turn-action-btn:hover,
 [data-motion-studio] .om-sa-turn-action-btn:active {
   border: 0;
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
   box-shadow: none;
   transform: none;
@@ -11710,7 +11714,7 @@
 .om-sa-turn-feedback-close:active,
 [data-motion-studio] .om-sa-turn-feedback-close:hover,
 [data-motion-studio] .om-sa-turn-feedback-close:active {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
   box-shadow: none;
   transform: none;
@@ -12095,7 +12099,7 @@
 }
 
 .om-sa-game-art-grid[data-layout='list'] .om-sa-game-art-option[data-active] {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -12702,7 +12706,7 @@
 
 .om-sa-composer[data-motion-integrated] > .om-sa-composer-top-bar .om-sa-composer-top-pill:hover:not(:disabled),
 .om-sa-composer[data-motion-integrated] > .om-sa-composer-top-bar .om-sa-composer-top-pill[data-open] {
-  background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset)), var(--motion-hover));
   border-color: var(--motion-border);
 }
 
@@ -12724,7 +12728,7 @@
 .om-sa-composer[data-design-integrated] .om-sa-active-mode-pill:has([aria-expanded='true']),
 .om-sa-composer[data-motion-integrated] .om-sa-active-mode-pill:hover,
 .om-sa-composer[data-motion-integrated] .om-sa-active-mode-pill:has([aria-expanded='true']) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
   opacity: 1;
 }
@@ -12749,7 +12753,7 @@
 
 .om-sa-design-inner-pill:hover:not(:disabled),
 .om-sa-design-inner-pill[data-open] {
-  background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset)), var(--motion-hover));
   border-color: var(--motion-border);
 }
 
@@ -12779,7 +12783,7 @@
 
 .om-sa-composer[data-design-integrated] .om-sa-composer-icon-btn[data-mention-trigger='plus']:hover:not(:disabled),
 .om-sa-composer[data-motion-integrated] .om-sa-composer-icon-btn[data-mention-trigger='plus']:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-sa-design-footer-controls {
@@ -12803,7 +12807,7 @@
 }
 
 .om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   border-color: transparent;
   color: var(--motion-strong);
   box-shadow: none;
@@ -12811,7 +12815,7 @@
 
 .om-sa-design-footer-controls .om-sa-composer-top-pill[data-active],
 .om-sa-design-footer-controls .om-sa-composer-top-pill[data-open] {
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 7%, transparent), var(--motion-chrome-active));
   border-color: color-mix(in srgb, var(--motion-border-subtle) 85%, transparent);
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
@@ -12938,7 +12942,7 @@
 
 .om-sa-motion-landing-link:hover:not(:disabled) {
   color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 .om-sa-motion-landing-link:disabled {
@@ -13191,7 +13195,7 @@
 }
 
 .om-sa-continue-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 15%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 15%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -13250,7 +13254,7 @@
 }
 
 .om-sa-recovery-copy:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -13425,7 +13429,7 @@
 }
 
 .om-sa-approval-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-sa-approval-btn[data-primary] {
@@ -13444,7 +13448,7 @@
 }
 
 .om-sa-approval-btn[data-quiet]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -13653,7 +13657,7 @@
 }
 
 .om-super-agent .om-sa-queue-row .om-sa-queue-action-btn:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background-color: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -14036,7 +14040,7 @@
 }
 
 :where(.om-sa-game-tile) :is(.om-sa-game-tile-deploy, .om-sa-game-tile-remix):is(:hover, :focus-visible) {
-  background: var(--motion-neutral-n9);
+  background: light-dark(var(--motion-neutral-n9), var(--motion-hover));
   color: var(--motion-neutral-n0);
 }
 
@@ -14358,7 +14362,7 @@
 }
 
 .om-super-agent .om-sa-inline-mention:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, var(--motion-inset)), var(--motion-hover));
 }
 
 .om-super-agent .om-sa-inline-mention[data-tone='file']:hover,
@@ -14381,7 +14385,7 @@
 }
 
 .om-super-agent .om-sa-composer-editor .om-sa-inline-mention:is([data-kind='file'], [data-kind='asset']):hover {
-  background: color-mix(in srgb, var(--motion-text) 22%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 22%, var(--motion-panel)), var(--motion-hover));
 }
 
 .om-super-agent .om-sa-inline-mention[data-clickable]:hover .om-sa-inline-mention-label {
@@ -15142,7 +15146,7 @@
 }
 
 .om-super-agent .om-sa-md-mode-switch .om-sa-md-mode-btn[data-active='true'] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-text);
 }
 
@@ -15362,7 +15366,7 @@
 
 .om-sa-feedback-export-btn:hover,
 .om-sa-feedback-cancel-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -16719,7 +16723,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sa-external-handoff-secondary:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -16786,7 +16790,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sa-handoff-chip:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -16953,7 +16957,7 @@
 }
 
 .om-sa-prompt-starter-card[data-active='true'] {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   box-shadow: inset 0 0 0 1px var(--motion-border-strong);
   transform: translateY(-1px);
 }

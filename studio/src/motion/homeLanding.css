@@ -71,7 +71,7 @@
   white-space: nowrap;
 }
 .om-home-topnav-links {
-  --topnav-current-bg: light-dark(var(--motion-hover), var(--motion-nav-hover));
+  --topnav-current-bg: light-dark(var(--motion-hover), var(--motion-chrome-active));
   position: relative; display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none;
 }
 .om-home-topnav-indicator {
@@ -125,7 +125,7 @@
 }
 .om-home-topnav-link:is(:hover, :focus-visible, [data-highlighted]) {
   color: var(--motion-strong);
-  background: light-dark(var(--motion-hover), var(--design-card));
+  background: var(--motion-hover);
 }
 .om-home-topnav-link[aria-current='page'] { color: var(--motion-strong); background: var(--topnav-current-bg); font-weight: var(--motion-weight-medium); }
 .om-home-topnav-external {
@@ -156,12 +156,12 @@
 }
 .om-home-topnav-external[data-external-product='nano3']:is(:hover, :focus-visible) {
   color: var(--motion-nav-banana-hover-ink);
-  background: light-dark(var(--motion-nav-banana-hover-bg), var(--design-card));
+  background: light-dark(var(--motion-nav-banana-hover-bg), var(--motion-hover));
   border-color: var(--motion-nav-banana-hover-border);
 }
 .om-home-topnav-external[data-external-product='happywan']:is(:hover, :focus-visible) {
   color: var(--motion-nav-happywan-hover-ink);
-  background: light-dark(var(--motion-nav-happywan-hover-bg), var(--design-card));
+  background: light-dark(var(--motion-nav-happywan-hover-bg), var(--motion-hover));
   border-color: var(--motion-nav-happywan-hover-border);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -186,7 +186,7 @@
 .om-home-topnav-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--motion-border); flex: none; }
 .om-home-topnav-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 [data-motion-studio] .om-home-topnav-actions .om-workspace-search-trigger:hover {
-  background: light-dark(var(--motion-nav-hover), var(--design-card));
+  background: var(--motion-nav-hover);
 }
 
 /* Keep verbose locales (e.g. German "Erweiterungen", Spanish/French/Italian) fully visible without clipping at 1440px & 1280px. */
@@ -676,14 +676,14 @@
 
 .om-home-game-board-tab:is(:hover, :focus-visible) {
   color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-hover) 45%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-hover) 45%, transparent), var(--motion-hover));
 }
 
 .om-home-game-board-tab[aria-selected="true"],
 .om-home-game-board-tab[data-active],
 .om-home-game-board-tab[aria-selected="true"]:is(:hover, :focus-visible),
 .om-home-game-board-tab[data-active]:is(:hover, :focus-visible) {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
 }
