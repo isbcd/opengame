@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
-import { access, mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Transform } from 'node:stream';
@@ -333,7 +333,7 @@ export function parseRenderDiagnostic(stdout: string): RenderFailureDiagnostic |
 export function classifyExportFailure(
   rawStage?: string,
   rawCode?: string,
-  render?: { diagnostic?: RenderFailureDiagnostic; message?: string },
+  render?: { diagnostic?: RenderFailureDiagnostic; message?: string; rootDirs?: string[] },
 ): {
   failureStage: V2ExportFailureStage;
   failureCode: V2ExportFailureCode;
@@ -375,7 +375,7 @@ export function classifyExportFailure(
     return { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product' };
   }
   if (code === 'EXPORT_RENDER_FAILED' && render) {
-    const classified = classifyRenderFailure(render.diagnostic, render.message ?? '');
+    const classified = classifyRenderFailure(render.diagnostic, render.message ?? '', render.rootDirs);
     if (classified) return { failureStage: 'render', ...classified };
   }
   return {
@@ -422,9 +422,24 @@ const RENDER_ROOT_MARKER = '/om-render-';
 // The title line of the hyperframes error box, optionally wrapped in ANSI color codes.
 const RENDER_FAILED_TITLE_REGEX = /^(?:\x1b\[[\d;]*m)*\u2717(?:\x1b\[[\d;]*m)*\s+(?:\x1b\[[\d;]*m)*Render failed/gm;
 
+/**
+ * Whether a path reported by hyperframes lies inside the job's render root. With the root known
+ * (as created and as its resolved real path), the normalized path must be one of them or below it;
+ * without it, only the render-root name marker can be checked.
+ */
+function insideRenderRoot(filePath: string, rootDirs: readonly string[] | undefined): boolean {
+  if (!rootDirs?.length) return filePath.includes(RENDER_ROOT_MARKER);
+  return rootDirs.some((rootDir) => {
+    const root = path.resolve(rootDir);
+    const resolved = path.resolve(root, filePath);
+    return resolved === root || resolved.startsWith(root + path.sep);
+  });
+}
+
 function classifyRenderFailure(
   diagnostic: RenderFailureDiagnostic | undefined,
   message: string,
+  rootDirs?: readonly string[],
 ): { failureCode: V2ExportFailureCode; failureCategory: V2FailureCategory } | null {
   // Only the final error block is the failure; earlier stderr is progress and warning logs. The
   // block's title line starts the line, while its body, file names and browser logs never do.
@@ -467,7 +482,7 @@ function classifyRenderFailure(
     // A copy from outside the render root into it is hyperframes pulling in a file the
     // composition referenced; a failure on the worker's own paths stays infrastructure.
     const copy = COPY_FILE_ERROR_REGEX.exec(errorLine);
-    if (!copy || copy[1] !== code || copy[2]!.includes(RENDER_ROOT_MARKER) || !copy[3]!.includes(RENDER_ROOT_MARKER)) {
+    if (!copy || copy[1] !== code || insideRenderRoot(copy[2]!, rootDirs) || !insideRenderRoot(copy[3]!, rootDirs)) {
       return null;
     }
     return code === 'EACCES' || code === 'EPERM'
@@ -1275,7 +1290,7 @@ export async function processExportRenderJob(
   let telemetryEmitted = false;
   // The hyperframes failure diagnostic and bounded raw output of a failed render, kept untruncated
   // for telemetry classification; the persisted error message keeps only its tail.
-  let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string } | undefined;
+  let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] } | undefined;
   const milestoneService =
     deps.workUsableMilestones ??
     new WorkUsableMilestoneService(typeof deps.db?.transaction === 'function' ? deps.db : null);
@@ -1287,7 +1302,7 @@ export async function processExportRenderJob(
     technicalCheck: 'passed' | 'failed' | 'unknown';
     failureStage?: string;
     errorCode?: string;
-    renderFailure?: { diagnostic?: RenderFailureDiagnostic; message: string };
+    renderFailure?: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] };
   }): Promise<void> => {
     if (telemetryEmitted || !deps.cloudTracking?.isEnabled()) return;
     telemetryEmitted = true;
@@ -1711,6 +1726,8 @@ export async function processExportRenderJob(
       renderFailure = {
         diagnostic: parseRenderDiagnostic(renderResult.stdout),
         message: (renderResult.stderr || renderResult.stdout).slice(-ISOLATED_STDERR_MAX_CHARS),
+        // hyperframes may print paths under the resolved root (e.g. a symlinked tmp directory).
+        rootDirs: [renderRootDir, await realpath(renderRootDir).catch(() => renderRootDir)],
       };
       throw new Error(
         `Hyperframes render exited with code ${renderResult.code}: ${(renderResult.stderr || renderResult.stdout).slice(-1800)}`,

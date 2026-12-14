@@ -136,6 +136,32 @@ describe('classifyExportFailure', () => {
     );
   });
 
+  it('checks copy paths against the job render root when it is known', () => {
+    const classifyCopy = (src: string, dst: string, rootDir: string, realRoot = rootDir) =>
+      classifyExportFailure('render', 'EXPORT_RENDER_FAILED', {
+        diagnostic: diagnostic('EACCES'),
+        message: exited(`EACCES: permission denied, copyfile '${src}' -> '${dst}'`),
+        rootDirs: [rootDir, realRoot],
+      });
+    const root = '/tmp/om-render-job-1';
+    const POLICY = { failureStage: 'render', failureCode: 'invalid_project', failureCategory: 'policy' };
+    // A host file whose path merely contains the render-root name is still outside the root.
+    assert.deepEqual(classifyCopy('/srv/om-render-notes/secret', `${root}/project/a`, root), POLICY);
+    assert.deepEqual(classifyCopy(`${root}/../om-render-job-2/project/a`, `${root}/project/a`, root), POLICY);
+    // Another job's root is not this job's root.
+    assert.deepEqual(classifyCopy('/etc/shadow', '/tmp/om-render-job-2/project/a', root), INFRA_RENDER);
+    assert.deepEqual(classifyCopy(`${root}/cache/a`, `${root}/project/a`, root), INFRA_RENDER);
+    // The destination must stay under the root: no escape, no sibling sharing the root's prefix.
+    assert.deepEqual(classifyCopy('/etc/shadow', `${root}/../x`, root), INFRA_RENDER);
+    assert.deepEqual(classifyCopy('/etc/shadow', '/tmp/om-render-job-1x/project/a', root), INFRA_RENDER);
+    assert.deepEqual(classifyCopy('/etc/shadow', `${root}/project/a`, `${root}/`), POLICY);
+    // A destination printed under the resolved real path of a symlinked root is still inside.
+    assert.deepEqual(
+      classifyCopy('/etc/shadow', '/private/var/t/om-render-job-1/project/a', '/var/t/om-render-job-1', '/private/var/t/om-render-job-1'),
+      POLICY,
+    );
+  });
+
   it('keeps file errors on the worker’s own paths as infrastructure', () => {
     assert.deepEqual(
       classifyRender("EACCES: permission denied, open '/tmp/om-render-1/project/out.mp4'", diagnostic('EACCES')),
