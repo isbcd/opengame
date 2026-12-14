@@ -2,7 +2,7 @@
 
 The maintained system lives in [`packages/design-system`](../packages/design-system/README.md). `tokens.json` generates both browser `tokens.css` and Studio `studio/tokens.css`; Studio semantic aliases, fonts, controls, materials, loading states, icon rendering and brand assets belong to this package. Application modules consume its entry points and retain their layout and interaction logic. The template browser now uses shared theme roles instead of a separate fixed palette.
 
-React Button, IconButton and Slider live in the sibling package [Open Design UI](../packages/open-design-ui/README.md). Studio and the catalogue resolve their public imports directly to its source.
+React Button, IconButton, Slider and Remix Icon components are consumed from the published [`open-design-ui`](https://github.com/nexu-io/open-design-ui) npm package (`open-design-ui/*`), with its design tokens layered into Studio via `open-design-ui/tokens.css`.
 
 The server exposes the positive public-asset list at `/design-system/`, with `/design-system` as the read-only catalog and `/web/design-system/` as a compatibility URL alias. Stable README logos and font-license paths are generated mirrors. No npm workspace dependency or separate publication is introduced.
 

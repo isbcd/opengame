@@ -57,7 +57,7 @@ During an ongoing PR follow-up task, use the current client's available monitori
 Source-checkout contributor Skills live under `.agents/skills/`. When adding or maintaining a built-in BYOK media provider, read `.agents/skills/add-byok-provider/SKILL.md` in this checkout. It covers provider research, implementation, references and verification. These repository-local Skills are excluded from application/plugin distribution and host installation; root `skills/` continues to hold product workflows. Installed product copies may not contain `.agents/skills/`. Other Agents following `CLAUDE.md` use this same source-checkout guidance.
 
 When applying or migrating an existing shared control in Studio, follow the [ODUI apply Skill](.agents/skills/odui-apply/SKILL.md).
-For Open Design UI work, choose the repository-local Skill by intent. Use [odui-dev](.agents/skills/odui-dev/SKILL.md) for the local catalogue and live preview, [odui-build](.agents/skills/odui-build/SKILL.md) to create or evolve a component, [odui-apply](.agents/skills/odui-apply/SKILL.md) to adopt an existing component in Studio, and [odui-check](.agents/skills/odui-check/SKILL.md) before review. The component registry and component guide remain the shared source of truth.
+For Open Design UI work in this repository, use [odui-apply](.agents/skills/odui-apply/SKILL.md) to adopt an existing `open-design-ui` component in Studio, and [odui-check](.agents/skills/odui-check/SKILL.md) before review. Authoring or evolving shared components and the catalogue happens in the standalone [`open-design-ui`](https://github.com/nexu-io/open-design-ui) repository.
 For restrained frontend page, modal, motion, and bundle performance reviews or before/after optimization benchmarks, use [web-perf-review](.agents/skills/web-perf-review/SKILL.md).
 When starting local Studio development, debugging against a staging/cloud backend, or guiding product/ops UI edits safely into `cloud/main`, follow [studio-local-dev](.agents/skills/studio-local-dev/SKILL.md).
 When creating, upgrading, or auditing Game Studio template covers (for either `templates/games/<id>/cover.webp` or standalone CMS/CDN uploads), follow [opengame-template-cover](.agents/skills/opengame-template-cover/SKILL.md).
@@ -91,9 +91,9 @@ Use an inline link for a chat reference whose only action opens a file or websit
 
 Chat links to recognized application routes must navigate within the current app and preserve a return path to the conversation. Do not open Settings or other app pages in the artifact browser. Preserve the current shell presentation instead of applying embed flags from generated handoff links; keep external sites and resource files on their existing preview paths.
 
-Check the [component library registry and contribution guide](packages/open-design-ui/README.md) before adding a shared Studio control. Use the listed source import and update the live example when its recommended usage or behavior changes.
+Check the [Open Design UI catalogue](https://ui.open-design.ai) and `node_modules/open-design-ui/registry.json` before adding a shared Studio control. Use the listed `open-design-ui/*` package entry points instead of native controls or legacy wrappers.
 
-Record an exercised Studio consumer and an explicit adoption decision for each registered control. Follow the [contribution steps](packages/open-design-ui/README.md#contribute-a-control) when deciding whether to enforce reuse.
+Ensure every registered `open-design-ui` control has an exercised Studio consumer and matches its declared adoption mode (`enforced` vs `opt-in`) in `open-design-ui/registry.json`.
 
 Use the shared Button, IconButton or Slider for new Studio actions and range controls. The design check blocks native `<button>` and `<input type="range">` above the per-file legacy baseline. Lower the baseline when migrating a legacy control.
 
