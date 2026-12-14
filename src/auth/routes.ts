@@ -1,3 +1,4 @@
+import { billingReturnPage } from '../../shared/billing-return-page.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -2260,12 +2261,22 @@ function renderAuthPopupCallbackResponse(options: {
       if (consoleTarget && externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
+      let billingReturnTo: string | undefined;
+      if (deps.config.OPENDESIGN_BILLING_RETURN_ENABLED && deps.config.APP_PRODUCT === 'opengame'
+        && externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)) {
+        const page = billingReturnPage(c.req.query('studioReturnPage'));
+        const origin = new URL(deps.config.APP_PUBLIC_ORIGIN);
+        if (page && origin.protocol === 'https:' && origin.origin.length + page.length <= 512) {
+          billingReturnTo = origin.origin + page;
+        }
+      }
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({
           authUserId,
           appUserId,
           sessionProof,
           targetPath: ticketTarget.pathname + ticketTarget.search,
+          ...(billingReturnTo ? { billingReturnTo } : {}),
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);

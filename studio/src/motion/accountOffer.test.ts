@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { attributedEntryId } from '../../../shared/product-identity';
 import { activeAccountOffer, buildCloudSubscriptionUrl, buildModelSubscriptionUrl, setHostedSubscriptionAccount, type AccountOffer } from './accountOffer';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -98,5 +98,30 @@ it('uses the bound handoff for hosted model-catalog upgrades and preserves local
     expect(new URL(buildModelSubscriptionUrl(consoleUrl, false)).href).toContain('https://test.console.example/cloud/dashboard?');
   } finally {
     setHostedSubscriptionAccount(null);
+  }
+});
+
+it('carries the current Studio project on both console subscription links', () => {
+  const previous = window.location.pathname + window.location.search + window.location.hash;
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  try {
+    window.history.replaceState({}, '', '/studios/game?game=original-project');
+    const account = { state: 'signed-in' as const, authMode: 'oidc' as const, activeWorkspace: { externalWorkspaceId: 'ws_selected' } };
+    setHostedSubscriptionAccount(account);
+    const links = [
+      buildCloudSubscriptionUrl({ hookId: 'header_pricing', entryId: crypto.randomUUID() }, account),
+      buildModelSubscriptionUrl(undefined, true),
+    ];
+    for (const link of links) {
+      const params = new URL(link).searchParams;
+      expect(params.get('studioReturnPage')).toBe('/studios/game?game=original-project');
+      expect(params.get('expectedExternalWorkspaceId')).toBe('ws_selected');
+    }
+    window.history.replaceState({}, '', '/login');
+    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.has('studioReturnPage')).toBe(false);
+  } finally {
+    setHostedSubscriptionAccount(null);
+    window.history.replaceState({}, '', previous);
+    vi.unstubAllGlobals();
   }
 });

@@ -1,3 +1,4 @@
+import { billingReturnPage } from '../../../shared/billing-return-page';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
@@ -30,6 +31,16 @@ export const ACCOUNT_OFFER: AccountOffer | null = {
 
 export const DEFAULT_CONSOLE_URL = 'https://open-design.ai';
 
+function subscriptionHandoff(baseOrigin: string): URL {
+  const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+  if (typeof window !== 'undefined' && currentProductId() === 'opengame') {
+    const { pathname, search, hash } = window.location;
+    const page = billingReturnPage(pathname + search + hash);
+    if (page) handoff.searchParams.set('studioReturnPage', page);
+  }
+  return handoff;
+}
+
 export function buildSubscriptionUrl(
   consoleUrl?: string | null,
   entrySource = 'openmotion_manage_subscription',
@@ -61,7 +72,7 @@ export function buildSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     if (options.targetPath) {
       handoff.searchParams.set('targetPath', options.targetPath);
     }
@@ -159,7 +170,7 @@ export function buildCloudSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     handoff.searchParams.set('targetPath', '/dashboard');
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {
