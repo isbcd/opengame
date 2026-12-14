@@ -1079,6 +1079,7 @@ test('super_agent_turn_result separates exhausted balances from request throttli
   for (const failure of [
     Object.assign(new Error('Rate limit'), { code: 'quota_exceeded' }),
     Object.assign(new Error('Too many requests'), { code: 'insufficient_balance' }),
+    Object.assign(new Error('Rate limit'), { code: 'payment_required' }),
     Object.assign(new Error('Rate limit'), { status: 402 }),
     'HTTP 402',
     'API Error: 402',
