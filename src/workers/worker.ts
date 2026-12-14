@@ -1,3 +1,4 @@
+import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
@@ -581,11 +582,14 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
       const execute = () =>
         runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
           const name = job.name as RenderExportJobName;
-          const validated = validateRenderExportPayload(name, job.data);
           activeJobs += 1;
           heartbeat.setActiveJobs(activeJobs);
           void heartbeat.pulse().catch(() => {});
           try {
+            if (name === 'game_trailer_scoped') {
+              return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN);
+            }
+            const validated = validateRenderExportPayload(name, job.data);
             const result = await processRenderExportQueueJob(
               {
                 db,

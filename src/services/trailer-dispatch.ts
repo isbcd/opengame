@@ -1,0 +1,84 @@
+import { z } from 'zod';
+import { MAX_TRAILER_FILE, type TrailerDelivery } from '../contracts/trailer-recording.ts';
+import { gameTrailerRecordJobId, validateRenderExportPayload, type QueueService } from '../infra/queues.ts';
+import { gameTrailerRecordChannel, type RedisEventBus } from '../infra/redis.ts';
+import type { createTrailerBroker } from './trailer-broker.ts';
+
+const size = z.number().int().positive().max(MAX_TRAILER_FILE);
+const layout = z.object({
+  clips: z.array(z.object({ index: z.number().int().min(1).max(3), size }).strict()).min(1).max(3),
+  cover: z.object({ extension: z.enum(['', '.jpg', '.jpeg', '.webp', '.png']), size }).strict(),
+  hasAudio: z.boolean(),
+}).strict();
+
+async function decode(request: Request) {
+  const meta = layout.parse(JSON.parse(request.headers.get('x-recording') ?? ''));
+  const length = meta.clips.reduce((sum, clip) => sum + clip.size, meta.cover.size);
+  if (Number(request.headers.get('content-length')) !== length || !request.body) throw new Error('Invalid size');
+  const reader = request.body.getReader();
+  const bytes = Buffer.allocUnsafe(length);
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > length) throw new Error('Invalid size');
+    bytes.set(value, total - value.byteLength);
+  }
+  if (total !== length) throw new Error('Incomplete upload');
+  let offset = 0;
+  const clips = meta.clips.map(({ index, size }) => {
+    const clip = bytes.subarray(offset, offset + size);
+    offset += size;
+    return { index, bytes: clip };
+  });
+  return { clips, cover: { extension: meta.cover.extension, bytes: bytes.subarray(offset) }, hasAudio: meta.hasAudio };
+}
+
+type Queues = Pick<QueueService, 'renderExport' | 'enqueueRenderExport'>;
+export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBroker>, queues: Queues,
+  events: Pick<RedisEventBus, 'publish'>, client: Pick<import('ioredis').Redis, 'eval'>) {
+  async function dispatch(delivery: TrailerDelivery) {
+    await queues.enqueueRenderExport('game_trailer_scoped', delivery);
+  }
+  async function handle(request: Request) {
+    const headers = { 'cache-control': 'no-store' };
+    const reject = () => new Response(null, { status: 403, headers });
+    try {
+      const action = z.enum(['claim', 'read', 'submit', 'fail']).parse(new URL(request.url).pathname.split('/').pop());
+      const attempt = z.string().uuid().parse(request.headers.get('x-attempt'));
+      const lease = /^Bearer ([^\s]{1,256})$/.exec(request.headers.get('authorization') ?? '')?.[1];
+      if (!lease || request.method !== 'POST') return reject();
+      const runId = z.string().uuid().parse(request.headers.get('x-run'));
+      const id = gameTrailerRecordJobId(runId);
+      const queue = queues.renderExport;
+      const job = await queue.getJob(id);
+      if (job?.name !== 'game_trailer_scoped') return reject();
+      const delivery = validateRenderExportPayload(job.name, job.data);
+      if (delivery.runId !== runId || delivery.workspaceId !== request.headers.get('x-workspace') ||
+          delivery.dispatchId !== request.headers.get('x-dispatch')) return reject();
+      // Compare inside Redis. Never return the active BullMQ lock or persist it in the job.
+      const active = () => client.eval("return redis.call('get', KEYS[1]) == ARGV[1] and 1 or 0",
+        1, queue.toKey(id + ':lock'), lease);
+      if (await active() !== 1) return reject();
+      const task = await broker.channel(delivery, attempt, action);
+      if (action === 'claim') return Response.json({ gameId: task.gameId, mode: task.mode, files: task.files }, { headers });
+      if (action === 'read') {
+        const name = decodeURIComponent(request.headers.get('x-file') ?? '');
+        return new Response(new Uint8Array(await task.read(name)), { headers });
+      }
+      if (action === 'submit') {
+        await task.receive(async () => {
+          const output = await decode(request);
+          if (await active() !== 1) throw new Error('Delivery expired during upload');
+          return output;
+        });
+      }
+      await events.publish(gameTrailerRecordChannel(runId), { state: action === 'submit' ? 'completed' : 'failed' }).catch(() => {});
+      return new Response(null, { status: 204, headers });
+    } catch {
+      return reject();
+    }
+  }
+  return { scoped: { prepare: broker.prepare, dispatch }, handle, sweep: broker.sweep };
+}

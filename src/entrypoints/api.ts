@@ -1,3 +1,7 @@
+import { createTrailerDispatch } from '../services/trailer-dispatch.ts';
+import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
+import { pgTrailerJournal } from '../services/trailer-journal.ts';
+import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import {
   renderRoutePreloadHints,
@@ -754,6 +758,7 @@ type CloudLibraryVersionFile = {
 };
 /** What a cloud trailer uses of the api (OPEND-6533); mirrors `CloudTrailerServices` in `gateway/cloud/game-trailer.ts`. */
 interface CloudTrailerServices {
+  scopedRecording?: ScopedRecording;
   storage: StoragePort;
   enqueueRecord(payload: RenderExportPayloadMap['game_trailer_record']): Promise<void>;
   recordJobState(runId: string): Promise<'pending' | 'completed' | 'failed' | 'missing'>;
@@ -917,6 +922,7 @@ const boundTrailerServices = (): CloudTrailerServices => {
   return cloudTrailerServices;
 };
 const delegatedCloudTrailerServices: CloudTrailerServices = {
+  get scopedRecording() { return boundTrailerServices().scopedRecording; },
   get storage() { return boundTrailerServices().storage; },
   get runtimeRoot() { return boundTrailerServices().runtimeRoot; },
   enqueueRecord: payload => boundTrailerServices().enqueueRecord(payload),
@@ -1091,6 +1097,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
 }
 
 export interface CreateApiAppDeps {
+  trailerRuntime?: ReturnType<typeof createTrailerDispatch>;
   readonly config: AppConfig;
   readonly db: Database;
   readonly storage: StoragePort;
@@ -4080,6 +4087,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     cloudTracking,
   });
   cloudTrailerServices = {
+    scopedRecording: config.TRAILER_RECORDING_MODE === 'scoped' ? deps.trailerRuntime?.scoped : undefined,
     storage,
     runtimeRoot,
     enqueueRecord: async payload => { await queues.enqueueRenderExport('game_trailer_record', payload); },
@@ -4469,6 +4477,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>();
+  const enabled = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain';
+  const trailerRuntime = enabled ? deps.trailerRuntime : undefined;
+  if (enabled && !trailerRuntime) throw new Error('Missing trailer runtime');
+  if (trailerRuntime) app.post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
 
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
@@ -6841,7 +6853,27 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     logger.info('Cloud bridge enabled', { dataDir: cloudDataRoot(config) });
   }
 
+  // During drain keep servicing outstanding deliveries and cleanup, but issue no new ones.
+  const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
+    ? createTrailerDispatch(createTrailerBroker(pgTrailerJournal(dbHandle.db), storage, {
+        lifetimeMs: 30 * 60_000, drainMs: 120_000,
+      }), queues, eventBus, redisCmd)
+    : undefined;
+  if (trailerRuntime) {
+    let cursor: string | undefined;
+    let pending: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      if (pending) return;
+      pending = trailerRuntime.sweep(cursor).then(page => {
+        cursor = page.next;
+        if (page.errors) console.warn('[game-trailers] Cleanup pending retry', { count: page.errors });
+      }).catch(() => console.warn('[game-trailers] Cleanup scan failed')).finally(() => { pending = undefined; });
+    }, 30_000);
+    timer.unref();
+    shutdown.register('trailer-cleanup', async () => { clearInterval(timer); await pending; });
+  }
   const { app, services, cloudTracking, unregisterShelfBridge } = createApiApp({
+    trailerRuntime,
     config,
     db: dbHandle.db,
     storage,

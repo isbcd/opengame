@@ -123,3 +123,71 @@ test('PostgreSQL trailer store: worker-render moves a recording run on to compos
       await handle.close();
     }
   });
+
+test('PostgreSQL scoped deliveries serialize claims, retain cleanup after removal and protect replacement',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const { pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
+    const { createTrailerBroker } = await import('../../src/services/trailer-broker.ts');
+    const { finishGameTrailerRecording } = await import('../../src/services/game-trailer-store.ts');
+    const { gameTrailerStagingPrefix } = await import('../../src/infra/storage.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const gameId = randomUUID();
+    const store = createPgGameTrailerStores(handle.db).forOwner(owner);
+    const journal = pgTrailerJournal(handle.db);
+    const files = new Set<string>();
+    const broker = createTrailerBroker(journal, {
+      async putObject(key) { files.add(key); },
+      async listKeys(prefix) { return [...files].filter(key => key.startsWith(prefix)); },
+      async getObjectBuffer() { return Buffer.from('{}'); },
+      async deletePrefix(prefix) {
+        const before = files.size;
+        for (const key of files) if (key.startsWith(prefix)) files.delete(key);
+        return before - files.size;
+      },
+    }, { lifetimeMs: 60_000, drainMs: 1 });
+    const begin = async () => {
+      const runId = randomUUID();
+      await store.begin(gameId, { runId, status: 'recording', updatedAt: new Date().toISOString() });
+      const pending = await broker.prepare({ ...owner, gameId, runId }, 'sample', 'default');
+      await pending.stage(gameTrailerStagingPrefix(owner.workspaceId, runId) + 'game/game.json', Buffer.from('{}'), 'application/json');
+      return pending.issue();
+    };
+    const expire = (runId: string) => handle.pool.query(
+      "UPDATE jobs SET input_payload=jsonb_set(input_payload,'{trailerStage,expires}','0') WHERE request_id=$1", [runId]);
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const first = await begin();
+      assert.equal(await finishGameTrailerRecording(handle.db, first, {}), false);
+      await assert.rejects(broker.channel({ ...first, workspaceId: randomUUID() }, randomUUID(), 'claim'));
+      const attempts = [randomUUID(), randomUUID()];
+      const claims = await Promise.allSettled(attempts.map(a => broker.channel(first, a, 'claim')));
+      assert.equal(claims.filter(c => c.status === 'fulfilled').length, 1);
+      const winner = attempts[claims.findIndex(c => c.status === 'fulfilled')];
+      await handle.pool.query("UPDATE jobs SET updated_at=now()-interval '1 hour' WHERE request_id=$1", [first.runId]);
+      const next = await begin();
+      await assert.rejects(broker.channel(first, winner, 'read'));
+      await expire(first.runId);
+      await broker.sweep();
+      assert.equal(files.size, 1);
+      const attempt = randomUUID();
+      await broker.channel(next, attempt, 'claim');
+      await broker.channel(next, attempt, 'fail');
+      assert.equal((await store.read(gameId))?.status, 'failed');
+      await store.remove(gameId);
+      assert.equal(await store.read(gameId), null);
+      assert.ok((await journal.scan()).some(item => item.run.runId === next.runId));
+      await expire(next.runId);
+      await broker.sweep();
+      assert.equal(files.size, 0);
+      await assert.rejects(journal.resolve(owner.workspaceId, next.runId));
+    } finally {
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]);
+      await handle.close();
+    }
+  });

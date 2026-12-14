@@ -9,9 +9,11 @@ import { parseConfig } from '../../src/infra/config.ts';
 
 const runtimeRoot = fileURLToPath(new URL('../../', import.meta.url));
 
-function createApp(previewOrigin?: string) {
+function createApp(previewOrigin?: string, mode?: 'scoped' | 'drain',
+  trailerRuntime?: Parameters<typeof createApiApp>[0]['trailerRuntime']) {
   const config = parseConfig({
     NODE_ENV: 'test',
+    TRAILER_RECORDING_MODE: mode,
     WORKER_ROLE: 'api',
     AUTH_MODE: 'dev',
     MODEL_GATEWAY_MODE: 'mock',
@@ -27,6 +29,7 @@ function createApp(previewOrigin?: string) {
   } as unknown as ApiEventBusPort;
   return createApiApp({
     config,
+    trailerRuntime,
     db: {} as unknown as Database,
     storage: {} as unknown as StoragePort,
     queues: {} as unknown as ApiQueuesPort,
@@ -67,4 +70,17 @@ describe('Studio runtime descriptor', () => {
   it('serves the descriptor under the Motion API path', () => {
     assert.match(MOTION_RUNTIME_CONFIG_ROUTE, /^\/api\/motion\/[^/]+$/);
   });
+});
+
+it('only mounts the private recording handler in scoped and drain modes', async () => {
+  let calls = 0;
+  const runtime = {
+    async handle() { calls++; return new Response(null, { status: 403 }); },
+  } as unknown as NonNullable<Parameters<typeof createApiApp>[0]['trailerRuntime']>;
+  const request = (mode?: 'scoped' | 'drain') => createApp(undefined, mode, runtime)
+    .request('/internal/trailer-recording/claim', { method: 'POST' });
+  await request();
+  assert.equal(calls, 0);
+  for (const mode of ['scoped', 'drain'] as const) assert.equal((await request(mode)).status, 403);
+  assert.equal(calls, 2);
 });
