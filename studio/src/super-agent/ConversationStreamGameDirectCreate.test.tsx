@@ -167,7 +167,7 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
   await flush();
 });
 
-it('carries the Motion example across studios until Remix replaces it, then sends only the game request', async () => {
+it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
   renderStream([], false, 'motion');
   await flush();
   const intro = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
@@ -181,11 +181,20 @@ it('carries the Motion example across studios until Remix replaces it, then send
   const harness = renderStream();
   await flush();
   expect(body()).toBe(example);
-  await openLeaderboards();
-  await act(async () => { boardAction('market_trends')!.click(); });
+  if (entry === 'leaderboard') {
+    await openLeaderboards();
+    await act(async () => { boardAction('market_trends')!.click(); });
+  } else {
+    const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+      .find(button => button.textContent?.includes('Apex Drift 3D'))!;
+    await act(async () => card.click());
+  }
   await flush();
   const remixPrompt = body();
-  expect(remixPrompt).toMatch(/^Make a game based on .+\.$/);
+  expect(remixPrompt).toMatch(entry === 'leaderboard' ? /^Make a game based on .+\.$/ : /midnight neon highway/);
+  if (entry === 'featured card') {
+    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Apex Drift 3D');
+  }
   expect(container!.querySelectorAll('.om-sa-game-remix-chip')).toHaveLength(1);
   expect(harness.sends).toHaveLength(0);
   await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click(); });

@@ -1057,7 +1057,8 @@ export function ConversationStream({
     const game = gameStarterOptions(starter);
     if (game) {
       updateModeOptions(game);
-      setGameExampleDraft(starter.prompt);
+      clearExampleContext();
+      applyDraftExample(starter.prompt, 'remix');
       triggerRemixAttention();
       requestAnimationFrame(focusModeComposer);
       return;
@@ -1065,8 +1066,8 @@ export function ConversationStream({
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
-  }, [applyDraftExample, applyHomeExample, cancelHomeStarter, fillExampleDraft, focusModeComposer, isHomeComposer, preserveStudioDraft,
-    sending, scaffoldingGame, selectedStarterId, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
+  }, [applyDraftExample, applyHomeExample, cancelHomeStarter, clearExampleContext, fillExampleDraft, focusModeComposer,
+    isHomeComposer, preserveStudioDraft, sending, scaffoldingGame, selectedStarterId, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
