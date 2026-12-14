@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -58,13 +58,15 @@ function resolveComponentLibrary(root: string): { origins: Map<string, string>; 
     return { origins, paths: { 'open-design-ui/*': [path.join(root, legacyDir, '*')] } };
   }
 
-  const localPkg = path.join(root, 'node_modules/open-design-ui/package.json');
-  const pkgPath = existsSync(localPkg) ? localPkg : require.resolve('open-design-ui/package.json');
-  const pkgDir = path.dirname(pkgPath);
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+  // Git archives have no dependencies. Resolve the public registry from the
+  // checkout and match the real paths TypeScript uses for npm declarations.
+  const localRegistry = path.join(root, 'node_modules/open-design-ui/registry.json');
+  const registryPath = existsSync(localRegistry) ? localRegistry : require.resolve('open-design-ui/registry.json');
+  const pkgDir = realpathSync(path.dirname(registryPath));
+  const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
     exports?: Record<string, string | { types?: string; import?: string }>;
   };
-  const registry = JSON.parse(readFileSync(path.join(pkgDir, 'registry.json'), 'utf8')) as {
+  const registry = JSON.parse(readFileSync(registryPath, 'utf8')) as {
     items: Array<{ name: string; import: string; export: string }>;
   };
   const origins = new Map<string, string>();

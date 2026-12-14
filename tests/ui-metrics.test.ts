@@ -112,6 +112,12 @@ test('adoption resolves shared controls from installed open-design-ui npm packag
   const summary = summarize(sites);
   assert.deepEqual(summary.coverage, { hits: 3, total: 4, percent: 75 });
   assert.deepEqual(summary.controls, { Button: 1, IconButton: 1, Slider: 1, 'native migration candidate': 1 });
+
+  // CI compares against a git archive with no node_modules of its own.
+  rmSync(path.join(dir, 'node_modules'), { recursive: true });
+  const archived = summarize(await scan(dir));
+  assert.deepEqual(archived.controls, summary.controls);
+  assert.deepEqual(archived.coverage, summary.coverage);
 });
 
 test('archivePathspecs skips unmatched legacy globs so git archive succeeds after removing packages/open-design-ui', t => {
