@@ -81,6 +81,7 @@ function renderForSubmit(options: {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
   const draftSeedId = nextDraftSeedId++;
   const onError = vi.fn();
+  const onAttachmentsChange = vi.fn();
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
@@ -114,7 +115,7 @@ function renderForSubmit(options: {
           }}
           onStop={vi.fn()}
           onApprove={vi.fn()}
-          onAttachmentsChange={vi.fn()}
+          onAttachmentsChange={onAttachmentsChange}
           onOpenArtifactId={vi.fn()}
           onOpenFilePath={vi.fn()}
           onOpenWebUrl={vi.fn()}
@@ -126,7 +127,7 @@ function renderForSubmit(options: {
       </I18nProvider>,
     );
   });
-  return { sends, onError };
+  return { sends, onError, onAttachmentsChange };
 }
 
 async function clickSend() {
@@ -138,6 +139,25 @@ async function clickSend() {
   await flush();
   await flush();
 }
+
+it('replaces a Design template at the attachment limit without dropping any files', async () => {
+  const replacement = { kind: 'design-template', id: 'new', title: 'New design', scenario: 'prototype' } as const;
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [replacement], counts: {} })));
+  const files = Array.from({ length: 29 }, (_, i) => ({ kind: 'file' as const, id: String(i), title: i + '.png' }));
+  const { onAttachmentsChange } = renderForSubmit({
+    requestedMode: 'design',
+    requestedDesignModule: 'prototype',
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult: true,
+    attachments: [{ ...replacement, id: 'old', title: 'Old design' }, ...files],
+  });
+  await flush();
+  const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+    .find(button => button.textContent?.includes('New design'))!;
+  await act(async () => card.click());
+  expect(onAttachmentsChange).toHaveBeenLastCalledWith([...files, replacement]);
+});
 
 function renderHome(promptText?: string, onSendResult = true) {
   return renderForSubmit({

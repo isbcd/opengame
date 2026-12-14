@@ -6090,8 +6090,82 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
     return json({});
   }) as any;
 
-  return { createdChats, turnBodies };
+  return { createdChats, turnBodies, designItems };
 }
+
+it('keeps one Design Studio template selected and uses only the latest pick on Send', async () => {
+  const { designItems, turnBodies } = setupDesignStudioMocks();
+  designItems.push(
+    { ...designItems[0], id: 'soft', title: 'Soft' },
+    { ...designItems[0], id: 'editorial', title: 'Editorial' },
+  );
+  const create = vi.spyOn(designClient, 'createProject').mockResolvedValue({
+    project: { id: 'site', scenario: 'prototype', title: 'Site', entry: 'index.html', revision: 'rev-1' },
+  } as Awaited<ReturnType<typeof designClient.createProject>>);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active chatId={null} requestedMode="design" requestedDesignModule="prototype"
+            onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+    const draft = getComposerEditor(container);
+    await typeInComposer(draft, 'Keep my logo.');
+    const pick = async (title: string) => {
+      const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+        .find(button => button.textContent?.includes(title))!;
+      await act(async () => card.click());
+      await flush();
+    };
+    const selected = () => container.querySelectorAll('.om-sa-showcase-card[aria-pressed="true"]');
+    const chips = () => [...container.querySelectorAll('.om-sa-attachment-chip')].map(chip => chip.textContent);
+    await pick('Fintech Interactive Landing');
+    await pick('Soft');
+    expect(selected()).toHaveLength(1);
+    expect(selected()[0].textContent).toContain('Soft');
+    expect(chips()).toEqual(['Soft']);
+    await pick('Soft');
+    expect(selected()).toHaveLength(0);
+    expect(chips()).toEqual([]);
+    await pick('Editorial');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
+    expect(selected()).toHaveLength(0);
+    await pick('Soft');
+    const mention = async (title: string) => {
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Attach workspace resources"]')!.click());
+      await flush();
+      const row = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mention-row')]
+        .find(button => button.textContent?.includes(title))!;
+      await act(async () => row.click());
+      await flush();
+    };
+    await mention('Product Hero Poster');
+    await mention('Fintech Interactive Landing');
+    expect(selected()).toHaveLength(1);
+    expect(selected()[0].textContent).toContain('Fintech Interactive Landing');
+    expect(draft.textContent).toContain('Fintech Interactive Landing');
+    await pick('Editorial');
+    expect(chips()).toEqual(['Editorial']);
+    expect(draft.textContent).toContain('Keep my logo.');
+    expect(draft.textContent).not.toContain('Fintech Interactive Landing');
+    expect(draft.querySelector('.om-sa-inline-mention')?.textContent).toContain('Product Hero Poster');
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await flush();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ templateId: 'editorial' }));
+    expect(turnBodies[0].attachments).toContainEqual(expect.objectContaining({ id: 'asset-poster-1' }));
+    expect(turnBodies[0].attachments.filter((item: { kind: string }) => item.kind === 'design-template'))
+      .toEqual([expect.objectContaining({ id: 'editorial' })]);
+  } finally {
+    create.mockRestore();
+  }
+});
 
 it('enters Design Studio from starter card with all 8 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
   setupDesignStudioMocks({ assetLoadFailures: 1 });

@@ -235,6 +235,13 @@ type HomeStarter = {
   attachment?: SuperAgentResourceAttachment;
 };
 
+// A Design project starts from one template. Keep independent files and references in order.
+function keepLatestDesignTemplate(items: SuperAgentResourceAttachment[]) {
+  const latest = items.findLastIndex(item => item.kind === 'design-template');
+  if (latest <= 0) return items;
+  return items.filter((item, index) => item.kind !== 'design-template' || index === latest);
+}
+
 function gameStarterOptions(card: StudioPromptStarter) {
   if (!card.gameTemplateId) return null;
   const game = bundledGames.find(item => item.id === card.gameTemplateId && !item.multiplayer);
@@ -1273,6 +1280,23 @@ export function ConversationStream({
   }, [gameTemplateSeed, focusModeComposer, prepareGameRemix, triggerRemixAttention, updateModeOptions]);
   useEffect(() => { seededThisCommitRef.current = false; });
 
+  const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
+    // Replace before enforcing the limit so a full tray can still switch templates.
+    const selected = activeModeId === 'design' ? keepLatestDesignTemplate(items) : items;
+    const next = selected.slice(0, 30);
+    if (activeModeId === 'design') {
+      // An old inline template would otherwise be added back by the editor on Send.
+      for (const mention of composerRef.current?.getSnapshot().mentions ?? []) {
+        if (mention.kind === 'design-template' && !next.some(item => resourceKey(item) === resourceKey(mention))) {
+          composerRef.current?.removeMentionByKey(resourceKey(mention));
+        }
+      }
+    }
+    attachmentsRef.current = next;
+    onAttachmentsChange(next);
+    return next;
+  }, [activeModeId, onAttachmentsChange]);
+
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
       if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
@@ -1297,10 +1321,10 @@ export function ConversationStream({
       const added = snap.mentions.filter(item => !existingKeys.has(resourceKey(item)));
       if (removed.size > 0 || added.length > 0) {
         const filtered = currentAtts.filter(item => !removed.has(resourceKey(item)));
-        onAttachmentsChange([...filtered, ...added].slice(0, 30));
+        updatePickedResources([...filtered, ...added]);
       }
     },
-    [onAttachmentsChange],
+    [updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -1325,7 +1349,7 @@ export function ConversationStream({
       composerRef.current?.insertMention(item, { replaceTrigger });
       const key = resourceKey(item);
       if (!attachmentsRef.current.some(existing => resourceKey(existing) === key)) {
-        onAttachmentsChange([...attachmentsRef.current, item].slice(0, 30));
+        updatePickedResources([...attachmentsRef.current, item]);
       }
       if (item.kind === 'motion-template') {
         if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
@@ -1335,7 +1359,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [onAttachmentsChange, activeModeId, updateModeOptions],
+    [updatePickedResources, activeModeId, updateModeOptions],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -1350,13 +1374,13 @@ export function ConversationStream({
 
   const toggleResourceAttachment = (item: SuperAgentResourceAttachment) => {
     const key = resourceKey(item);
-    const exists = attachments.some(existing => resourceKey(existing) === key);
+    const current = attachmentsRef.current;
+    const exists = current.some(existing => resourceKey(existing) === key);
     if (exists) {
-      onAttachmentsChange(attachments.filter(existing => resourceKey(existing) !== key));
+      updatePickedResources(current.filter(existing => resourceKey(existing) !== key));
       return false;
     }
-    if (attachments.length >= 30) return false;
-    onAttachmentsChange([...attachments, item]);
+    if (!updatePickedResources([...current, item]).includes(item)) return false;
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -1633,7 +1657,8 @@ export function ConversationStream({
           mergedAttachments.push(m);
         }
       }
-      let cappedAttachments = mergedAttachments.slice(0, 30);
+      const resources = activeModeId === 'design' ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
+      let cappedAttachments = resources.slice(0, 30);
       const draftSnapshot = {
         text: snap.text || text,
         segments: snap.segments,
@@ -3324,7 +3349,7 @@ export function ConversationStream({
                   next.push(item);
                 }
               }
-              onAttachmentsChange(next.slice(0, 30));
+              updatePickedResources(next);
             }}
             onOpenMention={item => onPreviewAttachment(item)}
           />
