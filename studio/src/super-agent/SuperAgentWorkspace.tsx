@@ -616,6 +616,7 @@ export function SuperAgentWorkspace({
   requestedModeExplicit = false,
   requestedDesignModule = null,
   requestedGameId = null,
+  requestedGamePublicationId,
   onRequestedGameIdChange,
   browseGameTemplates = false,
   browseGameNews = false,
@@ -646,6 +647,7 @@ export function SuperAgentWorkspace({
   requestedModeExplicit?: boolean;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   requestedGameId?: string | null;
+  requestedGamePublicationId?: string;
   onRequestedGameIdChange?: (gameId: string | null) => void;
   browseGameTemplates?: boolean;
   browseGameNews?: boolean;
@@ -3530,40 +3532,32 @@ export function SuperAgentWorkspace({
       }
       return;
     }
-    if (handledRequestedGameRef.current === requestedGameId) return;
+    const pin = requestedGamePublicationId;
+    if (handledRequestedGameRef.current === requestedGameId
+      && (!pin || playedGamesRef.current.get(requestedGameId)?.templatePublicationId === pin)) return;
     let cancelled = false;
     const open = (game: GameCard | undefined) => {
-      if (cancelled || !game) return;
+      if (cancelled) return;
+      if (!game || (pin && (game.id !== requestedGameId || game.templatePublicationId !== pin))) {
+        showToast(t('Could not load games'), 'error', 'feedback');
+        return;
+      }
       handledRequestedGameRef.current = requestedGameId;
       void playRequestedGame.current(game);
     };
-    const staticMatch = getExternalPlayableGameById(requestedGameId) ?? communityGames.find(item => item.id === requestedGameId);
-    if (staticMatch) {
-      open(staticMatch);
-      return;
+    const local = !pin && (getExternalPlayableGameById(requestedGameId) ?? communityGames.find(item => item.id === requestedGameId));
+    if (local) open(local);
+    else if (!pin && requestedGameId.startsWith('ext-')) {
+      void fetchExternalPlayableCatalog().then(() => open(getExternalPlayableGameById(requestedGameId)), () => open(undefined));
+    } else {
+      const fallback = () => !pin && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === requestedGameId) : undefined;
+      void gameApi.lookup(requestedGameId, pin, Boolean(pin)).then(
+        found => open(found ?? fallback()),
+        () => open(fallback()),
+      );
     }
-
-    if (requestedGameId.startsWith('ext-')) {
-      void fetchExternalPlayableCatalog()
-        .then(() => {
-          if (cancelled) return;
-          const externalMatch = getExternalPlayableGameById(requestedGameId);
-          open(externalMatch);
-        })
-        .catch(() => { /* ignore if external feed is unavailable */ });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    void gameApi.lookup(requestedGameId)
-      .catch(() => undefined)
-      .then(found => open(found ?? (!getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === requestedGameId) : undefined)));
-
-    return () => {
-      cancelled = true;
-    };
-  }, [active, requestedGameId]);
+    return () => { cancelled = true; };
+  }, [active, requestedGameId, requestedGamePublicationId, showToast, t]);
 
   const closeViewer = useCallback(() => {
     pendingViewerRestore.current = null;
