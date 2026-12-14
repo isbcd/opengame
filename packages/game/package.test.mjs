@@ -154,6 +154,127 @@ test("the artifact scan rejects shared runtimes and browser side effects in lazy
   }
 });
 
+test("the artifact scan distinguishes publishing text from executable Web Storage access", async (t) => {
+  const directory = temporaryDirectory(t);
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  writeFileSync(join(directory, "App.js"), peers.map(id => `import "${id}";`).join("\n") + '\nimport("./publish.mjs");');
+  const chunk = join(directory, "publish.mjs");
+  const text = [
+    '// localStorage and sessionStorage only appear in publishing instructions.',
+    'const guide = "Do not use localStorage or sessionStorage.";',
+    'const files = new Map(); files.set("guide.md", "Never rely on localStorage");',
+    'files.set("sdk.js", guide); files.get("id", "Avoid sessionStorage");',
+    'setTimeout(() => {}, 0, "Do not use localStorage");',
+    'const pattern = /localStorage/; files[pattern];',
+    'function path(obj, cond) { let s = "a"; if (cond) s = s + "/" + s; return obj[s]; }',
+    'function lookup(obj, key) { const text = "localStorage"; return obj[key]; }',
+    'const body = "return 1"; new Function(body); setTimeout(() => {}, 0);',
+    'const schedule = setTimeout; schedule(() => {}, 0, "Avoid localStorage");',
+    'const prefix = flag ? "file" : "guide"; files[`${prefix}${flag ? "X" : "Y"}`];',
+    'const sdk = `window.localStorage.getItem("${key}"); sessionStorage.setItem("old", "1");`;',
+    'export { guide, sdk };',
+  ].join("\n");
+  writeFileSync(chunk, text);
+  assert.equal(await checkDist(directory), 2);
+  for (const expression of [
+    "window.localStorage", "sessionStorage.clear()", "globalThis?.sessionStorage",
+    'window?.["localStorage"]', "window[`sessionStorage`]", 'window["local" + "Storage"]',
+    'const { localStorage: cache } = window', 'const { "sessionStorage": cache } = self',
+    'window[useLocal ? "localStorage" : "sessionStorage"]', 'window[`local${"Storage"}`]',
+    'Reflect.get(window, "sessionStorage")', 'const name = "localStorage"; window[name]',
+    'const sdkPart = `value: ${localStorage.getItem("key")}`',
+    'const task = () => window["session\\u0053torage"]',
+    'eval("localStorage.clear()")', 'new Function("return sessionStorage")',
+    '(0, eval)("localStorage.clear()")', '(0, window.eval)("localStorage.clear()")',
+    '(window?.["eval"])("sessionStorage.clear()")',
+    'const code = "localStorage.clear()"; eval(code)',
+    'const code = "localStorage.clear()"; new Function(code)',
+    'const code = "sessionStorage.clear()"; setTimeout(code, 0)',
+    'eval("local" + "Storage.clear()")', 'eval("local\\u0053torage.clear()")',
+    'new Function("return local" + "Storage")', 'eval(getCode())',
+    'setInterval(getCode(), 1000)', 'Function(unknownBody)',
+    'function lookup(k = "localStorage") { return window[k] }',
+    'const a = "localStorage"; const b = a; window[b]',
+    'const key = "localStorage"; window[`${key}`]',
+    'const key = flag ? "localStorage" : "safe"; window[`${key}`]',
+    'const left = flag ? "session" : "safe"; window[`${left}${one ? "Key" : "Storage"}`]',
+    'const run = eval; run("localStorage.clear()")',
+    'const wait = setTimeout; wait("localStorage.clear()", 0)',
+    'const name = "eval"; window[name]("localStorage.clear()")',
+    'const name = "ev"; const run = window[`${name}al`]; run(source)',
+    'const wait = flag ? setInterval : run; wait("sessionStorage.clear()", 1)',
+    'const make = Function; new make("return localStorage")',
+    'const run = window.eval; run.call(null, "sessionStorage.clear()")',
+    'const code = "localStorage.clear()"; eval.call(null, code)',
+    'eval(window.payload)', 'eval(globalThis.code)', 'new Function(window.payload)()',
+    'setTimeout(window.payload, 0)', 'setInterval(self.code, 5)',
+    'import { mod } from "./mod.js"; eval(mod.code)',
+    'eval(globalThis.x + "localStorage.clear()")',
+    'window[globalThis.x + "localStorage"]', 'Reflect.get(window, globalThis.x + "sessionStorage")',
+    'let code = "local"; code += "Storage.clear()"; eval(code)',
+    'var k = "safe"; var k = "localStorage"; window[k]',
+    'var code = "safe"; var code = "localStorage.clear()"; eval(code)',
+    'for (let k = "safe"; false; ) {} const k = "sessionStorage"; window[k]',
+    'for (let code = "safe"; false; ) {} const code = "localStorage.clear()"; eval(code)',
+    'try {} catch (k) {} const k = "localStorage"; window[k]',
+    'if (yes) { var k = "sessionStorage"; } window[k]',
+    'const [k] = ["sessionStorage"]; window[k]',
+    'const cfg = { k: "localStorage" }; window[cfg.k]',
+    'new Function("v=localStorage", "return v")',
+    'const prefix = "session"; window[prefix + "Storage"]',
+    'Object.hasOwn(window, "localStorage")', 'Reflect.get.call(null, window, "sessionStorage")',
+    '(() => {}).constructor("return localStorage")',
+  ]) {
+    writeFileSync(chunk, text + "\n" + expression);
+    await assert.rejects(checkDist(directory), /raw browser/, expression);
+  }
+  writeFileSync(chunk, "export const broken =");
+  await assert.rejects(checkDist(directory), { code: "PARSE_ERROR" });
+  writeFileSync(chunk, text);
+  writeFileSync(join(directory, "preview.html"), "<script>sessionStorage.clear()</script>");
+  await assert.rejects(checkDist(directory), /raw browser/);
+});
+
+test("minified publishing data does not taint unrelated computed property names", async (t) => {
+  const directory = temporaryDirectory(t);
+  const entry = join(temporaryDirectory(t), "catalog.js");
+  writeFileSync(entry, [
+    'export const platform = "SUD OpenPaaS";',
+    'export const guide = "Do not access localStorage or sessionStorage.";',
+    'export function lookup(obj, key) { return obj[key]; }',
+  ].join("\n"));
+  const [result] = await build({
+    configFile: false, logLevel: "silent",
+    build: { lib: { entry, formats: ["es"] }, write: false },
+  });
+  const code = result.output.find(item => item.isEntry).code;
+  assert.match(code, /localStorage/);
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  writeFileSync(join(directory, "App.js"), peers.map(id => `import "${id}";`).join("\n") + "\n" + code);
+  assert.equal(await checkDist(directory), 1);
+});
+
+test("the artifact scan rejects the real Rolldown require shim but accepts publishing instructions", async (t) => {
+  const directory = temporaryDirectory(t);
+  const entry = join(temporaryDirectory(t), "fixture.js");
+  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"];
+  const imports = peers.map(id => `import "${id}";`).join("\n");
+  const guide = readFileSync(join(import.meta.dirname, "../../skills/openmotion-game/references/openpaas-runtime3-port.md"), "utf8");
+  assert.ok(guide.includes("Calling `require("));
+  writeFileSync(join(directory, "App.js"), imports + "\nexport const guide = " + JSON.stringify(guide));
+  assert.equal(await checkDist(directory), 1);
+
+  writeFileSync(entry, "export const load = name => require(name)");
+  const [result] = await build({
+    configFile: false, logLevel: "silent",
+    build: { lib: { entry, formats: ["es"] }, write: false },
+  });
+  const generated = result.output.find(item => item.isEntry);
+  assert.ok(Object.hasOwn(generated.modules, "\0rolldown/runtime.js"));
+  writeFileSync(join(directory, "runtime.js"), generated.code);
+  await assert.rejects(checkDist(directory), /through CommonJS/);
+});
+
 test("the Game build rejects editor and legacy shell imports", async (t) => {
   const directory = temporaryDirectory(t);
   const probe = join(directory, "probe.js");
