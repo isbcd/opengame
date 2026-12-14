@@ -1,6 +1,8 @@
 // The one game build a player left to play community games. Kept in localStorage so the
 // "your game is ready" notice survives route changes, reloads and closed tabs.
 import { useSyncExternalStore } from 'react';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
+import { readStorage, subscribeStorage, writeStorage } from '../gameHostBoundary/storage';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -63,7 +65,7 @@ function parse(raw: string | null): BuildWaitRecord | null {
 
 function readRaw(key: string): string | null {
   try {
-    return window.localStorage.getItem(key);
+    return readStorage('local', key);
   } catch {
     return null;
   }
@@ -91,8 +93,7 @@ export function writeBuildWait(next: BuildWaitRecord | null): void {
   const key = storageKey();
   if (!key) return;
   try {
-    if (next) window.localStorage.setItem(key, JSON.stringify({ ...next, updatedAt: Date.now() }));
-    else window.localStorage.removeItem(key);
+    writeStorage('local', key, next ? JSON.stringify({ ...next, updatedAt: Date.now() }) : null);
     memoryOnly = false;
   } catch {
     // Storage can be unavailable (private mode); the in-memory copy still drives this tab.
@@ -111,15 +112,14 @@ export function updateBuildWait(patch: Partial<BuildWaitRecord>): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
+  const offStorage = subscribeStorage('local', event => {
     if (event.key === null || event.key === storageKey()) listener();
-  };
-  window.addEventListener('storage', onStorage);
-  window.addEventListener('motion:account-changed', listener);
+  });
+  const offAccount = subscribeAccountChanged(listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-    window.removeEventListener('motion:account-changed', listener);
+    offStorage();
+    offAccount();
   };
 }
 

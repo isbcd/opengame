@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react';
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { captureStorageScope, flushStorage } from '../../gameHostBoundary/storage';
 import type { GameCard, GameCustomization } from '../../../../shared/game-contract';
 import { remixStateCustomization } from '../../../../shared/game-remix-inject';
 import { gameApi } from './gameCatalog';
@@ -26,10 +28,10 @@ const queues = new Map<string, Queue>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  window.addEventListener('motion:account-changed', listener);
+  const offAccount = subscribeAccountChanged(listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('motion:account-changed', listener);
+    offAccount();
   };
 };
 const queueKey = (id: string) => JSON.stringify([remixScope(), id]);
@@ -57,8 +59,9 @@ function enqueue(id: string, job: Save): Promise<GameCard> {
   if (job.kind === 'selection' && queue.jobs.at(-1)?.kind === 'selection') queue.jobs.pop();
   queue.jobs.push(job);
   if (queue.running) return queue.running;
+  const scope = captureStorageScope();
   const requireScope = () => {
-    if (key !== queueKey(id) || queue !== queues.get(key)) throw new Error('The active game workspace changed.');
+    if (scope?.current() === false || key !== queueKey(id) || queue !== queues.get(key)) throw new Error('The active game workspace changed.');
   };
   queue.running = Promise.resolve().then(async () => {
     try {
@@ -129,10 +132,12 @@ export function reconcileRemixReopen(game: GameCard, openedAfter: number): 'adop
 export const hasUnsavedRemixChanges = (id: string) => Boolean(queueFor(id)?.running || queueFor(id)?.failed);
 
 export async function flushPendingRemixSaves(id: string): Promise<GameCard | undefined> {
+  const scope = captureStorageScope();
   const key = queueKey(id);
   const queue = queues.get(key);
   while (queue?.running) await queue.running;
-  if (key !== queueKey(id)) throw new Error('The active game workspace changed.');
+  if (scope?.current()) await flushStorage();
+  if (scope?.current() === false || key !== queueKey(id)) throw new Error('The active game workspace changed.');
   if (queue?.failed) throw queue.failed.error;
   return queue?.saved;
 }
