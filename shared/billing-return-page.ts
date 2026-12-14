@@ -1,16 +1,42 @@
-// Only navigation state owned by the Studio router belongs in a billing handoff.
-const studioPage = /^\/(?:explore|agent|create|motion|cinema|design|sound|audio|studios|scenarios|game|skills|models|model-hub|assets|brand-kit|settings|mcp-setup|templates|editor|subscription)(?:\/[A-Za-z0-9_-]+)*\/?$/;
-const navigationKeys = new Set(['game', 'project', 'task', 'model', 'template', 'view', 'section', 'tab', 'scene', 'skill', 'mode']);
+import { parseLocalizedModelHubPath } from './localized-model-hub.ts';
+import { isSpaRoutePath } from './spa-routes.ts';
+
+const navigationKeys = ['game', 'id', 'project', 'task', 'chat', 'model', 'template', 'view', 'section', 'tab', 'scene', 'skill', 'mode'];
+// Keep the Studio routes within AMR's business-only return contract.
+const authSegment = /^(?:auth|api|login|log-in|signin|sign-in|signup|sign-up|logout|log-out|signout|sign-out|oauth2?|oidc|callback|handoff|register|registration|reset-password|forgot-password|verify-email|sso)(?:$|[-_.])/i;
+export const BILLING_RETURN_MARKER = 'billingReturn';
 
 export function billingReturnPage(path: string | undefined): string | undefined {
-  if (!path || path.length > 512 || path.includes('#')) return;
-  const [pathname, query, extra] = path.split('?');
-  if (extra !== undefined || (pathname !== '/' && !studioPage.test(pathname))) return;
-  if (query !== undefined && (!query || !query.split('&').every((part) => {
-    const match = /^([a-z]+)=([A-Za-z0-9_-]+)$/.exec(part);
-    return match && match[0] === part && navigationKeys.has(match[1]);
-  }))) return;
-  // Accept only a literal same-origin path. Do not normalize unexpected input to another page.
-  const parsed = new URL(path, 'https://studio.invalid');
-  return parsed.pathname + parsed.search === path ? path : undefined;
+  if (!path) return;
+  const [withoutFragment] = path.split('#', 1);
+  const [rawPath] = withoutFragment.split('?', 1);
+  if (!/^\/(?:[A-Za-z0-9_:-]+\/)*[A-Za-z0-9_:-]*$/.test(rawPath) ||
+    !isSpaRoutePath(rawPath) || /^\/(?:404|plugins)(?:\/|$)/.test(rawPath) ||
+    rawPath.split('/').some(part => authSegment.test(part))) return;
+
+  const localized = parseLocalizedModelHubPath(rawPath);
+  const pathname = localized ? `/models/hub/${localized.slug}` : rawPath;
+  const query = new URLSearchParams(withoutFragment.slice(rawPath.length));
+  const safe = new URLSearchParams();
+  for (const key of navigationKeys) {
+    const values = query.getAll(key);
+    if (values.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(values[0]) || authSegment.test(values[0])) continue;
+    safe.set(key, values[0]);
+  }
+  const result = pathname + (safe.size ? '?' + safe : '');
+  return result.length <= 512 ? result : undefined;
+}
+
+export function billingReturnUrl(publicOrigin: string, hint: string | undefined): string | undefined {
+  if (!hint) return;
+  const origin = new URL(publicOrigin);
+  if (origin.protocol !== 'https:') return;
+  const page = billingReturnPage(hint) ?? '/settings/subscription';
+  const url = new URL(page, origin.origin);
+  url.searchParams.set(BILLING_RETURN_MARKER, '1');
+  if (url.href.length > 512) {
+    url.pathname = '/settings/subscription';
+    url.search = BILLING_RETURN_MARKER + '=1';
+  }
+  return url.href.length <= 512 ? url.href : undefined;
 }

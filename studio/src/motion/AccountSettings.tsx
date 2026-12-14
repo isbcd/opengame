@@ -1,3 +1,4 @@
+import { takeBillingAccountRefresh } from './billingReturn';
 import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
@@ -884,7 +885,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   useEffect(() => {
     if (!enabled) return;
     if (eager) {
-      void refresh(false, true, cloud && isKnownCloudGuest());
+      const returning = cloud && takeBillingAccountRefresh();
+      void refresh(returning, true, !returning && cloud && isKnownCloudGuest());
     }
     const update = (event: Event) => {
       if (cloud && isCloudSignOutDispatch()) return;

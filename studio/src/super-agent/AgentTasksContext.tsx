@@ -1,3 +1,4 @@
+import { takeBillingTaskRefresh } from '../motion/billingReturn';
 import {
   createContext,
   useCallback,
@@ -186,7 +187,7 @@ export function AgentTasksProvider({
       setLoading(!cached);
       setViewedChatState(null);
     }
-    refresh();
+    refresh(takeBillingTaskRefresh() ? { fresh: true } : undefined);
   }, [cloudGuest, owner, refresh]);
 
   // Refresh silently when returning to Studio so newly created external MCP games appear without a reload.

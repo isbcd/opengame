@@ -1,4 +1,4 @@
-import { billingReturnPage } from '../../../shared/billing-return-page';
+import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
@@ -33,11 +33,7 @@ export const DEFAULT_CONSOLE_URL = 'https://open-design.ai';
 
 function subscriptionHandoff(baseOrigin: string): URL {
   const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
-  if (typeof window !== 'undefined' && currentProductId() === 'opengame') {
-    const { pathname, search, hash } = window.location;
-    const page = billingReturnPage(pathname + search + hash);
-    if (page) handoff.searchParams.set('studioReturnPage', page);
-  }
+  appendStudioReturnPage(handoff.searchParams);
   return handoff;
 }
 

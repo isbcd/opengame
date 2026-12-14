@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
+import { billingReturnPage, billingReturnUrl } from '../../../shared/billing-return-page';
+import { campaignPricingHref } from './campaignAttribution';
 import { attributedEntryId } from '../../../shared/product-identity';
 import { activeAccountOffer, buildCloudSubscriptionUrl, buildModelSubscriptionUrl, setHostedSubscriptionAccount, type AccountOffer } from './accountOffer';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -101,7 +103,7 @@ it('uses the bound handoff for hosted model-catalog upgrades and preserves local
   }
 });
 
-it('carries the current Studio project on both console subscription links', () => {
+it('carries the selected workspace and project on subscription and campaign links', () => {
   const previous = window.location.pathname + window.location.search + window.location.hash;
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   try {
@@ -111,6 +113,9 @@ it('carries the current Studio project on both console subscription links', () =
     const links = [
       buildCloudSubscriptionUrl({ hookId: 'header_pricing', entryId: crypto.randomUUID() }, account),
       buildModelSubscriptionUrl(undefined, true),
+      ...['en', 'zh-CN'].map(locale => campaignPricingHref(locale, 'opengame_header_pricing', 'entry', true, {
+        requireAuth: true, expectedExternalWorkspaceId: 'ws_selected',
+      })),
     ];
     for (const link of links) {
       const params = new URL(link).searchParams;
@@ -118,10 +123,28 @@ it('carries the current Studio project on both console subscription links', () =
       expect(params.get('expectedExternalWorkspaceId')).toBe('ws_selected');
     }
     window.history.replaceState({}, '', '/login');
-    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.has('studioReturnPage')).toBe(false);
+    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.get('studioReturnPage')).toBe('/settings/subscription');
   } finally {
     setHostedSubscriptionAccount(null);
     window.history.replaceState({}, '', previous);
     vi.unstubAllGlobals();
   }
+});
+
+it('keeps only unambiguous Studio navigation that AMR accepts', () => {
+  expect(billingReturnPage('/game?game=abc&utm_source=qa&token=hidden#panel')).toBe('/game?game=abc');
+  expect(billingReturnPage('/game?game=a&game=b&task=build')).toBe('/game?task=build');
+  expect(billingReturnPage('/game?view=callback&next=https://example.com')).toBe('/game');
+  expect(billingReturnPage('/agent/abc?chat=c1')).toBe('/agent/abc?chat=c1');
+  expect(billingReturnPage('/models/fal:fal-ai/suno/v4')).toBe('/models/fal:fal-ai/suno/v4');
+  expect(billingReturnPage('/zh-CN/models/nano-banana-3')).toBe('/models/hub/nano-banana-3');
+  for (const page of ['//evil.example/x', 'https://evil.example/', '/game/../login', '/game%2fabc',
+    '/game/a%5cb', '/settings/login', '/settings/oidc', '/subscription', '/plugins', '/404']) {
+    expect(billingReturnPage(page), page).toBeUndefined();
+  }
+  const origin = 'https://studio.example';
+  expect(billingReturnUrl('http://studio.example', '/game')).toBeUndefined();
+  const max = 512 - (origin + '/game/?billingReturn=1').length;
+  expect(billingReturnUrl(origin, '/game/' + 'a'.repeat(max))).toHaveLength(512);
+  expect(billingReturnUrl(origin, '/game/' + 'a'.repeat(max + 1))).toBe(origin + '/settings/subscription?billingReturn=1');
 });

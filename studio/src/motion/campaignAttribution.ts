@@ -1,3 +1,4 @@
+import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
@@ -323,7 +324,7 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: { requireAuth?: boolean; expectedAppUserId?: string | null; persistAuthContext?: boolean },
+  signedInBinding?: { requireAuth?: boolean; expectedAppUserId?: string | null; expectedExternalWorkspaceId?: string | null; persistAuthContext?: boolean },
 ): string {
   const direct = campaignPricingUrl(
     locale,
@@ -335,7 +336,11 @@ export function campaignPricingHref(
   const parsedDirect = new URL(direct);
   const params = new URLSearchParams();
   params.set('targetPath', (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing');
+  appendStudioReturnPage(params);
   if (signedInBinding?.requireAuth) {
+    if (signedInBinding.expectedExternalWorkspaceId && currentProductId() === 'opengame') {
+      params.set('expectedExternalWorkspaceId', signedInBinding.expectedExternalWorkspaceId);
+    }
     params.set('requireAuth', '1');
     if (signedInBinding.expectedAppUserId) {
       params.set('expectedAppUserId', signedInBinding.expectedAppUserId);
