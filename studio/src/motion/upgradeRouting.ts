@@ -6,6 +6,7 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { clearUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { buildCloudSubscriptionUrl } from './accountOffer';
 import { snapshotV2CheckoutPageContext, type V2CheckoutPageContext } from './trackingV2';
+import type { V2WorkType } from '../../../tracking/v2/enums.ts';
 import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -27,10 +28,12 @@ type PlansAttribution = {
   templateId?: string;
   /** Tab the upgrade click came from; checkout attribution uses it instead of the page open at replay time. */
   pageContext?: V2CheckoutPageContext;
+  /** Work type decided from explicit work identity (campaignPlansAttribution). */
+  workType?: V2WorkType;
 };
 
-/** The local account service reads only its own attribution fields; the tab snapshot stays in the browser. */
-function localServiceAttribution({ pageContext: _pageContext, ...attribution }: PlansAttribution) {
+/** The local account service reads only its own attribution fields; v2 checkout context stays in the browser. */
+function localServiceAttribution({ pageContext: _pageContext, workType: _workType, ...attribution }: PlansAttribution) {
   return attribution;
 }
 

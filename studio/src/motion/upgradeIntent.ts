@@ -9,6 +9,7 @@ import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { openPlansDialogWith } from './upgradeRouting';
 import { sanitizeV2CheckoutPageContext, snapshotV2CheckoutPageContext, type V2CheckoutPageContext } from './trackingV2';
+import { V2_WORK_TYPES, type V2WorkType } from '../../../tracking/v2/enums.ts';
 
 /**
  * A short-lived "this visitor was about to upgrade" note that survives a sign-in started somewhere else.
@@ -34,6 +35,8 @@ export type UpgradeIntentAttribution = {
   gameId?: string;
   /** Tab the upgrade started from (studio/scene/work type enums only), replayed into checkout attribution. */
   pageContext?: V2CheckoutPageContext;
+  /** Work type decided from explicit work identity at click time. */
+  workType?: V2WorkType;
 };
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 
@@ -58,9 +61,15 @@ function read(): StoredIntent | null {
   if (!stored?.attribution?.hookId || !stored.attribution.entryId || typeof stored.savedAt !== 'number') return null;
   if (Date.now() - stored.savedAt > UPGRADE_INTENT_TTL_MS || stored.savedAt > Date.now() + 60_000) { clearUpgradeIntent(); return null; }
   // Storage is untrusted input: keep only a page context made of contract enum values.
-  const { pageContext: rawPageContext, ...attribution } = stored.attribution;
+  const { pageContext: rawPageContext, workType: rawWorkType, ...attribution } = stored.attribution;
   const pageContext = sanitizeV2CheckoutPageContext(rawPageContext);
-  return { ...stored, attribution: { ...attribution, ...(pageContext ? { pageContext } : {}) } };
+  const workType = typeof rawWorkType === 'string' && (V2_WORK_TYPES as readonly string[]).includes(rawWorkType)
+    ? rawWorkType
+    : undefined;
+  return {
+    ...stored,
+    attribution: { ...attribution, ...(pageContext ? { pageContext } : {}), ...(workType ? { workType } : {}) },
+  };
 }
 
 export function saveUpgradeIntent(attribution: UpgradeIntentAttribution, reason: UpgradeIntentReason) {

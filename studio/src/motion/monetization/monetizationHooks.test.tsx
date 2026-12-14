@@ -557,6 +557,41 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     }
   });
 
+  it('reports gate events with the same studio and work type as the media top-up link', async () => {
+    const sent: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+      sent.push(...JSON.parse(String(init?.body)).events);
+      return Response.json({ ok: true });
+    }));
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+      appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+    }));
+    // Video tab, while the gate's own placement label is 'sound' (which normalizes to studio=none).
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    const entryId = crypto.randomUUID();
+    try {
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true, entryId, studioId: 'sound' }));
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      await act(async () => link.click());
+      const checkout = new URL(link.href).searchParams;
+      expect(checkout.get('studio')).toBe('motion');
+      expect(checkout.get('work_type')).toBe('motion');
+      await flushTrackingV2();
+      const gateEvents = sent.filter(event => event.properties.area === 'entitlement_gate');
+      expect(gateEvents.map(event => event.event_name)).toEqual(['element_viewed', 'element_clicked']);
+      for (const event of gateEvents) {
+        expect(event.studio).toBe(checkout.get('studio'));
+        expect(event.work_type).toBe(checkout.get('work_type'));
+      }
+    } finally {
+      clearV2ActivePageContext();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens subscription usage for an Ultra media quota failure', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     vi.mocked(gatewayRequest).mockResolvedValueOnce({

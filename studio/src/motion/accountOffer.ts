@@ -129,6 +129,8 @@ export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'> & {
     /** Tab the upgrade started from; set when a saved upgrade is replayed after sign-in. */
     pageContext?: V2CheckoutPageContext;
+    /** Work type already decided by the caller ('none' = no explicit work identity). */
+    workType?: string;
   },
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
   options?: { requireAuth?: boolean; persistAuthContext?: boolean },
@@ -153,8 +155,9 @@ export function buildCloudSubscriptionUrl(
     hookId: attribution.hookId,
     entryId: attribution.entryId,
     studio: attribution.studioId,
-    // Caller work type comes only from explicit work identity; the studio placement label is not a work type.
-    workType: attribution.gameId ? 'game' : attribution.templateId || attribution.modality === 'video' ? 'motion' : undefined,
+    // An explicit work type (campaignPlansAttribution) wins; otherwise derive it from explicit work identity only.
+    // The studio placement label is not a work type.
+    workType: attribution.workType ?? (attribution.gameId ? 'game' : attribution.templateId || attribution.modality === 'video' ? 'motion' : undefined),
     pageContext: attribution.pageContext,
     persistAuthContext: options?.persistAuthContext ?? true,
   });
