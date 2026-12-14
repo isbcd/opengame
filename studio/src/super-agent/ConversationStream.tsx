@@ -4147,7 +4147,8 @@ export function ConversationStream({
                 </Button>
               )}
 
-              {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
+              {active && activeMode && !isGameStudioRoute && !gameConversation
+                && activeMode.id !== 'game' && activeMode.id !== 'design' && activeMode.id !== 'motion' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
                   <Select
                     appearance="boxed"

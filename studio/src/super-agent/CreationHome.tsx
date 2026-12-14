@@ -24,6 +24,7 @@ const EXTRA_STARTERS: {
   { key: 'document', id: 'design', designModule: 'document', tone: 'image', icon: 'file-text-line', title: 'Document' },
   { key: 'image', id: 'design', designModule: 'image', tone: 'image', icon: 'image-line', title: 'Generate image' },
   { key: 'website', id: 'design', designModule: 'prototype', tone: 'image', icon: 'layout-line', title: 'Build a website' },
+  { key: 'media', id: 'media', tone: 'video', icon: 'clapperboard-line', title: 'Cinema Video' },
   { key: 'audio', id: 'audio', tone: 'audio', icon: 'music-2-line', title: 'Create audio' },
   { key: 'coding', id: 'coding', tone: 'coding', icon: 'code-s-slash-line', title: 'Coding' },
 ];

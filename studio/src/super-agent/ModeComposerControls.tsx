@@ -3727,7 +3727,7 @@ export function ModeComposerTopBar({
           side="top"
           align="start"
           initialFocus={false}
-          aria-label={t('Engine')}
+          aria-label={t('Generation method')}
           className="om-sa-mode-popover"
           trigger={
             <Button
@@ -3748,12 +3748,12 @@ export function ModeComposerTopBar({
         >
           <div className="om-sa-mode-menu">
             <div className="om-sa-mode-menu-head">
-              <span className="om-sa-popover-label">{t('Engine')}</span>
+              <span className="om-sa-popover-label">{t('Generation method')}</span>
             </div>
-            <div className="om-sa-popover-pills">
+            <div className="om-sa-game-choice-list">
               {([
-                { id: 'video' as const, label: 'AI Video', icon: 'clapperboard-line' },
-                { id: 'motion' as const, label: 'Motion graphics', icon: 'movie-line' },
+                { id: 'video' as const, label: t('AI Video'), description: t('Generate a video clip from your prompt.'), icon: 'clapperboard-line' },
+                { id: 'motion' as const, label: t('Motion graphics'), description: t('Create an editable animation. Adjust text and timing later.'), icon: 'movie-line' },
               ]).map(choice => {
                 const selected = choice.id === 'video' ? isVideoModel : !isVideoModel;
                 return (
@@ -3761,7 +3761,7 @@ export function ModeComposerTopBar({
                     key={choice.id}
                     variant="plain"
                     type="button"
-                    className="om-sa-popover-pill"
+                    className="om-sa-game-choice-row"
                     aria-pressed={selected}
                     data-active={selected || undefined}
                     onClick={() => {
@@ -3771,8 +3771,16 @@ export function ModeComposerTopBar({
                       setOpenMenu(null);
                     }}
                   >
-                    <RemixIcon name={choice.icon} size={13} />
-                    <span>{t(choice.label)}</span>
+                    <span className="om-sa-game-choice-visual" aria-hidden="true">
+                      <RemixIcon name={choice.icon} size={15} />
+                    </span>
+                    <span className="om-sa-game-choice-copy">
+                      <span className="om-sa-game-choice-title"><strong>{choice.label}</strong></span>
+                      <span>{choice.description}</span>
+                    </span>
+                    <span className="om-sa-game-choice-check" aria-hidden="true">
+                      {selected && <RemixIcon name="check-line" size={15} />}
+                    </span>
                   </Button>
                 );
               })}
