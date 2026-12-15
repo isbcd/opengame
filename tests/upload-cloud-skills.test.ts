@@ -129,15 +129,36 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
   assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
   assert.doesNotMatch(skillPackage.instructions!.content + review, /prototype-checks:v1/);
-  assert.match(skillPackage.instructions!.content, /Prototypes only.*standalone.*exit status/);
+  const prototypeHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Prototypes only**'))!;
+  assert.match(prototypeHost, /one full review.*one targeted confirmation/i);
+  const browserHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Sandbox browser checks**'))!;
+  assert.match(browserHost, /prototype_verify.*already loaded.*otherwise.*local HTTP.*chromium/i);
+  assert.match(prototypeHost, /exit status/i);
+  assert.match(browserHost, /other deliverables.*3 diagnostic JPEGs.*per check/i);
+  assert.match(prototypeHost, /3 JPEGs.*full review.*1.*confirmation/i);
+  // Browser routing belongs to the host. The portable skill describes the evidence contract.
+  assert.match(browserHost, /preview.*debug.*review/i);
+  assert.match(browserHost, /standalone.*nonzero/i);
+  assert.match(review, /all.*IDs.*viewports/i);
+  assert.match(review, /unresolved|unverified/i);
+  assert.match(review, /expected.*state/i);
+  assert.match(review, /same.*project/i);
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /prototype_verify|allowedChecks/, file.path);
+  }
+  // References load after the entry Skill and must respect the selected browser path.
+  for (const file of prototype.files.filter(f => f.path.startsWith('prototype/references/'))) {
+    assert.doesNotMatch(file.content, /serve\s+the\s+(?:mounted|updated)\s+\w+\s+over\s+local\s+HTTP/i, file.path);
+  }
+  assert.match(review, /before.*full review.*main journeys/i);
   assert.match(review, /independent flows.*fresh browser context.*dependent actions/i);
-  assert.match(review, /timeout.*cleanup/i);
-  assert.match(review, /node:test.*result.*nonzero/i);
-  assert.match(review, /missing.*skipped.*unverified/i);
   assert.match(review, /visible and enabled.*expected visible result/i);
-  assert.match(review, /Recheck changed areas, adjacent layout and affected interactions/);
-  assert.match(review, /Keep a lightweight global check on the final revision/);
-  assert.match(review, /If a test fails to run, diagnose the test before changing the page/);
+  assert.match(review, /missing.*skipped.*unverified/i);
+  assert.match(review, /one repair batch.*targeted confirmation/i);
+  assert.match(review, /shared styles.*navigation.*breakpoints/i);
+  assert.match(review, /single full review/i);
+  assert.match(review, /stop.*unverified/i);
+  assert.doesNotMatch(review, /broaden checks|fix and retry the affected check/i);
 
   assert.doesNotMatch(skillPackage.instructions!.content, /runSelfTests|selfTestReport/);
   for (const name of ['game', 'video', 'media', 'poster']) {
