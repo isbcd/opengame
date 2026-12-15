@@ -128,8 +128,19 @@ test("mounted Game producers send one bridge event per funnel step", async t => 
     });
   }
   once("game_action_result", () => api.reportGameAction("copy_instruction", "failure", game));
-  once("game_action_result", () => api.reportGameRemixResult("level_clear", game));
-  once("game_action_result", () => api.reportGameRemixResult("remix_ready", game, 10));
+  for (const action of ["level_clear", "remix_ready"]) {
+    const report = target => once("game_action_result", () =>
+      api.reportGameRemixResult(action, target, action === "remix_ready" ? 10 : undefined));
+    const card = report(game);
+    assert.equal(card.game_id, game.id);
+    assert.equal(card.game_source, game.source);
+    const byId = report("demo-42");
+    assert.equal(byId.action, action);
+    assert.equal(byId.game_id, "demo-42");
+    assert.equal(byId.duration_ms, action === "remix_ready" ? 10 : undefined);
+    assert.ok(!("game_source" in byId));
+    assert.ok(!("game_id" in report("https://example.test/private")));
+  }
   once("game_action_result", () => api.reportGamePreviewRefresh("preview_manual_refresh", game));
   const id = crypto.randomUUID();
   const search = () => api.reportGameSearch(id, "test https://example.test", 5, "action");
