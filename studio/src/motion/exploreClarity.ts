@@ -91,6 +91,7 @@ export function createExploreClarityController(
 ): ExploreClarityController {
   let started = false;
   let stopped = false;
+  let hasEnteredExplore = false;
   let cancelPending: (() => void) | null = null;
   let lastTagKey = '';
 
@@ -169,8 +170,9 @@ export function createExploreClarityController(
 
   const stop = (env: ExploreClarityEnv | null) => {
     clearPendingSchedule();
-    if (!started || stopped) return;
+    if (stopped || (!started && !hasEnteredExplore)) return;
     stopped = true;
+    if (!started) return;
     try {
       if (env && typeof env.window.clarity === 'function') {
         env.window.clarity('stop');
@@ -195,6 +197,8 @@ export function createExploreClarityController(
 
       const projectId = parseClarityProjectId(env.getProjectId?.());
       if (!projectId) return;
+
+      hasEnteredExplore = true;
 
       if (started) {
         applyTags(env.window, meta);

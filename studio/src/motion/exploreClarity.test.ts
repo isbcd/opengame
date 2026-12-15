@@ -118,13 +118,18 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
     expect(document.querySelectorAll('script[data-openmotion-clarity="1"]').length).toBe(1);
   });
 
-  it('cancels deferred Clarity injection if the user leaves Explore before idle load fires', () => {
+  it('cancels deferred Clarity injection and stays stopped permanently if leaving Explore before idle load fires', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
     setLocationUrl('https://app.open-design.ai/explore');
     mountTrackingConfig('og555666');
 
     const controller = createExploreClarityController({ isTestMode: false });
+
+    // An initial non-Explore sync(false) before ever visiting Explore must not lock out Explore.
+    controller.sync(false);
+    expect(controller.getState().stopped).toBe(false);
+
     controller.sync(true, { locale: 'en', pathname: '/explore' });
     expect(controller.getState().scheduled).toBe(true);
 
@@ -134,6 +139,16 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
 
     expect(controller.getState().started).toBe(false);
     expect(controller.getState().scheduled).toBe(false);
+    expect(controller.getState().stopped).toBe(true);
+    expect(document.querySelector('script[data-openmotion-clarity="1"]')).toBeNull();
+
+    // Returning to Explore in the same SPA session must not re-schedule or inject Clarity (Plan A).
+    controller.sync(true, { locale: 'en', pathname: '/explore' });
+    vi.advanceTimersByTime(2000);
+
+    expect(controller.getState().started).toBe(false);
+    expect(controller.getState().scheduled).toBe(false);
+    expect(controller.getState().stopped).toBe(true);
     expect(document.querySelector('script[data-openmotion-clarity="1"]')).toBeNull();
   });
 });

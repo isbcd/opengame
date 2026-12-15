@@ -473,7 +473,7 @@ export function createCloudTracking(
   }
 
   const posthogReady = posthogRequested;
-  if (!posthogReady && !tracertConfig) {
+  if (!posthogReady && !tracertConfig && !clarityProjectId) {
     return disabledCloudTracking(null, trackingEnv, appVersion, appCommit);
   }
 
