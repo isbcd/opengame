@@ -45,7 +45,7 @@ import { commitCaptionCommand } from '../mcp/caption-mutations.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import type { CloudBridgeRequestHandler } from '../contracts/cloud-bridge-request.ts';
+import type { CloudBridgeRequestHandler, SaveChatUpload } from '../contracts/cloud-bridge-request.ts';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -393,6 +393,7 @@ type CloudGameToolCall = Parameters<PilotGamesPort['callGameTool']>[1];
 type CloudGameCreateCall = Parameters<PilotGamesPort['createGame']>[1];
 type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign']>>[1];
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
+import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
@@ -556,6 +557,7 @@ export type ApiEventBusPort = StudioEventBusPort &
 
 /** Shape of `gateway/cloud-bridge.ts`; declared here so the strict cloud type check never loads it. */
 interface CloudBridge extends CloudBridgeRequestHandler {
+  saveChatUpload: SaveChatUpload;
   createOwnedGame: CreateOwnedGame;
   refreshGameDelivery(
     owner: CloudDataOwner,
@@ -708,24 +710,6 @@ export async function resolveCloudTrackingActorForOwner(
     caller: 'user',
   };
 }
-
-const CLOUD_BRIDGE_ROUTES = [
-  // Platform-neutral prefix (OPEND-5964); Studio calls these. The `/motion-api` forms stay for older clients.
-  '/cloud-api/super-agent',
-  '/cloud-api/super-agent/*',
-  '/cloud-api/agent-runtimes',
-  '/cloud-api/agent-runtimes/*',
-  '/cloud-api/settings/agents',
-  '/cloud-api/settings/agents/*',
-  '/cloud-api/games',
-  '/cloud-api/games/*',
-  '/motion-api/super-agent',
-  '/motion-api/super-agent/*',
-  '/motion-api/games',
-  '/motion-api/games/*',
-  '/motion-api/agent-runtimes',
-  '/motion-api/agent-runtimes/*',
-] as const;
 
 let cloudBridge: Promise<CloudBridge> | undefined;
 
@@ -993,6 +977,7 @@ export interface CreateApiAppDeps {
   readonly catalogFilmstripBakeState?: CatalogFilmstripBakeStatePort;
   readonly rateLimiter?: RateLimiter;
   readonly authStore?: AuthStore;
+  readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
   readonly oidc?: OidcService;
@@ -5832,6 +5817,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
 
   const gamesRouter = createGamesRouter({
+    exportStorage: config.objectStorageConfigured ? storage : undefined,
     community: new GameCommunityService(db),
     interactions: gameInteractions,
     play: gamePlay,
@@ -6111,7 +6097,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/cloud-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   app.get('/motion-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   void warmCloudModels().catch(() => {});
-  for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, authMiddleware, guardedCloudBridge);
+  mountCloudBridgeRoutes(app, authMiddleware, guardedCloudBridge,
+    cloudBridgeEnabled && config.objectStorageConfigured && deps.chatTickets ? {
+      tickets: deps.chatTickets, origin: appOriginUrl.origin, storage,
+      allow: owner => requestRateLimiter.allow('game-chat-upload', owner, { perKeyLimit: 120, globalLimit: 1200 }),
+      save: async (owner, file, bytes) => (await loadCloudBridge(config, authStore, authCache)).saveChatUpload(owner, file, bytes),
+      cleanupFailed: () => logger.warn('Could not remove staged chat upload'),
+    } : undefined);
 
   const CATALOG_SEARCH_RATE_LIMIT_PER_MIN = 30;
   const CATALOG_SEARCH_GLOBAL_LIMIT_PER_MIN = 300;
@@ -6748,6 +6740,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     config,
     db: dbHandle.db,
     gameReplayStore,
+    chatTickets: redisCmd,
     storage,
     queues,
     eventBus,

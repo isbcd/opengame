@@ -1,5 +1,7 @@
 import { shellFetch, type ShellSdk } from '@opendesignai/shell-sdk';
+import { gameExportDownload } from '../../../../../shared/game-export-download.ts';
 import type { GameHost } from '../types.ts';
+import { uploadChatFile } from './upload.ts';
 import { apiRelativePath, apiUrl, serviceFor } from './paths.ts';
 
 type ApiOptions = Pick<GameHost, 'account' | 'signal'> & {
@@ -45,8 +47,24 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
       let response: Response;
       if (url.origin === origin && apiRelativePath(url.pathname)) {
         const target = gateway(url);
-        const mapped = request ? new Request(target, request) : target;
-        response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        const path = apiRelativePath(target.pathname)!;
+        const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' && /^\/games\/[^/]+\/export$/.test(path) && target.searchParams.get('report') !== '1') {
+          // Existing ZIP consumers expect a Response. Only the JSON report goes through the shell.
+          target.searchParams.set('report', '1');
+          const report = await send(target, { mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: scope });
+          scope.throwIfAborted();
+          if (!report.ok) return report;
+          const download = gameExportDownload.request(await report.json(), origin);
+          scope.throwIfAborted();
+          response = await shellFetch(download.url, { ...download.init, signal: scope });
+        } else if (path === '/super-agent/uploads' && method === 'POST') {
+          if (!(init?.body instanceof Blob)) throw new Error('Expected a Game attachment file');
+          response = await uploadChatFile(send, target, init.body, new Headers(init.headers), scope);
+        } else {
+          const mapped = request ? new Request(target, request) : target;
+          response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        }
       } else {
         // Sample media, signed assets and files within a package are reads only.
         const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
@@ -56,7 +74,9 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
           || url.username || url.password || (url.origin === origin && /^\/(?:api|auth|.*-api)(?:\/|$)/.test(url.pathname))) {
           throw new Error('Unsupported Game resource');
         }
-        response = await shellFetch(url, {
+        const proof = new Headers(init?.headers ?? request?.headers).get(gameExportDownload.header);
+        const download = proof && method === 'GET' ? gameExportDownload.request({ downloadUrl: url.href, downloadProof: proof }, origin) : null;
+        response = await shellFetch(url, download ? { ...download.init, signal: scope } : {
           method, signal: scope, credentials: 'omit', referrerPolicy: 'no-referrer',
           cache: init?.cache ?? request?.cache, mode, redirect: init?.redirect ?? request?.redirect,
         });

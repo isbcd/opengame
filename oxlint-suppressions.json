@@ -4323,7 +4323,7 @@
       "count": 2
     },
     "od/no-api-path-literal": {
-      "count": 14
+      "count": 8
     },
     "od/no-process-env": {
       "count": 3
