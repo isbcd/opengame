@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { checkHosted } from "./check-hosted.mjs";
 import { sharedRange } from "./build/hosted.ts";
 import { npmEntry } from "./build/install-hosted.mjs";
+import media from "./media.lock.json" with { type: "json" };
 import manifest from "./open-design.json" with { type: "json" };
 
 const dist = join(import.meta.dirname, "dist");
@@ -96,6 +97,11 @@ test("hosted chunks and styles cannot reference missing assets, other roots or u
   }
   write("lazy.js", 'export const reservedRoute = "/editor-assets";');
   await checkHosted(dir);
+  const icon = media.files.find(file => file.contentType === "image/svg+xml");
+  write("App.css", 'a { mask-image: url("' + icon.url + '") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
+  write("App.css", 'a { background: url("https://releases.open-design.ai/open-game/media/sha256/' + "0".repeat(64) + '.svg") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
   write("App.css", 'a { background: url("/editor-assets/file.png") }');
   await assert.rejects(checkHosted(dir), /Non-relative/);
 });
