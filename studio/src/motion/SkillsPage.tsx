@@ -90,6 +90,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const main = useRef<HTMLDivElement>(null);
   const captureLayout = useSkillLayoutMotion(main, instantDetail);
   const detailClose = useRef<HTMLButtonElement>(null);
+  const briefInput = useRef<HTMLTextAreaElement>(null);
   const studioDefaults = useMemo<SkillParameters>(() => studioSkillDefaults(studio?.id), [studio]);
   const [parameters, setParameters] = useState<SkillParameters>(studioDefaults), [manualCopy, setManualCopy] = useState<{ text: string; surface: 'instruction' | 'command' } | null>(null);
   // Same install guide as template instructions; cloud web points at /install.md, local falls back to the repository guide.
@@ -187,7 +188,13 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     detailView.current = selected ? tracking.newTrackingId() : undefined;
     if (selected && detailView.current) tracking.reportSkillDetailShown(selected, detailView.current);
   }, [selected?.id]);
-  useEffect(() => { if (detailOnly && selected) detailClose.current?.focus({ preventScroll: true }); }, [detailOnly, selected]);
+  useEffect(() => {
+    if (!selected) return;
+    const timer = window.setTimeout(() => {
+      briefInput.current?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [selected?.id]);
   // Any change to the query, category or interface language (which changes what matches) ends the previous search; a card opened before the new one settles carries no search id.
   const latestResultCount = useRef(visible.length);
   useEffect(() => { latestResultCount.current = visible.length; }, [visible.length]);
@@ -295,7 +302,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         <p className="om-skill-output"><strong>{t('You get')}</strong><span>{t(selected.output)}</span></p>
       </div>
       <section className="om-skill-form" aria-label={t('Brief')}>
-        <label><span className="om-subtitle">{t('Your brief')}</span><span className="om-field"><textarea rows={2} maxLength={500} value={parameters.subject} placeholder={t(selected.example)} onChange={event => updateBrief({ ...parameters, subject: event.target.value })} /></span></label>
+        <label><span className="om-subtitle">{t('Your brief')}</span><span className="om-field"><textarea ref={briefInput} rows={2} maxLength={500} value={parameters.subject} placeholder={t(selected.example)} onChange={event => updateBrief({ ...parameters, subject: event.target.value })} /></span></label>
         {studio && <fieldset><legend className="om-subtitle">{t('Reference asset')}</legend><div className="om-specialty-actions">
           <Button variant="ghost" className="om-button h-auto" onClick={() => setPicking(true)}><RemixIcon name="folder-open-line" size={15} />{parameters.reference?.label ?? t('Choose an asset')}</Button>
           {parameters.reference && <IconButton variant="plain" className="om-nav-item" aria-label={t('Remove reference: {name}', { name: parameters.reference.label })} onClick={() => updateBrief({ ...parameters, reference: undefined })} icon={<RemixIcon name="close-line" size={15} />} />}
