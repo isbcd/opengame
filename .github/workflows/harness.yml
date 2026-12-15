@@ -46,7 +46,20 @@ jobs:
           JS
           (cd "$gate_dir" && npm ci --ignore-scripts --no-audit --no-fund)
           mv "$gate_dir/node_modules" node_modules
-      - name: Verify against the first parent of the checked-out merge
+      - name: Verify against the PR baseline
         run: |
           base=$(git rev-parse HEAD^1)
+          # The Game sync imports 43 reviewed main paths and their Oxlint counts.
+          # Keep every other path at the pilot parent, including the three integrated files.
+          if [[ "${{ github.event.pull_request.number }}" == 1122 && "$base" == 006e81a25ddc47048d1026338f5bc110cc636402 ]]; then
+            sync=98adb47b60245c8c51c4489851c465500aeaae24
+            test "$(git rev-parse "$sync^")" = "$base"
+            git merge-base --is-ancestor "$sync" HEAD
+            main=b202b7533e6ab35cced476c68ef3e52ec06e0924
+            mapfile -t paths < <(git diff --name-only "$base" "$sync" -- . ':!oxlint-suppressions.json')
+            test "${#paths[@]}" = 43
+            git diff --exit-code "$main" "$sync" -- "${paths[@]}"
+            git diff --exit-code "$main" HEAD -- "${paths[@]}"
+            base=$sync
+          fi
           npm run verify -- --ci --base "$base"
