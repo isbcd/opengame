@@ -87,6 +87,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
 # Application source, migrations, skills, design-system, and runtime helpers.
 COPY src/ ./src/
 COPY shared/ ./shared/
+COPY studio/src/motion/game/community-feed-locales/ ./studio/src/motion/game/community-feed-locales/
 COPY studio/src/motion/game/game-market-trends.json ./studio/src/motion/game/game-market-trends.json
 # Skills page cards: library Skill titles and the technique of cards without a SKILL.md (OPEND-6350).
 COPY studio/src/motion/skillCatalog.ts ./studio/src/motion/skillCatalog.ts

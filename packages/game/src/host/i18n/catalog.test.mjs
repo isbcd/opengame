@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { test } from 'node:test';
 import { createFakeHost } from '@opendesignai/contracts/testing';
 import { ShellProvider } from '@opendesignai/shell-sdk/react';
@@ -21,11 +22,13 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     export * from '../../../studio/src/i18n/I18n';
     export { isKnownMessage } from '../../../studio/src/i18n/messages';
     export { systemMessage } from '../../../studio/src/i18n/systemMessages';
+    export { subscribe } from '../src/locales/packs';
+    export { bindGameHost } from '../src/host/binding';
     export { catalog } from '../src/locales/catalog';
   `);
   const [bundle] = await build({
     configFile: false, root, logLevel: 'silent',
-    plugins: [await resolveHost(), gameLocalePlugin()],
+    plugins: [await resolveHost(), gameLocalePlugin(resolve(dir, 'assets'))],
     build: {
       outDir: resolve(dir, 'dist'), lib: { entry, formats: ['es'], fileName: () => 'locale.mjs' },
       rolldownOptions: { external: ['react', '@opendesignai/shell-sdk/react'] },
@@ -34,15 +37,34 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   const modules = bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}));
   assert.ok(!modules.some(id => /studio\/src\/i18n\/(?!assetUploadMessages\.ts$)/.test(id)));
   assert.ok(!modules.some(id => id.includes('studioSaveDiagnostics')));
-  assert.ok(bundle.output.some(chunk => chunk.isDynamicEntry));
+  assert.ok(!bundle.output.some(chunk => chunk.isDynamicEntry));
+  assert.ok(gzipSync(bundle.output[0].code).length < 30 * 1024);
   const ui = await import(pathToFileURL(resolve(dir, 'dist/locale.mjs')));
+  const requests = [];
+  let offline = true;
+  const api = { async request(url) {
+    requests.push(url);
+    assert.match(url, /\/[a-f0-9]{64}\.json$/);
+    return offline ? new Response('stale') : new Response(readFileSync(resolve(dir, 'assets', url.split('/').pop())));
+  } };
+  t.after(ui.bindGameHost({ root: { ownerDocument: {} }, signal: new AbortController().signal, api }));
   assert.equal(ui.readLocale(), 'en');
+  assert.equal(ui.translate('zh-CN', 'Game Studio'), '游戏工作室');
+  assert.equal(requests.length, 0);
+  await ui.catalog.ensureLocaleLoaded('zh-CN');
+  assert.equal(ui.catalog.isLocaleLoaded('zh-CN'), false);
+  offline = false;
   assert.equal(ui.translate('en', '{count} files', { count: 1 }), '1 file');
   assert.equal(ui.catalog.isLocaleLoaded('zh-CN'), false);
   await ui.catalog.ensureLocaleLoaded('zh-CN');
   assert.equal(ui.catalog.isLocaleLoaded('zh-CN'), true);
   assert.equal(ui.catalog.isLocaleLoaded('ja'), false);
+  assert.equal(requests.length, 2);
+  assert.equal(ui.translate('zh-CN', 'Game asset catalog'), 'Game asset catalog');
+  await ui.ensureLocaleNamespaces('zh-CN', ['super-agent']);
+  assert.equal(requests.length, 3);
   assert.equal(ui.translate('zh-CN', 'Game asset catalog'), '游戏素材库');
+  await ui.ensureLocaleNamespaces('zh-CN', ['game', 'publish', 'assets', 'editor', 'model-hub', 'settings']);
   for (const [key, expected] of [
     ['Changes pending', '有待发布更新'], ['Up to date', '已是最新'],
     ['Scan to play on phone', '手机扫码直接玩'],
@@ -63,7 +85,7 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.equal(ui.systemMessage('Game asset catalog', key => ui.translate('zh-CN', key)), '游戏素材库');
   for (const { locale } of ui.languages) {
     if (locale === 'en') continue;
-    await ui.catalog.ensureLocaleLoaded(locale);
+    await ui.ensureLocaleNamespaces(locale, ['game', 'super-agent', 'settings', 'assets']);
     for (const [key, file] of [
       ['All games', 'game-studio-ui'], ['Game asset catalog', 'super-agent-ui/' + locale],
       ['Subscription & usage', 'settings-ui'], ['Asset removed', 'assets-ui'],
@@ -88,13 +110,20 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   const container = window.document.createElement('div');
   const view = createRoot(container);
   function CatalogLabel() {
-    return ui.useI18n().t('Game asset catalog');
+    const { t } = ui.useI18n();
+    return t('Game asset catalog') + ' / ' + t('All regions', {}, 'game community');
   }
   await act(async () => view.render(createElement(ShellProvider, { context: host.context() },
     createElement(ui.I18nProvider, null, createElement(CatalogLabel)))));
-  assert.equal(container.textContent, 'Game asset catalog');
+  assert.equal(container.textContent, 'Game asset catalog / All regions');
+  const before = requests.length;
+  const loaded = new Promise(resolve => {
+    const off = ui.subscribe(() => { off(); resolve(); });
+  });
   await act(async () => host.emit('i18n@1', 'localeChanged', { locale: 'zh-CN' }));
-  assert.equal(container.textContent, '游戏素材库');
+  await act(async () => loaded);
+  assert.equal(requests.length, before + 1);
+  assert.equal(container.textContent, '游戏素材库 / 全部地区');
   assert.equal(ui.readLocale(), 'zh-CN');
   await act(async () => view.unmount());
   assert.equal(ui.readLocale(), 'en');

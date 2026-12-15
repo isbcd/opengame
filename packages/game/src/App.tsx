@@ -14,7 +14,6 @@ import { createGameStorage } from "./host/storage";
 import { createGameTracking } from "./host/tracking";
 import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage } from "./host/router/routes";
-import { loadGameWorkspace } from "./host/chrome/briefs";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
 import "./game.css";
 
@@ -114,7 +113,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       },
     };
     cleanups.push(bindGameHost(host));
-    workspace = await loadGameWorkspace(host, () => import("./GameWorkspace"));
+    workspace = await import("./GameWorkspace");
+    signal.throwIfAborted();
     const { GameWorkspace } = workspace;
     const missing = <MissingPage />;
     function WorkspaceRoute() {
