@@ -24,7 +24,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, PilotClient } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
@@ -81,8 +81,13 @@ export const PILOT_STREAM_SETTLE_MS = 5_000;
 export const PILOT_STREAM_RESUBSCRIBE_MS = 2_000;
 
 /** Page size and page limit when reading a session's history. */
-const HISTORY_PAGE = 200;
-const HISTORY_PAGES = 50;
+const HISTORY_PAGE = 50;
+const HISTORY_PAGES = 100;
+
+/** Pilot can return a cursor even on the last page. Older servers omit hasMore and finish with an empty page. */
+function isLastHistoryPage(page: Page & { hasMore?: boolean }): boolean {
+  return page.hasMore === false || page.items.length === 0 || !page.next;
+}
 
 export type PilotInputState = InputStatus;
 
@@ -522,7 +527,7 @@ async function lastSettledCursor(
         client.readHistory(sessionId, { after, limit: HISTORY_PAGE, signal }),
       );
       if (result.items.length) last = result.items[result.items.length - 1].cursor;
-      if (!result.next) return last;
+      if (isLastHistoryPage(result)) return last;
       after = result.next;
     }
   } catch {
@@ -667,7 +672,7 @@ export async function followPilotTurn(input: {
           shown(event.cursor);
           if (cursor === final.finalCursor) break;
         }
-        if (!result.next) break;
+        if (isLastHistoryPage(result)) break;
         after = result.next;
       }
     } catch (error) {

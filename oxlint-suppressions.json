@@ -46,7 +46,7 @@
   },
   ".github/scripts/ci-timing.mjs": {
     "od/no-process-env": {
-      "count": 13
+      "count": 24
     }
   },
   ".github/scripts/motion-registry-smoke.mjs": {
@@ -1427,7 +1427,7 @@
   },
   "gateway/super-agent-stores.ts": {
     "od/no-swallowed-catch": {
-      "count": 2
+      "count": 5
     }
   },
   "gateway/super-agent-turns.ts": {
@@ -1463,7 +1463,7 @@
       "count": 126
     },
     "od/no-swallowed-catch": {
-      "count": 139
+      "count": 141
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 10
@@ -1496,6 +1496,17 @@
   },
   "gateway/triggers.ts": {
     "od/no-product-token": {
+      "count": 1
+    }
+  },
+  "gateway/user-feedback.ts": {
+    "od/no-process-env": {
+      "count": 1
+    },
+    "od/no-product-token": {
+      "count": 2
+    },
+    "od/no-swallowed-catch": {
       "count": 1
     }
   },
@@ -3093,6 +3104,11 @@
       "count": 1
     }
   },
+  "shared/billing-return-page.ts": {
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   "shared/black-friday-skills.ts": {
     "od/no-product-token": {
       "count": 3
@@ -4261,10 +4277,10 @@
       "count": 1
     },
     "od/no-product-literal": {
-      "count": 1
+      "count": 2
     },
     "od/no-product-token": {
-      "count": 3
+      "count": 5
     },
     "od/no-swallowed-catch": {
       "count": 25
@@ -4563,6 +4579,11 @@
       "count": 6
     }
   },
+  "src/routes/user-feedback.ts": {
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   "src/routes/webmcp-tracking.ts": {
     "od/no-product-token": {
       "count": 13
@@ -4655,6 +4676,11 @@
   "src/services/external-game-projects.ts": {
     "od/no-swallowed-catch": {
       "count": 1
+    }
+  },
+  "src/services/feedback-feishu.ts": {
+    "od/no-cjk-literal": {
+      "count": 27
     }
   },
   "src/services/game-bundle-files.ts": {
@@ -6066,13 +6092,16 @@
   },
   "studio/src/hooks/cloudDirectUpload.ts": {
     "od/no-api-path-literal": {
-      "count": 5
+      "count": 6
     },
     "od/no-raw-fetch": {
       "count": 1
     },
+    "od/no-raw-storage": {
+      "count": 7
+    },
     "od/no-swallowed-catch": {
-      "count": 4
+      "count": 8
     }
   },
   "studio/src/hooks/cloudProjectUpload.test.ts": {
@@ -6084,14 +6113,14 @@
     }
   },
   "studio/src/hooks/cloudProjectUpload.ts": {
-    "od/no-api-path-literal": {
-      "count": 2
+    "no-unused-vars": {
+      "count": 1
     },
-    "od/no-raw-storage": {
-      "count": 7
+    "od/no-api-path-literal": {
+      "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 5
+      "count": 1
     }
   },
   "studio/src/hooks/externalFileChangeOwnership.test.ts": {
@@ -7257,6 +7286,11 @@
       "count": 2
     }
   },
+  "studio/src/motion/FeedbackPopover.test.tsx": {
+    "od/no-api-path-literal": {
+      "count": 1
+    }
+  },
   "studio/src/motion/GenerationModelPickers.tsx": {
     "no-extra-boolean-cast": {
       "count": 1
@@ -8196,7 +8230,10 @@
   },
   "studio/src/motion/assetClient.test.ts": {
     "od/no-api-path-literal": {
-      "count": 20
+      "count": 41
+    },
+    "od/no-raw-storage": {
+      "count": 9
     }
   },
   "studio/src/motion/assetClient.ts": {
@@ -8243,6 +8280,14 @@
       "count": 16
     },
     "od/no-window-bus": {
+      "count": 2
+    }
+  },
+  "studio/src/motion/billingReturn.ts": {
+    "od/no-product-literal": {
+      "count": 2
+    },
+    "od/no-product-token": {
       "count": 2
     }
   },
@@ -8294,7 +8339,7 @@
       "count": 2
     },
     "od/no-product-literal": {
-      "count": 5
+      "count": 6
     },
     "od/no-raw-storage": {
       "count": 4
@@ -8305,16 +8350,27 @@
   },
   "studio/src/motion/campaignAttribution.ts": {
     "od/no-locale-branch": {
-      "count": 2
+      "count": 1
+    },
+    "od/no-product-literal": {
+      "count": 1
     },
     "od/no-product-token": {
-      "count": 60
+      "count": 61
     },
     "od/no-raw-storage": {
       "count": 4
     },
     "od/no-swallowed-catch": {
       "count": 6
+    }
+  },
+  "studio/src/motion/campaignPricingEnvironment.test.ts": {
+    "od/no-locale-branch": {
+      "count": 1
+    },
+    "od/no-product-literal": {
+      "count": 1
     }
   },
   "studio/src/motion/cinemaTemplates.ts": {
@@ -8434,6 +8490,14 @@
       "count": 1
     }
   },
+  "studio/src/motion/exploreClarity.ts": {
+    "od/no-product-token": {
+      "count": 5
+    },
+    "od/no-swallowed-catch": {
+      "count": 4
+    }
+  },
   "studio/src/motion/exploreTracking.ts": {
     "od/no-shell-imports-product": {
       "count": 1
@@ -8441,6 +8505,25 @@
   },
   "studio/src/motion/externalProductLinks.ts": {
     "od/no-locale-branch": {
+      "count": 1
+    }
+  },
+  "studio/src/motion/feedbackClient.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
+    "od/no-locale-branch": {
+      "count": 1
+    },
+    "od/no-raw-fetch": {
+      "count": 1
+    },
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
+  "studio/src/motion/feedbackCopy.ts": {
+    "od/no-product-token": {
       "count": 1
     }
   },
@@ -12999,7 +13082,7 @@
   },
   "tests/cloud/agent-conversations-perf.test.ts": {
     "unicorn/no-thenable": {
-      "count": 1
+      "count": 2
     }
   },
   "tests/cloud/agent-conversations.test.ts": {
@@ -13025,7 +13108,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 353
+      "count": 354
     },
     "od/no-process-env": {
       "count": 13
@@ -13140,6 +13223,11 @@
   "tests/cloud/export-file-compat-routes.test.ts": {
     "od/no-api-path-literal": {
       "count": 11
+    }
+  },
+  "tests/cloud/feedback-sync.test.ts": {
+    "od/no-process-env": {
+      "count": 2
     }
   },
   "tests/cloud/game-export-cache.test.ts": {
@@ -13339,6 +13427,14 @@
     }
   },
   "tests/cloud/text-revision-storage.test.ts": {
+    "od/no-process-env": {
+      "count": 1
+    }
+  },
+  "tests/cloud/user-feedback.test.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
     "od/no-process-env": {
       "count": 1
     }
@@ -14902,7 +14998,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 115
+      "count": 120
     },
     "od/no-process-env": {
       "count": 31
@@ -15050,6 +15146,14 @@
   "tests/turn-metrics.ts": {
     "od/no-raw-fetch": {
       "count": 1
+    }
+  },
+  "tests/user-feedback.test.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
+    "od/no-process-env": {
+      "count": 5
     }
   },
   "tests/version-reads.test.ts": {

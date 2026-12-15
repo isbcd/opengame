@@ -4,9 +4,11 @@ import {
   CLOUD_V2_CLIENT_EVENTS,
   buildBrowserTracertConfig,
   buildBrowserTrackingRuntimeConfig,
+  isClarityDisabledValue,
   isCloudBrowserEventAllowed as isCloudBrowserEventAllowedShared,
   isCloudFullTrackingEnabled,
   normalizeTracertEnvironment,
+  parseClarityProjectId,
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
@@ -238,6 +240,7 @@ function disabledCloudTracking(
   envValue: V2Env,
   appVersion: string,
   appCommit: string,
+  clarityProjectId: string | null = null,
 ): CloudTrackingHandle {
   const hostGate = new ProdHostAllowlistGate();
   const browserRuntimeConfig = buildBrowserTrackingRuntimeConfig({
@@ -246,6 +249,7 @@ function disabledCloudTracking(
     locked: true,
     reason: reason ?? 'cloud',
     tracert: null,
+    ...(reason === null && clarityProjectId ? { clarityProjectId } : {}),
     protocol: 'v2',
     env: envValue,
     surface: 'cloud_web',
@@ -395,6 +399,11 @@ export function createCloudTracking(
   const posthogRequested =
     (flag === '1' || flag === 'true') && /^phc_[A-Za-z0-9_]+$/.test(token) && isValidPosthogHost(host);
   const tracertRequested = Boolean(vars.raw('tracertSpmA')?.trim());
+  const rawClarityProjectId = env.PUBLIC_CLARITY_PROJECT_ID;
+  const clarityExplicitlyDisabled = isClarityDisabledValue(rawClarityProjectId);
+  const explicitClarityProjectId = clarityExplicitlyDisabled
+    ? null
+    : parseClarityProjectId(rawClarityProjectId);
 
   const prodHostAllowlist = options.prodHostAllowlist ?? parseProdHostList(env.APP_TRACKING_PROD_HOSTS);
 
@@ -403,7 +412,7 @@ export function createCloudTracking(
     nodeEnv: env.NODE_ENV,
     publicOrigin: vars.raw('publicOrigin'),
     prodHostAllowlist,
-    hasAnySinkConfigured: posthogRequested || tracertRequested,
+    hasAnySinkConfigured: posthogRequested || tracertRequested || Boolean(explicitClarityProjectId),
     activeApiKey: posthogRequested ? token : undefined,
     prodApiKey: env.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: env.APP_TRACKING_NONPROD_API_KEY,
@@ -430,6 +439,7 @@ export function createCloudTracking(
   }
 
   const trackingEnv: V2Env = envGate.env;
+  const clarityProjectId = clarityExplicitlyDisabled ? null : explicitClarityProjectId;
   const effectiveTestRunId = trackingEnv === 'test' ? rawTestRunId : undefined;
 
   const rawScopeId = vars.get('product')?.trim();
@@ -466,7 +476,7 @@ export function createCloudTracking(
 
   const posthogReady = posthogRequested;
   if (!posthogReady && !tracertConfig) {
-    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit);
+    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit, clarityProjectId);
   }
 
   const posthogFetch = options.posthogFetch ?? globalThis.fetch;
@@ -739,6 +749,7 @@ export function createCloudTracking(
         locked: true,
         reason: 'cloud',
         tracert: tracertConfig,
+        ...(clarityProjectId ? { clarityProjectId } : {}),
         protocol: 'v2',
         env: trackingEnv,
         surface: 'cloud_web',
