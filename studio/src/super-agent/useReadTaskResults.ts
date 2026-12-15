@@ -69,7 +69,7 @@ export function useReadTaskResults(viewedChat: SuperAgentChat | null): (item: Su
       if (!isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) return;
       // A queued storage event may describe a value already removed by sign-out.
       let result: ResultVersion | undefined;
-      try { result = parseResult(localStorage.getItem(event.key)); } catch { return; }
+      try { result = parseResult(readStorage('local', event.key)); } catch { return; }
       setReadResults(previous => {
         const known = previous.get(id);
         if (result && known && known.updatedAt > result.updatedAt) return previous;
