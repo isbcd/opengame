@@ -25,7 +25,8 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
-import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
+import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
+import { type CloudDataOwner, dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
@@ -124,7 +125,15 @@ export function pilotTurnLimitMs(): number {
 }
 
 /** Who a conversation store's turn tokens are issued for, and the issuer (none: no tokens). */
-export type PilotTurnTokenAccess = { workspaceId: string; userId: string; issuer: PilotTurnTokenIssuer };
+export type PilotTurnTokenAccess = CloudDataOwner & { issuer: PilotTurnTokenIssuer };
+
+/** The authenticated conversation owner is available even without an MCP issuer. */
+export function pilotTurnOwner(storeDir: string, dataDir: string | undefined): CloudDataOwner | undefined {
+  if (!dataDir) return undefined;
+  const match = /^ws\/([^/]+)\/u\/([^/]+)$/.exec(dataDirKey(storeDir, dataDir));
+  const owner = match ? { workspaceId: match[1], userId: match[2] } : undefined;
+  return owner && isCloudDataOwner(owner) ? owner : undefined;
+}
 
 /**
  * The token settings for a cloud conversation store at `<dataDir>/ws/<workspaceId>/u/<userId>`. None without an
@@ -135,10 +144,9 @@ export function pilotTurnTokenAccess(
   dataDir: string | undefined,
   issuer: PilotTurnTokenIssuer | undefined = processTurnTokenIssuer,
 ): PilotTurnTokenAccess | undefined {
-  if (!dataDir || !issuer) return undefined;
-  const match = /^ws\/([^/]+)\/u\/([^/]+)$/.exec(dataDirKey(storeDir, dataDir));
-  const owner = match ? { workspaceId: match[1], userId: match[2] } : undefined;
-  return owner && isCloudDataOwner(owner) ? { ...owner, issuer } : undefined;
+  if (!issuer) return undefined;
+  const owner = pilotTurnOwner(storeDir, dataDir);
+  return owner ? { ...owner, issuer } : undefined;
 }
 
 export type PilotTurnDeps = {
@@ -189,6 +197,7 @@ export type PilotTurnDeps = {
    * OpenGame's MCP.
    */
   turnToken?: PilotTurnTokenAccess;
+  owner?: CloudDataOwner;
   appOrigin?: string;
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
   /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
@@ -863,6 +872,9 @@ export async function runPilotTurn(
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
   const originalRequestId = pilotInputRequestId(chat.id, input.requestId);
+  // Transport replacements have their own request IDs but belong to the same business turn.
+  const turnId = canonicalV2TurnId(originalRequestId) ?? turn.turnUserMessageId;
+  const owner = deps.owner ?? deps.turnToken;
   let requestId = replacement?.requestId ?? originalRequestId;
   let summarySessionId = replacement?.summarySessionId;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
@@ -973,9 +985,8 @@ export async function runPilotTurn(
   const deliver = async (
     client: PilotInputClient,
     session: PilotSession,
-    text: string,
+    { text, attachments, workId }: { text: string; attachments: AttachmentRef[]; workId?: string },
     requestId: string,
-    attachments: readonly AttachmentRef[],
     mediaPolicy: PilotMediaPolicy,
     control: { approvalUiEnabled?: true; failFastOnApproval?: boolean; approvalTimeoutMs?: number },
   ): Promise<SendResult> => {
@@ -994,6 +1005,12 @@ export async function runPilotTurn(
     let stoppedByTransport = false;
     let attempted = false;
     const sharedOptions = {
+      observationContext: {
+        chatId: chat.id,
+        ...(workId ? { workId } : {}),
+        ...(turnId ? { turnId } : {}),
+        ...(owner ? { workspaceId: owner.workspaceId, userId: owner.userId } : {}),
+      },
       ...(modelSwitch ? { model: modelSwitch } : {}),
       beforeSendAttempt: async () => {
         if (stopping()) {
@@ -1167,7 +1184,7 @@ export async function runPilotTurn(
     const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
 
     // The turn context lists the active project first, then the conversation's most recently added other projects.
-    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean): Promise<string> => {
+    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
@@ -1221,7 +1238,7 @@ export async function runPilotTurn(
           turnUserMessage?.supportsChoiceCard === true
           && turnUserMessage?.interactionTrack === 'creative-align',
       });
-      return formatTurnContext(
+      const text = formatTurnContext(
         conversationEntryMode(chat),
         activeContext,
         listed,
@@ -1229,6 +1246,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
+      return { text, workId: activeRecord?.projectId };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1247,19 +1265,20 @@ export async function runPilotTurn(
       await sessions.mountAttachments(turn, current, shelfProjectId);
       return handed;
     };
-    const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
+    const buildInput = async (current: PilotSession) => {
       if (current.fresh) summarySessionId = current.sessionId;
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
+      const context = await turnContext(current, Boolean(summary.trim()));
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
-        turnContext: await turnContext(current, Boolean(summary.trim())),
+        turnContext: context.text,
         summary,
       });
-      return { text, attachments: handed?.attachments ?? [] };
+      return { text, attachments: handed?.attachments ?? [], workId: context.workId };
     };
     let built: Awaited<ReturnType<typeof buildInput>>;
     try {
@@ -1310,7 +1329,7 @@ export async function runPilotTurn(
     };
     await recordBeforeSend();
 
-    let result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy, control);
+    let result = await deliver(client, session, built, requestId, mediaPolicy, control);
     if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
     if (result.kind === 'session-missing') {
       const policy = await stricterPolicy(mediaPolicy);
@@ -1335,7 +1354,7 @@ export async function runPilotTurn(
         return fail(handOverErrorMessage(error), true, errorCode(error));
       }
       checkStopped();
-      result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy, control);
+      result = await deliver(client, session, built, requestId, mediaPolicy, control);
       if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
