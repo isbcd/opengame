@@ -132,7 +132,9 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   const prototypeHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Prototypes only**'))!;
   assert.match(prototypeHost, /one full review.*one targeted confirmation/i);
   const browserHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Sandbox browser checks**'))!;
-  assert.match(browserHost, /prototype_verify.*already loaded.*otherwise.*local HTTP.*chromium/i);
+  assert.match(browserHost, /`prototype_verify`.*already loaded.*local HTTP.*chromium/i);
+  assert.match(browserHost, /standalone.*only if.*absent.*top-level.*`unsupported: true`.*no check ran/i);
+  assert.match(browserHost, /same scope and remaining.*budgets.*across paths/i);
   assert.match(prototypeHost, /exit status/i);
   assert.match(browserHost, /other deliverables.*3 diagnostic JPEGs.*per check/i);
   assert.match(prototypeHost, /3 JPEGs.*full review.*1.*confirmation/i);
