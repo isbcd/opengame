@@ -76,6 +76,23 @@ test('a project activation in flight clears on account change, close and disposa
   host.stop();
 });
 
+test('failed project updates discard stale labels and allow another attempt', async t => {
+  const host = lifetime(t);
+  const calls = [];
+  const project = activeGameProject({ ...host, projects: {
+    async setActive({ project }) {
+      calls.push(project);
+      return { ok: calls.length !== 2 };
+    },
+  } });
+  for (const id of ['one', 'two', 'two']) {
+    project.select(id);
+    await setImmediate();
+  }
+  await project.dispose();
+  assert.deepEqual(calls, [{ id: 'one' }, { id: 'two' }, null, { id: 'two' }, null]);
+});
+
 test('optional model summaries enrich exact identities and retain Game capabilities', async () => {
   const entries = [
     { provider: 'p', modelId: 'm', kind: 'text', enabled: true, id: 'p:m', label: 'Shared' },

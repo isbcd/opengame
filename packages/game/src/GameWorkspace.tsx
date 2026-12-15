@@ -163,7 +163,7 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   }, [signal, showToast, t]);
   const props = { active: true, onActiveGameChange: feedback.selectProject, ...page, ...callbacks } satisfies ComponentProps<typeof SuperAgentWorkspace>;
   return (
-    <GameChromeProvider value={{ openAccountSettings: callbacks.onOpenAccountSettings, openSubscriptionSettings: callbacks.openSubscriptionSettings }}>
+    <GameChromeProvider value={{ openAccountSettings: callbacks.onOpenAccountSettings, openSubscriptionSettings: host.billingAvailable ? callbacks.openSubscriptionSettings : undefined }}>
       <AgentTasksProvider activeChatId={page.chatId}>
         <ReadReceipts onFailure={() => showToast(t("Could not load task history"), "error", "feedback")} />
         <EditorFeedback.Provider value={unavailableView}>

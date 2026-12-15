@@ -1,6 +1,6 @@
 import { StudioPortalProvider } from "../../../studio/src/components/ui/PortalContainer";
 import { isBasePath, type MountContext, type MountHandle } from "@opendesignai/contracts";
-import { connectShell } from "@opendesignai/shell-sdk";
+import { connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -89,7 +89,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     }
     cleanups.push(() => observer.disconnect());
     const sdk = await connectShell(ctx.bridge);
-    const { session, billing, chrome, projects, models } = sdk;
+    const { session, billing, chrome } = sdk;
+    // An optional frame update or catalog read must not stall navigation or generation.
+    const { projects, models } = withInvokeOptions(sdk, { signal, timeoutMs: 3000 });
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
       session, billing, chrome, basePath, signal,
@@ -139,20 +141,18 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       { path: "*", element: missing },
     ], { basename: basePath, window: doc.defaultView ?? undefined });
     renderer = createRoot(viewport);
-    const view = renderer;
-    const activeHost = host;
-    const activeRouter = router;
-    flushSync(() => view.render(
+    const view = (
       <ShellProvider context={ctx} sdk={sdk}>
-        <GameHostProvider value={activeHost}>
+        <GameHostProvider value={host}>
           <gameI18n.I18nProvider initialLocale={isLocale(ctx.locale) ? ctx.locale : undefined}>
             <StudioPortalProvider value={portalRoot}>
-              <RouterProvider router={activeRouter} />
+              <RouterProvider router={router} />
             </StudioPortalProvider>
           </gameI18n.I18nProvider>
         </GameHostProvider>
-      </ShellProvider>,
-    ));
+      </ShellProvider>
+    );
+    flushSync(() => renderer?.render(view));
   } catch (error) {
     try { await unmount(); } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "Game mount and cleanup failed");
